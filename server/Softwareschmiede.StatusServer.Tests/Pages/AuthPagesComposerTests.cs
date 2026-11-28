@@ -120,6 +120,20 @@ public sealed class AuthPagesComposerTests
         html.Should().Contain("<html lang=\"de\" data-theme=\"auto\">");
     }
 
+    /// <summary>Die anonyme Login-Seite trägt zwar die Shell-Kopfzeile mit
+    /// Signet, aber ohne Navigation, Benutzer-Block und Abmelden-Formular.</summary>
+    [Fact]
+    public void RenderLogin_Anonymous_ShellHasSignetOnly()
+    {
+        var html = AuthPagesComposer.RenderLogin("__RequestVerificationToken", "tok-2");
+
+        html.Should().Contain("<header class=\"shell\">");
+        html.Should().Contain("signet-name\">Softwareschmiede Status</span>");
+        html.Should().NotContain("<nav class=\"shell-nav\"");
+        html.Should().NotContain("class=\"shell-user\"");
+        html.Should().NotContain("action=\"/logout\"");
+    }
+
     /// <summary>Die Profilseite zeigt die Stufe als deutschen Anzeigenamen,
     /// nicht den internen Rollen-Schlüssel.</summary>
     [Fact]
@@ -140,6 +154,19 @@ public sealed class AuthPagesComposerTests
 
         html.Should().Contain("Zugriff verweigert");
         html.Should().Contain("href=\"/\"");
+    }
+
+    /// <summary>Die Access-Denied-Seite eines Überwachers zeigt die Shell mit
+    /// Watcher-Rollen-Badge, aber ohne Administration-Gruppe oder Admin-Links.</summary>
+    [Fact]
+    public void RenderAccessDenied_Watcher_ShowsShellWithoutAdminLinks()
+    {
+        var html = AuthPagesComposer.RenderAccessDenied(User(isAdmin: false));
+
+        html.Should().Contain("<header class=\"shell\">");
+        html.Should().Contain("class=\"role-chip watcher\"");
+        html.Should().NotContain("/admin/users");
+        html.Should().NotContain("class=\"nav-group\"");
     }
 
     /// <summary>Die Fehlerseite für abgelaufene Formulare erklärt die Ursache

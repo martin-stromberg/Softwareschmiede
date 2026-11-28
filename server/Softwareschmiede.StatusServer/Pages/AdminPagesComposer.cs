@@ -25,9 +25,8 @@ public static class AdminPagesComposer
         bool isError = false)
     {
         var sb = new StringBuilder(8_000);
-        PageShell.BeginPage(sb, "Benutzerverwaltung – Softwareschmiede-Status", user.Theme);
-        PageShell.AppendHeader(sb, "Benutzerverwaltung");
-        PageShell.AppendNav(sb, user);
+        PageShell.BeginPage(sb, "Benutzerverwaltung – Softwareschmiede-Status", user.Theme, user);
+        PageShell.AppendPageHead(sb, "Benutzerverwaltung", "Administration");
         sb.Append("<section>");
         PageShell.AppendMessage(sb, message, isError);
         sb.Append("<table><tr><th>Benutzername</th><th>Stufe</th><th>Status</th><th>Aktionen</th></tr>");
@@ -71,9 +70,8 @@ public static class AdminPagesComposer
         string? createdToken = null)
     {
         var sb = new StringBuilder(8_000);
-        PageShell.BeginPage(sb, "Relay-Tokens – Softwareschmiede-Status", user.Theme);
-        PageShell.AppendHeader(sb, "Relay-Tokens");
-        PageShell.AppendNav(sb, user);
+        PageShell.BeginPage(sb, "Relay-Tokens – Softwareschmiede-Status", user.Theme, user);
+        PageShell.AppendPageHead(sb, "Relay-Tokens", "Administration");
         sb.Append("<section>");
         PageShell.AppendMessage(sb, message, isError);
         if (createdToken is not null)
@@ -144,9 +142,8 @@ public static class AdminPagesComposer
     public static string RenderUserDeleteConfirm(PageUserContext user, string targetUserId, string targetUserName)
     {
         var sb = new StringBuilder(2_000);
-        PageShell.BeginPage(sb, "Benutzer löschen – Softwareschmiede-Status", user.Theme);
-        PageShell.AppendHeader(sb, "Benutzer löschen");
-        PageShell.AppendNav(sb, user);
+        PageShell.BeginPage(sb, "Benutzer löschen – Softwareschmiede-Status", user.Theme, user);
+        PageShell.AppendPageHead(sb, "Benutzer löschen", "Administration / Benutzerverwaltung");
         sb.Append("<section><h1>Benutzer „").Append(PageShell.E(targetUserName)).Append("“ löschen?</h1>");
         sb.Append("<p class=\"muted\">Das Konto wird <strong>unwiderruflich</strong> gelöscht — ")
             .Append("die betroffene Person kann sich danach nicht mehr anmelden. ")
@@ -169,9 +166,8 @@ public static class AdminPagesComposer
     public static string RenderTokenRevokeConfirm(PageUserContext user, RelayToken token)
     {
         var sb = new StringBuilder(2_000);
-        PageShell.BeginPage(sb, "Token widerrufen – Softwareschmiede-Status", user.Theme);
-        PageShell.AppendHeader(sb, "Token widerrufen");
-        PageShell.AppendNav(sb, user);
+        PageShell.BeginPage(sb, "Token widerrufen – Softwareschmiede-Status", user.Theme, user);
+        PageShell.AppendPageHead(sb, "Token widerrufen", "Administration / Relay-Tokens");
         sb.Append("<section><h1>Token „").Append(PageShell.E(token.Label)).Append("“ widerrufen?</h1>");
         sb.Append("<p class=\"muted\">Das Token wird <strong>unwiderruflich</strong> ungültig — ")
             .Append("die damit verbundenen App-Instanzen können sich danach nicht mehr am Relay ")
@@ -205,9 +201,8 @@ public static class AdminPagesComposer
         bool isError = false)
     {
         var sb = new StringBuilder(8_000);
-        PageShell.BeginPage(sb, "Einstellungen – Softwareschmiede-Status", user.Theme);
-        PageShell.AppendHeader(sb, "Einstellungen");
-        PageShell.AppendNav(sb, user);
+        PageShell.BeginPage(sb, "Einstellungen – Softwareschmiede-Status", user.Theme, user);
+        PageShell.AppendPageHead(sb, "Einstellungen", "Administration");
         sb.Append("<section>");
         PageShell.AppendMessage(sb, message, isError);
         sb.Append("<h2>Sitzungsdauer</h2>");
@@ -241,9 +236,8 @@ public static class AdminPagesComposer
     public static string RenderUpdateInstallStarted(PageUserContext user, string updateLogPath)
     {
         var sb = new StringBuilder(2_000);
-        PageShell.BeginPage(sb, "Update wird installiert – Softwareschmiede-Status", user.Theme);
-        PageShell.AppendHeader(sb, "Update wird installiert");
-        PageShell.AppendNav(sb, user);
+        PageShell.BeginPage(sb, "Update wird installiert – Softwareschmiede-Status", user.Theme, user);
+        PageShell.AppendPageHead(sb, "Update wird installiert", "Administration / Einstellungen");
         sb.Append("<section><h1>Der Server startet neu</h1>");
         sb.Append("<p class=\"muted\">Das Update-Paket wird eingespielt und der Status-Server dabei angehalten. ")
             .Append("Der Vorgang dauert typischerweise weniger als eine Minute — danach ist der Server ")

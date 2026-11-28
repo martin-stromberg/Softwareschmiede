@@ -28,7 +28,8 @@ Authentifizierte `Ueberwacher` auf Admin-Routen erhalten 403 mit der Seite
 ### `GET /`
 
 **Beschreibung:** Server-gerenderte HTML-Status-Seite (Meta-Refresh
-`Page:RefreshSeconds`), inkl. Navigationszeile mit Abmelden-Formular.
+`Page:RefreshSeconds`), inkl. fixierter Kopfzeile mit Navigation und
+Abmelden-Formular.
 
 **Authentifizierung:** Cookie, Policy `PageAccess`.
 

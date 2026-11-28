@@ -23,18 +23,24 @@ legt die Administration an.
   - **Überwacher (nur lesen)** darf die Status-Übersicht und die maschinelle
     Ansicht lesen sowie das eigene Passwort im Profil ändern.
   - **Administration (Verwaltung)** erhält zusätzlich die Verwaltungsbereiche
-    **Benutzer**, **Tokens** und **Einstellungen** in der Navigationszeile.
-- Die Navigationszeile oben auf jeder Seite zeigt **Status**, **Profil**, den
-  eigenen Benutzernamen und eine **Abmelden**-Schaltfläche; die Verwaltungslinks
-  erscheinen nur bei der Stufe Administration.
+    **Benutzer**, **Tokens** und **Einstellungen** — gruppiert unter dem
+    Eintrag **Administration** in der Navigationszeile.
+- Jede Seite trägt oben eine fixierte Kopfzeile mit dem Produkt-Signet
+  („Softwareschmiede Status"), der Navigation (**Status**, **Profil** sowie
+  bei Bedarf **Administration**) und rechts dem Benutzer-Kontext: Benutzername,
+  ein Rollen-Kennzeichen („Administration" bzw. „Überwacher") und die
+  **Abmelden**-Schaltfläche. Die Administration-Gruppe erscheint nur bei der
+  Stufe Administration; Administrationsseiten zeigen den Kontext zusätzlich
+  als Breadcrumb über der Seitenüberschrift.
 - Die Anmeldung bleibt für die eingestellte **Sitzungsdauer** bestehen und
   verlängert sich bei Nutzung automatisch. Wer sich abmeldet oder dessen Konto
   deaktiviert wird, verliert den Zugriff sofort.
 
 ### Anzeige (Farbschema)
 
-- Die gesamte Webseite ist in einem hellen (**Light**) oder dunklen (**Dark**)
-  Farbschema darstellbar. Jeder angemeldete Benutzer wählt im Profil unter
+- Die gesamte Webseite folgt dem Farbschema „Precision Operations"
+  (Primärakzent Blau) und ist in einer hellen (**Light**) oder dunklen
+  (**Dark**) Variante darstellbar. Jeder angemeldete Benutzer wählt im Profil unter
   **Anzeige → Farbschema** eine von drei Einstellungen:
   - **Automatisch (System)**: Die Seite folgt der Hell-/Dunkel-Einstellung
     des eigenen Betriebssystems bzw. Browsers — voreingestellt für alle

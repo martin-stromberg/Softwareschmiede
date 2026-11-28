@@ -1,0 +1,163 @@
+<!doctype html><html lang="de" data-theme="dark"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Einstellungen – Softwareschmiede-Status</title><style>:root {
+  color-scheme: light;
+  --bg: #f8f9ff; --fg: #0b1c30; --surface: #fff;
+  --surface-low: #eff4ff; --surface-mid: #e5eeff; --surface-high: #dce9ff; --surface-highest: #d3e4fe;
+  --border: #c3c6d7; --border-input: #9aa0b4; --border-row: #e5eeff;
+  --label: #0b1c30; --muted: #434655; --muted-faint: #737686;
+  --accent: #2563eb; --accent-hover: #004ac6; --accent-soft-bg: #dbe1ff; --accent-soft-fg: #003ea8;
+  --button-fg: #fff;
+  --danger: #ba1a1a; --danger-strong: #ba1a1a; --danger-strong-hover: #93000a; --danger-border: #ff897d;
+  --ok-bg: #c7ffca; --ok-fg: #005320; --ok-border: #62df7d55;
+  --err-bg: #ffdad6; --err-fg: #93000a; --err-border: #ff897d55;
+  --warn-bg: #fdf0c8; --warn-fg: #6b4a02; --warn-border: #e6b93d55; --warn-strong: #d19a00;
+  --pause-bg: #d3e4fe; --pause-fg: #434655;
+  --hover: #eff4ff; --shadow: rgba(11,28,48,.14);
+  --badge-online-bg: #c7ffca; --badge-online-fg: #005320; --badge-online-dot: #007f36;
+  --badge-offline-bg: #ffdad6; --badge-offline-fg: #93000a; --badge-offline-dot: #ba1a1a;
+  --badge-stale-bg: #dae2fd; --badge-stale-fg: #5c647a; --badge-stale-dot: #565e74;
+  --src-fg: #fff; --src-app: #2563eb; --src-gh: #006329;
+  --pill-run-bg: #dbe1ff; --pill-run-fg: #003ea8;
+  --chip-ref-bg: #dce9ff; --chip-ref-fg: #004ac6;
+  --chip-type-bg: #dce9ff; --chip-type-fg: #434655;
+  --chip-wait-bg: #dae2fd; --chip-wait-fg: #5c647a;
+  --role-admin-bg: #2563eb; --role-admin-fg: #fff;
+  --role-watcher-bg: #dae2fd; --role-watcher-fg: #5c647a;
+}
+:root[data-theme="dark"] {  color-scheme: dark;
+  --bg: #0b1220; --fg: #e2e9f8; --surface: #141d2f;
+  --surface-low: #182338; --surface-mid: #1d2a44; --surface-high: #233150; --surface-highest: #29395c;
+  --border: #33405c; --border-input: #495672; --border-row: #222d44;
+  --label: #e2e9f8; --muted: #a3adc4; --muted-faint: #75809a;
+  --accent: #8faaff; --accent-hover: #b4c5ff; --accent-soft-bg: #1d3465; --accent-soft-fg: #b4c5ff;
+  --button-fg: #0b1c30;
+  --danger: #ff897d;
+  --ok-bg: #0b3d22; --ok-fg: #7ffc97;
+  --err-bg: #5c1512; --err-fg: #ffb4ab;
+  --warn-bg: #43320a; --warn-fg: #f0cd70;
+  --pause-bg: #29395c; --pause-fg: #a3adc4;
+  --hover: #1d2a44; --shadow: rgba(0,0,0,.5);
+  --badge-online-bg: #0b3d22; --badge-online-fg: #7ffc97; --badge-online-dot: #62df7d;
+  --badge-offline-bg: #5c1512; --badge-offline-fg: #ffb4ab; --badge-offline-dot: #ff897d;
+  --badge-stale-bg: #3f465c; --badge-stale-fg: #c2cbe4; --badge-stale-dot: #bec6e0;
+  --src-fg: #fff; --src-app: #2563eb; --src-gh: #2f9e5f;
+  --pill-run-bg: #1d3465; --pill-run-fg: #b4c5ff;
+  --chip-ref-bg: #1d3465; --chip-ref-fg: #b4c5ff;
+  --chip-type-bg: #29395c; --chip-type-fg: #a3adc4;
+  --chip-wait-bg: #3f465c; --chip-wait-fg: #c2cbe4;
+  --role-admin-bg: #2563eb; --role-admin-fg: #fff;
+  --role-watcher-bg: #3f465c; --role-watcher-fg: #c2cbe4;}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {  color-scheme: dark;
+  --bg: #0b1220; --fg: #e2e9f8; --surface: #141d2f;
+  --surface-low: #182338; --surface-mid: #1d2a44; --surface-high: #233150; --surface-highest: #29395c;
+  --border: #33405c; --border-input: #495672; --border-row: #222d44;
+  --label: #e2e9f8; --muted: #a3adc4; --muted-faint: #75809a;
+  --accent: #8faaff; --accent-hover: #b4c5ff; --accent-soft-bg: #1d3465; --accent-soft-fg: #b4c5ff;
+  --button-fg: #0b1c30;
+  --danger: #ff897d;
+  --ok-bg: #0b3d22; --ok-fg: #7ffc97;
+  --err-bg: #5c1512; --err-fg: #ffb4ab;
+  --warn-bg: #43320a; --warn-fg: #f0cd70;
+  --pause-bg: #29395c; --pause-fg: #a3adc4;
+  --hover: #1d2a44; --shadow: rgba(0,0,0,.5);
+  --badge-online-bg: #0b3d22; --badge-online-fg: #7ffc97; --badge-online-dot: #62df7d;
+  --badge-offline-bg: #5c1512; --badge-offline-fg: #ffb4ab; --badge-offline-dot: #ff897d;
+  --badge-stale-bg: #3f465c; --badge-stale-fg: #c2cbe4; --badge-stale-dot: #bec6e0;
+  --src-fg: #fff; --src-app: #2563eb; --src-gh: #2f9e5f;
+  --pill-run-bg: #1d3465; --pill-run-fg: #b4c5ff;
+  --chip-ref-bg: #1d3465; --chip-ref-fg: #b4c5ff;
+  --chip-type-bg: #29395c; --chip-type-fg: #a3adc4;
+  --chip-wait-bg: #3f465c; --chip-wait-fg: #c2cbe4;
+  --role-admin-bg: #2563eb; --role-admin-fg: #fff;
+  --role-watcher-bg: #3f465c; --role-watcher-fg: #c2cbe4;  }
+}* { box-sizing: border-box; margin: 0; }
+body { font-family: "Segoe UI", system-ui, sans-serif; background: var(--bg); color: var(--fg); }
+.page { max-width: 1080px; margin: 0 auto; padding: 4px 20px 60px; }
+section { background: var(--surface); border: 1px solid var(--border); border-radius: 10px;
+  padding: 16px 20px; margin-bottom: 16px; margin-top: 16px; }
+section h1, section h2 { font-size: 17px; font-weight: 600; margin-bottom: 10px; }
+section h3 { font-size: 13px; font-weight: 600; margin-bottom: 6px; }
+.muted { color: var(--muted); font-size: 13px; margin-bottom: 12px; }
+.msg { background: var(--ok-bg); border: 1px solid var(--ok-border); color: var(--ok-fg);
+  font-size: 13px; border-radius: 8px; padding: 8px 14px; margin-bottom: 14px; }
+.msg.err { background: var(--err-bg); border-color: var(--err-border); color: var(--err-fg); }
+form label { display: block; font-size: 13px; font-weight: 600; color: var(--label); margin-bottom: 10px; }
+form input[type="text"], form input[type="password"], form input[type="number"], form select {
+  display: block; width: 100%; max-width: 380px; margin-top: 4px; padding: 7px 10px;
+  font-size: 14px; border: 1px solid var(--border-input); border-radius: 6px;
+  background: var(--surface); color: var(--fg); }
+form button { background: var(--accent); border: 0; border-radius: 6px; color: var(--button-fg);
+  font-size: 13.5px; font-weight: 600; padding: 8px 16px; cursor: pointer; }
+form button:hover { background: var(--accent-hover); }
+form button[disabled] { background: var(--muted-faint); cursor: not-allowed; }
+form.inline { display: inline; }
+form.inline button { font-size: 12px; padding: 4px 10px; margin: 2px 4px 2px 0; }
+a.action-link { display: inline-block; font-size: 12px; font-weight: 600;
+  padding: 4px 10px; margin: 2px 4px 2px 0; background: var(--surface);
+  border: 1px solid var(--border-input); border-radius: 6px; color: var(--label); }
+a.action-link:hover { background: var(--hover); }
+a.action-link.danger { color: var(--danger); border-color: var(--danger-border); }
+a.action-link.danger:hover { background: var(--err-bg); }
+form button.danger { background: var(--danger-strong); }
+form button.danger:hover { background: var(--danger-strong-hover); }
+table { width: 100%; border-collapse: collapse; font-size: 13.5px; }
+td, th { text-align: left; padding: 7px 8px; border-top: 1px solid var(--border-row); overflow-wrap: anywhere; }
+tr:first-child th { border-top: 0; }
+.pill { display: inline-block; font-size: 11px; font-weight: 600; padding: 1px 8px; border-radius: 999px; }
+.pill.done { background: var(--ok-bg); color: var(--ok-fg); }
+.pill.err { background: var(--err-bg); color: var(--err-fg); }
+.pill.pause { background: var(--pause-bg); color: var(--pause-fg); }
+.pill.wait { background: var(--warn-bg); color: var(--warn-fg); }
+.chip { display: inline-block; font-size: 11px; font-weight: 600; padding: 1px 8px; border-radius: 5px; }
+.chip.ref { background: var(--chip-ref-bg); color: var(--chip-ref-fg); }
+.chip.type { background: var(--chip-type-bg); color: var(--chip-type-fg); }
+.chip.ok { background: var(--ok-bg); color: var(--ok-fg); }
+.chip.err { background: var(--err-bg); color: var(--err-fg); }
+.chip.wait { background: var(--chip-wait-bg); color: var(--chip-wait-fg); }
+a { color: var(--accent); text-decoration: none; }
+.token-once { background: var(--warn-bg); border: 1px solid var(--warn-border); color: var(--warn-fg);
+  border-radius: 8px; padding: 12px 16px; margin-bottom: 16px; font-size: 13px; }
+.token-once code { display: block; background: var(--surface); border: 1px dashed var(--warn-strong);
+  border-radius: 6px; padding: 8px 10px; margin-top: 8px; font-size: 14px;
+  color: var(--fg); overflow-wrap: anywhere; }
+.empty { color: var(--muted); font-size: 13px; padding: 10px 4px; }header.shell { position: sticky; top: 0; z-index: 40; background: var(--surface);
+  border-bottom: 1px solid var(--border); }
+.shell-bar { max-width: 1120px; margin: 0 auto; padding: 9px 20px;
+  display: flex; align-items: center; gap: 18px; flex-wrap: wrap; }
+a.signet { display: inline-flex; align-items: center; gap: 9px; color: var(--fg); }
+.signet-mark { width: 28px; height: 28px; border-radius: 8px; background: var(--accent);
+  color: var(--button-fg); display: inline-flex; align-items: center; justify-content: center; }
+.signet-mark svg { width: 17px; height: 17px; display: block; }
+.signet-name { font-size: 14.5px; font-weight: 600; letter-spacing: -.01em; }
+nav.shell-nav { display: flex; align-items: center; gap: 2px; flex-wrap: wrap; }
+nav.shell-nav a.nav-link { color: var(--muted); font-size: 13.5px; font-weight: 500;
+  padding: 5px 10px; border-radius: 7px; }
+nav.shell-nav a.nav-link:hover { background: var(--hover); color: var(--fg); }
+.nav-group { position: relative; display: inline-flex; }
+.nav-group-menu { display: none; position: absolute; top: 100%; left: 0; z-index: 50;
+  flex-direction: column; min-width: 170px; padding: 4px; background: var(--surface);
+  border: 1px solid var(--border); border-radius: 9px; box-shadow: 0 8px 20px var(--shadow); }
+.nav-group:hover .nav-group-menu, .nav-group:focus-within .nav-group-menu { display: flex; }
+.nav-group-menu a { display: block; padding: 6px 12px; border-radius: 6px;
+  color: var(--muted); font-size: 13px; }
+.nav-group-menu a:hover { background: var(--hover); color: var(--fg); }
+.shell-user { margin-left: auto; display: flex; align-items: center; gap: 10px; }
+.shell-user .user-name { font-size: 13px; font-weight: 500; color: var(--fg); }
+.role-chip { font-size: 10.5px; font-weight: 700; text-transform: uppercase;
+  letter-spacing: .05em; padding: 2px 8px; border-radius: 5px; }
+.role-chip.admin { background: var(--role-admin-bg); color: var(--role-admin-fg); }
+.role-chip.watcher { background: var(--role-watcher-bg); color: var(--role-watcher-fg); }
+form.nav-logout { display: inline; }
+form.nav-logout button { background: none; border: 1px solid var(--border-input);
+  border-radius: 7px; color: var(--muted); font-size: 12.5px; padding: 4px 11px; cursor: pointer; }
+form.nav-logout button:hover { background: var(--err-bg); color: var(--err-fg);
+  border-color: var(--danger-border); }
+.page-head { margin: 20px 0 4px; }
+.page-head .crumb { font-size: 12px; color: var(--muted-faint); margin-bottom: 5px; }
+.page-head .title-row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.page-head h1 { font-size: 22px; font-weight: 600; letter-spacing: -.01em; }
+.inst-row { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
+footer.page-foot { margin-top: 34px; font-size: 11.5px; color: var(--muted-faint);
+  display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+footer.page-foot a.reload { color: var(--muted); font-weight: 600; }
+footer.page-foot a.reload:hover { color: var(--accent); }</style></head><body><header class="shell"><div class="shell-bar"><a class="signet" href="/"><span class="signet-mark" aria-hidden="true"><svg viewBox="0 0 16 16" fill="none"><rect x="1.5" y="2.4" width="13" height="4.8" rx="1.2" stroke="currentColor"/><rect x="1.5" y="8.8" width="13" height="4.8" rx="1.2" stroke="currentColor"/><circle cx="4.4" cy="4.8" r=".95" fill="currentColor"/><circle cx="4.4" cy="11.2" r=".95" fill="currentColor"/></svg></span><span class="signet-name">Softwareschmiede Status</span></a><nav class="shell-nav" aria-label="Seitennavigation"><a class="nav-link" href="/">Status</a><a class="nav-link" href="/profile">Profil</a><div class="nav-group"><a class="nav-link nav-group-label" href="/admin/users">Administration</a><span class="nav-group-menu"><a href="/admin/users">Benutzer</a><a href="/admin/tokens">Tokens</a><a href="/admin/settings">Einstellungen</a></span></div></nav><div class="shell-user"><span class="user-name">e2e-admin</span><span class="role-chip admin">Administration</span><form class="nav-logout" method="post" action="/logout"><input type="hidden" name="__RequestVerificationToken" value="CfDJ8A01FDFIdqJEllLlLrlmLWWWp6Ct9e2lOMNxLoLfhcKrBvqqgoeNVqXIW-CbYcCH-Y19L8zfP3VRcWN0g5Ygm57Cw01QEgqfu2-iSG9hyyjc5diGkgR3IC-DPy1RlW-rwYfTqx9H7bZFWtj1PgLkFt8vHotYmGhKdq-jyjWsTxLYuvqX3MqvdWenGhap4V3wpw"><button type="submit">Abmelden</button></form></div></div></header><div class="page"><div class="page-head"><div class="crumb">Administration</div><h1>Einstellungen</h1></div><section><h2>Sitzungsdauer</h2><p class="muted">Dauer der Anmeldesession in Minuten (5–43200). Gilt ab der nächsten Ausstellung bzw. Erneuerung der Anmelde-Cookies.</p><form method="post" action="/admin/settings/session-duration"><input type="hidden" name="__RequestVerificationToken" value="CfDJ8A01FDFIdqJEllLlLrlmLWWWp6Ct9e2lOMNxLoLfhcKrBvqqgoeNVqXIW-CbYcCH-Y19L8zfP3VRcWN0g5Ygm57Cw01QEgqfu2-iSG9hyyjc5diGkgR3IC-DPy1RlW-rwYfTqx9H7bZFWtj1PgLkFt8vHotYmGhKdq-jyjWsTxLYuvqX3MqvdWenGhap4V3wpw"><label>Sitzungsdauer in Minuten<input type="number" name="minutes" required min="5" max="43200" value="480"></label><button type="submit">Speichern</button></form></section><section><h2>Updates</h2><table><tr><th>Feld</th><th>Wert</th></tr><tr><td>Installierte Version</td><td>unbekannt</td></tr><tr><td>Zustand</td><td>Bereit</td></tr><tr><td>Verfügbare Version</td><td>—</td></tr><tr><td>Letzte Prüfung</td><td>—</td></tr><tr><td>Installationssperre</td><td><span class="pill done">keine</span></td></tr></table><h3>Kanal und Automatisierung</h3><form method="post" action="/admin/settings/update"><input type="hidden" name="__RequestVerificationToken" value="CfDJ8A01FDFIdqJEllLlLrlmLWWWp6Ct9e2lOMNxLoLfhcKrBvqqgoeNVqXIW-CbYcCH-Y19L8zfP3VRcWN0g5Ygm57Cw01QEgqfu2-iSG9hyyjc5diGkgR3IC-DPy1RlW-rwYfTqx9H7bZFWtj1PgLkFt8vHotYmGhKdq-jyjWsTxLYuvqX3MqvdWenGhap4V3wpw"><label>Release-Kanal<select name="channel"><option value="stable" selected>Stable (nur endgültige Releases)</option><option value="prerelease">Pre-Release (inkl. Vorabversionen)</option></select></label><label>Automatisierung<select name="mode"><option value="off" selected>Aus — nur manuelle Aktionen</option><option value="check">Nur prüfen — verfügbare Updates melden</option><option value="install">Prüfen und installieren — täglich zur angegebenen Uhrzeit</option></select></label><label>Installationsuhrzeit (bei „Prüfen und installieren“)<input type="time" name="installTime" value="03:00"></label><button type="submit">Update-Einstellungen speichern</button></form><h3>Aktionen</h3><form class="inline" method="post" action="/admin/settings/update/check"><input type="hidden" name="__RequestVerificationToken" value="CfDJ8A01FDFIdqJEllLlLrlmLWWWp6Ct9e2lOMNxLoLfhcKrBvqqgoeNVqXIW-CbYcCH-Y19L8zfP3VRcWN0g5Ygm57Cw01QEgqfu2-iSG9hyyjc5diGkgR3IC-DPy1RlW-rwYfTqx9H7bZFWtj1PgLkFt8vHotYmGhKdq-jyjWsTxLYuvqX3MqvdWenGhap4V3wpw"><button type="submit">Jetzt nach Update suchen</button></form><form class="inline" method="post" action="/admin/settings/update/install"><input type="hidden" name="__RequestVerificationToken" value="CfDJ8A01FDFIdqJEllLlLrlmLWWWp6Ct9e2lOMNxLoLfhcKrBvqqgoeNVqXIW-CbYcCH-Y19L8zfP3VRcWN0g5Ygm57Cw01QEgqfu2-iSG9hyyjc5diGkgR3IC-DPy1RlW-rwYfTqx9H7bZFWtj1PgLkFt8vHotYmGhKdq-jyjWsTxLYuvqX3MqvdWenGhap4V3wpw"><label><input type="checkbox" name="confirmDowntime" value="true"> Downtime bestätigen — der Server wird während der Installation neu gestartet</label><button type="submit" class="danger">Update jetzt installieren</button></form></section><footer class="page-foot"><span>softwareschmiede-status · server-gerendert</span><a class="reload" href="">Seite neu laden</a></footer></div></body></html>
