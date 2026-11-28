@@ -76,10 +76,10 @@ internal static class PageShell
   --label: #e2e9f8; --muted: #a3adc4; --muted-faint: #75809a;
   --accent: #8faaff; --accent-hover: #b4c5ff; --accent-soft-bg: #1d3465; --accent-soft-fg: #b4c5ff;
   --button-fg: #0b1c30;
-  --danger: #ff897d;
-  --ok-bg: #0b3d22; --ok-fg: #7ffc97;
+  --danger: #ff897d; --danger-strong: #ff897d; --danger-strong-hover: #ffb4ab; --danger-border: #ff897d66;
+  --ok-bg: #0b3d22; --ok-fg: #7ffc97; --ok-border: #62df7d44;
   --err-bg: #5c1512; --err-fg: #ffb4ab; --err-border: #ff897d44;
-  --warn-bg: #43320a; --warn-fg: #f0cd70;
+  --warn-bg: #43320a; --warn-fg: #f0cd70; --warn-border: #e6b93d44; --warn-strong: #f0cd70;
   --pause-bg: #29395c; --pause-fg: #a3adc4;
   --hover: #1d2a44; --shadow: rgba(0,0,0,.5);
   --badge-online-bg: #0b3d22; --badge-online-fg: #7ffc97; --badge-online-dot: #62df7d;
@@ -123,8 +123,12 @@ nav.shell-nav a.nav-link:hover { background: var(--hover); color: var(--fg); }
 .nav-group-menu a:hover { background: var(--hover); color: var(--fg); }
 .shell-user { margin-left: auto; display: flex; align-items: center; gap: 10px; }
 .shell-user .user-name { font-size: 13px; font-weight: 500; color: var(--fg); }
+/* inline-block + overflow-wrap normal: der Chip bricht nicht mitten im Wort
+   um (td setzt overflow-wrap:anywhere, das in den Chip hinein vererbt wuerde).
+   nowrap bleibt fuer den Mobil-Umbruch weiterhin verboten. */
 .role-chip { font-size: 10.5px; font-weight: 700; text-transform: uppercase;
-  letter-spacing: .05em; padding: 2px 8px; border-radius: 5px; }
+  letter-spacing: .05em; padding: 2px 8px; border-radius: 5px;
+  display: inline-block; overflow-wrap: normal; }
 .role-chip.admin { background: var(--role-admin-bg); color: var(--role-admin-fg); }
 .role-chip.watcher { background: var(--role-watcher-bg); color: var(--role-watcher-fg); }
 form.nav-logout { display: inline; }
@@ -155,7 +159,8 @@ section h3 { font-size: 13px; font-weight: 600; margin-bottom: 6px; }
   font-size: 13px; border-radius: 8px; padding: 8px 14px; margin-bottom: 14px; }
 .msg.err { background: var(--err-bg); border-color: var(--err-border); color: var(--err-fg); }
 form label { display: block; font-size: 13px; font-weight: 600; color: var(--label); margin-bottom: 10px; }
-form input[type="text"], form input[type="password"], form input[type="number"], form select {
+form input[type="text"], form input[type="password"], form input[type="number"],
+form input[type="time"], form select {
   display: block; width: 100%; max-width: 380px; margin-top: 4px; padding: 7px 10px;
   font-size: 14px; border: 1px solid var(--border-input); border-radius: 6px;
   background: var(--surface); color: var(--fg); }
@@ -266,6 +271,66 @@ label.opt-card .opt-name { font-size: 13.5px; font-weight: 600; }
 label.opt-card .opt-desc { display: block; font-size: 12px; font-weight: 400; color: var(--muted); }
 form label.opt-card:has(input[type="radio"]:checked) { border-color: var(--accent);
   background: var(--accent-soft-bg); }
+/* Untertitel unter dem Seitentitel (Kurzbeschreibung der Ansicht). */
+.page-sub { font-size: 13px; color: var(--muted); margin-top: 4px; max-width: 640px; }
+/* Kennzahlen-Zeile (Zähler-Chips, z. B. registriert/aktiv/gesperrt). */
+.counts { display: flex; gap: 10px; flex-wrap: wrap; margin: 14px 0 18px; }
+.count-chip { background: var(--surface-low); border: 1px solid var(--border-row);
+  border-radius: 8px; padding: 8px 14px; min-width: 104px; }
+.count-chip .count-num { font-size: 20px; font-weight: 700; letter-spacing: -.01em; }
+.count-chip .count-label { font-size: 11px; color: var(--muted); text-transform: uppercase;
+  letter-spacing: .04em; margin-top: 2px; }
+/* Karten-Kopf mit rechtsbündigem Element (z. B. Status-Pill neben dem Titel). */
+.card-head { display: flex; align-items: center; justify-content: space-between;
+  gap: 10px; margin-bottom: 10px; flex-wrap: wrap; }
+.card-head h2 { margin-bottom: 0; }
+/* Pflichtbestätigungs-Checkbox (unwiderrufliche Aktionen). */
+form label.check { display: flex; gap: 8px; align-items: flex-start; font-weight: 400;
+  font-size: 13px; color: var(--fg); margin: 10px 0 14px; }
+form label.check input[type="checkbox"] { margin-top: 2px; accent-color: var(--accent);
+  width: 15px; height: 15px; flex-shrink: 0; }
+.danger-card label.check input[type="checkbox"] { accent-color: var(--danger-strong); }
+/* Zentrierte Bestätigungskarte für destruktive Aktionen (Löschen/Widerrufen):
+   rotes Kopfband, Profil-/Metadaten-Gitter, Konsequenz-Callout. */
+section.danger-card { max-width: 640px; margin: 26px auto; padding: 0 0 24px; overflow: hidden; }
+.danger-band { height: 4px; background: var(--danger-strong); }
+.danger-inner { padding: 20px 26px 0; }
+.danger-icon { width: 52px; height: 52px; margin: 0 auto 12px; border-radius: 14px;
+  background: var(--err-bg); border: 1px solid var(--err-border); color: var(--err-fg);
+  display: flex; align-items: center; justify-content: center;
+  font-size: 24px; font-weight: 700; }
+.danger-card h1 { font-size: 19px; font-weight: 600; text-align: center; margin-bottom: 14px; }
+.danger-card .consequence { background: var(--err-bg); border: 1px solid var(--err-border);
+  color: var(--err-fg); border-radius: 8px; padding: 10px 14px; font-size: 13px; margin: 14px 0; }
+.danger-card .consequence strong { display: block; margin-bottom: 3px; }
+.danger-card .actions { justify-content: flex-start; }
+.danger-card .alt-strip { display: flex; align-items: center; justify-content: space-between;
+  gap: 12px; flex-wrap: wrap; margin-top: 18px; padding-top: 14px;
+  border-top: 1px solid var(--border-row); font-size: 13px; color: var(--muted); }
+.danger-card .alt-strip form { margin: 0; }
+.danger-card .alt-strip button { font-size: 12.5px; padding: 6px 12px; }
+/* Warnkarte (z. B. verwaiste Update-Sperre). */
+.warn-card { background: var(--warn-bg); border: 1px solid var(--warn-border);
+  color: var(--warn-fg); border-radius: 8px; padding: 10px 14px; font-size: 13px;
+  margin: 14px 0; display: flex; align-items: center; justify-content: space-between;
+  gap: 12px; flex-wrap: wrap; }
+.warn-card form { margin: 0; }
+.warn-card form button { font-size: 12.5px; padding: 6px 12px; }
+/* Zentrierte Ergebnis-/Statuskarte (Update-Installation läuft). */
+section.status-card { max-width: 640px; margin: 26px auto; text-align: center; padding: 30px 26px; }
+.status-card h1 { font-size: 21px; font-weight: 600; margin-bottom: 10px; }
+.status-card p { font-size: 13.5px; color: var(--muted); max-width: 470px; margin: 0 auto 12px; }
+.done-icon { width: 56px; height: 56px; margin: 0 auto 14px; border-radius: 14px;
+  background: var(--ok-bg); border: 1px solid var(--ok-border); color: var(--ok-fg);
+  display: flex; align-items: center; justify-content: center;
+  font-size: 26px; font-weight: 700; }
+/* Zweispalten-Raster für geführte Leer-Zustände (Erklärkarte + Formular). */
+.duo { display: grid; grid-template-columns: 1.15fr .85fr; gap: 16px; align-items: start;
+  margin: 16px 0; }
+.duo section { margin: 0; }
+@media (max-width: 820px) { .duo { grid-template-columns: 1fr; } }
+ul.tips { margin: 8px 0 0; padding-left: 18px; font-size: 13px; color: var(--muted); }
+ul.tips li { margin-bottom: 6px; }
 """;
 
     /// <summary>Beginnt ein HTML-Dokument (Doctype, Head, CSS, Shell-Kopfzeile,
