@@ -95,7 +95,7 @@ public sealed class StatusRelayRoundtripTests : IClassFixture<StatusWebApplicati
         json.Should().Contain("\"connected\":true");
         var html = await web.Http.GetStringAsync("/", ct);
         html.Should().Contain("Mein PC");
-        html.Should().Contain("Laufende Aufgaben");
+        html.Should().Contain("Aktuelle Aufgaben");
     }
 
     /// <summary>Eine falsche Protokollversion wird mit verständlichem Grund abgelehnt.</summary>

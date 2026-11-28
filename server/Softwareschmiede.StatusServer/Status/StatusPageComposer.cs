@@ -7,8 +7,10 @@ using Softwareschmiede.StatusServer.Pages;
 namespace Softwareschmiede.StatusServer.Status;
 
 /// <summary>
-/// Rendert die read-only Status-Seite als server-seitiges HTML
-/// (Sektionen, Quellen-/Zeitstempel-Badges, Offline-/Stale-Markierung, GitHub-Links, responsives CSS).
+/// Rendert die read-only Status-Seite als server-seitiges HTML im Design
+/// „Precision Operations": Gesamtstatus-Kopfzeile, Instanzkarten, instanz-
+/// übergreifende Tabelle „Aktuelle Aufgaben", Feed „Letzte SCM-Ereignisse",
+/// GitHub-Bereich und geführter Onboarding-Leerzustand.
 /// </summary>
 public sealed class StatusPageComposer
 {
@@ -55,18 +57,28 @@ public sealed class StatusPageComposer
             .Append(PageShell.BasePath).Append("/status.json</a>")
             .Append(" · <a class=\"reload\" href=\"\">Neu laden</a></div>");
 
+        sb.Append("<section class=\"inst-section\"><h2>App-Instanzen <span class=\"count-chip\">")
+            .Append(instances.Count)
+            .Append(instances.Count == 1 ? " Instanz registriert" : " Instanzen registriert")
+            .Append("</span></h2>");
         if (instances.Count == 0)
         {
-            sb.Append("<div class=\"stale-note\">Es hat sich noch keine App-Instanz am Relay registriert. ")
-                .Append("Sobald in den App-Einstellungen die Remote-Übersicht aktiviert ist ")
-                .Append("(Einstellungen → Automatisierung → Remote-Übersicht), erscheinen hier die App-Sektionen.</div>");
-            sb.Append("<section><h2>App-Instanzen</h2><div class=\"empty\">")
-                .Append("Keine App-Instanz hat bisher Daten geliefert.</div></section>");
+            RenderOnboarding(sb, user);
         }
         else
         {
+            sb.Append("<div class=\"inst-grid\">");
             foreach (var instance in instances)
-                RenderInstance(sb, instance, now);
+                RenderInstanceCard(sb, instance, now);
+            sb.Append("</div>");
+        }
+
+        sb.Append("</section>");
+
+        if (instances.Count > 0)
+        {
+            RenderTasksTable(sb, instances, now, refreshSeconds);
+            RenderScmFeed(sb, instances, now);
         }
 
         foreach (var repo in gitHub)
@@ -82,148 +94,310 @@ public sealed class StatusPageComposer
     {
         var anyConnected = instances.Any(i => i.Connected);
         var badge = instances.Count == 0
-            ? ("offline", "keine Instanz")
+            ? ("offline", "keine Daten")
             : anyConnected
                 ? (instances.Any(i => i.IsStale) ? ("stale", "teilweise veraltet") : ("online", "online"))
                 : ("offline", "offline");
         sb.Append("<div class=\"page-head\"><div class=\"title-row\"><h1>Status</h1>");
         sb.Append("<span class=\"badge ").Append(badge.Item1).Append("\"><span class=\"dot\"></span>")
             .Append(badge.Item2).Append("</span></div>");
-        if (instances.Count > 0)
-        {
-            sb.Append("<div class=\"inst-row\">");
-            foreach (var i in instances)
-            {
-                sb.Append("<span class=\"inst\">Instanz „")
-                    .Append(E(i.InstanceName ?? "(ohne Namen)"))
-                    .Append("“ · ")
-                    .Append(E(ShortId(i.InstanceId)))
-                    .Append("</span>");
-            }
+        sb.Append("<div class=\"page-sub\">Übersicht aller registrierten App-Instanzen, ")
+            .Append("aktiven Aufgaben und externer Datenquellen</div>");
+        sb.Append("</div>");
+    }
 
+    private static void RenderInstanceCard(StringBuilder sb, InstanceSnapshotView instance, DateTimeOffset now)
+    {
+        var displayName = instance.InstanceName ?? ShortId(instance.InstanceId);
+        var chip = !instance.Connected
+            ? ("offline", "Offline")
+            : instance.IsStale
+                ? ("stale", "Veraltet")
+                : ("online", "Online");
+
+        sb.Append("<div class=\"inst-card\">");
+        if (!instance.Connected)
+        {
+            sb.Append("<div class=\"card-warn\">Instanz offline seit ")
+                .Append(FmtAgo(instance.LastSeenUtc, now))
+                .Append(" — Daten veraltet.</div>");
+        }
+        else if (instance.IsStale)
+        {
+            sb.Append("<div class=\"card-warn\">Kein Snapshot seit ")
+                .Append(FmtAgo(instance.LastSeenUtc, now))
+                .Append(" — Daten ggf. veraltet.</div>");
+        }
+
+        sb.Append("<div class=\"inst-head\"><div><div class=\"inst-name\">")
+            .Append(E(displayName)).Append("</div><div class=\"inst-id\">")
+            .Append(E(ShortId(instance.InstanceId))).Append("</div></div>");
+        sb.Append("<div class=\"inst-chips\"><span class=\"badge ").Append(chip.Item1)
+            .Append("\"><span class=\"dot\"></span>").Append(chip.Item2).Append("</span>");
+        if (instance.Snapshot?.AppVersion is { Length: > 0 } version)
+            sb.Append("<span class=\"chip ver\">").Append(E(version)).Append("</span>");
+        sb.Append("</div></div>");
+
+        if (instance.Snapshot is { } snapshot)
+        {
+            sb.Append("<div class=\"kv-grid\">");
+            sb.Append("<div class=\"kv\"><span class=\"kv-label\">Letzter Kontakt</span><span class=\"kv-value")
+                .Append(instance.IsStale ? " err" : string.Empty).Append("\">")
+                .Append(FmtAgo(instance.LastSeenUtc, now)).Append("</span></div>");
+            sb.Append("<div class=\"kv\"><span class=\"kv-label\">Aktive Automatisierungen</span>")
+                .Append("<span class=\"kv-value\">").Append(snapshot.RunningAutomationsCount).Append("</span></div>");
             sb.Append("</div>");
+        }
+        else
+        {
+            sb.Append("<div class=\"empty\">Noch kein Snapshot empfangen.</div>");
         }
 
         sb.Append("</div>");
     }
 
-    private void RenderInstance(StringBuilder sb, InstanceSnapshotView instance, DateTimeOffset now)
+    private static void RenderTasksTable(StringBuilder sb, IReadOnlyList<InstanceSnapshotView> instances,
+        DateTimeOffset now, int refreshSeconds)
     {
-        var displayName = instance.InstanceName ?? ShortId(instance.InstanceId);
-        if (!instance.Connected)
-        {
-            sb.Append("<div class=\"stale-note\">Instanz „").Append(E(displayName))
-                .Append("“ offline seit ").Append(FmtTime(instance.LastSeenUtc, now)).Append(" UTC")
-                .Append(" – die App-Sektionen sind veraltet.</div>");
-        }
-        else if (instance.IsStale)
-        {
-            sb.Append("<div class=\"stale-note\">Instanz „").Append(E(displayName))
-                .Append("“ liefert seit ").Append(FmtTime(instance.LastSeenUtc, now))
-                .Append(" UTC keinen Snapshot – Daten ggf. veraltet.</div>");
-        }
-
-        var snapshot = instance.Snapshot;
-        var dim = instance.IsStale ? " dim" : string.Empty;
-        if (snapshot is null)
-        {
-            sb.Append("<section class=\"").Append(dim.TrimStart()).Append("\"><h2>Instanz ")
-                .Append(E(displayName)).Append(" <span class=\"src app\">App</span></h2>")
-                .Append("<div class=\"empty\">Noch kein Snapshot empfangen.</div></section>");
-            return;
-        }
-
-        var items = snapshot.WorkItems ?? [];
-        var waiting = items.Where(i => IsWaiting(i, now)).ToList();
-        var running = items.Where(i => !IsWaiting(i, now)).ToList();
-        var sourceTag = "<span class=\"src app\">App · " + FmtTime(instance.LastSeenUtc, now) + " UTC</span>";
-        var instanceTag = "<span class=\"inst\">Instanz " + E(displayName) + "</span>";
-
-        sb.Append("<section class=\"").Append(dim.TrimStart()).Append("\"><h2>Laufende Aufgaben ")
-            .Append("<span class=\"count\">(").Append(running.Count).Append(")</span> ")
-            .Append(sourceTag).Append(" ").Append(instanceTag).Append("</h2>");
-        if (running.Count == 0)
-            sb.Append("<div class=\"empty\">Keine laufenden Aufgaben.</div>");
-        else
-        {
-            sb.Append("<table>");
-            foreach (var item in running)
-                RenderWorkItemRow(sb, item, now);
-            sb.Append("</table>");
-        }
-
-        sb.Append("</section>");
-
-        var waitingEvents = (snapshot.ScmEvents ?? [])
-            .Where(e => e.Status is "Wartend" or "Verzögert")
+        var rows = instances
+            .SelectMany(i => (i.Snapshot?.WorkItems ?? [])
+                .Select(w => (Instance: i, Item: w)))
             .ToList();
 
-        sb.Append("<section class=\"").Append(dim.TrimStart()).Append("\"><h2>Wartet auf Anwender ")
-            .Append("<span class=\"count\">(").Append(waiting.Count + waitingEvents.Count).Append(")</span> ")
-            .Append(sourceTag).Append(" ").Append(instanceTag).Append("</h2>");
-        if (waiting.Count == 0 && waitingEvents.Count == 0)
-            sb.Append("<div class=\"empty\">Keine wartenden Einträge.</div>");
-        else
+        sb.Append("<section><h2>Aktuelle Aufgaben <span class=\"count-chip\">")
+            .Append(rows.Count)
+            .Append(rows.Count == 1 ? " Aufgabe" : " Aufgaben")
+            .Append("</span></h2>");
+        if (rows.Count == 0)
         {
-            sb.Append("<table>");
-            foreach (var item in waiting)
-                RenderWorkItemRow(sb, item, now);
-            foreach (var e in waitingEvents)
-                RenderScmEventRow(sb, e, now);
-            sb.Append("</table>");
+            sb.Append("<div class=\"empty\">Keine aktiven Aufgaben.</div>");
         }
-
-        sb.Append("</section>");
-
-        var events = snapshot.ScmEvents ?? [];
-        sb.Append("<section class=\"").Append(dim.TrimStart()).Append("\"><h2>Letzte SCM-Ereignisse ")
-            .Append("<span class=\"count\">(").Append(events.Count).Append(")</span> ")
-            .Append(sourceTag).Append(" ").Append(instanceTag).Append("</h2>");
-        if (events.Count == 0)
-            sb.Append("<div class=\"empty\">Keine Ereignisse.</div>");
         else
         {
-            sb.Append("<table>");
-            foreach (var e in events)
-                RenderScmEventRow(sb, e, now);
-            sb.Append("</table>");
+            sb.Append("<table class=\"tasks\"><thead><tr>")
+                .Append("<th>Aufgabe</th><th>Status</th><th>Substatus</th><th>Art / Zweck</th>")
+                .Append("<th>Instanz</th><th>Repository</th><th>Referenzen</th>")
+                .Append("<th class=\"right\">Letzter Heartbeat</th></tr></thead><tbody>");
+            foreach (var (instance, item) in rows)
+                RenderTaskRow(sb, instance, item, now);
+            sb.Append("</tbody></table>");
+
+            var paused = rows.Count(r => r.Item.PausedUntilUtc is { } until && until > now);
+            var waiting = rows.Count(r => r.Item.RunStatus == "WaitingForInput"
+                && !(r.Item.PausedUntilUtc is { } until2 && until2 > now));
+            var active = rows.Count - paused - waiting;
+            sb.Append("<div class=\"table-foot\"><span>")
+                .Append(active).Append(" aktiv · ").Append(waiting).Append(" wartend · ")
+                .Append(paused).Append(" pausiert</span>")
+                .Append("<span>Aktualisierungsintervall: ").Append(refreshSeconds).Append(" s</span></div>");
         }
 
         sb.Append("</section>");
     }
 
-    private static bool IsWaiting(StatusSnapshotWorkItem item, DateTimeOffset now)
-        => item.RunStatus == "WaitingForInput" || (item.PausedUntilUtc is { } until && until > now);
-
-    private void RenderWorkItemRow(StringBuilder sb, StatusSnapshotWorkItem item, DateTimeOffset now)
+    private static void RenderTaskRow(StringBuilder sb, InstanceSnapshotView instance,
+        StatusSnapshotWorkItem item, DateTimeOffset now)
     {
-        sb.Append("<tr><td class=\"num\">");
-        AppendLinked(sb, item.IssueNumber is { } n ? $"#{n}" : "–", item.IssueUrl);
-        sb.Append("</td><td>").Append(E(item.Title));
-        if (!string.IsNullOrEmpty(item.RepositoryName))
-            sb.Append(" <span class=\"inst\">").Append(E(item.RepositoryName)).Append("</span>");
-        sb.Append("</td><td>").Append(RunPill(item, now)).Append("</td><td class=\"muted\">");
-        var details = new List<string>();
-        if (!string.IsNullOrEmpty(item.Kind))
-            details.Add(item.Kind);
-        if (item.PausedUntilUtc is { } until && until > now)
-            details.Add("pausiert bis " + FmtTime(until, now) + " UTC");
-        else if (item.LastHeartbeatUtc is { } hb)
-            details.Add("Heartbeat " + FmtTime(hb, now) + " UTC");
-        sb.Append(E(string.Join(" · ", details)));
-        sb.Append("</td><td class=\"right\">");
+        sb.Append("<tr").Append(instance.IsStale ? " class=\"dim\"" : string.Empty).Append("><td>");
+        if (item.IssueNumber is { } n)
+            AppendRefChip(sb, $"#{n}", item.IssueUrl);
+        sb.Append("<span class=\"task-title\">").Append(E(item.Title)).Append("</span></td>");
+        sb.Append("<td>").Append(RunPill(item, now)).Append("</td>");
+        sb.Append("<td class=\"muted\">").Append(E(SubStatusText(item, now))).Append("</td>");
+        sb.Append("<td class=\"muted\">").Append(E(KindPurposeText(item))).Append("</td>");
+        sb.Append("<td class=\"muted\">").Append(E(instance.InstanceName ?? ShortId(instance.InstanceId))).Append("</td>");
+        sb.Append("<td class=\"muted\">").Append(E(item.RepositoryName ?? "–")).Append("</td>");
+        sb.Append("<td class=\"refs\">");
         // Fremd-Snapshots können null-Listen liefern — defensiv lesen wie WorkItems/ScmEvents.
         foreach (var pr in item.PullRequests ?? [])
         {
-            if (IsSafeHttpUrl(pr.Url))
-                sb.Append("<a href=\"").Append(E(pr.Url)).Append("\">PR #").Append(pr.Number).Append(" ↗</a> ");
-            else
-                sb.Append("PR #").Append(pr.Number).Append(' ');
+            AppendRefChip(sb, $"PR #{pr.Number}", pr.Url, pr.Title);
+            if (!string.IsNullOrEmpty(pr.Status))
+                sb.Append("<span class=\"chip type\">").Append(E(pr.Status)).Append("</span> ");
         }
 
-        if (!string.IsNullOrEmpty(item.IssueUrl))
-            AppendLinked(sb, "Issue", item.IssueUrl);
-        sb.Append("</td></tr>");
+        sb.Append("</td>");
+        sb.Append("<td class=\"hb right muted")
+            .Append(instance.IsStale ? " err" : string.Empty).Append("\">")
+            .Append(FmtAgo(item.LastHeartbeatUtc, now)).Append("</td></tr>");
+    }
+
+    private static void RenderScmFeed(StringBuilder sb, IReadOnlyList<InstanceSnapshotView> instances,
+        DateTimeOffset now)
+    {
+        var events = instances
+            .SelectMany(i => (i.Snapshot?.ScmEvents ?? [])
+                .Select(e => (Instance: i, Event: e)))
+            .OrderByDescending(x => x.Event.ReceivedUtc)
+            .ToList();
+
+        sb.Append("<section><h2>Letzte SCM-Ereignisse <span class=\"count-chip\">")
+            .Append(events.Count)
+            .Append(events.Count == 1 ? " Ereignis" : " Ereignisse")
+            .Append("</span></h2>");
+        sb.Append("<div class=\"page-sub\">Eingehende SCM-Ereignisse der gekoppelten Instanzen</div>");
+        if (events.Count == 0)
+        {
+            sb.Append("<div class=\"empty\">Keine Ereignisse.</div>");
+        }
+        else
+        {
+            sb.Append("<div class=\"feed\">");
+            foreach (var (instance, e) in events)
+            {
+                var (type, reference) = SplitReference(e.ReferenceDisplay);
+                sb.Append("<div class=\"feed-row\"><div class=\"feed-main\">")
+                    .Append(ScmStatusPill(e.Status));
+                if (type is not null)
+                    sb.Append("<span class=\"chip type\">").Append(E(type)).Append("</span>");
+                sb.Append("<span class=\"feed-text\">").Append(E(e.Reason ?? "Ereignis")).Append("</span></div>");
+                sb.Append("<div class=\"feed-meta\">");
+                AppendRefChip(sb, reference ?? "Ereignis", e.Url);
+                sb.Append("<span class=\"inst\">").Append(E(instance.InstanceName ?? ShortId(instance.InstanceId)))
+                    .Append("</span>");
+                sb.Append("<span class=\"feed-time\">").Append(FmtAgo(e.ReceivedUtc, now)).Append("</span>");
+                sb.Append("</div></div>");
+            }
+
+            sb.Append("</div>");
+        }
+
+        sb.Append("</section>");
+    }
+
+    /// <summary>Teilt eine SCM-<c>ReferenceDisplay</c>-Anzeige (z. B. „IssueComment #478")
+    /// am letzten Leerzeichen in Event-Typ und Referenz-Rest; einzeilige Anzeigen ohne
+    /// Leerzeichen gelten komplett als Referenz.</summary>
+    private static (string? Type, string? Reference) SplitReference(string? referenceDisplay)
+    {
+        if (string.IsNullOrWhiteSpace(referenceDisplay))
+            return (null, null);
+
+        var trimmed = referenceDisplay.Trim();
+        var idx = trimmed.LastIndexOf(' ');
+        return idx > 0
+            ? (trimmed[..idx], trimmed[(idx + 1)..])
+            : (null, trimmed);
+    }
+
+    private static void RenderGitHubRepository(StringBuilder sb, GitHubRepositoryStatus repo, DateTimeOffset now)
+    {
+        var sourceTag = repo.FetchedUtc is { } f
+            ? "<span class=\"src gh\">GitHub · " + FmtTime(f, now) + " UTC</span>"
+            : "<span class=\"src gh\">GitHub</span>";
+
+        sb.Append("<section><h2>GitHub ");
+        if (IsSafeHttpUrl(repo.Url))
+            sb.Append("<a href=\"").Append(E(repo.Url)).Append("\">").Append(E(repo.DisplayName)).Append("</a>");
+        else
+            sb.Append(E(repo.DisplayName));
+        sb.Append(" ").Append(sourceTag);
+        if (repo.OpenIssuesCount is { } issues)
+            sb.Append(" <span class=\"count\">· ").Append(issues).Append(" offene Issues</span>");
+        sb.Append("</h2>");
+
+        if (repo.Error is { } error)
+        {
+            sb.Append("<div class=\"err-card\"><h3>GitHub-Daten konnten nicht abgerufen werden</h3><p>")
+                .Append(E(error));
+            if (repo.ErrorUtc is { } errUtc)
+                sb.Append(" (").Append(FmtTime(errUtc, now)).Append(" UTC)");
+            sb.Append("</p><a class=\"reload\" href=\"\">Erneut prüfen</a></div>");
+        }
+
+        sb.Append("<div class=\"gh-grid\"><div class=\"gh-card\"><h3>Letzte Releases (")
+            .Append(repo.Releases.Count).Append(")</h3>");
+        if (repo.Releases.Count == 0)
+        {
+            sb.Append("<div class=\"empty\">Keine Releases.</div>");
+        }
+        else
+        {
+            foreach (var release in repo.Releases)
+            {
+                sb.Append("<div class=\"gh-row\"><div><span class=\"rel-tag\">");
+                AppendLinked(sb, release.TagName, release.Url);
+                sb.Append("</span> <span class=\"rel-name\">").Append(E(release.Name)).Append("</span></div>")
+                    .Append("<span class=\"gh-date\">")
+                    .Append(release.PublishedUtc is { } p ? p.ToString("dd.MM.yyyy") : string.Empty)
+                    .Append("</span></div>");
+            }
+        }
+
+        sb.Append("</div><div class=\"gh-card\"><h3>Offene Pull Requests (")
+            .Append(repo.OpenPullRequests.Count).Append(")</h3>");
+        if (repo.OpenPullRequests.Count == 0)
+        {
+            sb.Append("<div class=\"empty\">Keine offenen Pull Requests.</div>");
+        }
+        else
+        {
+            foreach (var pr in repo.OpenPullRequests)
+            {
+                sb.Append("<div class=\"gh-row\"><div>");
+                AppendRefChip(sb, $"#{pr.Number}", pr.Url);
+                sb.Append(" ");
+                AppendLinked(sb, pr.Title, pr.Url);
+                sb.Append("</div></div>");
+            }
+        }
+
+        sb.Append("</div></div></section>");
+    }
+
+    /// <summary>Rendert den geführten Leer-Zustand: Onboarding-Karte mit drei
+    /// Schritten (Token erstellen → Token in der App hinterlegen → Verbindung
+    /// prüfen). Den Link in die Token-Verwaltung sehen nur Administratoren —
+    /// Überwacher erhalten einen Hinweis.</summary>
+    private static void RenderOnboarding(StringBuilder sb, PageUserContext user)
+    {
+        sb.Append("<div class=\"onboard\"><h3>Keine App-Instanzen registriert</h3>");
+        sb.Append("<p class=\"onboard-hint\">Es hat sich noch keine App-Instanz am Relay gemeldet. ")
+            .Append("Sobald in den App-Einstellungen die Remote-Übersicht aktiviert ist ")
+            .Append("(Einstellungen → Automatisierung → Remote-Übersicht), erscheinen die Instanzen hier.</p>");
+        sb.Append("<div class=\"steps\">");
+        sb.Append("<div class=\"step\"><span class=\"step-num\">1</span><div><div class=\"step-title\">Token erstellen</div>")
+            .Append("<p>In der Administration unter „Tokens“ ein neues Relay-Token erzeugen — ")
+            .Append("der Klartext wird nur einmalig angezeigt.</p></div></div>");
+        sb.Append("<div class=\"step\"><span class=\"step-num\">2</span><div><div class=\"step-title\">Token hinterlegen</div>")
+            .Append("<p>Den Token in der App unter Einstellungen → Automatisierung → Remote-Übersicht ")
+            .Append("eintragen.</p></div></div>");
+        sb.Append("<div class=\"step\"><span class=\"step-num\">3</span><div><div class=\"step-title\">Verbindung prüfen</div>")
+            .Append("<p>Die App verbindet sich mit dem Relay und sendet Snapshots — die Instanz erscheint ")
+            .Append("automatisch in dieser Übersicht.</p></div></div>");
+        sb.Append("</div>");
+        if (user.IsAdmin)
+        {
+            sb.Append("<p class=\"onboard-actions\"><a class=\"action\" href=\"")
+                .Append(PageShell.BasePath).Append("/admin/tokens\">Token erstellen</a></p>");
+        }
+        else
+        {
+            sb.Append("<p class=\"onboard-hint\">Die Token-Verwaltung steht nur ")
+                .Append("Administratoren zur Verfügung.</p>");
+        }
+
+        sb.Append("</div>");
+    }
+
+    private static string SubStatusText(StatusSnapshotWorkItem item, DateTimeOffset now)
+    {
+        var parts = new List<string>();
+        if (!string.IsNullOrEmpty(item.RunStatus))
+            parts.Add(item.RunStatus);
+        if (item.PausedUntilUtc is { } until && until > now)
+            parts.Add("pausiert bis " + FmtTime(until, now) + " UTC");
+        return parts.Count == 0 ? "–" : string.Join(" · ", parts);
+    }
+
+    private static string KindPurposeText(StatusSnapshotWorkItem item)
+    {
+        var parts = new List<string>();
+        if (!string.IsNullOrEmpty(item.Kind))
+            parts.Add(item.Kind);
+        if (!string.IsNullOrEmpty(item.Purpose))
+            parts.Add(item.Purpose);
+        return parts.Count == 0 ? "–" : string.Join(" / ", parts);
     }
 
     private static string RunPill(StatusSnapshotWorkItem item, DateTimeOffset now)
@@ -237,14 +411,6 @@ public sealed class StatusPageComposer
         return "<span class=\"pill wait\">" + E(item.RunStatus ?? item.Status) + "</span>";
     }
 
-    private static void RenderScmEventRow(StringBuilder sb, StatusSnapshotScmEvent e, DateTimeOffset now)
-    {
-        sb.Append("<tr><td class=\"muted\">").Append(FmtTime(e.ReceivedUtc, now)).Append("</td><td>");
-        AppendLinked(sb, e.ReferenceDisplay ?? "Ereignis", e.Url);
-        sb.Append("</td><td>").Append(ScmStatusPill(e.Status)).Append("</td><td class=\"muted\">")
-            .Append(E(e.Reason ?? string.Empty)).Append("</td></tr>");
-    }
-
     private static string ScmStatusPill(string status) => status switch
     {
         "Verarbeitet" or "Aufgenommen" => "<span class=\"pill done\">" + E(status) + "</span>",
@@ -253,69 +419,20 @@ public sealed class StatusPageComposer
         _ => "<span class=\"pill pause\">" + E(status) + "</span>",
     };
 
-    private static void RenderGitHubRepository(StringBuilder sb, GitHubRepositoryStatus repo, DateTimeOffset now)
+    /// <summary>Gibt <paramref name="text"/> als Referenz-Chip aus — verlinkt bei
+    /// erlaubter absoluter http(s)-URL, sonst als reinen Text (Scheme-Whitelist
+    /// gegen aktive Protokolle wie <c>javascript:</c>/<c>data:</c> aus Fremd-Snapshots).</summary>
+    private static void AppendRefChip(StringBuilder sb, string text, string? url, string? title = null)
     {
-        var sourceTag = repo.FetchedUtc is { } f
-            ? "<span class=\"src gh\">GitHub · " + FmtTime(f, now) + " UTC</span>"
-            : "<span class=\"src gh\">GitHub</span>";
-
-        if (repo.Error is { } error)
-        {
-            sb.Append("<div class=\"stale-note\">GitHub-Abruf für ")
-                .Append(E(repo.DisplayName)).Append(" fehlgeschlagen");
-            if (repo.ErrorUtc is { } errUtc)
-                sb.Append(" (").Append(FmtTime(errUtc, now)).Append(" UTC)");
-            sb.Append(": ").Append(E(error)).Append("</div>");
-        }
-
-        sb.Append("<section><h2>");
-        if (IsSafeHttpUrl(repo.Url))
-            sb.Append("<a href=\"").Append(E(repo.Url)).Append("\">").Append(E(repo.DisplayName)).Append("</a>");
+        var titleAttr = title is { Length: > 0 }
+            ? " title=\"" + E(title) + "\""
+            : string.Empty;
+        if (IsSafeHttpUrl(url))
+            sb.Append("<a class=\"chip ref\" href=\"").Append(E(url)).Append('"').Append(titleAttr)
+                .Append('>').Append(E(text)).Append("</a> ");
         else
-            sb.Append(E(repo.DisplayName));
-        sb.Append(" ").Append(sourceTag);
-        if (repo.OpenIssuesCount is { } issues)
-            sb.Append(" <span class=\"count\">· ").Append(issues).Append(" offene Issues</span>");
-        sb.Append("</h2><h3 class=\"count\">Offene Pull Requests (")
-            .Append(repo.OpenPullRequests.Count).Append(")</h3>");
-        if (repo.OpenPullRequests.Count == 0)
-            sb.Append("<div class=\"empty\">Keine offenen Pull Requests.</div>");
-        else
-        {
-            sb.Append("<table>");
-            foreach (var pr in repo.OpenPullRequests)
-            {
-                sb.Append("<tr><td class=\"num\">");
-                AppendLinked(sb, $"#{pr.Number}", pr.Url);
-                sb.Append("</td><td>");
-                AppendLinked(sb, pr.Title, pr.Url);
-                sb.Append("</td></tr>");
-            }
-
-            sb.Append("</table>");
-        }
-
-        sb.Append("<h3 class=\"count gap-top\">Letzte Releases (")
-            .Append(repo.Releases.Count).Append(")</h3>");
-        if (repo.Releases.Count == 0)
-            sb.Append("<div class=\"empty\">Keine Releases.</div>");
-        else
-        {
-            sb.Append("<table>");
-            foreach (var release in repo.Releases)
-            {
-                sb.Append("<tr><td class=\"num\">");
-                AppendLinked(sb, release.TagName, release.Url);
-                sb.Append("</td><td>").Append(E(release.Name))
-                    .Append("</td><td class=\"muted\">")
-                    .Append(release.PublishedUtc is { } p ? p.ToString("dd.MM.yyyy") : string.Empty)
-                    .Append("</td></tr>");
-            }
-
-            sb.Append("</table>");
-        }
-
-        sb.Append("</section>");
+            sb.Append("<span class=\"chip ref\"").Append(titleAttr).Append('>')
+                .Append(E(text)).Append("</span> ");
     }
 
     /// <summary>Gibt <paramref name="text"/> als Link aus, sofern <paramref name="url"/> eine
@@ -336,6 +453,26 @@ public sealed class StatusPageComposer
     private static string ShortId(string instanceId)
         => instanceId.Length <= 8 ? instanceId : instanceId[..8] + "…";
 
+    /// <summary>Relative Zeit-Anzeige für Feed-, Kontakt- und Heartbeat-Zeiten
+    /// („vor 8 Sek." / „vor 47 Min." / „vor 2 Std."); ab ~2 Tagen fällt die Anzeige
+    /// auf die absolute Form von <see cref="FmtTime"/> zurück.</summary>
+    private static string FmtAgo(DateTimeOffset? value, DateTimeOffset now)
+    {
+        if (value is not { } v)
+            return "–";
+
+        var diff = now - v;
+        if (diff < TimeSpan.Zero)
+            diff = TimeSpan.Zero;
+        if (diff.TotalSeconds < 90)
+            return $"vor {Math.Max(1, (int)diff.TotalSeconds)} Sek.";
+        if (diff.TotalMinutes < 90)
+            return $"vor {Math.Max(1, (int)diff.TotalMinutes)} Min.";
+        if (diff.TotalHours < 48)
+            return $"vor {Math.Max(1, (int)diff.TotalHours)} Std.";
+        return FmtTime(v, now);
+    }
+
     /// <summary>Uhrzeit-Anzeige; bei abweichendem Kalendertag oder &gt;24 h Abstand wird
     /// zusätzlich das Datum ausgegeben (UTC bleibt an der Aufrufstelle gekennzeichnet).</summary>
     private static string FmtTime(DateTimeOffset? value, DateTimeOffset now)
@@ -351,7 +488,8 @@ public sealed class StatusPageComposer
     private const string Css = """
 * { box-sizing: border-box; margin: 0; }
 body { font-family: "Segoe UI", system-ui, sans-serif; background: var(--bg); color: var(--fg); }
-.page { max-width: 1080px; margin: 0 auto; padding: 4px 20px 60px; }
+.page { max-width: 1120px; margin: 0 auto; padding: 4px 20px 60px; }
+a { color: var(--accent); text-decoration: none; }
 .badge { display: inline-flex; align-items: center; gap: 7px; padding: 4px 12px;
   border-radius: 999px; font-size: 13px; font-weight: 600; }
 .badge .dot { width: 9px; height: 9px; border-radius: 50%; }
@@ -359,45 +497,109 @@ body { font-family: "Segoe UI", system-ui, sans-serif; background: var(--bg); co
 .badge.offline { background: var(--badge-offline-bg); color: var(--badge-offline-fg); } .badge.offline .dot { background: var(--badge-offline-dot); }
 .badge.stale { background: var(--badge-stale-bg); color: var(--badge-stale-fg); } .badge.stale .dot { background: var(--badge-stale-dot); }
 .meta-line { margin: 10px 4px 22px; font-size: 12.5px; color: var(--muted); }
+.page-sub { margin: 6px 0 10px; font-size: 13px; color: var(--muted); }
 section { background: var(--surface); border: 1px solid var(--border); border-radius: 10px;
   padding: 16px 20px; margin-bottom: 16px; }
+section.inst-section { background: transparent; border: 0; padding: 0; }
 section h2 { font-size: 15px; font-weight: 600; margin-bottom: 10px;
   display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
-section h3 { font-size: 13px; font-weight: 600; margin-bottom: 6px; }
+section.inst-section h2 { font-size: 17px; margin-bottom: 12px; }
+.count-chip { font-size: 11px; font-weight: 600; color: var(--muted);
+  background: var(--surface-high); border-radius: 999px; padding: 2px 9px; }
 .src { font-size: 11px; font-weight: 500; color: var(--src-fg); border-radius: 4px; padding: 1px 7px; }
-.src.app { background: var(--src-app); } .src.gh { background: var(--src-gh); }
+.src.gh { background: var(--src-gh); }
 .count { color: var(--muted); font-weight: 500; }
-.count.gap-top { margin-top: 12px; }
+.chip { display: inline-block; font-size: 11px; font-weight: 600; padding: 1px 8px; border-radius: 5px; }
+.chip.ref { background: var(--chip-ref-bg); color: var(--chip-ref-fg); }
+a.chip.ref:hover { text-decoration: underline; }
+.chip.type { background: var(--chip-type-bg); color: var(--chip-type-fg); }
+.chip.ver { background: var(--accent); color: var(--button-fg); }
+.inst-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 14px; }
+.inst-card { background: var(--surface); border: 1px solid var(--border); border-radius: 10px;
+  padding: 14px 16px; display: flex; flex-direction: column; gap: 10px; }
+.card-warn { background: var(--err-bg); border: 1px solid var(--err-border); color: var(--err-fg);
+  font-size: 12.5px; border-radius: 8px; padding: 7px 12px; }
+.inst-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.inst-name { font-size: 15px; font-weight: 600; }
+.inst-id { font-size: 11.5px; color: var(--muted-faint); font-family: Consolas, monospace; }
+.inst-chips { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; align-items: center; }
+.kv-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px;
+  background: var(--surface-low); border-radius: 8px; padding: 10px 12px; }
+.kv { display: flex; flex-direction: column; gap: 2px; }
+.kv-label { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: .03em; }
+.kv-value { font-size: 13.5px; font-weight: 500; }
+.kv-value.err { color: var(--err-fg); }
 table { width: 100%; border-collapse: collapse; font-size: 13.5px; }
 /* anywhere statt break-word: nur anywhere fließt in die min-content-Breite der
    Tabelle ein — sonst wird die Seite auf Mobilgeräten breiter als der Viewport. */
-td, th { text-align: left; padding: 7px 8px; border-top: 1px solid var(--border-row); overflow-wrap: anywhere; }
-tr:first-child td { border-top: 0; }
-td.num { width: 70px; font-family: Consolas, monospace; color: var(--accent); }
-td.num, td.right { white-space: nowrap; }
+td, th { text-align: left; padding: 7px 8px; overflow-wrap: anywhere; }
+th { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em;
+  color: var(--muted-faint); border-bottom: 1px solid var(--border); }
+td { border-top: 1px solid var(--border-row); }
+tbody tr:first-child td { border-top: 0; }
 td.right, th.right { text-align: right; }
+td.hb { white-space: nowrap; }
+td.hb.err { color: var(--err-fg); font-weight: 600; }
 td.muted { color: var(--muted); font-size: 12.5px; }
+tr.dim td { color: var(--muted-faint); }
+.task-title { font-weight: 600; }
 .pill { display: inline-block; font-size: 11px; font-weight: 600; padding: 1px 8px; border-radius: 999px; overflow-wrap: normal; }
 .pill.run { background: var(--pill-run-bg); color: var(--pill-run-fg); }
 .pill.wait { background: var(--warn-bg); color: var(--warn-fg); }
 .pill.done { background: var(--ok-bg); color: var(--ok-fg); }
 .pill.err { background: var(--err-bg); color: var(--err-fg); }
 .pill.pause { background: var(--pause-bg); color: var(--pause-fg); }
-a { color: var(--accent); text-decoration: none; }
+.table-foot { display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  flex-wrap: wrap; margin-top: 10px; font-size: 12px; color: var(--muted); }
 /* Links brechen nur an Wortgrenzen — „IssueComm ent“-Zeilenumbrüche vermeiden. */
 td a { overflow-wrap: normal; }
 .inst { font-size: 12px; color: var(--muted); font-weight: 500; min-width: 0; overflow-wrap: anywhere;
   background: var(--surface-low); border: 1px solid var(--border); border-radius: 5px; padding: 2px 8px; }
-.stale-note { display: flex; align-items: center; gap: 8px; background: var(--warn-bg);
-  border: 1px solid var(--warn-border); color: var(--warn-fg); font-size: 12.5px;
-  border-radius: 8px; padding: 8px 14px; margin-bottom: 14px; }
-.dim td { color: var(--muted); }
+.feed { display: flex; flex-direction: column; }
+.feed-row { display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  flex-wrap: wrap; padding: 9px 0; border-top: 1px solid var(--border-row); }
+.feed-row:first-child { border-top: 0; padding-top: 4px; }
+.feed-main { display: flex; align-items: center; gap: 8px; min-width: 0; flex-wrap: wrap; }
+.feed-text { font-size: 13px; overflow-wrap: anywhere; }
+.feed-meta { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 12px; color: var(--muted); }
+.feed-time { min-width: 80px; text-align: right; }
+.gh-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 14px; margin-top: 4px; }
+.gh-card { background: var(--surface-low); border: 1px solid var(--border-row); border-radius: 10px; padding: 12px 16px; }
+.gh-card h3 { font-size: 13px; font-weight: 600; margin-bottom: 8px; }
+.gh-row { display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  padding: 7px 0; border-top: 1px solid var(--border-row); }
+.gh-row:first-of-type { border-top: 0; }
+.rel-tag { font-family: Consolas, monospace; font-weight: 600; }
+.rel-name { font-size: 13px; }
+.gh-date { font-size: 12px; color: var(--muted); white-space: nowrap; }
+.err-card { background: var(--err-bg); border: 1px solid var(--err-border); border-radius: 10px;
+  padding: 16px; margin-bottom: 12px; }
+.err-card h3 { color: var(--err-fg); font-size: 14px; margin-bottom: 6px; }
+.err-card p { font-size: 12.5px; color: var(--err-fg); margin-bottom: 10px; }
+.err-card a.reload { font-size: 12.5px; font-weight: 600; color: var(--accent); }
+.onboard { background: var(--surface); border: 1px solid var(--border); border-radius: 10px;
+  padding: 26px 20px; text-align: center; }
+.onboard h3 { font-size: 16px; font-weight: 600; margin-bottom: 8px; }
+.onboard-hint { max-width: 560px; margin: 0 auto 18px; font-size: 13px; color: var(--muted); }
+.steps { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 14px;
+  background: var(--surface-low); border-radius: 10px; padding: 16px; margin-bottom: 18px; text-align: left; }
+.step { display: flex; gap: 10px; }
+.step-num { width: 22px; height: 22px; flex: 0 0 22px; border-radius: 50%;
+  background: var(--accent-soft-bg); color: var(--accent-soft-fg); font-size: 11.5px; font-weight: 700;
+  display: inline-flex; align-items: center; justify-content: center; }
+.step-title { font-size: 13px; font-weight: 600; margin-bottom: 3px; }
+.step p { font-size: 12px; color: var(--muted); }
+.onboard-actions { margin: 0; }
+.onboard-actions a.action { display: inline-block; background: var(--accent); color: var(--button-fg);
+  font-size: 13px; font-weight: 600; padding: 8px 16px; border-radius: 6px; }
+.onboard-actions a.action:hover { background: var(--accent-hover); }
 .empty { color: var(--muted); font-size: 13px; padding: 10px 4px; }
 @media (max-width: 600px) {
   .page { padding: 4px 8px 40px; }
   section { padding: 12px 10px; }
   td, th { padding: 6px 4px; }
-  td.num { width: auto; }
+  .feed-time { min-width: 0; }
+  .kv-grid { grid-template-columns: 1fr; }
 }
 """;
 }
