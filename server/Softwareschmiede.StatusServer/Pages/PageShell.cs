@@ -194,6 +194,78 @@ a { color: var(--accent); text-decoration: none; }
   border-radius: 6px; padding: 8px 10px; margin-top: 8px; font-size: 14px;
   color: var(--fg); overflow-wrap: anywhere; }
 .empty { color: var(--muted); font-size: 13px; padding: 10px 4px; }
+/* Zentrierte Auth-/Fehlerseiten: Brand-Block über einer schmalen Karte
+   (anonyme Seiten Login/Registrierung) bzw. zentrierte Fehler-Karte. */
+.auth-wrap { max-width: 460px; margin: 0 auto; padding-top: 46px; }
+.brand { text-align: center; margin-bottom: 18px; }
+.brand .signet-mark { width: 44px; height: 44px; border-radius: 11px; }
+.brand .signet-mark svg { width: 25px; height: 25px; }
+.brand-title { font-size: 19px; font-weight: 700; letter-spacing: -.01em; margin-top: 10px; }
+.brand-sub { font-size: 11px; font-weight: 600; color: var(--muted-faint);
+  letter-spacing: .14em; text-transform: uppercase; margin-top: 4px; }
+.brand-note { max-width: 340px; margin: 8px auto 0; font-size: 12.5px; color: var(--muted); }
+.chip-tag { display: inline-block; font-size: 10.5px; font-weight: 700; letter-spacing: .07em;
+  text-transform: uppercase; padding: 2px 9px; border-radius: 5px;
+  background: var(--accent-soft-bg); color: var(--accent-soft-fg); }
+section.auth-card { padding: 22px 24px; }
+section.auth-card h1 { font-size: 19px; font-weight: 600; margin-bottom: 4px; }
+.auth-card .card-sub { font-size: 13px; color: var(--muted); margin-bottom: 16px; }
+.auth-card form input[type="text"], .auth-card form input[type="password"] { max-width: none; }
+.auth-card form button[type="submit"] { width: 100%; padding: 10px 16px; margin-top: 6px; }
+/* Hinweis-Block im Karteninneren (z. B. „Einmaliger Initialvorgang"). */
+.note { background: var(--surface-low); border: 1px solid var(--border-row); border-radius: 8px;
+  padding: 10px 14px; font-size: 12.5px; color: var(--muted); margin: 12px 0; }
+.note strong { color: var(--fg); font-weight: 600; }
+/* Zentrierte Fehler-/Statuskarte (403, abgelaufenes Formular). */
+section.error-card { max-width: 640px; margin: 26px auto; text-align: center; padding: 30px 26px; }
+.error-icon { width: 56px; height: 56px; margin: 0 auto 14px; border-radius: 14px;
+  background: var(--err-bg); border: 1px solid var(--err-border); color: var(--err-fg);
+  display: flex; align-items: center; justify-content: center; }
+.error-icon svg { width: 28px; height: 28px; }
+.error-card h1 { font-size: 21px; font-weight: 700; font-family: Consolas, monospace; margin-bottom: 10px; }
+.error-card h1 .err-num { color: var(--danger); }
+.error-card p { font-size: 13.5px; color: var(--muted); max-width: 470px; margin: 0 auto 12px; }
+.error-card .note { text-align: left; }
+/* Sicherheitsdiagnose-Block (Zugriff verweigert). */
+.diag { text-align: left; background: var(--surface-low); border: 1px solid var(--border-row);
+  border-radius: 8px; padding: 12px 14px; margin: 14px 0 18px; }
+.diag-head { display: flex; justify-content: space-between; gap: 10px; font-size: 11px; font-weight: 700;
+  text-transform: uppercase; letter-spacing: .05em; color: var(--muted);
+  border-bottom: 1px solid var(--border-row); padding-bottom: 7px; margin-bottom: 8px; }
+.diag-head .diag-ref { color: var(--muted-faint); font-weight: 500; }
+.diag-row { display: flex; justify-content: space-between; align-items: center; gap: 10px;
+  padding: 3px 0; font-size: 12.5px; flex-wrap: wrap; }
+.diag-row .diag-label { color: var(--muted-faint); }
+.diag-row .diag-value { font-weight: 600; }
+.diag-pill { font-size: 11px; font-weight: 600; padding: 1px 8px; border-radius: 5px;
+  background: var(--accent-soft-bg); color: var(--accent-soft-fg); }
+/* Aktions-Zeile auf Fehler-/Erklärungskarten. */
+.actions { display: flex; gap: 10px; justify-content: center; flex-wrap: wrap; margin-top: 8px; }
+a.btn { display: inline-block; font-size: 13px; font-weight: 600; padding: 8px 18px;
+  border-radius: 7px; background: var(--accent); color: var(--button-fg); }
+a.btn:hover { background: var(--accent-hover); }
+a.btn.secondary { background: var(--surface-high); color: var(--fg); border: 1px solid var(--border-input); }
+a.btn.secondary:hover { background: var(--hover); }
+/* Key-Value-Gitter für Karteninhalte (z. B. Kontoinformation). */
+.kv-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 8px;
+  background: var(--surface-low); border-radius: 8px; padding: 10px 12px; }
+.kv { display: flex; flex-direction: column; gap: 3px; }
+.kv-label { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: .03em; }
+.kv-value { font-size: 13.5px; font-weight: 500; }
+/* Optionskarten (radio-gesteuert, JS-frei) — z. B. Farbschema-Auswahl im Profil.
+   Die Auswahl ist über das native Radio sichtbar; :has(:checked) hebt die Karte
+   zusaetzlich hervor (Progressive Enhancement, kein JS). */
+.opt-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 12px; margin: 4px 0 14px; }
+form label.opt-card { border: 1px solid var(--border); border-radius: 9px; padding: 12px 14px;
+  background: var(--surface-low); cursor: pointer; font-weight: 500; margin-bottom: 0; }
+form label.opt-card:hover { background: var(--surface-mid); }
+label.opt-card .opt-head { display: flex; align-items: center; gap: 8px; margin-bottom: 4px; }
+label.opt-card input[type="radio"] { accent-color: var(--accent); width: 15px; height: 15px; margin: 0; }
+label.opt-card .opt-name { font-size: 13.5px; font-weight: 600; }
+label.opt-card .opt-desc { display: block; font-size: 12px; font-weight: 400; color: var(--muted); }
+form label.opt-card:has(input[type="radio"]:checked) { border-color: var(--accent);
+  background: var(--accent-soft-bg); }
 """;
 
     /// <summary>Beginnt ein HTML-Dokument (Doctype, Head, CSS, Shell-Kopfzeile,
@@ -238,12 +310,8 @@ a { color: var(--accent); text-decoration: none; }
     {
         sb.Append("<header class=\"shell\"><div class=\"shell-bar\">");
         sb.Append("<a class=\"signet\" href=\"").Append(BasePath).Append("/\">");
-        sb.Append("<span class=\"signet-mark\" aria-hidden=\"true\"><svg viewBox=\"0 0 16 16\" fill=\"none\">");
-        sb.Append("<rect x=\"1.5\" y=\"2.4\" width=\"13\" height=\"4.8\" rx=\"1.2\" stroke=\"currentColor\"/>");
-        sb.Append("<rect x=\"1.5\" y=\"8.8\" width=\"13\" height=\"4.8\" rx=\"1.2\" stroke=\"currentColor\"/>");
-        sb.Append("<circle cx=\"4.4\" cy=\"4.8\" r=\".95\" fill=\"currentColor\"/>");
-        sb.Append("<circle cx=\"4.4\" cy=\"11.2\" r=\".95\" fill=\"currentColor\"/>");
-        sb.Append("</svg></span><span class=\"signet-name\">Softwareschmiede Status</span></a>");
+        AppendSignetMark(sb);
+        sb.Append("<span class=\"signet-name\">Softwareschmiede Status</span></a>");
         if (user is null)
         {
             sb.Append("</div></header>");
@@ -268,14 +336,36 @@ a { color: var(--accent); text-decoration: none; }
 
         sb.Append("</nav><div class=\"shell-user\">");
         sb.Append("<span class=\"user-name\">").Append(E(user.UserName)).Append("</span>");
-        sb.Append(user.IsAdmin
-            ? "<span class=\"role-chip admin\">" + E(StatusRoles.DisplayName(StatusRoles.Administration)) + "</span>"
-            : "<span class=\"role-chip watcher\">" + E(StatusRoles.DisplayName(StatusRoles.Ueberwacher)) + "</span>");
+        AppendRoleChip(sb, user.IsAdmin);
         sb.Append("<form class=\"nav-logout\" method=\"post\" action=\"").Append(BasePath).Append("/logout\">");
         AppendHiddenToken(sb, user.AntiforgeryFieldName, user.AntiforgeryToken);
         sb.Append("<button type=\"submit\">Abmelden</button></form>");
         sb.Append("</div></div></header>");
     }
+
+    /// <summary>Rendert das Produkt-Signet (Inline-SVG-Markenzeichen) — in der
+    /// Shell-Kopfzeile verlinkt, auf anonymen Seiten zusätzlich als großes
+    /// Brand-Element über der Karte (<c>.brand</c>).</summary>
+    /// <param name="sb">Der Ausgabepuffer.</param>
+    internal static void AppendSignetMark(StringBuilder sb)
+    {
+        sb.Append("<span class=\"signet-mark\" aria-hidden=\"true\"><svg viewBox=\"0 0 16 16\" fill=\"none\">");
+        sb.Append("<rect x=\"1.5\" y=\"2.4\" width=\"13\" height=\"4.8\" rx=\"1.2\" stroke=\"currentColor\"/>");
+        sb.Append("<rect x=\"1.5\" y=\"8.8\" width=\"13\" height=\"4.8\" rx=\"1.2\" stroke=\"currentColor\"/>");
+        sb.Append("<circle cx=\"4.4\" cy=\"4.8\" r=\".95\" fill=\"currentColor\"/>");
+        sb.Append("<circle cx=\"4.4\" cy=\"11.2\" r=\".95\" fill=\"currentColor\"/>");
+        sb.Append("</svg></span>");
+    }
+
+    /// <summary>Rendert das Rollen-Badge der Berechtigungsstufe
+    /// (<c>.role-chip.admin</c> bzw. <c>.role-chip.watcher</c>) mit deutschem
+    /// Anzeigenamen — in Shell-Kopfzeile, Profil und Diagnose-Karte.</summary>
+    /// <param name="sb">Der Ausgabepuffer.</param>
+    /// <param name="isAdmin">Ob die Stufe <c>Administration</c> angezeigt wird.</param>
+    internal static void AppendRoleChip(StringBuilder sb, bool isAdmin)
+        => sb.Append(isAdmin
+            ? "<span class=\"role-chip admin\">" + E(StatusRoles.DisplayName(StatusRoles.Administration)) + "</span>"
+            : "<span class=\"role-chip watcher\">" + E(StatusRoles.DisplayName(StatusRoles.Ueberwacher)) + "</span>");
 
     /// <summary>Rendert den Seitenkopf im Inhaltsbereich: optionale
     /// Kontext-/Breadcrumb-Zeile (<paramref name="context"/>, z. B.

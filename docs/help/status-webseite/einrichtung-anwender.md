@@ -57,5 +57,5 @@ beschreibt [Installation & Konfiguration](installation.md) sowie
   bestehender Anmeldungen — für sofortige Wirkung müssen sich die Benutzer
   ab- und neu anmelden.
 - Das Farbschema (hell/dunkel) ist keine Verwaltungseinstellung: Jeder
-  Benutzer wählt es selbst auf der Seite **Profil** unter **Anzeige →
-  Farbschema**; voreingestellt ist „Automatisch (System)".
+  Benutzer wählt es selbst auf der Seite **Profil** in der Karte
+  **Farbschema**; voreingestellt ist „Automatisch".

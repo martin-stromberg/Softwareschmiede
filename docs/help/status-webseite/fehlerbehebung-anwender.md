@@ -100,7 +100,7 @@ Systemeinstellung, obwohl Light bzw. Dark gewählt wurde.
 
 **Ursache:** Das Farbschema wird beim Aufruf jeder Seite vom Server
 festgelegt; eine bereits geöffnete Seite schaltet nicht im laufenden Bild
-um. Steht die Einstellung auf „Automatisch (System)", folgt die Darstellung
+um. Steht die Einstellung auf „Automatisch", folgt die Darstellung
 außerdem bewusst der Hell-/Dunkel-Einstellung des Geräts — sie ändert sich
 nur, wenn sich diese Systemeinstellung ändert.
 
@@ -108,8 +108,8 @@ nur, wenn sich diese Systemeinstellung ändert.
 
 1. Die Seite einmal neu laden — ab dann gilt das gespeicherte Schema.
 2. Soll die Seite unabhängig von der Geräteeinstellung hell bzw. dunkel
-   bleiben, im Profil unter **Anzeige → Farbschema** „Light" oder „Dark"
-   wählen statt „Automatisch (System)".
+   bleiben, im Profil in der Karte **Farbschema** „Hell" oder „Dunkel"
+   wählen statt „Automatisch".
 3. Seiten ohne Anmeldung (z. B. die Anmeldung selbst) folgen immer der
    Systemeinstellung — dort gibt es keine manuelle Auswahl.
 
