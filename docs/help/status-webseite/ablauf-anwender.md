@@ -72,9 +72,11 @@
    (bestehende Anmeldungen enden), **Aktivieren** gibt es wieder frei.
 5. **Sperrung zurücksetzen:** Nur bei gesperrten Konten verfügbar — hebt die
    einstündige Sperre sofort auf.
-6. **Löschen:** Auf **Löschen** klicken — es erscheint eine Bestätigungsseite,
-   erst **Endgültig löschen** entfernt das Konto unwiderruflich; **Abbrechen**
-   führt zurück.
+6. **Löschen:** Auf **Löschen** klicken — es erscheint eine Bestätigungsseite
+   mit dem Profil des Kontos; erst **Endgültig löschen** entfernt es
+   unwiderruflich, **Abbrechen** führt zurück. Ist das Konto noch aktiv,
+   bietet die Seite alternativ **Stattdessen deaktivieren** an — das Konto
+   bleibt dann erhalten und kann später reaktiviert werden.
 
 > **Hinweis:** Beim letzten aktiven Administrator sind Deaktivieren, Löschen
 > und Herabstufen abgeblockt — das Konto ist mit „letzter Admin" markiert.
@@ -97,8 +99,11 @@
 
 1. Klicke auf **Administration → Tokens** und in der Zeile des Tokens auf
    **Widerrufen**.
-2. Bestätige auf der Bestätigungsseite mit **Token endgültig widerrufen** —
-   oder **Abbrechen**.
+2. Die Bestätigungsseite zeigt die Metadaten des Tokens und die Folgen
+   (verbundene Instanzen werden mit HTTP 401 abgewiesen). Setze den Haken im
+   **Bestätigungsfeld** und klicke **Token unwiderruflich widerrufen** —
+   oder **Abbrechen**. Ohne Haken erscheint eine Fehlermeldung und das Token
+   bleibt gültig.
 3. Das Token bleibt als „widerrufen" in der Liste sichtbar; App-Instanzen, die
    es weiterhin senden, werden abgelehnt.
 
@@ -117,9 +122,10 @@ Der Status-Server kann sich aus den GitHub-Releases selbst aktualisieren.
 
 1. Klicke auf **Administration → Einstellungen** und scrolle zur Sektion
    **Updates**.
-2. Die **Statustabelle** zeigt die installierte Version, den aktuellen
-   Zustand, die verfügbare Version, die letzte Prüfung, den letzten Fehler,
-   die Installationssperre und den Pfad des Update-Protokolls.
+2. Die **Status-Übersicht** zeigt die installierte Version, den aktuellen
+   Zustand als Status-Pill, die verfügbare Version, die letzte Prüfung, den
+   letzten Fehler, die Installationssperre und den Pfad des
+   Update-Protokolls.
 3. Stelle unter **Kanal und Automatisierung** den **Release-Kanal** ein
    („Stable — nur endgültige Releases" oder „Pre-Release — inkl.
    Vorabversionen") und die **Automatisierung**: „Aus" (nur manuelle
@@ -130,19 +136,18 @@ Der Status-Server kann sich aus den GitHub-Releases selbst aktualisieren.
 5. Klicke **Update-Einstellungen speichern** — die Werte gelten sofort und
    bleiben über Server-Neustarts erhalten.
 6. **Manuelle Prüfung:** „Jetzt nach Update suchen" prüft die Quelle und
-   lädt ein gefundenes Paket samt Integritätsprüfung — die Statustabelle
+   lädt ein gefundenes Paket samt Integritätsprüfung — die Status-Übersicht
    zeigt danach Zustand und verfügbare Version.
 7. **Manuelle Installation:** Setze den Haken bei **Downtime bestätigen**
-   und klicke **Update jetzt installieren**. Es erscheint die Seite „Der
-   Server startet neu" — nach typischerweise unter einer Minute ist der
-   Server unter der gewohnten Adresse wieder erreichbar; eine erneute
+   und klicke **Update jetzt installieren**. Es erscheint die Seite
+   „Update wird installiert" — nach typischerweise unter einer Minute ist
+   der Server unter der gewohnten Adresse wieder erreichbar; eine erneute
    Anmeldung kann nötig sein.
 
 > **Hinweis:** Die manuellen Aktionen laufen auch bei Automatisierung „Aus".
-> Zeigt die Statustabelle bei „Installationssperre" den Hinweis „verwaist —
-> Reset möglich", erscheint zusätzlich die Schaltfläche **Update-Sperre
-> zurücksetzen**, mit der sich ein abgebrochener Installationsversuch
-> bereinigen lässt.
+> Ist die Installationssperre verwaist, erscheint eine Warnkarte mit der
+> Schaltfläche **Update-Sperre zurücksetzen**, mit der sich ein
+> abgebrochener Installationsversuch bereinigen lässt.
 
 > **Hinweis:** Steht bei „Installierte Version" der Wert „unbekannt",
 > stammt das Server-Paket aus einem Release ohne `release-metadata.json` —

@@ -67,16 +67,21 @@ legt die Administration an.
 
 ### Verwaltung (Stufe Administration)
 
-- **Benutzer**: Liste aller Konten mit Stufe und Status (aktiv, gesperrt bis,
+- **Benutzer**: Kennzahlen-Zeile (registriert, aktiv, gesperrt, deaktiviert)
+  und Liste aller Konten mit Stufen-Badge und Status (aktiv, gesperrt bis,
   deaktiviert, letzter Admin). Aktionen je Konto: Berechtigungsstufe ändern,
   deaktivieren/aktivieren, Sperrung zurücksetzen, löschen (mit
-  Bestätigungsseite). Darunter das Formular **Benutzer anlegen** mit
-  Benutzername, Passwort und Stufen-Auswahl.
-- **Tokens**: Liste der Relay-Tokens, mit denen sich App-Instanzen am Server
-  anmelden. Ein neu angelegtes Token wird **genau einmal** im Klartext
-  angezeigt; danach ist es nicht mehr abrufbar. Tokens können über eine
-  Bestätigungsseite **widerrufen** werden — widerrufene Tokens bleiben in der
-  Liste sichtbar, berechtigen aber nicht mehr zum Verbindungsaufbau.
+  Bestätigungsseite, die das Konto-Profil zeigt und alternativ das
+  Deaktivieren anbietet). Darunter das Formular **Benutzer anlegen** mit
+  Benutzername, Passwort und Stufen-Auswahl als Optionskarten.
+- **Tokens**: Kennzahlen-Zeile (registriert, gültig, widerrufen) und Liste
+  der Relay-Tokens, mit denen sich App-Instanzen am Server anmelden. Ein neu
+  angelegtes Token wird **genau einmal** im Klartext angezeigt; danach ist
+  es nicht mehr abrufbar. Tokens können über eine Bestätigungsseite mit
+  Pflicht-Bestätigung **widerrufen** werden — widerrufene Tokens bleiben in
+  der Liste sichtbar, berechtigen aber nicht mehr zum Verbindungsaufbau.
+  Ohne Tokens zeigt die Seite einen geführten Leerzustand mit Erklärung
+  und Anlege-Formular.
 - **Einstellungen**: Die **Sitzungsdauer** der Anmeldung in Minuten
   (5–43200, voreingestellt 480) sowie die Sektion **Updates** für die
   automatische Aktualisierung des Servers.
@@ -87,9 +92,9 @@ Der Status-Server kann sich selbst aus den GitHub-Releases des
 Softwareschmiede-Repositories aktualisieren (Bibliothek `msTools.Updater`).
 Die Sektion **Updates** auf der Seite **Einstellungen** bündelt dafür:
 
-- **Statustabelle**: Installierte Version (aus der Datei
-  `release-metadata.json` des Pakets), aktueller **Zustand**, **verfügbare
-  Version**, **letzte Prüfung**, **letzter Fehler**, die
+- **Status-Übersicht**: Installierte Version (aus der Datei
+  `release-metadata.json` des Pakets), aktueller **Zustand** als Status-Pill,
+  **verfügbare Version**, **letzte Prüfung**, **letzter Fehler**, die
   **Installationssperre** sowie der Pfad des **Update-Protokolls**.
 - **Kanal und Automatisierung**: Der **Release-Kanal** bestimmt, ob nur
   endgültige Releases („Stable") oder auch Vorabversionen („Pre-Release")

@@ -169,7 +169,9 @@ direkt mit Fehlermeldung.
   Deaktivieren aktualisiert zusätzlich den Security-Stamp (Sessions sterben
   per `ValidatePrincipal`).
 - `GET`/`POST /admin/users/{id}/delete` — GET rendert die Bestätigungsseite
-  `RenderUserDeleteConfirm`, POST `DeleteUserAsync` (Letzter-Admin-Schutz).
+  `RenderUserDeleteConfirm` mit dem `UserAdminListItem` aus
+  `ListUsersAsync` (Profilkarte: Rolle, Status, `IsLastActiveAdmin`),
+  POST `DeleteUserAsync` (Letzter-Admin-Schutz).
 - `POST /admin/users/{id}/unlock` — `ResetLockoutAsync`:
   `SetLockoutEndDateAsync(null)` + `ResetAccessFailedCountAsync`.
 - `GET`/`POST /admin/tokens` — `RelayTokenService.CreateAsync` erzeugt 32
@@ -177,8 +179,10 @@ direkt mit Fehlermeldung.
   Klartext geht über den Single-Use-Puffer `RelayTokenPlaintextStore` an
   `GET /admin/tokens?created={guid}` — `Take` liefert ihn genau einmal
   (Einträge verfallen nach 2 Minuten).
-- `GET`/`POST /admin/tokens/{id}/revoke` — Bestätigungsseite +
-  `RevokeAsync` (setzt `RevokedUtc`, Datensatz bleibt).
+- `GET`/`POST /admin/tokens/{id}/revoke` — Bestätigungsseite mit Pflicht-
+  Checkbox `confirmRevoke` (POST ohne sie rendert die Seite direkt mit
+  Fehlermeldung, Muster wie `confirmDowntime`), dann `RevokeAsync`
+  (setzt `RevokedUtc`, Datensatz bleibt).
 - `GET`/`POST /admin/settings/session-duration` — `ServerSettingsService`
   (Bereich 5–43200, Default 480).
 

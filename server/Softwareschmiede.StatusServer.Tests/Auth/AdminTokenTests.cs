@@ -23,7 +23,7 @@ public sealed class AdminTokenTests
         (await admin.RegisterFirstUserAsync("admin", "Geheim-123", ct)).StatusCode.Should().Be(HttpStatusCode.Redirect);
 
         var list = await admin.RefreshAntiforgeryAsync("/admin/tokens", ct);
-        list.Should().Contain("Noch keine Relay-Tokens vorhanden");
+        list.Should().Contain("Noch keine Tokens vorhanden");
 
         // Ungültiges Label → Fehlermeldung in der Fehler-Box (nicht als Erfolg).
         var invalidLabel = await admin.PostFormAsync("/admin/tokens",
@@ -66,16 +66,30 @@ public sealed class AdminTokenTests
         // Widerruf läuft über die Bestätigungsseite (GET) + Bestätigungs-POST.
         var confirmHtml = await admin.Http.GetStringAsync($"/admin/tokens/{entity.Id}/revoke", ct);
         confirmHtml.Should().Contain("unwiderruflich");
+        confirmHtml.Should().Contain("name=\"confirmRevoke\"");
         confirmHtml.Should().Contain($"action=\"/admin/tokens/{entity.Id}/revoke\"");
         admin.ExtractAntiforgery(confirmHtml, "Widerruf-Bestätigungsseite");
-        var revoked = await admin.PostFormAsync($"/admin/tokens/{entity.Id}/revoke", cancellationToken: ct);
+
+        // POST ohne Pflicht-Checkbox → die Bestätigungsseite wird direkt mit der
+        // Fehlermeldung erneut gerendert (kein Redirect); das Token bleibt gültig.
+        var unconfirmed = await admin.PostFormAsync($"/admin/tokens/{entity.Id}/revoke", cancellationToken: ct);
+        var unconfirmedHtml = await unconfirmed.Content.ReadAsStringAsync(ct);
+        unconfirmedHtml.Should().Contain("msg err");
+        unconfirmedHtml.Should().Contain("markieren Sie dazu");
+        unconfirmedHtml.Should().Contain("Instanz-A");
+        (await seeder.IsRelayTokenValidAsync(plaintext)).Should().BeTrue();
+
+        // POST mit Checkbox → Redirect; der Widerruf greift.
+        var revoked = await admin.PostFormAsync($"/admin/tokens/{entity.Id}/revoke",
+            [new KeyValuePair<string, string>("confirmRevoke", "true")], cancellationToken: ct);
         revoked.StatusCode.Should().Be(HttpStatusCode.Redirect);
         (await seeder.GetRelayTokenAsync("Instanz-A"))!.RevokedUtc.Should().NotBeNull();
         (await seeder.IsRelayTokenValidAsync(plaintext)).Should().BeFalse();
 
-        // Widerruf eines unbekannten Tokens → Redirect mit err-Schlüssel (PRG);
-        // die Zielseite zeigt die feste Fehlermeldung in der Fehler-Box.
-        var unknown = await admin.PostFormAsync("/admin/tokens/99999/revoke", cancellationToken: ct);
+        // Widerruf eines unbekannten Tokens (mit Checkbox) → Redirect mit
+        // err-Schlüssel (PRG); die Zielseite zeigt die feste Fehlermeldung.
+        var unknown = await admin.PostFormAsync("/admin/tokens/99999/revoke",
+            [new KeyValuePair<string, string>("confirmRevoke", "true")], cancellationToken: ct);
         unknown.StatusCode.Should().Be(HttpStatusCode.Redirect);
         unknown.Headers.Location!.OriginalString.Should().Be("/admin/tokens?err=token-not-found");
         var unknownPage = await admin.FollowRedirectAsync(unknown, ct);
