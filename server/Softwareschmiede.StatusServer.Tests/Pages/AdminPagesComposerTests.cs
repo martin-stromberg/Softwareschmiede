@@ -209,6 +209,17 @@ public sealed class AdminPagesComposerTests
         html.Should().Contain("href=\"/admin/settings\"");
     }
 
+    /// <summary>Admin-Seiten tragen die Administration-Kontextzeile
+    /// (Breadcrumb) im Seitenkopf.</summary>
+    [Fact]
+    public void RenderUserList_ShowsAdministrationCrumb()
+    {
+        var html = AdminPagesComposer.RenderUserList(Admin(), []);
+
+        html.Should().Contain("class=\"crumb\">Administration</div>");
+        html.Should().Contain("<div class=\"page-head\">");
+    }
+
     /// <summary>Die Lösch-Bestätigungsseite zeigt Ziel, Konsequenz, POST-Formular
     /// (mit Antiforgery-Token) und einen Abbrechen-Rückweg.</summary>
     [Fact]

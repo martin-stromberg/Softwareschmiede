@@ -42,16 +42,18 @@ public sealed class StatusPageComposer
         sb.Append("<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">");
         sb.Append("<title>Softwareschmiede-Status</title><style>");
         sb.Append(PageShell.ThemeCss).Append(Css).Append(PageShell.NavCss);
-        sb.Append("</style></head><body><div class=\"page\">");
+        sb.Append("</style></head><body>");
+        PageShell.AppendShellHeader(sb, user);
+        sb.Append("<div class=\"page\">");
 
-        RenderHeader(sb, instances, now);
-        PageShell.AppendNav(sb, user);
+        RenderPageHead(sb, instances, now);
         sb.Append("<div class=\"meta-line\">Stand ")
             .Append(FmtTime(now, now))
             .Append(" UTC · Aktualisierung alle ")
             .Append(refreshSeconds)
             .Append(" s · <a href=\"").Append(PageShell.BasePath).Append("/status.json\">")
-            .Append(PageShell.BasePath).Append("/status.json</a></div>");
+            .Append(PageShell.BasePath).Append("/status.json</a>")
+            .Append(" · <a class=\"reload\" href=\"\">Neu laden</a></div>");
 
         if (instances.Count == 0)
         {
@@ -70,12 +72,13 @@ public sealed class StatusPageComposer
         foreach (var repo in gitHub)
             RenderGitHubRepository(sb, repo, now);
 
-        sb.Append("<footer>softwareschmiede-status · server-gerendert · read-only</footer>");
+        sb.Append("<footer class=\"page-foot\"><span>softwareschmiede-status · server-gerendert · read-only</span>")
+            .Append("<a class=\"reload\" href=\"\">Seite neu laden</a></footer>");
         sb.Append("</div></body></html>");
         return sb.ToString();
     }
 
-    private void RenderHeader(StringBuilder sb, IReadOnlyList<InstanceSnapshotView> instances, DateTimeOffset now)
+    private void RenderPageHead(StringBuilder sb, IReadOnlyList<InstanceSnapshotView> instances, DateTimeOffset now)
     {
         var anyConnected = instances.Any(i => i.Connected);
         var badge = instances.Count == 0
@@ -83,19 +86,25 @@ public sealed class StatusPageComposer
             : anyConnected
                 ? (instances.Any(i => i.IsStale) ? ("stale", "teilweise veraltet") : ("online", "online"))
                 : ("offline", "offline");
-        sb.Append("<header class=\"top\"><h1>Softwareschmiede-Status</h1>");
+        sb.Append("<div class=\"page-head\"><div class=\"title-row\"><h1>Status</h1>");
         sb.Append("<span class=\"badge ").Append(badge.Item1).Append("\"><span class=\"dot\"></span>")
-            .Append(badge.Item2).Append("</span>");
-        foreach (var i in instances)
+            .Append(badge.Item2).Append("</span></div>");
+        if (instances.Count > 0)
         {
-            sb.Append("<span class=\"inst on-dark\">Instanz „")
-                .Append(E(i.InstanceName ?? "(ohne Namen)"))
-                .Append("“ · ")
-                .Append(E(ShortId(i.InstanceId)))
-                .Append("</span>");
+            sb.Append("<div class=\"inst-row\">");
+            foreach (var i in instances)
+            {
+                sb.Append("<span class=\"inst\">Instanz „")
+                    .Append(E(i.InstanceName ?? "(ohne Namen)"))
+                    .Append("“ · ")
+                    .Append(E(ShortId(i.InstanceId)))
+                    .Append("</span>");
+            }
+
+            sb.Append("</div>");
         }
 
-        sb.Append("</header>");
+        sb.Append("</div>");
     }
 
     private void RenderInstance(StringBuilder sb, InstanceSnapshotView instance, DateTimeOffset now)
@@ -342,10 +351,7 @@ public sealed class StatusPageComposer
     private const string Css = """
 * { box-sizing: border-box; margin: 0; }
 body { font-family: "Segoe UI", system-ui, sans-serif; background: var(--bg); color: var(--fg); }
-.page { max-width: 1080px; margin: 0 auto; padding: 24px 20px 60px; }
-header.top { display: flex; align-items: center; gap: 14px; flex-wrap: wrap;
-  background: var(--header-bg); color: var(--header-fg); padding: 16px 24px; border-radius: 10px; }
-header.top h1 { font-size: 20px; font-weight: 600; flex: 1; }
+.page { max-width: 1080px; margin: 0 auto; padding: 4px 20px 60px; }
 .badge { display: inline-flex; align-items: center; gap: 7px; padding: 4px 12px;
   border-radius: 999px; font-size: 13px; font-weight: 600; }
 .badge .dot { width: 9px; height: 9px; border-radius: 50%; }
@@ -380,17 +386,15 @@ td.muted { color: var(--muted); font-size: 12.5px; }
 a { color: var(--accent); text-decoration: none; }
 /* Links brechen nur an Wortgrenzen — „IssueComm ent“-Zeilenumbrüche vermeiden. */
 td a { overflow-wrap: normal; }
-.inst { font-size: 12px; color: var(--muted); font-weight: 500; min-width: 0; overflow-wrap: anywhere; }
-.inst.on-dark { color: var(--inst-header); }
+.inst { font-size: 12px; color: var(--muted); font-weight: 500; min-width: 0; overflow-wrap: anywhere;
+  background: var(--surface-low); border: 1px solid var(--border); border-radius: 5px; padding: 2px 8px; }
 .stale-note { display: flex; align-items: center; gap: 8px; background: var(--warn-bg);
   border: 1px solid var(--warn-border); color: var(--warn-fg); font-size: 12.5px;
   border-radius: 8px; padding: 8px 14px; margin-bottom: 14px; }
 .dim td { color: var(--muted); }
 .empty { color: var(--muted); font-size: 13px; padding: 10px 4px; }
-footer { margin-top: 26px; font-size: 11.5px; color: var(--muted-faint); text-align: center; }
 @media (max-width: 600px) {
-  .page { padding: 12px 8px 40px; }
-  header.top { padding: 12px 14px; }
+  .page { padding: 4px 8px 40px; }
   section { padding: 12px 10px; }
   td, th { padding: 6px 4px; }
   td.num { width: auto; }

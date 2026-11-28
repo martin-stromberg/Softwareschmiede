@@ -103,24 +103,46 @@ public sealed class StatusPageComposerTests
         withoutLogoutButton.Should().NotContain("<button");
     }
 
-    /// <summary>Die Navigation enthält das Abmelde-Formular mit Antiforgery-Feld,
-    /// den Benutzernamen und für Admins die Admin-Links.</summary>
+    /// <summary>Die Shell-Kopfzeile trägt das Produkt-Signet und die
+    /// Hauptnavigation (Status, Profil).</summary>
     [Fact]
-    public void Render_Navigation_AdminShowsAdminLinksAndLogoutForm()
+    public void Render_ShellHeader_ShowsSignetAndNav()
+    {
+        var time = new TestTimeProvider();
+        var html = CreateSut(time).Render([OnlineInstance()], [], 15, UserContext());
+
+        html.Should().Contain("<header class=\"shell\">");
+        html.Should().Contain("class=\"signet\"");
+        html.Should().Contain("signet-name\">Softwareschmiede Status</span>");
+        html.Should().Contain("<nav class=\"shell-nav\"");
+        html.Should().Contain("class=\"nav-link\" href=\"/\">Status</a>");
+        html.Should().Contain("class=\"nav-link\" href=\"/profile\">Profil</a>");
+    }
+
+    /// <summary>Die Navigation enthält das Abmelde-Formular mit Antiforgery-Feld,
+    /// den Benutzernamen, das Admin-Rollen-Badge und die gruppierte
+    /// Administration-Einheit mit den drei Admin-Links.</summary>
+    [Fact]
+    public void Render_Navigation_AdminShowsAdminGroupAndLogoutForm()
     {
         var time = new TestTimeProvider();
         var html = CreateSut(time).Render([OnlineInstance()], [], 15, UserContext(isAdmin: true));
 
         html.Should().Contain("action=\"/logout\"");
         html.Should().Contain("name=\"__RequestVerificationToken\" value=\"token-value\"");
+        html.Should().Contain("method=\"post\" action=\"/logout\"");
         html.Should().Contain("href=\"/profile\"");
-        html.Should().Contain("href=\"/admin/users\"");
-        html.Should().Contain("href=\"/admin/tokens\"");
-        html.Should().Contain("href=\"/admin/settings\"");
-        html.Should().Contain("tester");
+        html.Should().Contain("class=\"nav-group\"");
+        html.Should().Contain("nav-group-label\" href=\"/admin/users\">Administration</a>");
+        html.Should().Contain("href=\"/admin/users\">Benutzer</a>");
+        html.Should().Contain("href=\"/admin/tokens\">Tokens</a>");
+        html.Should().Contain("href=\"/admin/settings\">Einstellungen</a>");
+        html.Should().Contain("class=\"role-chip admin\">Administration</span>");
+        html.Should().Contain("user-name\">tester</span>");
     }
 
-    /// <summary>Ein Überwacher sieht in der Navigation keine Admin-Links.</summary>
+    /// <summary>Ein Überwacher sieht in der Navigation keine Admin-Links,
+    /// aber ebenfalls ein Rollen-Badge (Überwacher).</summary>
     [Fact]
     public void Render_Navigation_WatcherHidesAdminLinks()
     {
@@ -128,10 +150,12 @@ public sealed class StatusPageComposerTests
         var html = CreateSut(time).Render([OnlineInstance()], [], 15, UserContext(isAdmin: false));
 
         html.Should().Contain("action=\"/logout\"");
+        html.Should().Contain("class=\"role-chip watcher\">&#220;berwacher</span>");
         html.Should().NotContain("/admin/users");
         html.Should().NotContain("/admin/tokens");
         html.Should().NotContain("/admin/settings");
         html.Should().NotContain("Administration");
+        html.Should().NotContain("class=\"nav-group\"");
     }
 
     /// <summary>Referenzierte Objekte werden als klickbare GitHub-Links gerendert.</summary>
@@ -347,7 +371,41 @@ public sealed class StatusPageComposerTests
         var html = CreateSut(time).Render([OnlineInstance()], GitHubRepos(), 15, UserContext());
 
         html.Should().NotContain("style=");
-        html.Should().Contain("class=\"inst on-dark\"");
+        html.Should().Contain("class=\"inst\">Instanz");
         html.Should().Contain("class=\"count gap-top\"");
+    }
+
+    /// <summary>Die eingebetteten Theme-Variablen tragen die
+    /// „Precision Operations"-Palette (Primary #2563EB, Surface-Stufen)
+    /// und die Chip-/Rollen-Token des neuen Badge-Systems; Literal-Farben
+    /// stehen nur in den Variablendefinitionen.</summary>
+    [Fact]
+    public void Render_Css_UsesPrecisionOperationsPalette()
+    {
+        var time = new TestTimeProvider();
+        var html = CreateSut(time).Render([OnlineInstance()], [], 15, UserContext());
+
+        html.Should().Contain("--accent: #2563eb");
+        html.Should().Contain("--bg: #f8f9ff");
+        html.Should().Contain("--surface-low:");
+        html.Should().Contain("--role-admin-bg:");
+        html.Should().Contain("--role-watcher-bg:");
+        html.Should().Contain("--chip-ref-bg:");
+        // Dark-Palette deckt dieselben Token-Familien ab.
+        html.Should().Contain("--role-watcher-fg:");
+        html.Should().Contain("--chip-wait-fg:");
+    }
+
+    /// <summary>Die Fußzeile trägt den Produkt-Hinweis und den
+    /// Reload-Link (GET auf die aktuelle URL).</summary>
+    [Fact]
+    public void Render_Footer_ShowsProductNoteAndReloadLink()
+    {
+        var time = new TestTimeProvider();
+        var html = CreateSut(time).Render([OnlineInstance()], [], 15, UserContext());
+
+        html.Should().Contain("class=\"page-foot\"");
+        html.Should().Contain("server-gerendert");
+        html.Should().Contain("class=\"reload\" href=\"\"");
     }
 }

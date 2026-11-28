@@ -1,0 +1,162 @@
+<!doctype html><html lang="de" data-theme="light"><head><meta charset="utf-8"><meta http-equiv="refresh" content="15"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Softwareschmiede-Status</title><style>:root {
+  color-scheme: light;
+  --bg: #f8f9ff; --fg: #0b1c30; --surface: #fff;
+  --surface-low: #eff4ff; --surface-mid: #e5eeff; --surface-high: #dce9ff; --surface-highest: #d3e4fe;
+  --border: #c3c6d7; --border-input: #9aa0b4; --border-row: #e5eeff;
+  --label: #0b1c30; --muted: #434655; --muted-faint: #737686;
+  --accent: #2563eb; --accent-hover: #004ac6; --accent-soft-bg: #dbe1ff; --accent-soft-fg: #003ea8;
+  --button-fg: #fff;
+  --danger: #ba1a1a; --danger-strong: #ba1a1a; --danger-strong-hover: #93000a; --danger-border: #ff897d;
+  --ok-bg: #c7ffca; --ok-fg: #005320; --ok-border: #62df7d55;
+  --err-bg: #ffdad6; --err-fg: #93000a; --err-border: #ff897d55;
+  --warn-bg: #fdf0c8; --warn-fg: #6b4a02; --warn-border: #e6b93d55; --warn-strong: #d19a00;
+  --pause-bg: #d3e4fe; --pause-fg: #434655;
+  --hover: #eff4ff; --shadow: rgba(11,28,48,.14);
+  --badge-online-bg: #c7ffca; --badge-online-fg: #005320; --badge-online-dot: #007f36;
+  --badge-offline-bg: #ffdad6; --badge-offline-fg: #93000a; --badge-offline-dot: #ba1a1a;
+  --badge-stale-bg: #dae2fd; --badge-stale-fg: #5c647a; --badge-stale-dot: #565e74;
+  --src-fg: #fff; --src-app: #2563eb; --src-gh: #006329;
+  --pill-run-bg: #dbe1ff; --pill-run-fg: #003ea8;
+  --chip-ref-bg: #dce9ff; --chip-ref-fg: #004ac6;
+  --chip-type-bg: #dce9ff; --chip-type-fg: #434655;
+  --chip-wait-bg: #dae2fd; --chip-wait-fg: #5c647a;
+  --role-admin-bg: #2563eb; --role-admin-fg: #fff;
+  --role-watcher-bg: #dae2fd; --role-watcher-fg: #5c647a;
+}
+:root[data-theme="dark"] {  color-scheme: dark;
+  --bg: #0b1220; --fg: #e2e9f8; --surface: #141d2f;
+  --surface-low: #182338; --surface-mid: #1d2a44; --surface-high: #233150; --surface-highest: #29395c;
+  --border: #33405c; --border-input: #495672; --border-row: #222d44;
+  --label: #e2e9f8; --muted: #a3adc4; --muted-faint: #75809a;
+  --accent: #8faaff; --accent-hover: #b4c5ff; --accent-soft-bg: #1d3465; --accent-soft-fg: #b4c5ff;
+  --button-fg: #0b1c30;
+  --danger: #ff897d;
+  --ok-bg: #0b3d22; --ok-fg: #7ffc97;
+  --err-bg: #5c1512; --err-fg: #ffb4ab;
+  --warn-bg: #43320a; --warn-fg: #f0cd70;
+  --pause-bg: #29395c; --pause-fg: #a3adc4;
+  --hover: #1d2a44; --shadow: rgba(0,0,0,.5);
+  --badge-online-bg: #0b3d22; --badge-online-fg: #7ffc97; --badge-online-dot: #62df7d;
+  --badge-offline-bg: #5c1512; --badge-offline-fg: #ffb4ab; --badge-offline-dot: #ff897d;
+  --badge-stale-bg: #3f465c; --badge-stale-fg: #c2cbe4; --badge-stale-dot: #bec6e0;
+  --src-fg: #fff; --src-app: #2563eb; --src-gh: #2f9e5f;
+  --pill-run-bg: #1d3465; --pill-run-fg: #b4c5ff;
+  --chip-ref-bg: #1d3465; --chip-ref-fg: #b4c5ff;
+  --chip-type-bg: #29395c; --chip-type-fg: #a3adc4;
+  --chip-wait-bg: #3f465c; --chip-wait-fg: #c2cbe4;
+  --role-admin-bg: #2563eb; --role-admin-fg: #fff;
+  --role-watcher-bg: #3f465c; --role-watcher-fg: #c2cbe4;}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {  color-scheme: dark;
+  --bg: #0b1220; --fg: #e2e9f8; --surface: #141d2f;
+  --surface-low: #182338; --surface-mid: #1d2a44; --surface-high: #233150; --surface-highest: #29395c;
+  --border: #33405c; --border-input: #495672; --border-row: #222d44;
+  --label: #e2e9f8; --muted: #a3adc4; --muted-faint: #75809a;
+  --accent: #8faaff; --accent-hover: #b4c5ff; --accent-soft-bg: #1d3465; --accent-soft-fg: #b4c5ff;
+  --button-fg: #0b1c30;
+  --danger: #ff897d;
+  --ok-bg: #0b3d22; --ok-fg: #7ffc97;
+  --err-bg: #5c1512; --err-fg: #ffb4ab;
+  --warn-bg: #43320a; --warn-fg: #f0cd70;
+  --pause-bg: #29395c; --pause-fg: #a3adc4;
+  --hover: #1d2a44; --shadow: rgba(0,0,0,.5);
+  --badge-online-bg: #0b3d22; --badge-online-fg: #7ffc97; --badge-online-dot: #62df7d;
+  --badge-offline-bg: #5c1512; --badge-offline-fg: #ffb4ab; --badge-offline-dot: #ff897d;
+  --badge-stale-bg: #3f465c; --badge-stale-fg: #c2cbe4; --badge-stale-dot: #bec6e0;
+  --src-fg: #fff; --src-app: #2563eb; --src-gh: #2f9e5f;
+  --pill-run-bg: #1d3465; --pill-run-fg: #b4c5ff;
+  --chip-ref-bg: #1d3465; --chip-ref-fg: #b4c5ff;
+  --chip-type-bg: #29395c; --chip-type-fg: #a3adc4;
+  --chip-wait-bg: #3f465c; --chip-wait-fg: #c2cbe4;
+  --role-admin-bg: #2563eb; --role-admin-fg: #fff;
+  --role-watcher-bg: #3f465c; --role-watcher-fg: #c2cbe4;  }
+}* { box-sizing: border-box; margin: 0; }
+body { font-family: "Segoe UI", system-ui, sans-serif; background: var(--bg); color: var(--fg); }
+.page { max-width: 1080px; margin: 0 auto; padding: 4px 20px 60px; }
+.badge { display: inline-flex; align-items: center; gap: 7px; padding: 4px 12px;
+  border-radius: 999px; font-size: 13px; font-weight: 600; }
+.badge .dot { width: 9px; height: 9px; border-radius: 50%; }
+.badge.online { background: var(--badge-online-bg); color: var(--badge-online-fg); } .badge.online .dot { background: var(--badge-online-dot); }
+.badge.offline { background: var(--badge-offline-bg); color: var(--badge-offline-fg); } .badge.offline .dot { background: var(--badge-offline-dot); }
+.badge.stale { background: var(--badge-stale-bg); color: var(--badge-stale-fg); } .badge.stale .dot { background: var(--badge-stale-dot); }
+.meta-line { margin: 10px 4px 22px; font-size: 12.5px; color: var(--muted); }
+section { background: var(--surface); border: 1px solid var(--border); border-radius: 10px;
+  padding: 16px 20px; margin-bottom: 16px; }
+section h2 { font-size: 15px; font-weight: 600; margin-bottom: 10px;
+  display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+section h3 { font-size: 13px; font-weight: 600; margin-bottom: 6px; }
+.src { font-size: 11px; font-weight: 500; color: var(--src-fg); border-radius: 4px; padding: 1px 7px; }
+.src.app { background: var(--src-app); } .src.gh { background: var(--src-gh); }
+.count { color: var(--muted); font-weight: 500; }
+.count.gap-top { margin-top: 12px; }
+table { width: 100%; border-collapse: collapse; font-size: 13.5px; }
+/* anywhere statt break-word: nur anywhere fließt in die min-content-Breite der
+   Tabelle ein — sonst wird die Seite auf Mobilgeräten breiter als der Viewport. */
+td, th { text-align: left; padding: 7px 8px; border-top: 1px solid var(--border-row); overflow-wrap: anywhere; }
+tr:first-child td { border-top: 0; }
+td.num { width: 70px; font-family: Consolas, monospace; color: var(--accent); }
+td.num, td.right { white-space: nowrap; }
+td.right, th.right { text-align: right; }
+td.muted { color: var(--muted); font-size: 12.5px; }
+.pill { display: inline-block; font-size: 11px; font-weight: 600; padding: 1px 8px; border-radius: 999px; overflow-wrap: normal; }
+.pill.run { background: var(--pill-run-bg); color: var(--pill-run-fg); }
+.pill.wait { background: var(--warn-bg); color: var(--warn-fg); }
+.pill.done { background: var(--ok-bg); color: var(--ok-fg); }
+.pill.err { background: var(--err-bg); color: var(--err-fg); }
+.pill.pause { background: var(--pause-bg); color: var(--pause-fg); }
+a { color: var(--accent); text-decoration: none; }
+/* Links brechen nur an Wortgrenzen — „IssueComm ent“-Zeilenumbrüche vermeiden. */
+td a { overflow-wrap: normal; }
+.inst { font-size: 12px; color: var(--muted); font-weight: 500; min-width: 0; overflow-wrap: anywhere;
+  background: var(--surface-low); border: 1px solid var(--border); border-radius: 5px; padding: 2px 8px; }
+.stale-note { display: flex; align-items: center; gap: 8px; background: var(--warn-bg);
+  border: 1px solid var(--warn-border); color: var(--warn-fg); font-size: 12.5px;
+  border-radius: 8px; padding: 8px 14px; margin-bottom: 14px; }
+.dim td { color: var(--muted); }
+.empty { color: var(--muted); font-size: 13px; padding: 10px 4px; }
+@media (max-width: 600px) {
+  .page { padding: 4px 8px 40px; }
+  section { padding: 12px 10px; }
+  td, th { padding: 6px 4px; }
+  td.num { width: auto; }
+}header.shell { position: sticky; top: 0; z-index: 40; background: var(--surface);
+  border-bottom: 1px solid var(--border); }
+.shell-bar { max-width: 1120px; margin: 0 auto; padding: 9px 20px;
+  display: flex; align-items: center; gap: 18px; flex-wrap: wrap; }
+a.signet { display: inline-flex; align-items: center; gap: 9px; color: var(--fg); }
+.signet-mark { width: 28px; height: 28px; border-radius: 8px; background: var(--accent);
+  color: var(--button-fg); display: inline-flex; align-items: center; justify-content: center; }
+.signet-mark svg { width: 17px; height: 17px; display: block; }
+.signet-name { font-size: 14.5px; font-weight: 600; letter-spacing: -.01em; }
+nav.shell-nav { display: flex; align-items: center; gap: 2px; flex-wrap: wrap; }
+nav.shell-nav a.nav-link { color: var(--muted); font-size: 13.5px; font-weight: 500;
+  padding: 5px 10px; border-radius: 7px; }
+nav.shell-nav a.nav-link:hover { background: var(--hover); color: var(--fg); }
+.nav-group { position: relative; display: inline-flex; }
+.nav-group-menu { display: none; position: absolute; top: 100%; left: 0; z-index: 50;
+  flex-direction: column; min-width: 170px; padding: 4px; background: var(--surface);
+  border: 1px solid var(--border); border-radius: 9px; box-shadow: 0 8px 20px var(--shadow); }
+.nav-group:hover .nav-group-menu, .nav-group:focus-within .nav-group-menu { display: flex; }
+.nav-group-menu a { display: block; padding: 6px 12px; border-radius: 6px;
+  color: var(--muted); font-size: 13px; }
+.nav-group-menu a:hover { background: var(--hover); color: var(--fg); }
+.shell-user { margin-left: auto; display: flex; align-items: center; gap: 10px; }
+.shell-user .user-name { font-size: 13px; font-weight: 500; color: var(--fg); }
+.role-chip { font-size: 10.5px; font-weight: 700; text-transform: uppercase;
+  letter-spacing: .05em; padding: 2px 8px; border-radius: 5px; }
+.role-chip.admin { background: var(--role-admin-bg); color: var(--role-admin-fg); }
+.role-chip.watcher { background: var(--role-watcher-bg); color: var(--role-watcher-fg); }
+form.nav-logout { display: inline; }
+form.nav-logout button { background: none; border: 1px solid var(--border-input);
+  border-radius: 7px; color: var(--muted); font-size: 12.5px; padding: 4px 11px; cursor: pointer; }
+form.nav-logout button:hover { background: var(--err-bg); color: var(--err-fg);
+  border-color: var(--danger-border); }
+.page-head { margin: 20px 0 4px; }
+.page-head .crumb { font-size: 12px; color: var(--muted-faint); margin-bottom: 5px; }
+.page-head .title-row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.page-head h1 { font-size: 22px; font-weight: 600; letter-spacing: -.01em; }
+.inst-row { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
+footer.page-foot { margin-top: 34px; font-size: 11.5px; color: var(--muted-faint);
+  display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+footer.page-foot a.reload { color: var(--muted); font-weight: 600; }
+footer.page-foot a.reload:hover { color: var(--accent); }</style></head><body><header class="shell"><div class="shell-bar"><a class="signet" href="/"><span class="signet-mark" aria-hidden="true"><svg viewBox="0 0 16 16" fill="none"><rect x="1.5" y="2.4" width="13" height="4.8" rx="1.2" stroke="currentColor"/><rect x="1.5" y="8.8" width="13" height="4.8" rx="1.2" stroke="currentColor"/><circle cx="4.4" cy="4.8" r=".95" fill="currentColor"/><circle cx="4.4" cy="11.2" r=".95" fill="currentColor"/></svg></span><span class="signet-name">Softwareschmiede Status</span></a><nav class="shell-nav" aria-label="Seitennavigation"><a class="nav-link" href="/">Status</a><a class="nav-link" href="/profile">Profil</a><div class="nav-group"><a class="nav-link nav-group-label" href="/admin/users">Administration</a><span class="nav-group-menu"><a href="/admin/users">Benutzer</a><a href="/admin/tokens">Tokens</a><a href="/admin/settings">Einstellungen</a></span></div></nav><div class="shell-user"><span class="user-name">e2e-admin</span><span class="role-chip admin">Administration</span><form class="nav-logout" method="post" action="/logout"><input type="hidden" name="__RequestVerificationToken" value="CfDJ8A01FDFIdqJEllLlLrlmLWUTFekg8JEYYb7dTH2esIWWS3gZZQ6lLqqGbtD_0c0MBHiPwVJCPYX2w4ohqeidt5LtB-IlD1RoV_QxRXowU5jB-ug8b1FWAuvN3hhE-vFzDb-CIQxOqAEVxE2it4O2Ecnwf8PCym5cn3SsGR3woPDUABB5Mhr4bjsQjdRyGzx1nA"><button type="submit">Abmelden</button></form></div></div></header><div class="page"><div class="page-head"><div class="title-row"><h1>Status</h1><span class="badge offline"><span class="dot"></span>keine Instanz</span></div></div><div class="meta-line">Stand 18:48:08 UTC · Aktualisierung alle 15 s · <a href="/status.json">/status.json</a> · <a class="reload" href="">Neu laden</a></div><div class="stale-note">Es hat sich noch keine App-Instanz am Relay registriert. Sobald in den App-Einstellungen die Remote-Übersicht aktiviert ist (Einstellungen → Automatisierung → Remote-Übersicht), erscheinen hier die App-Sektionen.</div><section><h2>App-Instanzen</h2><div class="empty">Keine App-Instanz hat bisher Daten geliefert.</div></section><footer class="page-foot"><span>softwareschmiede-status · server-gerendert · read-only</span><a class="reload" href="">Seite neu laden</a></footer></div></body></html>

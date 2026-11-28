@@ -62,7 +62,7 @@
 
 ### 5. Benutzer verwalten (Stufe Administration)
 
-1. Klicke in der Navigationszeile auf **Benutzer**.
+1. Klicke in der Navigationszeile auf **Administration → Benutzer**.
 2. **Anlegen:** Unten im Abschnitt **Benutzer anlegen** Benutzername, Passwort
    und Berechtigungsstufe wählen und **Benutzer anlegen** klicken. Die
    Zugangsdaten dem Benutzer mitteilen.
@@ -81,7 +81,7 @@
 
 ### 6. Relay-Token für eine App-Instanz anlegen (Stufe Administration)
 
-1. Klicke in der Navigationszeile auf **Tokens**.
+1. Klicke in der Navigationszeile auf **Administration → Tokens**.
 2. Gib im Abschnitt **Token anlegen** eine **Bezeichnung** ein (z. B. den Namen
    der App-Instanz) und klicke **Token anlegen**.
 3. Der Klartext des Tokens wird **genau jetzt einmalig** in einem gelben Block
@@ -95,7 +95,8 @@
 
 ### 7. Relay-Token widerrufen (Stufe Administration)
 
-1. Klicke auf **Tokens** und in der Zeile des Tokens auf **Widerrufen**.
+1. Klicke auf **Administration → Tokens** und in der Zeile des Tokens auf
+   **Widerrufen**.
 2. Bestätige auf der Bestätigungsseite mit **Token endgültig widerrufen** —
    oder **Abbrechen**.
 3. Das Token bleibt als „widerrufen" in der Liste sichtbar; App-Instanzen, die
@@ -103,7 +104,7 @@
 
 ### 8. Sitzungsdauer einstellen (Stufe Administration)
 
-1. Klicke auf **Einstellungen**.
+1. Klicke auf **Administration → Einstellungen**.
 2. Trage unter **Sitzungsdauer** die Dauer der Anmeldesession in Minuten ein
    (erlaubt: 5–43200) und klicke **Speichern**.
 3. Der neue Wert gilt ab der nächsten Ausstellung bzw. Verlängerung der
@@ -114,7 +115,8 @@
 
 Der Status-Server kann sich aus den GitHub-Releases selbst aktualisieren.
 
-1. Klicke auf **Einstellungen** und scrolle zur Sektion **Updates**.
+1. Klicke auf **Administration → Einstellungen** und scrolle zur Sektion
+   **Updates**.
 2. Die **Statustabelle** zeigt die installierte Version, den aktuellen
    Zustand, die verfügbare Version, die letzte Prüfung, den letzten Fehler,
    die Installationssperre und den Pfad des Update-Protokolls.
@@ -149,7 +151,7 @@ Der Status-Server kann sich aus den GitHub-Releases selbst aktualisieren.
 
 ### 10. Abmelden
 
-Klicke in der Navigationszeile auf **Abmelden** — die Anmeldung endet und die
+Klicke in der Kopfzeile rechts auf **Abmelden** — die Anmeldung endet und die
 Anmeldeseite erscheint.
 
 ## Ergebnis

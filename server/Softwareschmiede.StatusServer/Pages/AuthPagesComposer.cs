@@ -17,8 +17,8 @@ public static class AuthPagesComposer
     {
         var sb = new StringBuilder(4_000);
         PageShell.BeginPage(sb, "Ersteinrichtung – Softwareschmiede-Status");
-        PageShell.AppendHeader(sb, "Softwareschmiede-Status");
-        sb.Append("<section><h1>Ersteinrichtung</h1>");
+        PageShell.AppendPageHead(sb, "Ersteinrichtung");
+        sb.Append("<section>");
         sb.Append("<p class=\"muted\">Es existiert noch kein Benutzerkonto. Lege jetzt das ")
             .Append("Administratorkonto an — die Registrierung schließt sich danach dauerhaft.</p>");
         PageShell.AppendMessage(sb, error, isError: true);
@@ -47,8 +47,8 @@ public static class AuthPagesComposer
     {
         var sb = new StringBuilder(4_000);
         PageShell.BeginPage(sb, "Anmeldung – Softwareschmiede-Status");
-        PageShell.AppendHeader(sb, "Softwareschmiede-Status");
-        sb.Append("<section><h1>Anmeldung</h1>");
+        PageShell.AppendPageHead(sb, "Anmeldung");
+        sb.Append("<section>");
         PageShell.AppendMessage(sb, error, isError: true);
         sb.Append("<form method=\"post\" action=\"").Append(PageShell.BasePath).Append("/login\">");
         PageShell.AppendHiddenToken(sb, antiforgeryFieldName, antiforgeryToken);
@@ -69,9 +69,8 @@ public static class AuthPagesComposer
     public static string RenderProfile(PageUserContext user, string? message = null, bool isError = false)
     {
         var sb = new StringBuilder(4_000);
-        PageShell.BeginPage(sb, "Profil – Softwareschmiede-Status", user.Theme);
-        PageShell.AppendHeader(sb, "Profil");
-        PageShell.AppendNav(sb, user);
+        PageShell.BeginPage(sb, "Profil – Softwareschmiede-Status", user.Theme, user);
+        PageShell.AppendPageHead(sb, "Profil", "Konto");
         sb.Append("<section><h2>Konto</h2>");
         sb.Append("<p class=\"muted\">Angemeldet als <strong>").Append(PageShell.E(user.UserName))
             .Append("</strong> · Stufe ")
@@ -109,8 +108,8 @@ public static class AuthPagesComposer
     {
         var sb = new StringBuilder(2_000);
         PageShell.BeginPage(sb, "Formular abgelaufen – Softwareschmiede-Status");
-        PageShell.AppendHeader(sb, "Softwareschmiede-Status");
-        sb.Append("<section><h1>Formular abgelaufen</h1>");
+        PageShell.AppendPageHead(sb, "Formular abgelaufen");
+        sb.Append("<section>");
         sb.Append("<p class=\"muted\">Das Formular ist abgelaufen oder ungültig — das passiert z. B., ")
             .Append("wenn die Seite lange geöffnet war oder aus einem veralteten Browser-Tab ")
             .Append("abgesendet wurde. Deine Eingaben wurden nicht übernommen.</p>");
@@ -127,11 +126,10 @@ public static class AuthPagesComposer
     public static string RenderAccessDenied(PageUserContext? user = null)
     {
         var sb = new StringBuilder(2_000);
-        PageShell.BeginPage(sb, "Zugriff verweigert – Softwareschmiede-Status", user?.Theme ?? ThemePreference.Auto);
-        PageShell.AppendHeader(sb, "Softwareschmiede-Status");
-        if (user is not null)
-            PageShell.AppendNav(sb, user);
-        sb.Append("<section><h1>Zugriff verweigert</h1>");
+        PageShell.BeginPage(sb, "Zugriff verweigert – Softwareschmiede-Status",
+            user?.Theme ?? ThemePreference.Auto, user);
+        PageShell.AppendPageHead(sb, "Zugriff verweigert");
+        sb.Append("<section>");
         sb.Append("<p class=\"muted\">Deine Berechtigungsstufe reicht für diesen Bereich nicht aus. ")
             .Append("Die Status-Übersicht bleibt dir weiterhin zugänglich.</p>");
         sb.Append("<p><a href=\"").Append(PageShell.BasePath).Append("/\">Zur Status-Übersicht</a></p>");
