@@ -15,6 +15,6 @@ Projekt `7540435568831394111`, Design-System "Precision Operations")
 - [x] project-plan-check.md (Status: vollständig)
 - [x] Planungscommit (`plan: ...`)
 - [x] steps.md + status.html (Stakeholder-Übersicht)
-- [ ] Entwicklungsschleife (je Schritt: Branch → lifecycle → Abnahme → Merge)
+- [x] Entwicklungsschleife (je Schritt: Branch → lifecycle → Abnahme → Merge)
 - [ ] Aufräumen (Projektverzeichnis entfernen nach Abschluss)
 - [ ] Abschlusscommit
