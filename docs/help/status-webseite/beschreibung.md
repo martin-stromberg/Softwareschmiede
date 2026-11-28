@@ -40,12 +40,12 @@ legt die Administration an.
 
 - Die gesamte Webseite folgt dem Farbschema „Precision Operations"
   (Primärakzent Blau) und ist in einer hellen (**Light**) oder dunklen
-  (**Dark**) Variante darstellbar. Jeder angemeldete Benutzer wählt im Profil unter
-  **Anzeige → Farbschema** eine von drei Einstellungen:
-  - **Automatisch (System)**: Die Seite folgt der Hell-/Dunkel-Einstellung
+  (**Dark**) Variante darstellbar. Jeder angemeldete Benutzer wählt im Profil
+  in der Karte **Farbschema** eine von drei Optionskarten:
+  - **Automatisch**: Die Seite folgt der Hell-/Dunkel-Einstellung
     des eigenen Betriebssystems bzw. Browsers — voreingestellt für alle
     Konten.
-  - **Light** / **Dark**: Erzwingt das gewählte Schema unabhängig von der
+  - **Hell** / **Dunkel**: Erzwingt das gewählte Schema unabhängig von der
     Systemeinstellung.
 - Die Auswahl wird dauerhaft zum eigenen Konto gespeichert, bleibt über
   Abmeldungen und Server-Neustarts erhalten und gilt auf allen Seiten der

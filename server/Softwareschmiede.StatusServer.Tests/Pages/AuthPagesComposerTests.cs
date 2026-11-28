@@ -69,6 +69,36 @@ public sealed class AuthPagesComposerTests
         html.Should().Contain("Benutzername oder Passwort ist falsch.");
     }
 
+    /// <summary>Die Login-Seite ist eine zentrierte Karte mit Produkt-Signet
+    /// (Brand-Block) und ohne Registrierungs-Link — die Registrierung ist
+    /// nach der Ersteinrichtung dauerhaft geschlossen.</summary>
+    [Fact]
+    public void RenderLogin_CenteredCardWithSignet_NoRegisterLink()
+    {
+        var html = AuthPagesComposer.RenderLogin("__RequestVerificationToken", "tok-2");
+
+        html.Should().Contain("class=\"auth-wrap\"");
+        html.Should().Contain("class=\"brand\"");
+        html.Should().Contain("class=\"signet-mark\"");
+        html.Should().Contain("brand-title\">Softwareschmiede Status</div>");
+        html.Should().Contain("class=\"auth-card\"");
+        html.Should().NotContain("/register");
+    }
+
+    /// <summary>Die Registrierungsseite ist eine Ersteinrichtungs-Karte mit
+    /// Hinweis-Block zum einmaligen Initialvorgang.</summary>
+    [Fact]
+    public void RenderRegister_SetupCardWithHintBlock()
+    {
+        var html = AuthPagesComposer.RenderRegister("__RequestVerificationToken", "tok-1");
+
+        html.Should().Contain("class=\"auth-card\"");
+        html.Should().Contain("<h1>Ersteinrichtung</h1>");
+        html.Should().Contain("class=\"note\"");
+        html.Should().Contain("Einmaliger Initialvorgang");
+        html.Should().Contain("<html lang=\"de\" data-theme=\"auto\">");
+    }
+
     /// <summary>Die Profilseite zeigt Benutzername/Stufe und das Passwort-Formular.</summary>
     [Fact]
     public void RenderProfile_ContainsUserAndPasswordForm()
@@ -84,20 +114,54 @@ public sealed class AuthPagesComposerTests
         html.Should().Contain("action=\"/logout\"");
     }
 
-    /// <summary>Die Anzeige-Sektion enthält das Theme-Auswahlfeld mit den drei
-    /// Optionen, der aktuelle Wert ist vorselektiert, das POST-Formular trägt
-    /// das Antiforgery-Feld.</summary>
+    /// <summary>Die Farbschema-Sektion enthält die Theme-Auswahl als drei
+    /// radio-basierte Optionskarten (JS-frei), der aktuelle Wert ist
+    /// vorselektiert, das POST-Formular trägt das Antiforgery-Feld und den
+    /// unveränderten Feldnamen <c>theme</c>.</summary>
     [Fact]
-    public void RenderProfile_ShowsThemeSelectWithCurrentValue()
+    public void RenderProfile_ShowsThemeOptionCardsWithCurrentValue()
     {
         var html = AuthPagesComposer.RenderProfile(User(theme: ThemePreference.Dark));
 
         html.Should().Contain("action=\"/profile/theme\"");
-        html.Should().Contain("<select name=\"theme\">");
-        html.Should().Contain("<option value=\"auto\">Automatisch (System)</option>");
-        html.Should().Contain("<option value=\"light\">Light</option>");
-        html.Should().Contain("<option value=\"dark\" selected>Dark</option>");
+        html.Should().Contain("class=\"opt-grid\"");
+        html.Should().Contain("<input type=\"radio\" name=\"theme\" value=\"auto\">");
+        html.Should().Contain("<input type=\"radio\" name=\"theme\" value=\"light\">");
+        html.Should().Contain("<input type=\"radio\" name=\"theme\" value=\"dark\" checked>");
+        html.Should().NotContain("<select name=\"theme\">");
         html.Should().Contain("name=\"__RequestVerificationToken\" value=\"token-value\"");
+    }
+
+    /// <summary>Jede Theme-Optionskarte ist eine <c>label.opt-card</c> mit
+    /// Optionsnamen und Kurzbeschreibung — anklickbar ohne JavaScript.</summary>
+    [Fact]
+    public void RenderProfile_ThemeOptionCards_HaveLabelsAndDescriptions()
+    {
+        var html = AuthPagesComposer.RenderProfile(User(theme: ThemePreference.Light));
+
+        html.Should().Contain("class=\"opt-card\"");
+        html.Should().Contain("class=\"opt-name\">Automatisch</span>");
+        html.Should().Contain("class=\"opt-name\">Hell</span>");
+        html.Should().Contain("class=\"opt-name\">Dunkel</span>");
+        html.Should().Contain("class=\"opt-desc\"");
+        html.Should().Contain("value=\"light\" checked>");
+    }
+
+    /// <summary>Die Profilseite gliedert sich in die drei Karten
+    /// Kontoinformation, Farbschema und Passwort ändern — ohne Felder ohne
+    /// Datenquelle (kein Erstellt-/Anmeldedatum, kein 2FA).</summary>
+    [Fact]
+    public void RenderProfile_HasAccountThemeAndPasswordCards()
+    {
+        var html = AuthPagesComposer.RenderProfile(User());
+
+        html.Should().Contain("<h2>Kontoinformation</h2>");
+        html.Should().Contain("<h2>Farbschema</h2>");
+        html.Should().Contain("<h2>Passwort ändern</h2>");
+        html.Should().Contain("class=\"kv-grid\"");
+        html.Should().NotContain("Erstellt");
+        html.Should().NotContain("Letzte Anmeldung");
+        html.Should().NotContain("2FA");
     }
 
     /// <summary>Ein Benutzer mit Dark-Einstellung erhält <c>data-theme="dark"</c>
@@ -134,26 +198,63 @@ public sealed class AuthPagesComposerTests
         html.Should().NotContain("action=\"/logout\"");
     }
 
-    /// <summary>Die Profilseite zeigt die Stufe als deutschen Anzeigenamen,
-    /// nicht den internen Rollen-Schlüssel.</summary>
+    /// <summary>Die Profilseite zeigt die Stufe als Rollen-Badge mit deutschem
+    /// Anzeigenamen, nicht den internen Rollen-Schlüssel.</summary>
     [Fact]
     public void RenderProfile_Watcher_ShowsDisplayName()
     {
         var html = AuthPagesComposer.RenderProfile(User(isAdmin: false));
 
         // Das Ü wird HTML-encodiert ausgegeben.
-        html.Should().Contain("Stufe &#220;berwacher");
-        html.Should().NotContain("Ueberwacher");
+        html.Should().Contain("class=\"role-chip watcher\">&#220;berwacher</span>");
+        html.Should().NotContain(">Ueberwacher<");
     }
 
-    /// <summary>Die Access-Denied-Seite nennt den Grund und verlinkt zur Status-Übersicht.</summary>
+    /// <summary>Die Access-Denied-Seite nennt den Grund als zentrierte
+    /// 403-Fehlerkarte und verlinkt zur Status-Übersicht.</summary>
     [Fact]
     public void RenderAccessDenied_ContainsReasonAndLink()
     {
         var html = AuthPagesComposer.RenderAccessDenied(User(isAdmin: false));
 
         html.Should().Contain("Zugriff verweigert");
+        html.Should().Contain("class=\"error-card\"");
+        html.Should().Contain("err-num\">403</span>");
         html.Should().Contain("href=\"/\"");
+    }
+
+    /// <summary>Bei angemeldetem Benutzer enthält die Access-Denied-Seite die
+    /// Sicherheitsdiagnose-Karte mit Benutzername, aktueller Berechtigung und
+    /// erforderlicher Rolle.</summary>
+    [Fact]
+    public void RenderAccessDenied_WithUser_ShowsDiagnosticsCard()
+    {
+        var html = AuthPagesComposer.RenderAccessDenied(User(isAdmin: false));
+
+        html.Should().Contain("Sicherheitsdiagnose");
+        html.Should().Contain("Angemeldeter Benutzer:");
+        html.Should().Contain("diag-value\">tester</span>");
+        html.Should().Contain("Aktuelle Berechtigung:");
+        html.Should().Contain("class=\"role-chip watcher\">&#220;berwacher</span>");
+        html.Should().Contain("Erforderliche Rolle:");
+        html.Should().Contain("diag-pill\">Administration</span>");
+    }
+
+    /// <summary>Die anonyme Access-Denied-Variante zeigt keine
+    /// benutzerbezogenen Felder, keine Navigation und bleibt bei
+    /// <c>data-theme="auto"</c>.</summary>
+    [Fact]
+    public void RenderAccessDenied_Anonymous_OmitsDiagnostics()
+    {
+        var html = AuthPagesComposer.RenderAccessDenied();
+
+        html.Should().Contain("Zugriff verweigert");
+        // '>...<'-Begrenzung: der CSS-Kommentar „Sicherheitsdiagnose-Block"
+        // enthält das Wort ebenfalls — geprüft wird das Fehlen des Markups.
+        html.Should().NotContain(">Sicherheitsdiagnose<");
+        html.Should().NotContain("Angemeldeter Benutzer");
+        html.Should().Contain("<html lang=\"de\" data-theme=\"auto\">");
+        html.Should().NotContain("<nav class=\"shell-nav\"");
     }
 
     /// <summary>Die Access-Denied-Seite eines Überwachers zeigt die Shell mit
@@ -169,15 +270,22 @@ public sealed class AuthPagesComposerTests
         html.Should().NotContain("class=\"nav-group\"");
     }
 
-    /// <summary>Die Fehlerseite für abgelaufene Formulare erklärt die Ursache
-    /// und verlinkt zurück zur Status-Übersicht.</summary>
+    /// <summary>Die Fehlerseite für abgelaufene Formulare ist eine zentrierte
+    /// Erklärungskarte mit Ursachen-Hinweis und Aktions-Links
+    /// (Status-Übersicht, Anmeldung) — anonym ohne Navigation.</summary>
     [Fact]
     public void RenderFormExpired_ContainsReasonAndLink()
     {
         var html = AuthPagesComposer.RenderFormExpired();
 
+        html.Should().Contain("class=\"error-card\"");
         html.Should().Contain("abgelaufen");
+        html.Should().Contain("Häufige Ursache");
         html.Should().Contain("neu");
+        html.Should().Contain("class=\"actions\"");
         html.Should().Contain("href=\"/\"");
+        html.Should().Contain("href=\"/login\"");
+        html.Should().Contain("<html lang=\"de\" data-theme=\"auto\">");
+        html.Should().NotContain("<nav class=\"shell-nav\"");
     }
 }

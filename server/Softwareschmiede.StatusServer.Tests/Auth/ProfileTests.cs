@@ -77,7 +77,7 @@ public sealed class ProfileTests
 
         var profileHtml = await client.FollowRedirectAsync(saved, ct);
         profileHtml.Should().Contain("Anzeigeeinstellung wurde gespeichert");
-        profileHtml.Should().Contain("<option value=\"dark\" selected>");
+        profileHtml.Should().Contain("value=\"dark\" checked>");
 
         (await client.Http.GetStringAsync("/", ct)).Should().Contain("data-theme=\"dark\"");
         (await client.Http.GetStringAsync("/admin/users", ct)).Should().Contain("data-theme=\"dark\"");

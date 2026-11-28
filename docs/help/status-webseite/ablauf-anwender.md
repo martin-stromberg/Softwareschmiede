@@ -47,10 +47,10 @@
 ### 4. Farbschema einstellen
 
 1. Klicke in der Navigationszeile auf **Profil**.
-2. Wähle unter **Anzeige → Farbschema** eine der drei Einstellungen:
-   **Automatisch (System)** (folgt der Hell-/Dunkel-Einstellung des Geräts,
-   voreingestellt), **Light** oder **Dark**.
-3. Klicke **Anzeige speichern** — die Bestätigung „Die Anzeigeeinstellung
+2. Wähle in der Karte **Farbschema** eine der drei Optionskarten:
+   **Automatisch** (folgt der Hell-/Dunkel-Einstellung des Geräts,
+   voreingestellt), **Hell** oder **Dunkel** — die aktive Karte ist markiert.
+3. Klicke **Schema speichern** — die Bestätigung „Die Anzeigeeinstellung
    wurde gespeichert." erscheint; alle Seiten erscheinen ab dem nächsten
    Aufruf im gewählten Schema.
 
