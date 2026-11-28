@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<title>Projektstatus — Status-Webseite UI-Redesign (Issue #500)</title>
+<style>
+body { font-family: system-ui, sans-serif; max-width: 900px; margin: 2rem auto; padding: 0 1rem; color: #1a202c; }
+h1 { font-size: 1.4rem; }
+.meta { color: #4a5568; font-size: .9rem; }
+.bar { height: 14px; background: #e2e8f0; border-radius: 7px; overflow: hidden; margin: 1rem 0; }
+.bar > div { height: 100%; background: #2563eb; width: 0%; }
+table { border-collapse: collapse; width: 100%; margin-top: 1rem; }
+th, td { border: 1px solid #e2e8f0; padding: .5rem .75rem; text-align: left; font-size: .9rem; }
+th { background: #f7fafc; }
+.offen { color: #b7791f; } .fertig { color: #276749; } .arbeit { color: #2b6cb0; } .blockiert { color: #c53030; }
+code { background: #edf2f7; padding: 0 .3em; border-radius: 3px; font-size: .85em; }
+</style>
+</head>
+<body>
+<h1>Status-Webseite UI-Redesign — Umsetzung Stitch-Entwurf „Precision Operations"</h1>
+<p class="meta">Basisbranch: <code>task/issue-500-…-feat-frischeres-ui-design-fuer</code> · Issue #500 · Draft-PR #510 ·
+Design-Referenz: <code>docs/design/status-webseite-stitch/</code></p>
+<h2>Fortschritt</h2>
+<div class="bar"><div></div></div>
+<p>0 von 4 Entwicklungsschritten abgeschlossen.</p>
+<table>
+<tr><th>#</th><th>Titel</th><th>Abhängigkeiten</th><th>Status</th></tr>
+<tr><td>1</td><td>Design-System-Basis — Theme-Tokens und gemeinsames Seitengerüst</td><td>—</td><td class="arbeit">In Arbeit</td></tr>
+<tr><td>2</td><td>Status-Übersicht: Instanzkarten, „Aktuelle Aufgaben", „Letzte SCM-Ereignisse", GitHub-Bereich, Leer-Zustand</td><td>1</td><td class="offen">Offen</td></tr>
+<tr><td>3</td><td>Auth- und Fehlerseiten: Login, Registrierung, Profil, Zugriff verweigert, Formular abgelaufen</td><td>1</td><td class="offen">Offen</td></tr>
+<tr><td>4</td><td>Admin-Seiten: Benutzer, Tokens, Einstellungen, Update-Installation</td><td>1</td><td class="offen">Offen</td></tr>
+</table>
+<h2>Entscheidungen (Gap-Analyse OF-1..7)</h2>
+<ul>
+<li>Nur Felder mit Datenquelle rendern (kein Host/OS/PID/Latenz; AppVersion + RunningAutomationsCount vorhanden)</li>
+<li>Keine TSK-ID-Spalte — Issue-/PR-Referenzen als Primärbezug</li>
+<li>Filter/Suche = Nicht-Ziel</li>
+<li>Ist-Section „Offene Pull Requests" bleibt als GitHub-Untersection erhalten</li>
+<li>GitHub-Extras ohne Quelle (Workflow-Runs, Rate-Limit-Reset) wegfallen</li>
+<li>Nur Ist-Aktionen; einzige Endpunkt-Anpassung: Pflicht-Checkbox bei Token-Widerruf (confirm-Muster)</li>
+<li>status/login nach PNG + Design-System (HTML-Referenz fehlt)</li>
+</ul>
+</body>
+</html>
