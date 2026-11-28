@@ -78,7 +78,7 @@ internal static class PageShell
   --button-fg: #0b1c30;
   --danger: #ff897d;
   --ok-bg: #0b3d22; --ok-fg: #7ffc97;
-  --err-bg: #5c1512; --err-fg: #ffb4ab;
+  --err-bg: #5c1512; --err-fg: #ffb4ab; --err-border: #ff897d44;
   --warn-bg: #43320a; --warn-fg: #f0cd70;
   --pause-bg: #29395c; --pause-fg: #a3adc4;
   --hover: #1d2a44; --shadow: rgba(0,0,0,.5);
@@ -136,7 +136,6 @@ form.nav-logout button:hover { background: var(--err-bg); color: var(--err-fg);
 .page-head .crumb { font-size: 12px; color: var(--muted-faint); margin-bottom: 5px; }
 .page-head .title-row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
 .page-head h1 { font-size: 22px; font-weight: 600; letter-spacing: -.01em; }
-.inst-row { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
 footer.page-foot { margin-top: 34px; font-size: 11.5px; color: var(--muted-faint);
   display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
 footer.page-foot a.reload { color: var(--muted); font-weight: 600; }

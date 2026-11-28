@@ -29,7 +29,21 @@ Authentifizierte `Ueberwacher` auf Admin-Routen erhalten 403 mit der Seite
 
 **Beschreibung:** Server-gerenderte HTML-Status-Seite (Meta-Refresh
 `Page:RefreshSeconds`), inkl. fixierter Kopfzeile mit Navigation und
-Abmelden-Formular.
+Abmelden-Formular. Aufbau der Seite: Gesamtstatus-Kopfzeile mit
+Status-Kennzeichen (online / teilweise veraltet / offline / „keine Daten"),
+der Bereich **App-Instanzen** mit je einer Instanzkarte (Name, Kurz-ID,
+Status- und Versions-Chip, letzter Kontakt, Zahl aktiver Automatisierungen —
+bei getrennten bzw. veralteten Instanzen mit Warnzeile), die instanz-
+übergreifende Tabelle **Aktuelle Aufgaben** (Aufgabe mit Issue-Referenz,
+Status, Substatus, Art/Zweck, Instanz, Repository, PR-Referenzen, letzter
+Heartbeat), der instanzübergreifende Feed **Letzte SCM-Ereignisse**
+(neueste zuerst, mit Status-Kennzeichen, Ereignis-Typ, verlinkter Referenz
+und Quell-Instanz) sowie je konfiguriertem Repository ein **GitHub**-Bereich
+(Letzte Releases, Offene Pull Requests; bei Abruffehlern eine Fehlerkarte
+mit Zeitpunkt und „Erneut prüfen"-Link). Ohne registrierte Instanzen zeigt
+der Bereich eine geführte Onboarding-Karte (Token erstellen → Token
+hinterlegen → Verbindung prüfen); der Link in die Token-Verwaltung erscheint
+nur für die Stufe Administration.
 
 **Authentifizierung:** Cookie, Policy `PageAccess`.
 
