@@ -13,10 +13,12 @@ namespace Softwareschmiede.Tests.E2E;
 
 /// <summary>
 /// Konsolidierter E2E-Test für die kompakte Aufgabenliste (Issue 288): dreizeilige Kachel mit
-/// Symbolen und Auftragsart-Badge (Symbol + Klartext), vollflächiger Kachelklick,
+/// Symbolen und Auftragsart-Badge (nur Symbol), vollflächiger Kachelklick,
 /// verschachtelter To-do-Button ohne Navigation, Moduswechsel (Datum/Repository/KI/Art)
 /// in Seitenleiste und Dashboard inkl. Fallback-Gruppen, Persistenz beider
-/// AppEinstellung-Schlüssel und Wiederherstellung nach App-Neustart.
+/// AppEinstellung-Schlüssel und Wiederherstellung nach App-Neustart. Ergänzt um die
+/// Clipping-/Sichtbarkeits-Abnahme des OpenTodos-Buttons (Issue 516) und die
+/// Sichtbarkeit der Liste bei ein-/ausgeklappter Seitenleiste.
 /// </summary>
 public partial class End2EndTest
 {
@@ -127,6 +129,10 @@ public partial class End2EndTest
             }
 
             db.Todos.Add(new Todo { Id = Guid.NewGuid(), WorkItemId = workItemWithRepo.Id, Description = "Offenes Todo", CreatedAt = DateTimeOffset.UtcNow });
+            // Zwei offene Todos auf der freien Aufgabe erzeugen die breiteste
+            // OpenTodoLabelText-Variante „2 Todos" (N ≥ 2) für die Clipping-Abnahme.
+            db.Todos.Add(new Todo { Id = Guid.NewGuid(), WorkItemId = workItemWithoutRepo.Id, Description = "Offenes Todo 1", CreatedAt = DateTimeOffset.UtcNow });
+            db.Todos.Add(new Todo { Id = Guid.NewGuid(), WorkItemId = workItemWithoutRepo.Id, Description = "Offenes Todo 2", CreatedAt = DateTimeOffset.UtcNow });
             await db.SaveChangesAsync();
         }
 
@@ -142,12 +148,13 @@ public partial class End2EndTest
         Assert.False(string.IsNullOrWhiteSpace(menu.GetActiveTaskStatusGlyph(titleWithRepo)));
         Assert.Equal("KI Simulator", menu.GetActiveTaskAiPluginName(titleWithRepo));
 
-        // Auftragsart-Badge: Symbol + Klartext je Kachel (manuell angelegt → "✋ Manuell",
-        // per DB auf Alert gesetzt → "⚠ Alert").
+        // Auftragsart-Badge: nur das Symbol je Kachel (manuell angelegt → "✋",
+        // per DB auf Alert gesetzt → "⚠") — der Klartext-Anker existiert nicht mehr
+        // (Klartext nur noch per Tooltip/HelpText bzw. ViewModel-Ebene).
         Assert.Equal("✋", menu.GetActiveTaskKindSymbol(titleWithRepo));
-        Assert.Equal("Manuell", menu.GetActiveTaskKindLabel(titleWithRepo));
         Assert.Equal("⚠", menu.GetActiveTaskKindSymbol(titleWithoutRepo));
-        Assert.Equal("Alert", menu.GetActiveTaskKindLabel(titleWithoutRepo));
+        Assert.False(menu.HasActiveTaskKindLabel(titleWithRepo));
+        Assert.False(menu.HasActiveTaskKindLabel(titleWithoutRepo));
 
         // Verschachtelter To-do-Button: öffnet den Dialog, ohne die Kachel-Navigation auszulösen.
         menu.ClickOpenTodosButton(titleWithRepo);
@@ -169,6 +176,13 @@ public partial class End2EndTest
         menu.SetWorkItemsListsMode("Repository");
         menu.WaitForWorkItemsGroup("modi-repo", Medium);
         menu.WaitForWorkItemsGroup("Ohne Repository", Medium);
+
+        // Clipping-Nachweis an der schmalen Seitenleisten-Kachel: der OpenTodos-Button
+        // (hier „1 Todo") muss vollständig innerhalb der Kachel liegen und sichtbar sein —
+        // bei Platzmangel bricht die WrapPanel-Symbolzeile auf eine zweite Zeile um.
+        // Die Repo-Aufgabe ist das einzige Element der Nicht-Fallback-Gruppe „modi-repo"
+        // und steht damit oben in der Liste — ohne Scrollen sichtbar.
+        AssertOpenTodosInsideTile(menu.GetWorkItemTile(titleWithRepo), menu.GetOpenTodosButton(titleWithRepo));
 
         // Aufgehobene 20er-Kappung + Prioritätsstaffel innerhalb einer Gruppe:
         // Die Gruppe „Ohne Repository" enthält 21 laufende, die klärungsbedürftige freie
@@ -203,15 +217,57 @@ public partial class End2EndTest
         Assert.Equal(titleWithoutRepo, flatOrder[laufendeTitel.Count]);
         Assert.Equal(otherTitles.ToHashSet(), flatOrder.Skip(laufendeTitel.Count + 1).ToHashSet());
 
+        // Kein Badge bei unbestimmbarer Auftragsart: die Lauf-Aufgaben werden ohne Kind
+        // geseedet (WorkItemKind.Unspecified → KindSymbol = null → Badge ausgeblendet).
+        Assert.False(menu.HasActiveTaskKindSymbol(runningTitles[0]));
+
         // Fußzeilen-Zähler ohne frühere Kappung: 22 laufende Automatisierungen.
         menu.WaitForAutoShutdownRunningCountText($"{laufendeTitel.Count} laufende Automatisierung(en)", Long);
         CaptureEvidence(mainWindow, "02-seitenleiste-flach-staffel-zaehler.png");
+
+        // Clipping-Nachweis an der breitesten Label-Variante („2 Todos"): die freie Aufgabe
+        // liegt in der flachen Liste an Position ~23 von 25 — unterhalb des Viewports —
+        // und wird daher vorab ans Listenende gescrollt.
+        var menuList = mainWindow.FindFirstDescendant(cf => cf.ByAutomationId("ActiveWorkItemsListMenu"))!;
+        ScrollWorkItemIntoView(menuList, titleWithoutRepo);
+        var todosButtonFrei = menu.GetOpenTodosButton(titleWithoutRepo);
+        Assert.Equal("2 Todos", todosButtonFrei.HelpText);
+        AssertOpenTodosInsideTile(menu.GetWorkItemTile(titleWithoutRepo), todosButtonFrei);
+        CaptureEvidence(mainWindow, "06-seitenleiste-gescrollt-opentodos-sichtbar.png");
+
+        // Bei eingeklappter Seitenleiste (48 px) ist die Aufgabenliste vollständig
+        // ausgeblendet; nach dem Aufklappen erscheint sie wieder.
+        menu.EnsureNavigationCollapsed();
+        Assert.False(menu.IsActiveWorkItemsListVisible(),
+            "Bei eingeklappter Seitenleiste darf die Aufgabenliste nicht sichtbar sein.");
+        CaptureEvidence(mainWindow, "07-seitenleiste-zugeklappt-ohne-aufgabenliste.png");
+        menu.EnsureNavigationExpanded();
+        Assert.True(menu.IsActiveWorkItemsListVisible(),
+            "Nach dem Aufklappen muss die Aufgabenliste wieder sichtbar sein.");
 
         // Moduswechsel Dashboard: eigene RadioButtons, eigener Persistenzschlüssel.
         var dashboard = menu.NavigateToDashboard();
         dashboard.SetWorkItemsListsMode("Repository");
         dashboard.WaitForWorkItemsGroup("modi-repo", Medium);
         dashboard.WaitForWorkItemsGroup("Ohne Repository", Medium);
+
+        // Dashboard-Einbettung (gleiches Kachel-Template): die Repo-Aufgabe steht im
+        // gruppierten Modus oben — der OpenTodos-Button muss ohne Clipping sichtbar und
+        // die Symbolzeile bei verfügbarer Breite einzeilig bleiben (Top des Buttons ≈
+        // Top des Status-Glyphs — der einzige Zeilen-Anker ohne Visibility-Bindung).
+        var dashboardList = mainWindow.FindFirstDescendant(cf => cf.ByAutomationId("ActiveWorkItemsListDashboard"))!;
+        var dashboardStatusGlyph = WaitForElement(
+            dashboardList,
+            cf => cf.ByAutomationId($"ActiveWorkItemStatusGlyph_{titleWithRepo}"),
+            Medium);
+        var dashboardTodosButton = menu.GetOpenTodosButton(titleWithRepo, "ActiveWorkItemsListDashboard");
+        AssertOpenTodosInsideTile(
+            menu.GetWorkItemTile(titleWithRepo, "ActiveWorkItemsListDashboard"),
+            dashboardTodosButton);
+        Assert.True(
+            Math.Abs(dashboardTodosButton.BoundingRectangle.Top - dashboardStatusGlyph.BoundingRectangle.Top) <= 2,
+            $"Die Dashboard-Symbolzeile muss einzeilig bleiben (OpenTodos-Top={dashboardTodosButton.BoundingRectangle.Top}, StatusGlyph-Top={dashboardStatusGlyph.BoundingRectangle.Top}).");
+
         CaptureEvidence(mainWindow, "03-dashboard-repository-gruppen.png");
 
         // Scroll-Nachweis der unbegrenzten Liste: Die Dashboard-Aufgabenliste liegt im
@@ -374,6 +430,55 @@ public partial class End2EndTest
         projectDetailForDelete.Menu.NavigateToDashboard();
 
         return restartedWindow;
+    }
+
+    /// <summary>Scrollt die Kachel '<paramref name="taskTitle"/>' in der übergebenen
+    /// Aufgabenliste in den sichtbaren Bereich: <c>SetScrollPercent</c> auf den umgebenden
+    /// ScrollViewer (kein <c>ScrollItemPattern</c> — am Kachel-Button-Peer nicht garantiert)
+    /// und anschließender Poll, bis der 'OpenTodos:{titel}'-Button nicht mehr
+    /// <c>IsOffscreen</c> meldet. Die Elemente werden pro Iteration neu gesucht, da
+    /// UIA-Elemente beim Scrollen ersetzt werden können.</summary>
+    /// <param name="listenElement">Die Listenwurzel (z. B. 'ActiveWorkItemsListMenu').</param>
+    /// <param name="taskTitle">Der Titel der Aufgabe.</param>
+    /// <exception cref="TimeoutException">Der Button blieb nach dem Scrollen unsichtbar.</exception>
+    private static void ScrollWorkItemIntoView(AutomationElement listenElement, string taskTitle)
+    {
+        var kachel = listenElement.FindFirstDescendant(cf => cf.ByName($"WorkItemNavigate:{taskTitle}"))
+            ?? throw new TimeoutException($"Die Kachel 'WorkItemNavigate:{taskTitle}' wurde in der Liste nicht gefunden.");
+        var scrollViewer = FindAncestorScrollViewer(kachel)
+            ?? throw new TimeoutException($"Kein umgebender ScrollViewer für 'WorkItemNavigate:{taskTitle}' gefunden.");
+        scrollViewer.Patterns.Scroll.Pattern.SetScrollPercent(ScrollPatternConstants.NoScroll, 100);
+
+        var deadline = DateTime.UtcNow + Medium;
+        while (DateTime.UtcNow < deadline)
+        {
+            var button = listenElement.FindFirstDescendant(cf => cf.ByName($"OpenTodos:{taskTitle}"));
+            if (button is not null && !button.IsOffscreen)
+                return;
+
+            Thread.Sleep(200);
+        }
+
+        throw new TimeoutException(
+            $"Der 'OpenTodos:{taskTitle}'-Button blieb nach dem Scrollen ans Listenende unsichtbar.");
+    }
+
+    /// <summary>Prüft, dass der 'OpenTodos'-Button sichtbar und vollständig innerhalb der
+    /// Kachel-Button-Bounds liegt (Toleranz ~4 px wegen Margin="4" des Kachel-Buttons).</summary>
+    /// <param name="tileButton">Das Element des 'WorkItemNavigate:{titel}'-Kachel-Buttons.</param>
+    /// <param name="todosButton">Das Element des 'OpenTodos:{titel}'-Buttons.</param>
+    private static void AssertOpenTodosInsideTile(AutomationElement tileButton, AutomationElement todosButton)
+    {
+        Assert.False(todosButton.IsOffscreen,
+            $"Der OpenTodos-Button ({todosButton.BoundingRectangle}) darf nicht IsOffscreen sein.");
+        var tileBounds = tileButton.BoundingRectangle;
+        var buttonBounds = todosButton.BoundingRectangle;
+        Assert.True(
+            buttonBounds.Left >= tileBounds.Left - 4
+            && buttonBounds.Right <= tileBounds.Right + 4
+            && buttonBounds.Top >= tileBounds.Top - 4
+            && buttonBounds.Bottom <= tileBounds.Bottom + 4,
+            $"Der OpenTodos-Button ({buttonBounds}) muss vollständig innerhalb der Kachel ({tileBounds}) liegen.");
     }
 
     /// <summary>Sucht das erste übergeordnete Element mit Scroll-Pattern (den umgebenden
