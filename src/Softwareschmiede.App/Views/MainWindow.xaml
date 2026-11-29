@@ -164,15 +164,17 @@
                     </StackPanel>
                 </StackPanel>
 
-                <ScrollViewer Grid.Row="1"
-                              VerticalScrollBarVisibility="Auto"
-                              HorizontalScrollBarVisibility="Disabled"
-                              Visibility="{Binding IsDashboardVisible, Converter={StaticResource InverseBoolToVisibilityConverter}}">
-                    <controls:ActiveTasksListControl ItemsSource="{Binding ActiveWorkItemsList}"
-                                                      NavigateCommand="{Binding NavigateToWorkItemCommand}"
-                                                      ListMode="{Binding WorkItemListMode}"
-                                                      AutomationProperties.AutomationId="ActiveWorkItemsListMenu" />
-                </ScrollViewer>
+                <Grid Grid.Row="1"
+                      Visibility="{Binding IsNavigationExpanded, Converter={StaticResource BoolToVisibilityConverter}}">
+                    <ScrollViewer VerticalScrollBarVisibility="Auto"
+                                  HorizontalScrollBarVisibility="Disabled"
+                                  Visibility="{Binding IsDashboardVisible, Converter={StaticResource InverseBoolToVisibilityConverter}}">
+                        <controls:ActiveTasksListControl ItemsSource="{Binding ActiveWorkItemsList}"
+                                                          NavigateCommand="{Binding NavigateToWorkItemCommand}"
+                                                          ListMode="{Binding WorkItemListMode}"
+                                                          AutomationProperties.AutomationId="ActiveWorkItemsListMenu" />
+                    </ScrollViewer>
+                </Grid>
 
                 <StackPanel Grid.Row="2"
                             Margin="4,8,4,8">

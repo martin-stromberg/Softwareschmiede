@@ -820,11 +820,11 @@ Ablauf in `WorkItemService.GetActiveWorkItemsAsync()`:
 ### Seitenleisten-Rendering (MainWindow.xaml / ActiveTasksListControl)
 
 Beteiligte Komponenten:
-- `MainWindow.xaml` — Seitenleiste mit Sektions-Titel „Aktive Aufgaben", drei Modus-`RadioButton`s und `ActiveTasksListControl`
+- `MainWindow.xaml` — Seitenleiste mit Sektions-Titel „Aktive Aufgaben", vier Modus-`RadioButton`s und `ActiveTasksListControl`
 - `ActiveTasksListControl.xaml` — geteiltes Control mit `ItemsControl`, Kachel-Templates (`WorkItemsTileTemplate`, `WorkItemsTileContentTemplate`) und `GroupStyle`
 - `MainWindowViewModel.ActiveWorkItemsList` — Binding-Quelle (`ObservableCollection<ActiveWorkItemPanelItem>`)
 - `MainWindowViewModel.WorkItemListMode` — gebunden an die Dependency Property `ListMode` des Controls
-- `MainWindowViewModel.IsDashboardVisible` — computed Property, steuert Sichtbarkeit der Sektion
+- `MainWindowViewModel.IsDashboardVisible` — computed Property, steuert die Sichtbarkeit der Sektion gemeinsam mit `MainWindowViewModel.IsNavigationExpanded` (eingeklappte 48-px-Navigation blendet die Liste zusätzlich aus)
 - `AiExecutionStatusSymbolConverter` — liefert den Status-Glyph (`⏸`/`⏳`/`▶`/`✓`)
 - `AiExecutionStatusConverter` — liefert den Volltext für Tooltip/`AutomationProperties.HelpText`
 
@@ -837,9 +837,9 @@ Ablauf:
 6. Für jedes `ActiveWorkItemPanelItem` wird `WorkItemsTileTemplate` angewendet — ein vollflächiger `Button` (`AutomationProperties.Name="WorkItemNavigate:{Title}"`, `Cursor="Hand"`, `Command={Binding NavigateCommand}` mit `CommandParameter={Binding Id}`) mit eigenem `ControlTemplate` (bisheriger `Border` inkl. `IsActive`/`IsPaused`-Triggern, Hover-/Pressed-Feedback). Das `WorkItemsTileContentTemplate` rendert drei Zeilen:
    - `TextBlock` zeigt `Title` (mit Ellipsis bei Überlauf)
    - `TextBlock` zeigt `RepositoryName` (Repository-Name, Fallback Projektname)
-   - horizontale Symbolzeile: Auftragsart-Badge (`Border` mit horizontalem `StackPanel`: Symbol-`TextBlock` `KindSymbol` mit `AutomationId="ActiveWorkItemKindSymbol_{Title}"` vor dem Klartext-`TextBlock` `KindLabel` mit `AutomationId="ActiveWorkItemKindLabel_{Title}"`; Tooltip/`HelpText` „Auftragsart: {KindLabel}", `AutomationId="ActiveWorkItemKind_{Title}"` am Border, ausgeblendet wenn `KindLabel` leer — z. B. „✋ Manuell"), SCM-Glyph (`ScmPluginSymbol`, Tooltip/`HelpText` „SCM: {ScmPluginName}", `AutomationId="ActiveWorkItemScmPlugin_{Title}"`, ausgeblendet wenn leer), KI-Glyph (`AiPluginSymbol`, Tooltip „KI: {KiPluginName}", `AutomationId="ActiveWorkItemAiPlugin_{Title}"`), Status-Glyph via `AiExecutionStatusSymbolConverter` (`AutomationProperties.Name="WorkItemStatus:{Title}"`, Volltext via `AiExecutionStatusConverter` in Tooltip/`HelpText`, `StatusTransitionAnimation.Status` am Symbol-Converter) und der `OffeneTodos:{Title}`-Button (`Command` + `Click`-Handler mit `e.Handled = true`, damit der Klick nicht die Kachel-Navigation auslöst)
-7. Sichtbarkeit gesteuert durch `IsDashboardVisible`:
-   - Wenn `CurrentView is DashboardViewModel`: `Visibility=Collapsed`
+   - Symbolzeile in einem `WrapPanel` (bricht bei Platzmangel auf Folgezeilen um, statt am Kachelrand zu clippen): Auftragsart-Badge (`Border`, darin nur der Symbol-`TextBlock` `KindSymbol` mit `AutomationId="ActiveWorkItemKindSymbol_{Title}"`; Tooltip/`HelpText` „Auftragsart: {KindLabel}", `AutomationId="ActiveWorkItemKind_{Title}"` am Border, ausgeblendet wenn `KindSymbol` `null` — z. B. „✋"), SCM-Glyph (`ScmPluginSymbol`, Tooltip/`HelpText` „SCM: {ScmPluginName}", `AutomationId="ActiveWorkItemScmPlugin_{Title}"`, ausgeblendet wenn leer), KI-Glyph (`AiPluginSymbol`, Tooltip „KI: {KiPluginName}", `AutomationId="ActiveWorkItemAiPlugin_{Title}"`), Status-Glyph via `AiExecutionStatusSymbolConverter` (`AutomationProperties.Name="WorkItemStatus:{Title}"`, Volltext via `AiExecutionStatusConverter` in Tooltip/`HelpText`, `StatusTransitionAnimation.Status` am Symbol-Converter) und der `OpenTodos:{Title}`-Button (`Command` + `Click`-Handler mit `e.Handled = true`, damit der Klick nicht die Kachel-Navigation auslöst)
+7. Sichtbarkeit gesteuert durch `!IsDashboardVisible` ∧ `IsNavigationExpanded` (verschachtelter Container: äußerer `Grid` an `IsNavigationExpanded` via `BoolToVisibilityConverter`, innerer `ScrollViewer` an `IsDashboardVisible` via `InverseBoolToVisibilityConverter`):
+   - Wenn `CurrentView is DashboardViewModel` oder die Navigation eingeklappt ist (48 px): `Visibility=Collapsed`
    - Sonst: `Visibility=Visible`
 
 ### Anzeigemodus und Gruppierung
@@ -862,7 +862,7 @@ Ablauf bei Moduswechsel:
 4. Durch die Item-Sortierung erscheinen die Gruppen alphabetisch — im Modus „Art" dagegen in der festen Enum-Reihenfolge von `KindSortOrder` (`Manual`, `Instruction`, `PullRequest`, `Alert`, `IssuePreparation`) — mit der Fallback-Gruppe (`WorkItemListLayout.WithoutRepository` / `NotExecuted` / `WithoutKind`) am Ende; das `Priority`-Kriterium (`ActiveWorkItemPriority`: `Running` = 0, `NeedsClarification` = 1, `Other` = 2 — die aufsteigende Sortierreihenfolge ist die fachliche Staffel) sortiert in den Gruppenmodi innerhalb der Gruppe, im flachen `Datum`-Modus führt es die Liste; gruppen- und staffelintern gilt danach die Sortierung nach letzter Ausführung — identisch zur Datenquelle
 5. Die Gruppenheader werden über das `HeaderTemplate` gerendert (`CollectionViewGroup.Name`)
 
-Die Modus-Buttons in der Seitenleiste werden an `IsNavigationExpanded` gebunden — in der eingeklappten 48-px-Leiste sind sie verborgen. Da die Template-Anker (`WorkItemsGroup:*`, `WorkItemNavigate:*` u. a.) in beiden Ansichten existieren, sobald das Dashboard sichtbar ist, tragen die Controls die ansichtsspezifischen `AutomationId`s `ActiveWorkItemsListMenu` bzw. `ActiveWorkItemsListDashboard` als E2E-Scoping-Wurzeln; die Modus-Buttons heißen `WorkItemsMode:*` (Seitenleiste) vs. `DashboardWorkItemsMode:*` (Dashboard).
+Die Modus-Buttons in der Seitenleiste werden an `IsNavigationExpanded` gebunden — in der eingeklappten 48-px-Leiste sind sie verborgen; ebenso ist dort die gesamte Aufgabenliste ausgeblendet (Container-`Visibility` an `IsNavigationExpanded`). Da die Template-Anker (`WorkItemsGroup:*`, `WorkItemNavigate:*` u. a.) in beiden Ansichten existieren, sobald das Dashboard sichtbar ist, tragen die Controls die ansichtsspezifischen `AutomationId`s `ActiveWorkItemsListMenu` bzw. `ActiveWorkItemsListDashboard` als E2E-Scoping-Wurzeln; die Modus-Buttons heißen `WorkItemsMode:*` (Seitenleiste) vs. `DashboardWorkItemsMode:*` (Dashboard).
 
 ### Persistenz des Anzeigemodus
 
@@ -901,7 +901,7 @@ Ablauf in `MapActiveWorkItemPanelItem` — zusätzlich zu den bisherigen Feldern
 - `Kind` = `workItem.Kind` (Auftragsart der Aufgabe)
 - `KindGroupName` = `WorkItemListLayout.KindGroupName(workItem.Kind)` — deutscher Anzeigename als Gruppenname im Modus „Art" (Fallback `WithoutKind` für `Unspecified`/unbekannte Werte)
 - `KindSymbol` = `WorkItemListLayout.KindSymbol(workItem.Kind)` — Badge-Glyph (`Manual` → `✋`, `Instruction` → `📣`, `IssuePreparation` → `🔍`, `PullRequest` → `🔀`, `Alert` → `⚠`; `null` bei `Unspecified`/unbekannt)
-- `KindLabel` = leer, wenn `KindSymbol` `null` ist, sonst `KindGroupName(workItem.Kind)` — Badge-Text und Sichtbarkeitsbedingung des Badges
+- `KindLabel` = leer, wenn `KindSymbol` `null` ist, sonst `KindGroupName(workItem.Kind)` — Klartext-Quelle für Tooltip/`HelpText` „Auftragsart: {KindLabel}" (das Badge zeigt nur das Symbol; Sichtbarkeitsbedingung ist `KindSymbol`)
 - `SortierZeitpunkt` = `LastCliStartUtc ?? CreatedAt`
 
 Trigger zur Aktualisierung:
@@ -1080,8 +1080,8 @@ Ablauf:
    - `MainWindowViewModel.CurrentView = viewModel` wird gesetzt → navigiert zu `TaskDetailView`
    - `TaskDetailViewModel.WorkItemId = workItemId` wird gesetzt (triggert `LoadAsync()`)
 4. Nach dem Laden meldet `TaskDetailViewModel` den Aufgabentitel; `MainWindowViewModel.Title` wird auf `Softwareschmiede – {Aufgabentitel}` gesetzt
-5. `IsDashboardVisible` wird neu berechnet (Wert ändert sich zu `false`)
-6. Seitenleisten-Sektion wird ausgeblendet durch Visibility-Binding
+5. `IsDashboardVisible` wird neu berechnet (Wert ändert sich zu `false`, wenn zuvor das Dashboard aktiv war)
+6. Seitenleisten-Sektion wird durch Visibility-Binding eingeblendet (sofern die Navigation aufgeklappt ist — bei eingeklappter 48-px-Leiste bleibt die Liste ausgeblendet)
 
 ## To-Do-Listen-Verwaltung
 
