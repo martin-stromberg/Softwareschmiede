@@ -849,7 +849,7 @@ Beteiligte Komponenten:
 - `ActiveTasksListControl.ListMode` — Dependency Property, an `WorkItemListMode` des jeweiligen ViewModels gebunden
 - `WorkItemListLayout` — statische Hilfsklasse, liefert die Deskriptoren je Modus
 - `MainWindow.xaml` / `DashboardView.xaml` — je vier `RadioButton`s (`WorkItemsMode:{m}` bzw. `DashboardWorkItemsMode:{m}`), `IsChecked` via `EnumToBoolConverter` mit `ConverterParameter` an `WorkItemListMode` gebunden
-- `ItemsControl.GroupStyle` — `HeaderTemplate` mit Gruppenname; `AutomationProperties.Name="WorkItemsGroup:{Name}"` am `GroupItem`
+- `ItemsControl.GroupStyle` — `ContainerTemplate` des `GroupItem` mit `Expander` (Kopfzeile: Gruppenname + `(ItemCount)`); `AutomationProperties.Name="WorkItemsGroup:{Name}"` am `GroupItem` und `"WorkItemsGroupToggle:{Name}"` am `Expander`
 
 Ablauf bei Moduswechsel:
 1. `RadioButton`-Auswahl setzt `WorkItemListMode` im ViewModel (Zwei-Wege über `EnumToBoolConverter.ConvertBack`)
@@ -860,7 +860,7 @@ Ablauf bei Moduswechsel:
    - `Ki`: `PropertyGroupDescription(KiGruppenName)` + Sort `[AiGroupIsFallback asc, KiGruppenName asc, Priority asc, SortierZeitpunkt desc, Title asc, Id asc]`
    - `Art` (`Kind`): `PropertyGroupDescription(KindGroupName)` + Sort `[KindSortOrder asc, Priority asc, SortTimestamp desc, Title asc, Id asc]` — Gruppenköpfe bleiben Klartext (`KindGroupName` = deutscher Anzeigename der Auftragsart, Fallback „Ohne Auftragsart")
 4. Durch die Item-Sortierung erscheinen die Gruppen alphabetisch — im Modus „Art" dagegen in der festen Enum-Reihenfolge von `KindSortOrder` (`Manual`, `Instruction`, `PullRequest`, `Alert`, `IssuePreparation`) — mit der Fallback-Gruppe (`WorkItemListLayout.WithoutRepository` / `NotExecuted` / `WithoutKind`) am Ende; das `Priority`-Kriterium (`ActiveWorkItemPriority`: `Running` = 0, `NeedsClarification` = 1, `Other` = 2 — die aufsteigende Sortierreihenfolge ist die fachliche Staffel) sortiert in den Gruppenmodi innerhalb der Gruppe, im flachen `Datum`-Modus führt es die Liste; gruppen- und staffelintern gilt danach die Sortierung nach letzter Ausführung — identisch zur Datenquelle
-5. Die Gruppenheader werden über das `HeaderTemplate` gerendert (`CollectionViewGroup.Name`)
+5. Jede Gruppe wird über das `GroupStyle.ContainerTemplate` als `Expander` gerendert — Kopfzeile `{CollectionViewGroup.Name} ({ItemCount})`, Inhalt `ItemsPresenter` mit den Kacheln; der Zugeklappt-Zustand des `Expander` folgt dem ansichtsgebundenen Zustand (siehe „Persistenz des Zugeklappt-Zustands der Gruppen")
 
 Die Modus-Buttons in der Seitenleiste werden an `IsNavigationExpanded` gebunden — in der eingeklappten 48-px-Leiste sind sie verborgen; ebenso ist dort die gesamte Aufgabenliste ausgeblendet (Container-`Visibility` an `IsNavigationExpanded`). Da die Template-Anker (`WorkItemsGroup:*`, `WorkItemNavigate:*` u. a.) in beiden Ansichten existieren, sobald das Dashboard sichtbar ist, tragen die Controls die ansichtsspezifischen `AutomationId`s `ActiveWorkItemsListMenu` bzw. `ActiveWorkItemsListDashboard` als E2E-Scoping-Wurzeln; die Modus-Buttons heißen `WorkItemsMode:*` (Seitenleiste) vs. `DashboardWorkItemsMode:*` (Dashboard).
 
@@ -880,6 +880,32 @@ Ablauf beim Wiederherstellen:
 1. `MainWindowViewModel`-Konstruktor stößt `LoadSavedWorkItemsListModeAsync()` per `SafeFireAndForget` an; beim `DashboardViewModel` geschieht dies aus `Initialize`
 2. `WorkItemListModeBinding.LoadSavedValueAsync` liest den Wert über `LoadMenuModeAsync`/`LoadDashboardModeAsync`; `Enum.TryParse` (Groß-/Kleinschreibung tolerant) + `Enum.IsDefined` — fehlender oder ungültiger Wert fällt auf `Datum` zurück
 3. Der geladene Wert wird über den optionalen Dispatcher (UI-Thread) auf das Backing-Feld gesetzt und `ValueChanged` ausgelöst — ohne zurückzuschreiben; bei gruppiertem Start zeigt die Liste sofort Gruppenheader
+
+### Persistenz des Zugeklappt-Zustands der Gruppen
+
+Beteiligte Komponenten:
+- `WorkItemGroupCollapseState` — In-memory-Halter der zugeklappten Gruppenschlüssel je `WorkItemListMode` (`src/Softwareschmiede.App/Services/`); Gruppen ohne Eintrag gelten als aufgeklappt, `SetCollapsed` meldet nur effektive Änderungen, `Snapshot()` liefert die serialisierbare Momentaufnahme
+- `WorkItemGroupCollapseService` — Singleton (`App.xaml.cs`), liest/schreibt den Zustand je Ansicht als JSON-Sammelwert über `AppSettingService` in eigenen DI-Scopes (`IServiceScopeFactory`, Muster `WorkItemListModeService`/`DarkModeService`); Tolerant-Parsing: fehlender Wert, leerer String, ungültiges JSON, unbekannte Modus-Namen und Nicht-String-Elemente ergeben einen leeren Zustand bzw. werden je Eintrag ignoriert
+- `WorkItemGroupCollapseBinding` — ansichtsgebundener Zustandshalter nach `WorkItemListModeBinding`-Muster mit `ForMenu`/`ForDashboard`-Fabriken, `Changed`-Event, `LoadSavedStateAsync` mit Race-Guard `_changed` (vor und nach dem `await` geprüft) und Wiederherstellung ohne Write-Back; ohne injizierten Service reiner In-memory-Betrieb (Tests/Debug)
+- `AppSettingService.ActiveWorkItemsGroupCollapseKey` (`"aktiveaufgaben.gruppen.zugeklappt"`) / `ActiveWorkItemsGroupCollapseDashboardKey` (`"aktiveaufgaben.gruppen.zugeklappt.dashboard"`) — je Ansicht ein eigener Schlüssel, Wert = JSON-Objekt `{ "<WorkItemListMode-Name>": [ "<Gruppenschlüssel>", … ] }` (Enum-Namen direkt: `Repository`, `Ai`, `Kind`)
+- `ActiveTasksListControl.GroupCollapseState` — Dependency Property (Default `null`), in `MainWindow.xaml`/`DashboardView.xaml` an die `WorkItemGroupCollapse`-Property des jeweiligen ViewModels gebunden; der DP-Callback `OnGroupCollapseStateChanged` abonniert `binding.Changed` → `ApplyCollapseState()`
+- `WorkItemListLayout.ResolveGroupKey(mode, items)` — löst den gemeinsamen stabilen Schlüssel aller Elemente einer `CollectionViewGroup` auf; `null` bei uneinheitlichen Element-Schlüsseln (namensgleiche Gruppen mit divergenter Element-Identität), leeren Gruppen und im `Date`-Modus
+- `ActiveWorkItemPanelItem.RepositoryGroupKey`/`AiGroupKey`/`KindGroupKey` — stabile Persistenzschlüssel je Element (`repo:{GitRepositoryId}`/`repo:none`, `ai:{AiPluginPrefix}`/`ai:none`, `kind:{WorkItemKind-Enum-Name}`), abgeleitet in `WorkItemListLayout` und befüllt in `MainWindowViewModel.MapActiveWorkItemPanelItem`
+
+Ablauf beim Umschalten durch den Anwender:
+1. Klick auf den `Expander`-Kopf ändert `IsExpanded`; `OnGroupExpanderToggled` (`ActiveTasksListControl`) löst über `ResolveGroupKey(group)` den stabilen Schlüssel der `CollectionViewGroup` auf und ruft `GroupCollapseState.SetCollapsed(ListMode, key, collapsed)` — bei `null`-Schlüssel bleibt das Umschalten rein visuell und wird weder persistiert noch wiederhergestellt.
+2. `WorkItemGroupCollapseBinding.SetCollapsed` aktualisiert den Zustand, setzt `_changed`, feuert `Changed` und serialisiert den Gesamtzustand per `SafeFireAndForget` über `SaveMenuStateAsync`/`SaveDashboardStateAsync` — nur bei effektiver Änderung (das programmatische `IsExpanded`-Setzen beim Materialisieren feuert dasselbe `Expanded`/`Collapsed`-Event, ist aber idempotent und löst keinen Schreibzugriff aus).
+
+Ablauf beim Materialisieren einer Gruppe (Erstanzeige, Moduswechsel, View-Neuaufbau durch den 5-s-Refresh):
+1. `CreateView`/`OnListModeChanged` konfigurieren die `ListCollectionView` neu; das `ItemsControl` realisiert neue `GroupItem`-Container mit dem `Expander` aus dem `ContainerTemplate`.
+2. Der `Loaded`-Handler `OnGroupExpanderLoaded` setzt `IsExpanded` aus `GroupCollapseState.IsCollapsed(ListMode, ResolveGroupKey(group))` — Gruppen ohne gespeicherten Zustand bleiben aufgeklappt; `GroupCollapseState == null` (Design-/Testkontext ohne injizierten Service) → immer aufgeklappt, Toggle-Events werden ignoriert.
+
+Ablauf bei der Wiederherstellung nach App-Start:
+1. `MainWindowViewModel`-Konstruktor stößt `LoadSavedWorkItemGroupCollapseAsync()` per `SafeFireAndForget` an; beim `DashboardViewModel` geschieht dies aus `Initialize`.
+2. `WorkItemGroupCollapseBinding.LoadSavedStateAsync` lädt den Sammelwert (Race-Guard `_changed`, Dispatcher-Marshalling für die Seitenleiste) — ohne Write-Back.
+3. `Changed` → `ApplyCollapseState()` iteriert `_view.Groups` → `ItemContainerGenerator.ContainerFromItem(group)` → `Expander` im VisualTree → `IsExpanded` setzen; noch nicht realisierte Gruppen erhalten ihren Zustand beim Materialisieren über `OnGroupExpanderLoaded`.
+
+UIA-Anker: `GroupItem.OnApplyTemplate` findet den `Expander` im Template automatisch, und der `GroupItemAutomationPeer` exponiert ihn als `ExpandCollapse`-Provider — der bestehende Anker `WorkItemsGroup:{Name}` am `GroupItem` ist damit direkt per `ExpandCollapsePattern` schaltbar; zusätzlich trägt der `Expander` selbst `AutomationProperties.Name="WorkItemsGroupToggle:{Name}"`. Da `AutomationProperties` im früheren `HeaderTemplate` nicht im UIA-Baum auftauchten, liegt der gesamte Gruppenkopf im `ContainerTemplate` — ein `GroupStyle.HeaderTemplate` gibt es nicht mehr.
 
 ### Plugin-Symbol-Auflösung und Mapping
 
@@ -902,6 +928,9 @@ Ablauf in `MapActiveWorkItemPanelItem` — zusätzlich zu den bisherigen Feldern
 - `KindGroupName` = `WorkItemListLayout.KindGroupName(workItem.Kind)` — deutscher Anzeigename als Gruppenname im Modus „Art" (Fallback `WithoutKind` für `Unspecified`/unbekannte Werte)
 - `KindSymbol` = `WorkItemListLayout.KindSymbol(workItem.Kind)` — Badge-Glyph (`Manual` → `✋`, `Instruction` → `📣`, `IssuePreparation` → `🔍`, `PullRequest` → `🔀`, `Alert` → `⚠`; `null` bei `Unspecified`/unbekannt)
 - `KindLabel` = leer, wenn `KindSymbol` `null` ist, sonst `KindGroupName(workItem.Kind)` — Klartext-Quelle für Tooltip/`HelpText` „Auftragsart: {KindLabel}" (das Badge zeigt nur das Symbol; Sichtbarkeitsbedingung ist `KindSymbol`)
+- `RepositoryGroupKey` = `WorkItemListLayout.RepositoryGroupKey(workItem.GitRepositoryId)` — stabiler Persistenzschlüssel der Repository-Gruppe (`repo:{guid}`/`repo:none`)
+- `AiGroupKey` = `WorkItemListLayout.AiGroupKey(workItem.AiPluginPrefix)` — stabiler Persistenzschlüssel der KI-Gruppe aus dem rohen Prefix (`ai:{prefix}`/`ai:none`)
+- `KindGroupKey` = `WorkItemListLayout.KindGroupKey(workItem.Kind)` — stabiler Persistenzschlüssel der Auftragsart-Gruppe (`kind:{Enum-Name}`)
 - `SortierZeitpunkt` = `LastCliStartUtc ?? CreatedAt`
 
 Trigger zur Aktualisierung:

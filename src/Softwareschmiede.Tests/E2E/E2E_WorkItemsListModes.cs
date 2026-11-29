@@ -1,4 +1,6 @@
+using System.Text.Json;
 using FlaUI.Core.AutomationElements;
+using FlaUI.Core.Definitions;
 using FlaUI.Core.Patterns;
 using Microsoft.EntityFrameworkCore;
 using Softwareschmiede.Application.Services;
@@ -53,6 +55,7 @@ public partial class End2EndTest
 
         Guid workItemWithRepoId;
         Guid workItemWithoutRepoId;
+        Guid repoId;
         await using (var db = OpenTestDbContext())
         {
             var project = await db.Projects.SingleAsync(p => p.Name == projectName);
@@ -66,6 +69,7 @@ public partial class End2EndTest
                 Active = true
             };
             db.GitRepositories.Add(repo);
+            repoId = repo.Id;
 
             var workItemWithRepo = await db.WorkItems.SingleAsync(a => a.Title == titleWithRepo);
             workItemWithRepo.Status = WorkItemStatus.Started;
@@ -333,6 +337,47 @@ public partial class End2EndTest
             Assert.Equal("Repository", value);
         }
 
+        // Gruppen auf-/zuklappen (Issue 499): Der Gruppenkopf bleibt mit Name + Anzahl
+        // sichtbar, die Kacheln der zugeklappten Gruppe werden verborgen (IsOffscreen —
+        // sie bleiben im UIA-Rohbaum), andere Gruppen bleiben aufgeklappt.
+        menu.SetWorkItemsGroupCollapsed("Ohne Repository", true);
+        menu.WaitForWorkItemsGroupCollapseState("Ohne Repository", ExpandCollapseState.Collapsed, Medium);
+        menu.WaitForWorkItemsGroupCollapseState("modi-repo", ExpandCollapseState.Expanded, Medium);
+        Assert.Contains("Ohne Repository", menu.GetWorkItemsGroupsNames());
+        var zugeklappteGruppe = mainWindow
+            .FindFirstDescendant(cf => cf.ByAutomationId("ActiveWorkItemsListMenu"))!
+            .FindFirstDescendant(cf => cf.ByName("WorkItemsGroup:Ohne Repository"));
+        var verdeckteKachel = zugeklappteGruppe
+            ?.FindFirstDescendant(cf => cf.ByName($"WorkItemNavigate:{titleWithoutRepo}"));
+        Assert.True(verdeckteKachel is null || verdeckteKachel.IsOffscreen,
+            "Die Kacheln einer zugeklappten Gruppe dürfen nicht mehr sichtbar sein.");
+        CaptureEvidence(mainWindow, "04-seitenleiste-gruppe-zugeklappt.png");
+
+        // Der Zustand ist modus-dimensioniert: nach einem Moduswechsel und zurück bleibt
+        // die Repository-Gruppe zugeklappt, ohne dass ein erneutes Zuklappen nötig wäre.
+        menu.SetWorkItemsListsMode("AI");
+        menu.WaitForWorkItemsGroup("KI Simulator", Medium);
+        menu.SetWorkItemsListsMode("Repository");
+        menu.WaitForWorkItemsGroupCollapseState("Ohne Repository", ExpandCollapseState.Collapsed, Long);
+        menu.WaitForWorkItemsGroupCollapseState("modi-repo", ExpandCollapseState.Expanded, Long);
+
+        // Re-Apply nach View-Neuaufbau durch den 5-s-Refresh der Aufgabenliste.
+        Thread.Sleep(TimeSpan.FromSeconds(6));
+        menu.WaitForWorkItemsGroupCollapseState("Ohne Repository", ExpandCollapseState.Collapsed, Medium);
+
+        // Ansichtstrennung: Das Zuklappen im Dashboard schreibt ausschließlich den
+        // Dashboard-Schlüssel; der Seitenleisten-Stand bleibt unberührt.
+        var dashboard2 = menu.NavigateToDashboard();
+        dashboard2.WaitForWorkItemsGroup("modi-repo", Medium);
+        dashboard2.SetWorkItemsGroupCollapsed("modi-repo", true);
+        dashboard2.WaitForWorkItemsGroupCollapseState("Ohne Repository", ExpandCollapseState.Expanded, Medium);
+        var menuRepoKeys = await WaitForGroupCollapseKeys(
+            AppSettingService.ActiveWorkItemsGroupCollapseKey, "Repository", k => k.Contains("repo:none"));
+        var dashboardRepoKeys = await WaitForGroupCollapseKeys(
+            AppSettingService.ActiveWorkItemsGroupCollapseDashboardKey, "Repository", k => k.Contains($"repo:{repoId:D}"));
+        Assert.DoesNotContain($"repo:{repoId:D}", menuRepoKeys);
+        Assert.DoesNotContain("repo:none", dashboardRepoKeys);
+
         // Neustart mit gleicher DB: beide Ansichten stellen den gespeicherten Modus wieder her.
         // Die App landet auf dem Dashboard - die Seitenleisten-Gruppen sind erst auf einer
         // Nicht-Dashboard-Ansicht sichtbar.
@@ -341,15 +386,38 @@ public partial class End2EndTest
         menuAfterRestart.NavigateToProjects();
         menuAfterRestart.WaitForWorkItemsGroup("modi-repo", Long);
         menuAfterRestart.WaitForWorkItemsGroup("Ohne Repository", Long);
+        // Neustart-Nachweis: Der zugeklappte Zustand der Seitenleiste wird aus dem
+        // persistierten JSON wiederhergestellt (verspätete Wiederherstellung abgewartet).
+        menuAfterRestart.WaitForWorkItemsGroupCollapseState("Ohne Repository", ExpandCollapseState.Collapsed, Long);
+        menuAfterRestart.WaitForWorkItemsGroupCollapseState("modi-repo", ExpandCollapseState.Expanded, Long);
 
         var dashboardAfterRestart = menuAfterRestart.NavigateToDashboard();
         dashboardAfterRestart.WaitForWorkItemsGroup("modi-repo", Long);
         dashboardAfterRestart.WaitForWorkItemsGroup("Ohne Repository", Long);
+        // Das Dashboard stellt seinen eigenen persistierten Zugeklappt-Zustand wieder her.
+        dashboardAfterRestart.WaitForWorkItemsGroupCollapseState("modi-repo", ExpandCollapseState.Collapsed, Long);
+        dashboardAfterRestart.WaitForWorkItemsGroupCollapseState("Ohne Repository", ExpandCollapseState.Expanded, Long);
+        CaptureEvidence(restartedWindow, "06-gruppen-nach-neustart-zugeklappt.png");
+
+        // Wiederaufklappen: beide Ansichten zurück auf aufgeklappte Gruppen — die Kacheln
+        // kehren zurück, die persistierten Werte werden auf leere Listen aktualisiert
+        // (sauberer Endzustand des Tests).
+        dashboardAfterRestart.SetWorkItemsGroupCollapsed("modi-repo", false);
+        await WaitForGroupCollapseKeys(
+            AppSettingService.ActiveWorkItemsGroupCollapseDashboardKey, "Repository", k => k.Length == 0);
 
         // Abschluss: beide Modi auf Datum zurücksetzen, damit Folgeschritte die flache Liste sehen.
         // (Dashboard zeigt die Seitenleiste nicht - zur Projektliste wechseln.)
         menuAfterRestart.NavigateToProjects();
         menuAfterRestart.EnsureNavigationExpanded();
+        menuAfterRestart.SetWorkItemsGroupCollapsed("Ohne Repository", false);
+        // Die Kacheln der aufgeklappten Gruppe sind wieder sichtbar (WaitForElement
+        // blendet IsOffscreen-Treffer aus).
+        WaitForElement(
+            restartedWindow.FindFirstDescendant(cf => cf.ByAutomationId("ActiveWorkItemsListMenu"))!,
+            cf => cf.ByName($"WorkItemNavigate:{titleWithoutRepo}"), Medium);
+        await WaitForGroupCollapseKeys(
+            AppSettingService.ActiveWorkItemsGroupCollapseKey, "Repository", k => k.Length == 0);
         menuAfterRestart.SetWorkItemsListsMode("Date");
         // Der Dashboard-Umschalter existiert nur auf der Dashboard-Ansicht - erst zurücknavigieren.
         menuAfterRestart.NavigateToDashboard();
@@ -431,6 +499,68 @@ public partial class End2EndTest
         }
 
         return null;
+    }
+
+    /// <summary>Liest die persistierten Gruppenschlüssel eines Modus aus dem JSON-Sammelwert
+    /// ('{"&lt;Modus&gt;": ["&lt;key&gt;"]}') — tolerant gegen fehlende/unparsbare Werte.</summary>
+    /// <param name="json">Der rohe gespeicherte Wert oder <c>null</c>.</param>
+    /// <param name="mode">Der Modus-Name (z. B. "Repository").</param>
+    /// <returns>Die Schlüssel des Modus; leer bei fehlendem/ungültigem Wert.</returns>
+    private static string[] ReadGroupCollapseKeys(string? json, string mode)
+    {
+        if (string.IsNullOrWhiteSpace(json))
+            return [];
+
+        try
+        {
+            using var doc = JsonDocument.Parse(json);
+            if (doc.RootElement.ValueKind != JsonValueKind.Object
+                || !doc.RootElement.TryGetProperty(mode, out var element)
+                || element.ValueKind != JsonValueKind.Array)
+            {
+                return [];
+            }
+
+            return element.EnumerateArray()
+                .Select(e => e.GetString())
+                .Where(s => s is not null)
+                .Select(s => s!)
+                .ToArray();
+        }
+        catch (JsonException)
+        {
+            return [];
+        }
+    }
+
+    /// <summary>Pollt den persistierten Gruppen-Zugeklappt-Stand eines Ansichts-Schlüssels, bis
+    /// die Schlüssel des Modus <paramref name="mode"/> dem Erwartungsprädikat entsprechen — die
+    /// Persistenzschreibzugriffe laufen fire-and-forget und brauchen daher etwas Vorlauf.</summary>
+    /// <param name="settingsKey">Der AppEinstellung-Schlüssel der Ansicht.</param>
+    /// <param name="mode">Der Modus-Name (z. B. "Repository").</param>
+    /// <param name="predicate">Das Erwartungsprädikat auf den Schlüsselstand.</param>
+    /// <returns>Der Schlüsselstand zum Erfüllungszeitpunkt.</returns>
+    /// <exception cref="TimeoutException">Der erwartete Stand wurde nicht rechtzeitig persistiert.</exception>
+    private async Task<string[]> WaitForGroupCollapseKeys(string settingsKey, string mode, Func<string[], bool> predicate)
+    {
+        var deadline = DateTime.UtcNow + Medium;
+        var zuletzt = Array.Empty<string>();
+        while (DateTime.UtcNow < deadline)
+        {
+            await using var db = OpenTestDbContext();
+            var json = await db.AppSettings
+                .Where(e => e.Key == settingsKey)
+                .Select(e => e.Value)
+                .FirstOrDefaultAsync();
+            zuletzt = ReadGroupCollapseKeys(json, mode);
+            if (predicate(zuletzt))
+                return zuletzt;
+
+            Thread.Sleep(200);
+        }
+
+        throw new TimeoutException(
+            $"Persistierter Gruppen-Zugeklappt-Stand '{settingsKey}' erreichte nicht innerhalb von {Medium.TotalSeconds}s den erwarteten Stand ({mode}: [{string.Join(", ", zuletzt)}]).");
     }
 
     /// <summary>Wartet, bis der Titelleser genau <paramref name="expected"/> Kacheltitel

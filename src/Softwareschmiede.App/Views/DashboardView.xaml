@@ -103,6 +103,7 @@
                 <controls:ActiveTasksListControl ItemsSource="{Binding ActiveWorkItemsList}"
                                                   NavigateCommand="{Binding NavigateToWorkItemCommand}"
                                                   ListMode="{Binding WorkItemListMode}"
+                                                  GroupCollapseState="{Binding WorkItemGroupCollapse}"
                                                   AutomationProperties.AutomationId="ActiveWorkItemsListDashboard" />
             </ScrollViewer>
         </Grid>

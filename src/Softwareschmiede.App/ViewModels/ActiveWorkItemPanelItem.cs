@@ -35,17 +35,26 @@ public sealed class ActiveWorkItemPanelItem : ViewModelBase
     /// <summary><see langword="true"/>, wenn <see cref="RepositoryGroupName"/> die Fallback-Gruppe ist (sortiert ans Ende).</summary>
     public bool RepositoryGroupIsFallback { get; init; }
 
+    /// <summary>Stabiler Persistenzschlüssel der Repository-Gruppe (<see cref="WorkItemListLayout.RepositoryGroupKey(Guid?)"/>) — umbenennungssicherer Schlüssel des Zugeklappt-Zustands.</summary>
+    public string RepositoryGroupKey { get; init; } = string.Empty;
+
     /// <summary>Gruppenname im KI-Modus (Plugin-Name, roher Prefix oder <see cref="WorkItemListLayout.NotExecuted"/>).</summary>
     public string AiGroupName { get; init; } = string.Empty;
 
     /// <summary><see langword="true"/>, wenn <see cref="AiGroupName"/> die Fallback-Gruppe ist (sortiert ans Ende).</summary>
     public bool AiGroupIsFallback { get; init; }
 
+    /// <summary>Stabiler Persistenzschlüssel der KI-Gruppe (<see cref="WorkItemListLayout.AiGroupKey"/>) — umbenennungssicherer Schlüssel des Zugeklappt-Zustands.</summary>
+    public string AiGroupKey { get; init; } = string.Empty;
+
     /// <summary>Auftragsart der Aufgabe (<see cref="Domain.Enums.WorkItemKind"/>) — Typ-Markierung auf der Kachel.</summary>
     public WorkItemKind Kind { get; init; }
 
     /// <summary>Gruppenname im Auftragsart-Modus (deutscher Anzeigename der <see cref="Kind"/>).</summary>
     public string KindGroupName { get; init; } = string.Empty;
+
+    /// <summary>Stabiler Persistenzschlüssel der Auftragsart-Gruppe (<see cref="WorkItemListLayout.KindGroupKey"/>) — Schlüssel des Zugeklappt-Zustands.</summary>
+    public string KindGroupKey { get; init; } = string.Empty;
 
     /// <summary>Sortierschlüssel der Auftragsart im Auftragsart-Modus (Enum-Wert; <c>Unspecified</c> sortiert ans Ende).</summary>
     public int KindSortOrder => Kind == WorkItemKind.Unspecified ? int.MaxValue : (int)Kind;
