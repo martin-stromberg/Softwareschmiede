@@ -39,7 +39,9 @@ geschlossen und weitere Benutzer legt ausschließlich die Administration über
   Stufenänderungen und Deaktivierungen wirken zeitnah auch auf bestehende Sessions.
 - **Relay-Tokens** (`/admin/tokens`): Token mit Label anlegen — der **Klartext wird
   genau einmal** angezeigt und gehört in die App-Einstellungen (Remote-Übersicht);
-  gespeichert wird nur der SHA-256-Hash. Widerrufene Tokens bleiben zur
+  gespeichert wird nur der SHA-256-Hash. Der Widerruf läuft über eine eigene
+  Bestätigungsseite mit Pflicht-Bestätigung (Checkbox) — ohne Markierung wird
+  nichts widerrufen. Widerrufene Tokens bleiben zur
   Nachvollziehbarkeit in der Liste, berechtigen aber nicht mehr zum `/relay`-Connect.
   Ohne Tokens lehnt der Hub alle Verbindungen ab.
 - **Einstellungen** (`/admin/settings`): Sitzungsdauer der Anmeldesession in Minuten

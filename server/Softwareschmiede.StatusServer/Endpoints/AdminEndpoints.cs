@@ -140,7 +140,10 @@ public static class AdminEndpoints
         UserAdminService userAdmin,
         IAntiforgery antiforgery)
     {
-        var target = await userManager.FindByIdAsync(id).ConfigureAwait(false);
+        // Das Listenitem liefert Rolle, Kontostatus und IsLastActiveAdmin für die
+        // Profilkarte der Bestätigungsseite (inkl. Deaktivieren-Alternative).
+        var users = await userAdmin.ListUsersAsync(httpContext.RequestAborted).ConfigureAwait(false);
+        var target = users.FirstOrDefault(u => u.Id == id);
         if (target is null)
         {
             return await RenderUsersAsync(httpContext, userManager, userAdmin, antiforgery,
@@ -151,7 +154,7 @@ public static class AdminEndpoints
             .BuildUserContextAsync(httpContext, userManager, antiforgery)
             .ConfigureAwait(false);
         return Results.Content(
-            AdminPagesComposer.RenderUserDeleteConfirm(user, id, target.UserName ?? string.Empty),
+            AdminPagesComposer.RenderUserDeleteConfirm(user, target),
             PageShell.HtmlContentType);
     }
 
@@ -231,6 +234,46 @@ public static class AdminEndpoints
         UserManager<ApplicationUser> userManager,
         RelayTokenService tokenService,
         IAntiforgery antiforgery)
+        => await RenderTokenRevokeConfirmAsync(id, httpContext, userManager, tokenService, antiforgery)
+            .ConfigureAwait(false);
+
+    private static async Task<IResult> PostTokenRevoke(
+        long id,
+        HttpContext httpContext,
+        UserManager<ApplicationUser> userManager,
+        RelayTokenService tokenService,
+        IAntiforgery antiforgery)
+    {
+        // Pflichtbestätigung wie bei confirmDowntime: Fehlt die Checkbox, wird die
+        // Bestätigungsseite direkt mit der Fehlermeldung erneut gerendert (kein
+        // Redirect — die Meldung soll im Kontext der Aktion stehen).
+        var form = await httpContext.Request.ReadFormAsync(httpContext.RequestAborted).ConfigureAwait(false);
+        if (form["confirmRevoke"].Count == 0)
+        {
+            return await RenderTokenRevokeConfirmAsync(id, httpContext, userManager, tokenService,
+                antiforgery,
+                "Bitte bestätigen Sie den Widerruf — markieren Sie dazu das Bestätigungsfeld.",
+                isError: true).ConfigureAwait(false);
+        }
+
+        var revoked = await tokenService.RevokeAsync(id, httpContext.RequestAborted).ConfigureAwait(false);
+        return revoked
+            ? RedirectWithMessage("/admin/tokens", StatusMessages.TokenRevoked)
+            : RedirectWithError("/admin/tokens", StatusMessages.TokenNotFound);
+    }
+
+    /// <summary>Lädt das Token und rendert die Widerruf-Bestätigungsseite;
+    /// nicht gefundene oder bereits widerrufene Tokens landen als Fehlermeldung
+    /// auf der Token-Liste (anonymisiert bleibt dabei nichts — die Id war ohnehin
+    /// bekannt).</summary>
+    private static async Task<IResult> RenderTokenRevokeConfirmAsync(
+        long id,
+        HttpContext httpContext,
+        UserManager<ApplicationUser> userManager,
+        RelayTokenService tokenService,
+        IAntiforgery antiforgery,
+        string? message = null,
+        bool isError = false)
     {
         var token = await tokenService.FindAsync(id, httpContext.RequestAborted).ConfigureAwait(false);
         if (token is null || token.RevokedUtc is not null)
@@ -244,21 +287,8 @@ public static class AdminEndpoints
             .BuildUserContextAsync(httpContext, userManager, antiforgery)
             .ConfigureAwait(false);
         return Results.Content(
-            AdminPagesComposer.RenderTokenRevokeConfirm(user, token),
+            AdminPagesComposer.RenderTokenRevokeConfirm(user, token, message, isError),
             PageShell.HtmlContentType);
-    }
-
-    private static async Task<IResult> PostTokenRevoke(
-        long id,
-        HttpContext httpContext,
-        UserManager<ApplicationUser> userManager,
-        RelayTokenService tokenService,
-        IAntiforgery antiforgery)
-    {
-        var revoked = await tokenService.RevokeAsync(id, httpContext.RequestAborted).ConfigureAwait(false);
-        return revoked
-            ? RedirectWithMessage("/admin/tokens", StatusMessages.TokenRevoked)
-            : RedirectWithError("/admin/tokens", StatusMessages.TokenNotFound);
     }
 
     private static async Task<IResult> GetSettings(

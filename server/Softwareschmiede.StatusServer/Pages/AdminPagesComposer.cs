@@ -6,13 +6,14 @@ using Softwareschmiede.StatusServer.Update;
 
 namespace Softwareschmiede.StatusServer.Pages;
 
-/// <summary>Rendert die Admin-Verwaltungsseiten (Benutzer, Relay-Tokens, Einstellungen)
-/// im <c>StatusPageComposer</c>-Stil (JS-frei, HTML-encodiert).</summary>
+/// <summary>Rendert die Admin-Verwaltungsseiten (Benutzer, Relay-Tokens, Einstellungen,
+/// Update-Installation) im Design „Precision Operations" (JS-frei, HTML-encodiert,
+/// ausschließlich Token-CSS aus <see cref="PageShell"/>).</summary>
 public static class AdminPagesComposer
 {
-    /// <summary>Rendert die Benutzerverwaltung: Tabelle aller Benutzer inkl. Status,
-    /// Stufen-Änderungs-Control und Deaktivieren-/Aktivieren-/Löschen-/Freischalten-Aktionen
-    /// sowie das Anlege-Formular.</summary>
+    /// <summary>Rendert die Benutzerverwaltung: Kennzahlen-Zeile, Tabelle aller
+    /// Benutzer inkl. Rollen-Badge, Status-Pillen und Aktions-Controls sowie das
+    /// Anlege-Formular mit Rollen-Optionskarten.</summary>
     /// <param name="user">Der Benutzerkontext des angemeldeten Administrators.</param>
     /// <param name="users">Die Benutzerliste.</param>
     /// <param name="message">Optionale Status-/Fehlermeldung.</param>
@@ -24,18 +25,39 @@ public static class AdminPagesComposer
         string? message = null,
         bool isError = false)
     {
-        var sb = new StringBuilder(8_000);
-        PageShell.BeginPage(sb, "Benutzerverwaltung – Softwareschmiede-Status", user.Theme);
-        PageShell.AppendHeader(sb, "Benutzerverwaltung");
-        PageShell.AppendNav(sb, user);
-        sb.Append("<section>");
+        var sb = new StringBuilder(9_000);
+        PageShell.BeginPage(sb, "Benutzerverwaltung – Softwareschmiede-Status", user.Theme, user);
+        PageShell.AppendPageHead(sb, "Benutzerverwaltung", "Administration");
+        sb.Append("<p class=\"page-sub\">Verwaltung der Benutzerkonten, ")
+            .Append("Berechtigungsstufen und des Kontostatus.</p>");
         PageShell.AppendMessage(sb, message, isError);
+
+        var deactivated = users.Count(u => u.IsDeactivated);
+        var locked = users.Count(u => !u.IsDeactivated && u.IsLockedOut);
+        var active = users.Count - deactivated - locked;
+        sb.Append("<div class=\"counts\">");
+        AppendCountChip(sb, users.Count, "registriert");
+        AppendCountChip(sb, active, "aktiv");
+        AppendCountChip(sb, locked, "gesperrt");
+        AppendCountChip(sb, deactivated, "deaktiviert");
+        sb.Append("</div>");
+
+        sb.Append("<section><div class=\"card-head\"><h2>Benutzer</h2><span class=\"chip type\">")
+            .Append(users.Count).Append(users.Count == 1 ? " Konto" : " Konten").Append("</span></div>");
         sb.Append("<table><tr><th>Benutzername</th><th>Stufe</th><th>Status</th><th>Aktionen</th></tr>");
         foreach (var item in users)
             RenderUserRow(sb, user, item);
-        sb.Append("</table></section>");
+        sb.Append("</table>");
+        if (users.Any(u => u.IsLastActiveAdmin))
+        {
+            sb.Append("<p class=\"note\"><strong>Hinweis:</strong> Der letzte aktive Administrator ")
+                .Append("kann nicht deaktiviert, herabgestuft oder gelöscht werden.</p>");
+        }
+
+        sb.Append("</section>");
 
         sb.Append("<section><h2>Benutzer anlegen</h2>");
+        sb.Append("<p class=\"muted\">Legt ein neues Konto mit rollenbasierter Zugriffsstufe an.</p>");
         sb.Append("<form method=\"post\" action=\"").Append(PageShell.BasePath).Append("/admin/users\">");
         PageShell.AppendHiddenToken(sb, user.AntiforgeryFieldName, user.AntiforgeryToken);
         sb.Append("<label>Benutzername<input type=\"text\" name=\"username\" required autocomplete=\"off\" pattern=\"")
@@ -45,18 +67,22 @@ public static class AdminPagesComposer
         sb.Append("<label>Passwort (mindestens ").Append(PasswordPolicy.MinLength)
             .Append(" Zeichen)<input type=\"password\" name=\"password\" required minlength=\"")
             .Append(PasswordPolicy.MinLength).Append("\" autocomplete=\"new-password\"></label>");
-        sb.Append("<label>Berechtigungsstufe<select name=\"role\">");
-        sb.Append("<option value=\"").Append(StatusRoles.Ueberwacher).Append("\">Überwacher (nur lesen)</option>");
-        sb.Append("<option value=\"").Append(StatusRoles.Administration).Append("\">Administration (Verwaltung)</option>");
-        sb.Append("</select></label>");
+        sb.Append("<label>Berechtigungsstufe</label>");
+        sb.Append("<div class=\"opt-grid\">");
+        AppendRoleOption(sb, StatusRoles.Ueberwacher, "Überwacher",
+            "Nur Lesezugriff auf Status und Metriken.", isDefault: true);
+        AppendRoleOption(sb, StatusRoles.Administration, "Administration",
+            "Vollzugriff — Benutzer- und Tokenverwaltung.", isDefault: false);
+        sb.Append("</div>");
         sb.Append("<button type=\"submit\">Benutzer anlegen</button>");
         sb.Append("</form></section>");
         PageShell.EndPage(sb);
         return sb.ToString();
     }
 
-    /// <summary>Rendert die Relay-Token-Verwaltung inkl. einmaliger Klartext-Anzeige
-    /// direkt nach dem Anlegen eines neuen Tokens.</summary>
+    /// <summary>Rendert die Relay-Token-Verwaltung: Kennzahlen-Zeile, einmalige
+    /// Klartext-Anzeige nach dem Anlegen, Token-Tabelle bzw. geführter
+    /// Leer-Zustand und das Anlege-Formular.</summary>
     /// <param name="user">Der Benutzerkontext des angemeldeten Administrators.</param>
     /// <param name="tokens">Die Token-Liste.</param>
     /// <param name="message">Optionale Status-/Fehlermeldung.</param>
@@ -70,36 +96,63 @@ public static class AdminPagesComposer
         bool isError = false,
         string? createdToken = null)
     {
-        var sb = new StringBuilder(8_000);
-        PageShell.BeginPage(sb, "Relay-Tokens – Softwareschmiede-Status", user.Theme);
-        PageShell.AppendHeader(sb, "Relay-Tokens");
-        PageShell.AppendNav(sb, user);
-        sb.Append("<section>");
+        var sb = new StringBuilder(9_000);
+        PageShell.BeginPage(sb, "Relay-Tokens – Softwareschmiede-Status", user.Theme, user);
+        PageShell.AppendPageHead(sb, "Relay-Tokens", "Administration");
+        sb.Append("<p class=\"page-sub\">Verwaltung der Zugriffstokens für App-Instanzen ")
+            .Append("zur Übermittlung von Statusberichten an den <code>/relay</code>-Endpunkt.</p>");
         PageShell.AppendMessage(sb, message, isError);
+
+        var revoked = tokens.Count(t => t.RevokedUtc is not null);
+        sb.Append("<div class=\"counts\">");
+        AppendCountChip(sb, tokens.Count, "registriert");
+        AppendCountChip(sb, tokens.Count - revoked, "gültig");
+        AppendCountChip(sb, revoked, "widerrufen");
+        sb.Append("</div>");
+
         if (createdToken is not null)
         {
-            sb.Append("<div class=\"token-once\"><strong>Neues Relay-Token erstellt.</strong> ")
+            sb.Append("<section><div class=\"token-once\"><strong>Neues Relay-Token erstellt.</strong> ")
                 .Append("Der Klartext wird nur jetzt einmalig angezeigt — kopiere ihn und hinterlege ihn ")
                 .Append("in den App-Einstellungen (Remote-Übersicht).<code>")
-                .Append(PageShell.E(createdToken)).Append("</code></div>");
+                .Append(PageShell.E(createdToken)).Append("</code>")
+                .Append("<span class=\"muted\">Der Klartext wird nicht in der Datenbank hinterlegt — ")
+                .Append("bei Verlust muss das Token widerrufen und neu erstellt werden.</span></div></section>");
         }
 
         if (tokens.Count == 0)
         {
-            sb.Append("<div class=\"empty\">Noch keine Relay-Tokens vorhanden — ")
-                .Append("der <code>/relay</code>-Endpunkt lehnt aktuell alle Verbindungen ab.</div>");
+            // Geführter Leer-Zustand: Erklärkarte neben dem Anlege-Formular.
+            sb.Append("<div class=\"duo\"><section>");
+            sb.Append("<h2>Noch keine Tokens vorhanden</h2>");
+            sb.Append("<p class=\"muted\">Relay-Tokens autorisieren App-Instanzen, Statusberichte ")
+                .Append("an den <code>/relay</code>-Endpunkt zu senden — ohne gültiges Token werden ")
+                .Append("eingehende Meldungen mit <strong>HTTP 401</strong> abgelehnt.</p>");
+            sb.Append("<ul class=\"tips\">")
+                .Append("<li>Jede Instanz erhält ein eigenes Token — so lassen sich einzelne ")
+                .Append("Systeme gezielt sperren.</li>")
+                .Append("<li>Der Klartext wird nur einmal direkt nach dem Anlegen angezeigt; ")
+                .Append("gespeichert wird nur der Hash.</li>")
+                .Append("<li>Widerrufene Tokens bleiben in der Liste sichtbar, verlieren ")
+                .Append("aber sofort ihre Gültigkeit.</li>")
+                .Append("</ul>");
+            sb.Append("</section><section>");
+            AppendTokenCreateForm(sb, user);
+            sb.Append("</section></div>");
         }
         else
         {
+            sb.Append("<section><div class=\"card-head\"><h2>Tokens</h2><span class=\"chip type\">")
+                .Append(tokens.Count).Append(tokens.Count == 1 ? " Token" : " Tokens").Append("</span></div>");
             sb.Append("<table><tr><th>Bezeichnung</th><th>Erstellt (UTC)</th><th>Status</th><th>Aktionen</th></tr>");
             foreach (var token in tokens)
             {
-                sb.Append("<tr><td>").Append(PageShell.E(token.Label)).Append("</td><td>")
+                sb.Append("<tr><td><strong>").Append(PageShell.E(token.Label)).Append("</strong></td><td>")
                     .Append(token.CreatedUtc.ToString("dd.MM.yyyy HH:mm")).Append("</td><td>");
-                if (token.RevokedUtc is { } revoked)
+                if (token.RevokedUtc is { } revokedAt)
                 {
                     sb.Append("<span class=\"pill err\">widerrufen ")
-                        .Append(revoked.ToString("dd.MM.yyyy HH:mm")).Append(" UTC</span>");
+                        .Append(revokedAt.ToString("dd.MM.yyyy HH:mm")).Append(" UTC</span>");
                 }
                 else
                 {
@@ -121,74 +174,135 @@ public static class AdminPagesComposer
             }
 
             sb.Append("</table>");
+            sb.Append("<p class=\"note\">Widerrufene Tokens verlieren sofort ihre Gültigkeit — ")
+                .Append("Anmeldeversuche am <code>/relay</code>-Endpunkt werden danach mit ")
+                .Append("<strong>HTTP 401</strong> abgelehnt.</p>");
+            sb.Append("</section>");
+            sb.Append("<section>");
+            AppendTokenCreateForm(sb, user);
+            sb.Append("</section>");
         }
 
-        sb.Append("</section>");
-        sb.Append("<section><h2>Token anlegen</h2>");
-        sb.Append("<form method=\"post\" action=\"").Append(PageShell.BasePath).Append("/admin/tokens\">");
-        PageShell.AppendHiddenToken(sb, user.AntiforgeryFieldName, user.AntiforgeryToken);
-        sb.Append("<label>Bezeichnung<input type=\"text\" name=\"label\" required maxlength=\"")
-            .Append(RelayTokenService.MaxLabelLength).Append("\"></label>");
-        sb.Append("<button type=\"submit\">Token anlegen</button>");
-        sb.Append("</form></section>");
         PageShell.EndPage(sb);
         return sb.ToString();
     }
 
     /// <summary>Rendert die JS-freie Bestätigungsseite vor dem unwiderruflichen
-    /// Löschen eines Benutzerkontos (GET → Bestätigungs-POST auf denselben Pfad).</summary>
+    /// Löschen eines Benutzerkontos (GET → Bestätigungs-POST auf denselben Pfad):
+    /// Danger-Card mit Profil-Übersicht, Konsequenz-Hinweis und der Alternative
+    /// „stattdessen deaktivieren".</summary>
     /// <param name="user">Der Benutzerkontext des angemeldeten Administrators.</param>
-    /// <param name="targetUserId">Die Id des zu löschenden Benutzers.</param>
-    /// <param name="targetUserName">Der Name des zu löschenden Benutzers.</param>
+    /// <param name="target">Der zu löschende Benutzer (Listenitem inkl. Rolle und Status).</param>
     /// <returns>Das vollständige HTML-Dokument.</returns>
-    public static string RenderUserDeleteConfirm(PageUserContext user, string targetUserId, string targetUserName)
+    public static string RenderUserDeleteConfirm(PageUserContext user, UserAdminListItem target)
     {
-        var sb = new StringBuilder(2_000);
-        PageShell.BeginPage(sb, "Benutzer löschen – Softwareschmiede-Status", user.Theme);
-        PageShell.AppendHeader(sb, "Benutzer löschen");
-        PageShell.AppendNav(sb, user);
-        sb.Append("<section><h1>Benutzer „").Append(PageShell.E(targetUserName)).Append("“ löschen?</h1>");
-        sb.Append("<p class=\"muted\">Das Konto wird <strong>unwiderruflich</strong> gelöscht — ")
-            .Append("die betroffene Person kann sich danach nicht mehr anmelden. ")
-            .Append("Diese Aktion kann nicht rückgängig gemacht werden.</p>");
+        var sb = new StringBuilder(3_000);
+        PageShell.BeginPage(sb, "Benutzer löschen – Softwareschmiede-Status", user.Theme, user);
+        PageShell.AppendPageHead(sb, "Benutzer löschen", "Administration / Benutzerverwaltung");
+
+        sb.Append("<section class=\"danger-card\"><div class=\"danger-band\"></div><div class=\"danger-inner\">");
+        sb.Append("<div class=\"danger-icon\" aria-hidden=\"true\">!</div>");
+        sb.Append("<h1>Benutzer „").Append(PageShell.E(target.UserName)).Append("“ löschen?</h1>");
+
+        sb.Append("<div class=\"kv-grid\">");
+        AppendKeyValue(sb, "Benutzername", PageShell.E(target.UserName));
+        sb.Append("<div class=\"kv\"><span class=\"kv-label\">Berechtigungsstufe</span>")
+            .Append("<span class=\"kv-value\">");
+        PageShell.AppendRoleChip(sb, target.Role == StatusRoles.Administration);
+        sb.Append("</span></div>");
+        sb.Append("<div class=\"kv\"><span class=\"kv-label\">Aktueller Status</span>")
+            .Append("<span class=\"kv-value\">");
+        AppendUserStatusPill(sb, target);
+        sb.Append("</span></div>");
+        sb.Append("</div>");
+
+        sb.Append("<div class=\"consequence\"><strong>Unwiderrufliche Auswirkung:</strong>")
+            .Append("Das Konto wird endgültig gelöscht — die betroffene Person kann sich danach ")
+            .Append("nicht mehr anmelden. Diese Aktion kann nicht rückgängig gemacht werden.</div>");
+
+        if (target.IsLastActiveAdmin)
+        {
+            sb.Append("<p class=\"note\"><strong>Hinweis:</strong> Dies ist der letzte aktive ")
+                .Append("Administrator — der Löschvorgang wird serverseitig abgelehnt.</p>");
+        }
+
         sb.Append("<form method=\"post\" action=\"").Append(PageShell.BasePath).Append("/admin/users/")
-            .Append(PageShell.E(targetUserId)).Append("/delete\">");
+            .Append(PageShell.E(target.Id)).Append("/delete\">");
         PageShell.AppendHiddenToken(sb, user.AntiforgeryFieldName, user.AntiforgeryToken);
-        sb.Append("<button type=\"submit\" class=\"danger\">Endgültig löschen</button> ")
-            .Append("<a href=\"").Append(PageShell.BasePath).Append("/admin/users\">Abbrechen</a>");
-        sb.Append("</form></section>");
+        sb.Append("<div class=\"actions\"><a class=\"btn secondary\" href=\"").Append(PageShell.BasePath)
+            .Append("/admin/users\">Abbrechen</a>")
+            .Append("<button type=\"submit\" class=\"danger\">Endgültig löschen</button></div>");
+        sb.Append("</form>");
+
+        if (!target.IsDeactivated && !target.IsLastActiveAdmin)
+        {
+            sb.Append("<div class=\"alt-strip\"><span>Benötigen Sie stattdessen eine vorübergehende ")
+                .Append("Deaktivierung? Das Konto bleibt erhalten und kann jederzeit reaktiviert werden.</span>");
+            sb.Append("<form method=\"post\" action=\"").Append(PageShell.BasePath).Append("/admin/users/")
+                .Append(PageShell.E(target.Id)).Append("/deactivate\">");
+            PageShell.AppendHiddenToken(sb, user.AntiforgeryFieldName, user.AntiforgeryToken);
+            sb.Append("<button type=\"submit\">Stattdessen deaktivieren</button></form></div>");
+        }
+
+        sb.Append("</div></section>");
         PageShell.EndPage(sb);
         return sb.ToString();
     }
 
     /// <summary>Rendert die JS-freie Bestätigungsseite vor dem unwiderruflichen
-    /// Widerruf eines Relay-Tokens (GET → Bestätigungs-POST auf denselben Pfad).</summary>
+    /// Widerruf eines Relay-Tokens (GET → Bestätigungs-POST auf denselben Pfad):
+    /// Danger-Card mit Token-Metadaten, Konsequenz-Hinweis (HTTP 401) und einer
+    /// Pflicht-Checkbox (<c>confirmRevoke</c>), die der POST-Handler serverseitig prüft.</summary>
     /// <param name="user">Der Benutzerkontext des angemeldeten Administrators.</param>
     /// <param name="token">Das zu widerrufende Token.</param>
+    /// <param name="message">Optionale Status-/Fehlermeldung (z. B. fehlende Bestätigung).</param>
+    /// <param name="isError">Ob <paramref name="message"/> ein Fehler ist.</param>
     /// <returns>Das vollständige HTML-Dokument.</returns>
-    public static string RenderTokenRevokeConfirm(PageUserContext user, RelayToken token)
+    public static string RenderTokenRevokeConfirm(
+        PageUserContext user,
+        RelayToken token,
+        string? message = null,
+        bool isError = false)
     {
-        var sb = new StringBuilder(2_000);
-        PageShell.BeginPage(sb, "Token widerrufen – Softwareschmiede-Status", user.Theme);
-        PageShell.AppendHeader(sb, "Token widerrufen");
-        PageShell.AppendNav(sb, user);
-        sb.Append("<section><h1>Token „").Append(PageShell.E(token.Label)).Append("“ widerrufen?</h1>");
-        sb.Append("<p class=\"muted\">Das Token wird <strong>unwiderruflich</strong> ungültig — ")
-            .Append("die damit verbundenen App-Instanzen können sich danach nicht mehr am Relay ")
-            .Append("anmelden; für eine erneute Anbindung muss ein neues Token hinterlegt werden.</p>");
+        var sb = new StringBuilder(3_000);
+        PageShell.BeginPage(sb, "Token widerrufen – Softwareschmiede-Status", user.Theme, user);
+        PageShell.AppendPageHead(sb, "Token widerrufen", "Administration / Relay-Tokens");
+
+        sb.Append("<section class=\"danger-card\"><div class=\"danger-band\"></div><div class=\"danger-inner\">");
+        PageShell.AppendMessage(sb, message, isError);
+        sb.Append("<div class=\"danger-icon\" aria-hidden=\"true\">!</div>");
+        sb.Append("<h1>Token „").Append(PageShell.E(token.Label)).Append("“ widerrufen?</h1>");
+
+        sb.Append("<div class=\"kv-grid\">");
+        AppendKeyValue(sb, "Bezeichnung", PageShell.E(token.Label));
+        AppendKeyValue(sb, "Erstellt (UTC)", token.CreatedUtc.ToString("dd.MM.yyyy HH:mm"));
+        sb.Append("<div class=\"kv\"><span class=\"kv-label\">Status</span>")
+            .Append("<span class=\"kv-value\"><span class=\"pill done\">gültig</span></span></div>");
+        sb.Append("</div>");
+
+        sb.Append("<div class=\"consequence\"><strong>Unwiderrufliche Auswirkung:</strong>")
+            .Append("Nach dem Widerruf wird jeder Verbindungsversuch mit diesem Token am ")
+            .Append("<code>/relay</code>-Endpunkt mit <strong>HTTP 401</strong> abgewiesen. ")
+            .Append("Für eine erneute Anbindung muss in der Zielinstanz ein neu erstelltes ")
+            .Append("Token hinterlegt werden.</div>");
+
         sb.Append("<form method=\"post\" action=\"").Append(PageShell.BasePath).Append("/admin/tokens/")
             .Append(token.Id).Append("/revoke\">");
         PageShell.AppendHiddenToken(sb, user.AntiforgeryFieldName, user.AntiforgeryToken);
-        sb.Append("<button type=\"submit\" class=\"danger\">Token endgültig widerrufen</button> ")
-            .Append("<a href=\"").Append(PageShell.BasePath).Append("/admin/tokens\">Abbrechen</a>");
-        sb.Append("</form></section>");
+        sb.Append("<label class=\"check\"><input type=\"checkbox\" name=\"confirmRevoke\" value=\"true\" required> ")
+            .Append("Ich bestätige, dass das Token unwiderruflich widerrufen werden soll — ")
+            .Append("verbundene Instanzen verlieren sofort ihren Zugang.</label>");
+        sb.Append("<div class=\"actions\"><a class=\"btn secondary\" href=\"").Append(PageShell.BasePath)
+            .Append("/admin/tokens\">Abbrechen</a>")
+            .Append("<button type=\"submit\" class=\"danger\">Token unwiderruflich widerrufen</button></div>");
+        sb.Append("</form></div></section>");
         PageShell.EndPage(sb);
         return sb.ToString();
     }
 
     /// <summary>Rendert die Einstellungsseite (Sitzungsdauer der Anmeldesession
-    /// sowie die Update-Sektion mit Statusanzeige, Kanal-/Modus-/Zeit-Formular
-    /// und den manuellen Update-Aktionen).</summary>
+    /// sowie die Update-Karte mit Statusanzeige, Kanal-/Modus-/Zeit-Formular,
+    /// Warnkarte bei verwaister Sperre und den manuellen Update-Aktionen).</summary>
     /// <param name="user">Der Benutzerkontext des angemeldeten Administrators.</param>
     /// <param name="sessionMinutes">Die aktuell konfigurierte Sitzungsdauer in Minuten.</param>
     /// <param name="updateSettings">Die persistierten Update-Einstellungen.</param>
@@ -204,17 +318,20 @@ public static class AdminPagesComposer
         string? message = null,
         bool isError = false)
     {
-        var sb = new StringBuilder(8_000);
-        PageShell.BeginPage(sb, "Einstellungen – Softwareschmiede-Status", user.Theme);
-        PageShell.AppendHeader(sb, "Einstellungen");
-        PageShell.AppendNav(sb, user);
-        sb.Append("<section>");
+        var sb = new StringBuilder(9_000);
+        PageShell.BeginPage(sb, "Einstellungen – Softwareschmiede-Status", user.Theme, user);
+        PageShell.AppendPageHead(sb, "Einstellungen", "Administration");
+        sb.Append("<p class=\"page-sub\">Konfiguration von Sitzungsdauer und ")
+            .Append("Software-Aktualisierungen des Status-Servers.</p>");
         PageShell.AppendMessage(sb, message, isError);
-        sb.Append("<h2>Sitzungsdauer</h2>");
+
+        sb.Append("<section><div class=\"card-head\"><h2>Sitzung</h2>")
+            .Append("<span class=\"pill done\">Aktiv · ").Append(sessionMinutes).Append(" Min</span></div>");
         sb.Append("<p class=\"muted\">Dauer der Anmeldesession in Minuten (")
             .Append(ServerSettingsService.MinSessionDurationMinutes).Append("–")
             .Append(ServerSettingsService.MaxSessionDurationMinutes)
-            .Append("). Gilt ab der nächsten Ausstellung bzw. Erneuerung der Anmelde-Cookies.</p>");
+            .Append("). Nach Ablauf ist eine erneute Anmeldung erforderlich; ")
+            .Append("die Einstellung gilt ab der nächsten Ausstellung der Anmelde-Cookies.</p>");
         sb.Append("<form method=\"post\" action=\"").Append(PageShell.BasePath).Append("/admin/settings/session-duration\">");
         PageShell.AppendHiddenToken(sb, user.AntiforgeryFieldName, user.AntiforgeryToken);
         sb.Append("<label>Sitzungsdauer in Minuten<input type=\"number\" name=\"minutes\" required min=\"")
@@ -232,24 +349,28 @@ public static class AdminPagesComposer
     /// <summary>Rendert die statische Ergebnisseite nach dem erfolgreichen Start des
     /// Installationsskripts: Der Server wird vom Update-Skript gestoppt und neu
     /// gestartet — ein Redirect-Ziel könnte danach nicht mehr ausgeliefert werden,
-    /// deshalb gibt es hier kein Post/Redirect/Get.</summary>
+    /// deshalb gibt es hier kein Post/Redirect/Get und kein automatisches Neuladen.</summary>
     /// <param name="user">Der Benutzerkontext des angemeldeten Administrators.</param>
     /// <param name="updateLogPath">Der Pfad des Skript-Protokolls
     /// (<c>IAutoUpdatePackageStore.LogPath</c> — derselbe Wert, den die
-    /// Update-Statustabelle als „Update-Protokoll" anzeigt).</param>
+    /// Update-Karte als „Update-Protokoll" anzeigt).</param>
     /// <returns>Das vollständige HTML-Dokument.</returns>
     public static string RenderUpdateInstallStarted(PageUserContext user, string updateLogPath)
     {
-        var sb = new StringBuilder(2_000);
-        PageShell.BeginPage(sb, "Update wird installiert – Softwareschmiede-Status", user.Theme);
-        PageShell.AppendHeader(sb, "Update wird installiert");
-        PageShell.AppendNav(sb, user);
-        sb.Append("<section><h1>Der Server startet neu</h1>");
-        sb.Append("<p class=\"muted\">Das Update-Paket wird eingespielt und der Status-Server dabei angehalten. ")
+        var sb = new StringBuilder(2_500);
+        PageShell.BeginPage(sb, "Update wird installiert – Softwareschmiede-Status", user.Theme, user);
+        PageShell.AppendPageHead(sb, "Update wird installiert", "Administration / Einstellungen");
+        sb.Append("<section class=\"status-card\">");
+        sb.Append("<div class=\"done-icon\" aria-hidden=\"true\">✓</div>");
+        sb.Append("<h1>Update wird installiert</h1>");
+        sb.Append("<p>Der Server startet neu</p>");
+        sb.Append("<p>Das Update-Paket wird eingespielt und der Status-Server dabei angehalten. ")
             .Append("Der Vorgang dauert typischerweise weniger als eine Minute — danach ist der Server ")
-            .Append("unter der gewohnten Adresse wieder erreichbar; eine erneute Anmeldung kann nötig sein. ")
-            .Append("Details zum Verlauf stehen im Update-Protokoll (<code>")
-            .Append(PageShell.E(updateLogPath)).Append("</code>).</p>");
+            .Append("unter der gewohnten Adresse wieder erreichbar; eine erneute Anmeldung kann nötig sein.</p>");
+        sb.Append("<div class=\"note\">Details zum Verlauf stehen im Update-Protokoll (<code>")
+            .Append(PageShell.E(updateLogPath)).Append("</code>).</div>");
+        sb.Append("<div class=\"actions\"><a class=\"btn secondary\" href=\"").Append(PageShell.BasePath)
+            .Append("/admin/settings\">Zurück zu den Einstellungen</a></div>");
         sb.Append("</section>");
         PageShell.EndPage(sb);
         return sb.ToString();
@@ -261,24 +382,21 @@ public static class AdminPagesComposer
         StatusServerUpdateSettings updateSettings,
         StatusServerUpdateStatus updateStatus)
     {
-        sb.Append("<section><h2>Updates</h2>");
+        sb.Append("<section><div class=\"card-head\"><h2>Updates</h2><span class=\"pill ")
+            .Append(UpdateStatePillClass(updateStatus.State)).Append("\">")
+            .Append(UpdateStateText(updateStatus.State)).Append("</span></div>");
 
-        sb.Append("<table><tr><th>Feld</th><th>Wert</th></tr>");
-        sb.Append("<tr><td>Installierte Version</td><td>")
-            .Append(PageShell.E(updateStatus.InstalledVersion ?? "unbekannt")).Append("</td></tr>");
-        sb.Append("<tr><td>Zustand</td><td>").Append(UpdateStateText(updateStatus.State)).Append("</td></tr>");
-        sb.Append("<tr><td>Verfügbare Version</td><td>")
-            .Append(PageShell.E(updateStatus.AvailableVersion ?? "—")).Append("</td></tr>");
-        sb.Append("<tr><td>Letzte Prüfung</td><td>")
-            .Append(updateStatus.LastCheckedAt?.LocalDateTime.ToString("dd.MM.yyyy HH:mm") ?? "—").Append("</td></tr>");
-        if (updateStatus.LastError is { } lastError)
-            sb.Append("<tr><td>Letzter Fehler</td><td><span class=\"pill err\">")
-                .Append(PageShell.E(lastError)).Append("</span></td></tr>");
-        sb.Append("<tr><td>Installationssperre</td><td>");
+        sb.Append("<div class=\"kv-grid\">");
+        AppendKeyValue(sb, "Installierte Version", PageShell.E(updateStatus.InstalledVersion ?? "unbekannt"));
+        AppendKeyValue(sb, "Verfügbare Version", PageShell.E(updateStatus.AvailableVersion ?? "—"));
+        AppendKeyValue(sb, "Letzte Prüfung",
+            updateStatus.LastCheckedAt?.LocalDateTime.ToString("dd.MM.yyyy HH:mm") ?? "—");
+        sb.Append("<div class=\"kv\"><span class=\"kv-label\">Installationssperre</span>")
+            .Append("<span class=\"kv-value\">");
         if (updateStatus.IsLocked)
         {
             sb.Append(updateStatus.IsLockStale
-                ? "<span class=\"pill pause\">verwaist — Reset möglich</span>"
+                ? "<span class=\"pill pause\">verwaist</span>"
                 : "<span class=\"pill wait\">aktiv</span>");
         }
         else
@@ -286,20 +404,30 @@ public static class AdminPagesComposer
             sb.Append("<span class=\"pill done\">keine</span>");
         }
 
-        sb.Append("</td></tr>");
+        sb.Append("</span></div>");
         if (updateStatus.UpdateLogPath is { } updateLogPath)
         {
-            sb.Append("<tr><td>Update-Protokoll</td><td><code>")
-                .Append(PageShell.E(updateLogPath)).Append("</code></td></tr>");
+            sb.Append("<div class=\"kv\"><span class=\"kv-label\">Update-Protokoll</span>")
+                .Append("<span class=\"kv-value\"><code>").Append(PageShell.E(updateLogPath))
+                .Append("</code></span></div>");
         }
 
-        sb.Append("</table>");
+        sb.Append("</div>");
+
+        if (updateStatus.LastError is { } lastError)
+        {
+            sb.Append("<div class=\"msg err\">Letzter Fehler: ")
+                .Append(PageShell.E(lastError)).Append("</div>");
+        }
 
         if (updateStatus.IsLockStale)
         {
-            sb.Append("<form class=\"inline\" method=\"post\" action=\"").Append(PageShell.BasePath).Append("/admin/settings/update/lock-reset\">");
+            sb.Append("<div class=\"warn-card\"><span>Eine gestartete Installation wurde nicht ")
+                .Append("abgeschlossen — die Sperre ist verwaist. Falls kein Update mehr läuft, ")
+                .Append("kann sie zurückgesetzt werden.</span>");
+            sb.Append("<form method=\"post\" action=\"").Append(PageShell.BasePath).Append("/admin/settings/update/lock-reset\">");
             PageShell.AppendHiddenToken(sb, user.AntiforgeryFieldName, user.AntiforgeryToken);
-            sb.Append("<button type=\"submit\">Update-Sperre zurücksetzen</button></form>");
+            sb.Append("<button type=\"submit\">Update-Sperre zurücksetzen</button></form></div>");
         }
 
         sb.Append("<h3>Kanal und Automatisierung</h3>");
@@ -338,11 +466,40 @@ public static class AdminPagesComposer
         sb.Append("<button type=\"submit\">Jetzt nach Update suchen</button></form>");
         sb.Append("<form class=\"inline\" method=\"post\" action=\"").Append(PageShell.BasePath).Append("/admin/settings/update/install\">");
         PageShell.AppendHiddenToken(sb, user.AntiforgeryFieldName, user.AntiforgeryToken);
-        sb.Append("<label><input type=\"checkbox\" name=\"confirmDowntime\" value=\"true\"> ")
+        sb.Append("<label class=\"check\"><input type=\"checkbox\" name=\"confirmDowntime\" value=\"true\"> ")
             .Append("Downtime bestätigen — der Server wird während der Installation neu gestartet</label>");
         sb.Append("<button type=\"submit\" class=\"danger\">Update jetzt installieren</button></form>");
 
         sb.Append("</section>");
+    }
+
+    private static void AppendCountChip(StringBuilder sb, int count, string label)
+        => sb.Append("<div class=\"count-chip\"><div class=\"count-num\">").Append(count)
+            .Append("</div><div class=\"count-label\">").Append(label).Append("</div></div>");
+
+    private static void AppendKeyValue(StringBuilder sb, string label, string valueHtml)
+        => sb.Append("<div class=\"kv\"><span class=\"kv-label\">").Append(label)
+            .Append("</span><span class=\"kv-value\">").Append(valueHtml).Append("</span></div>");
+
+    private static void AppendRoleOption(StringBuilder sb, string value, string name, string desc, bool isDefault)
+    {
+        sb.Append("<label class=\"opt-card\"><span class=\"opt-head\"><input type=\"radio\" name=\"role\" value=\"")
+            .Append(value).Append('"').Append(isDefault ? " checked" : string.Empty)
+            .Append("><span class=\"opt-name\">").Append(name).Append("</span></span>")
+            .Append("<span class=\"opt-desc\">").Append(desc).Append("</span></label>");
+    }
+
+    private static void AppendTokenCreateForm(StringBuilder sb, PageUserContext user)
+    {
+        sb.Append("<h2>Token anlegen</h2>");
+        sb.Append("<p class=\"muted\">Erstellt ein neues Secret-Token für eine App-Instanz ")
+            .Append("oder ein Überwachungsskript.</p>");
+        sb.Append("<form method=\"post\" action=\"").Append(PageShell.BasePath).Append("/admin/tokens\">");
+        PageShell.AppendHiddenToken(sb, user.AntiforgeryFieldName, user.AntiforgeryToken);
+        sb.Append("<label>Bezeichnung<input type=\"text\" name=\"label\" required maxlength=\"")
+            .Append(RelayTokenService.MaxLabelLength).Append("\"></label>");
+        sb.Append("<button type=\"submit\">Token anlegen</button>");
+        sb.Append("</form>");
     }
 
     private static void AppendOption(StringBuilder sb, string value, string label, bool selected)
@@ -365,18 +522,24 @@ public static class AdminPagesComposer
             _ => state.ToString(),
         };
 
+    private static string UpdateStatePillClass(AutoUpdateState state)
+        => state switch
+        {
+            AutoUpdateState.UpdateAvailable or AutoUpdateState.ReadyToInstall or AutoUpdateState.Success => "done",
+            AutoUpdateState.Checking or AutoUpdateState.Downloading or AutoUpdateState.Installing => "wait",
+            AutoUpdateState.Failed => "err",
+            _ => "pause",
+        };
+
     private static void RenderUserRow(StringBuilder sb, PageUserContext user, UserAdminListItem item)
     {
         sb.Append("<tr><td><strong>").Append(PageShell.E(item.UserName)).Append("</strong>");
         if (item.IsLastActiveAdmin)
             sb.Append(" <span class=\"pill pause\">letzter Admin</span>");
-        sb.Append("</td><td>").Append(PageShell.E(StatusRoles.DisplayName(item.Role))).Append("</td><td>");
-        if (item.IsDeactivated)
-            sb.Append("<span class=\"pill err\">deaktiviert</span>");
-        else if (item.IsLockedOut && item.LockoutEnd is { } end)
-            sb.Append("<span class=\"pill wait\">gesperrt bis ").Append(end.ToString("dd.MM.yyyy HH:mm")).Append(" UTC</span>");
-        else
-            sb.Append("<span class=\"pill done\">aktiv</span>");
+        sb.Append("</td><td>");
+        PageShell.AppendRoleChip(sb, item.Role == StatusRoles.Administration);
+        sb.Append("</td><td>");
+        AppendUserStatusPill(sb, item);
         sb.Append("</td><td>");
 
         AppendRoleAction(sb, user, item);
@@ -385,6 +548,16 @@ public static class AdminPagesComposer
         AppendDeleteAction(sb, user, item);
 
         sb.Append("</td></tr>");
+    }
+
+    private static void AppendUserStatusPill(StringBuilder sb, UserAdminListItem item)
+    {
+        if (item.IsDeactivated)
+            sb.Append("<span class=\"pill err\">deaktiviert</span>");
+        else if (item.IsLockedOut && item.LockoutEnd is { } end)
+            sb.Append("<span class=\"pill wait\">gesperrt bis ").Append(end.ToString("dd.MM.yyyy HH:mm")).Append(" UTC</span>");
+        else
+            sb.Append("<span class=\"pill done\">aktiv</span>");
     }
 
     /// <summary>Stufen-Änderungs-Control: jeweils die andere Stufe als POST-Aktion.</summary>
