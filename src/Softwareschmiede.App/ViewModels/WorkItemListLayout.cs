@@ -48,7 +48,10 @@ public static class WorkItemListLayout
     /// <summary>
     /// Erzeugt die Sortierdeskriptoren für den gegebenen Modus. Die Gruppen-Fallback-Flags werden
     /// aufsteigend sortiert, damit die Fallback-Gruppe ("Nicht ausgeführt"/"Ohne Repository") am
-    /// Ende erscheint; <c>Titel</c> und <c>Id</c> dienen als stabile Tie-Breaker bei
+    /// Ende erscheint. Danach wirkt die Prioritätsstaffel <c>Priority</c> aufsteigend — in den
+    /// Gruppenmodi sortiert sie innerhalb der Gruppe, im flachen Modus ist sie das führende
+    /// Kriterium (laufende CLI-Ausführung, dann klärungsbedürftige Aufgaben, dann der Rest);
+    /// <c>Titel</c> und <c>Id</c> dienen als stabile Tie-Breaker bei
     /// Zeitstempel-Gleichstand (identisch zur Datenquelle <c>GetAktiveAufgabenAsync</c>).
     /// </summary>
     /// <param name="mode">Der anzuzeigende Modus.</param>
@@ -60,6 +63,7 @@ public static class WorkItemListLayout
             [
                 new SortDescription(nameof(ActiveWorkItemPanelItem.RepositoryGroupIsFallback), ListSortDirection.Ascending),
                 new SortDescription(nameof(ActiveWorkItemPanelItem.RepositoryGroupName), ListSortDirection.Ascending),
+                new SortDescription(nameof(ActiveWorkItemPanelItem.Priority), ListSortDirection.Ascending),
                 new SortDescription(nameof(ActiveWorkItemPanelItem.SortTimestamp), ListSortDirection.Descending),
                 new SortDescription(nameof(ActiveWorkItemPanelItem.Title), ListSortDirection.Ascending),
                 new SortDescription(nameof(ActiveWorkItemPanelItem.Id), ListSortDirection.Ascending),
@@ -68,6 +72,7 @@ public static class WorkItemListLayout
             [
                 new SortDescription(nameof(ActiveWorkItemPanelItem.AiGroupIsFallback), ListSortDirection.Ascending),
                 new SortDescription(nameof(ActiveWorkItemPanelItem.AiGroupName), ListSortDirection.Ascending),
+                new SortDescription(nameof(ActiveWorkItemPanelItem.Priority), ListSortDirection.Ascending),
                 new SortDescription(nameof(ActiveWorkItemPanelItem.SortTimestamp), ListSortDirection.Descending),
                 new SortDescription(nameof(ActiveWorkItemPanelItem.Title), ListSortDirection.Ascending),
                 new SortDescription(nameof(ActiveWorkItemPanelItem.Id), ListSortDirection.Ascending),
@@ -75,12 +80,14 @@ public static class WorkItemListLayout
             WorkItemListMode.Kind =>
             [
                 new SortDescription(nameof(ActiveWorkItemPanelItem.KindSortOrder), ListSortDirection.Ascending),
+                new SortDescription(nameof(ActiveWorkItemPanelItem.Priority), ListSortDirection.Ascending),
                 new SortDescription(nameof(ActiveWorkItemPanelItem.SortTimestamp), ListSortDirection.Descending),
                 new SortDescription(nameof(ActiveWorkItemPanelItem.Title), ListSortDirection.Ascending),
                 new SortDescription(nameof(ActiveWorkItemPanelItem.Id), ListSortDirection.Ascending),
             ],
             _ =>
             [
+                new SortDescription(nameof(ActiveWorkItemPanelItem.Priority), ListSortDirection.Ascending),
                 new SortDescription(nameof(ActiveWorkItemPanelItem.SortTimestamp), ListSortDirection.Descending),
                 new SortDescription(nameof(ActiveWorkItemPanelItem.Title), ListSortDirection.Ascending),
                 new SortDescription(nameof(ActiveWorkItemPanelItem.Id), ListSortDirection.Ascending),

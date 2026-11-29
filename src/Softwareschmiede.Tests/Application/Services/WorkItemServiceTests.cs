@@ -770,20 +770,30 @@ public sealed class WorkItemServiceTests : IDisposable
         result.Select(x => x.Id).Should().ContainInOrder(b.Id, a.Id);
     }
 
-    /// <summary>GetAktiveAufgabenAsync begrenzt die Ergebnisse auf maximal 20 Einträge.</summary>
+    /// <summary>GetActiveWorkItemsAsync gibt alle aktiven Aufgaben ohne Mengenlimit zurück.</summary>
     [Fact]
-    public async Task GetActiveWorkItemsAsync_ShouldLimitTo20Results_WhenMoreThan20Exist()
+    public async Task GetActiveWorkItemsAsync_ShouldReturnAllResults_WhenMoreThan20Exist()
     {
         // Arrange
+        var now = DateTimeOffset.UtcNow;
+        var expectedOrder = new List<Guid>();
         for (var i = 0; i < 25; i++)
-            _db.WorkItems.Add(CreateWorkItemDirect($"Aufgabe {i}", WorkItemStatus.Started));
+        {
+            var item = CreateWorkItemDirect(
+                $"Aufgabe {i:D2}",
+                WorkItemStatus.Started,
+                creationDate: now.AddMinutes(-i));
+            _db.WorkItems.Add(item);
+            expectedOrder.Add(item.Id);
+        }
         await _db.SaveChangesAsync(TestContext.Current.CancellationToken);
 
         // Act
         var result = await _sut.GetActiveWorkItemsAsync(TestContext.Current.CancellationToken);
 
         // Assert
-        result.Should().HaveCount(20);
+        result.Should().HaveCount(25);
+        result.Select(a => a.Id).Should().ContainInOrder(expectedOrder);
     }
 
     /// <summary>GetAktiveAufgabenAsync lädt das zugehörige Projekt mit, damit der Projektname ohne Nachladen angezeigt werden kann.</summary>

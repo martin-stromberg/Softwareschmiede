@@ -212,4 +212,31 @@ public sealed class ScmEventStore(SoftwareschmiedeDbContext db, ScmEventChangeNo
     /// <summary>Gibt ausschließlich die eigene Lease frei.</summary>
     public Task<int> ReleaseTaskAsync(Guid taskId, string owner, CancellationToken ct)
         => db.ScmTaskLeases.Where(x => x.WorkItemId == taskId && x.Owner == owner).ExecuteDeleteAsync(ct);
+
+    /// <summary>Liefert die Ids der übergebenen Aufgaben mit mindestens einem Ereignis,
+    /// das nur durch Benutzereingriff weitergeht: terminal klärbare Klärungsstati
+    /// (<see cref="ScmIncomingEventStatus.NeedsManualClarification"/>) oder Hard-Stop
+    /// <see cref="ScmIncomingEventStatus.Wartend"/> mit
+    /// <see cref="ScmIncomingEvent.NextAttemptUtc"/> = <see cref="long.MaxValue"/>.</summary>
+    /// <param name="workItemIds">Kandidatenmenge (typisch die geladenen aktiven Aufgaben).</param>
+    /// <param name="ct">Abbruchtoken.</param>
+    /// <returns>Menge der klärungsbedürftigen Aufgaben-Ids; leer bei leerer Eingabe ohne DB-Zugriff.</returns>
+    public async Task<IReadOnlySet<Guid>> GetWorkItemIdsNeedingClarificationAsync(
+        IEnumerable<Guid> workItemIds,
+        CancellationToken ct = default)
+    {
+        var ids = workItemIds.Distinct().ToArray();
+        if (ids.Length == 0)
+            return new HashSet<Guid>();
+
+        var result = await db.ScmIncomingEvents
+            .AsNoTracking()
+            .Where(x => ids.Contains(x.WorkItemId)
+                && (ScmIncomingEventStatus.NeedsManualClarification.Contains(x.Status)
+                    || (x.Status == ScmIncomingEventStatus.Wartend && x.NextAttemptUtc == long.MaxValue)))
+            .Select(x => x.WorkItemId)
+            .Distinct()
+            .ToListAsync(ct);
+        return result.ToHashSet();
+    }
 }

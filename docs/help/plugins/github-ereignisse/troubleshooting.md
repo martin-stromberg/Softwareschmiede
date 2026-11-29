@@ -119,6 +119,12 @@ Bei einer **Zuweisungs-Benachrichtigung** (`reason = assign`) kommen zusätzlich
 
 **Lösung:** Klicke zuerst **Status erneut prüfen**. Verwende **Neu senden…** nur, wenn ein weiterer Versuch gewünscht ist; dadurch kann die Anfrage doppelt verarbeitet werden.
 
+## „Neu senden" meldet „Der Neuversand wurde nicht ausgeführt — der Versuchszustand hat sich geändert"
+
+**Ursache:** Zwischen dem Laden der Ereignisübersicht und dem bestätigten Klick hat sich der Zustand des Versuchs geändert — etwa weil inzwischen ein anderer Zustellversuch gestartet wurde oder der Status des Ereignisses nicht mehr klärbar ist (nicht mehr „Verarbeitung ungeklärt" oder „Zustellung ungewiss"). Die Anwendung verweigert den Neuversand in diesem Fall bewusst, damit kein Versuch auf Grundlage veralteter Daten doppelt ausgelöst wird.
+
+**Lösung:** Die Übersicht wurde bereits aktualisiert — prüfe den aktuellen Stand des Eintrags (Status, Grund, Versuchskennung) und entscheide dann erneut: **Status erneut prüfen** für eine neue Bewertung, **Neu senden…** nur wenn der Eintrag weiterhin klärbar ist und ein weiterer Versuch gewünscht ist.
+
 ## Ein erkannter Backmerge-Pull-Request wird nicht gemergt
 
 **Ursache:** Der Provider meldet den Pull Request noch nicht als mergebar (z. B. laufende oder fehlende Statuschecks, fehlende Reviews, Konflikte), der Pull Request ist noch als Entwurf markiert, oder der reguläre Merge scheitert am Branch-Schutz. Auch eine deaktivierte Funktion, ein fehlender Basis-Branch oder fehlendes Schreibrecht des Tokens kommen in Frage.

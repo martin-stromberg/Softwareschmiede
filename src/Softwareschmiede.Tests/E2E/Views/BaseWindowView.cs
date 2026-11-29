@@ -165,7 +165,10 @@ public abstract class BaseWindowView
             return [];
 
         return list.FindAllDescendants()
-            .Select(e => e.Name)
+            // Elemente ohne lesbare Name-Property (z. B. transient im Aufbau befindliche
+            // Container) dürfen den Poll-Lauf nicht abbrechen — der nächste Lauf liest
+            // den dann stabilen Baum erneut.
+            .Select(e => e.Properties.Name.TryGetValue(out var name) ? name : null)
             .Where(n => n is not null && n.StartsWith(prefix, StringComparison.Ordinal))
             .Select(n => n![prefix.Length..])
             .ToArray();

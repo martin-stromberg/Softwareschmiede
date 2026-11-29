@@ -97,4 +97,29 @@ public sealed class ScmIncomingEventStatusTests
         ScmIncomingEventStatus.StartSlotFreeing.Should().Contain(ScmIncomingEventStatus.Wartend);
         ScmIncomingEventStatus.NonBlocking.Should().NotContain(ScmIncomingEventStatus.Wartend);
     }
+
+    /// <summary>Die Klärungsmenge enthält exakt die zwei terminal klärbaren Stati —
+    /// deckungsgleich mit der CanResend-Menge der Ereignis-Queue.</summary>
+    [Fact]
+    public void NeedsManualClarification_ShouldContainExactlyTheTwoClarificationStatuses()
+    {
+        ScmIncomingEventStatus.NeedsManualClarification.Should().BeEquivalentTo(
+            ScmIncomingEventStatus.VerarbeitungUngeklärt,
+            ScmIncomingEventStatus.ZustellungUngewiss);
+    }
+
+    /// <summary>Wartend ist bewusst kein Mitglied der Klärungsmenge: der Hard-Stop-Fall
+    /// hängt am Versuchsdatum und wird im Abfrageprädikat codiert.</summary>
+    [Fact]
+    public void NeedsManualClarification_ShouldExcludeWartend()
+    {
+        ScmIncomingEventStatus.NeedsManualClarification.Should().NotContain(ScmIncomingEventStatus.Wartend);
+    }
+
+    /// <summary>Die Klärungsmenge ist eine Teilmenge der nicht blockierenden Stati.</summary>
+    [Fact]
+    public void NeedsManualClarification_ShouldBeSubsetOfNonBlocking()
+    {
+        ScmIncomingEventStatus.NeedsManualClarification.Should().BeSubsetOf(ScmIncomingEventStatus.NonBlocking);
+    }
 }

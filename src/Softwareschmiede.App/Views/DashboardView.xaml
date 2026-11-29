@@ -7,9 +7,9 @@
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
-            <RowDefinition Height="Auto" />
-            <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
 
         <!-- Titel -->
@@ -57,9 +57,14 @@
             </Border>
         </UniformGrid>
 
-        <!-- Aktive Aufgaben -->
-        <StackPanel Grid.Row="2" Margin="0,0,0,24">
-            <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
+        <!-- Aktive Aufgaben: Die Liste liegt in der Stern-Zeile, damit der ScrollViewer
+             bei mehr Einträgen als Fensterhöhe eingegrenzt wird und scrollt. -->
+        <Grid Grid.Row="2" Margin="0,0,0,24">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="*" />
+            </Grid.RowDefinitions>
+            <StackPanel Grid.Row="0" Orientation="Horizontal" Margin="0,0,0,8">
                 <TextBlock Text="Aktive Aufgaben"
                            FontSize="16"
                            FontWeight="SemiBold"
@@ -92,11 +97,15 @@
                 </StackPanel>
             </StackPanel>
 
-            <controls:ActiveTasksListControl ItemsSource="{Binding ActiveWorkItemsList}"
-                                              NavigateCommand="{Binding NavigateToWorkItemCommand}"
-                                              ListMode="{Binding WorkItemListMode}"
-                                              AutomationProperties.AutomationId="ActiveWorkItemsListDashboard" />
-        </StackPanel>
+            <ScrollViewer Grid.Row="1"
+                          VerticalScrollBarVisibility="Auto"
+                          HorizontalScrollBarVisibility="Disabled">
+                <controls:ActiveTasksListControl ItemsSource="{Binding ActiveWorkItemsList}"
+                                                  NavigateCommand="{Binding NavigateToWorkItemCommand}"
+                                                  ListMode="{Binding WorkItemListMode}"
+                                                  AutomationProperties.AutomationId="ActiveWorkItemsListDashboard" />
+            </ScrollViewer>
+        </Grid>
 
         <!-- Recovery-Banner -->
         <controls:RecoveryBannerControl Grid.Row="3"

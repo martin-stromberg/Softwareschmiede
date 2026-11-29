@@ -34,7 +34,7 @@ Wähle den Eintrag und klicke **Öffnen / CLI auswählen** oder drücke Enter. W
 
 ### 4. Status prüfen oder erneut senden
 
-Bei einem unklaren Ausgang klicke zuerst **Status erneut prüfen**. **Neu senden…** startet nur nach einer zusätzlichen Bestätigung einen neuen Versuch. Der Dialog weist darauf hin, dass der vorherige Versuch bereits verarbeitet worden sein könnte.
+Bei einem unklaren Ausgang klicke zuerst **Status erneut prüfen**. **Neu senden…** startet nur nach einer zusätzlichen Bestätigung einen neuen Versuch. Der Dialog weist darauf hin, dass der vorherige Versuch bereits verarbeitet worden sein könnte. Hat sich der Versuchszustand zwischen Anzeige und Klick geändert (z. B. weil ein anderer Versuch gestartet wurde), wird der Neuversand nicht ausgeführt — du erhältst dann die Meldung „Der Neuversand wurde nicht ausgeführt — der Versuchszustand hat sich geändert. Bitte erneut prüfen." statt einer stillen Reaktion.
 
 ### 5. Ereignis abbrechen
 
