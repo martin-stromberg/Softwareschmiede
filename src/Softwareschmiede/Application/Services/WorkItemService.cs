@@ -1202,9 +1202,9 @@ public sealed class WorkItemService : IActiveWorkItemsService
         return ageMinutes;
     }
 
-    /// <summary>Gibt alle aktiven Aufgaben (Status Gestartet oder Wartend) zurück, sortiert nach letztem CLI-Start.</summary>
+    /// <summary>Gibt alle aktiven Aufgaben (Status Gestartet oder Wartend) zurück, sortiert nach letztem CLI-Start. Gemeinsame, unbegrenzte Quelle für Anzeige und Zählung — kein Mengenlimit, damit Anzeige- und Zählmenge nicht divergieren.</summary>
     /// <param name="ct">Token zum Abbrechen der Operation.</param>
-    /// <returns>Die aktiven Aufgaben, absteigend nach letztem CLI-Start sortiert (maximal 20).</returns>
+    /// <returns>Alle aktiven Aufgaben, absteigend nach letztem CLI-Start sortiert (unbegrenzt).</returns>
     public async Task<List<WorkItem>> GetActiveWorkItemsAsync(CancellationToken ct = default)
     {
         return await _db.WorkItems
@@ -1215,7 +1215,6 @@ public sealed class WorkItemService : IActiveWorkItemsService
             .OrderByDescending(a => a.LastCliStartUtc ?? a.CreatedAt)
             .ThenBy(a => a.Title)
             .ThenBy(a => a.Id)
-            .Take(20)
             .ToListAsync(ct);
     }
 

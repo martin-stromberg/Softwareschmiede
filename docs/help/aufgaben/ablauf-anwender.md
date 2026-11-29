@@ -10,7 +10,7 @@
 
 ### 0. Schneller Zugriff auf aktive Aufgaben über die Seitenleiste
 
-In der linken Navigationsseitenleiste findest du eine Sektion „Aktive Aufgaben", die bis zu 20 derzeit laufende Aufgaben (Status: Gestartet oder Wartend) anzeigt. Jede Aufgabe wird als kompakte, gerahmte Kachel mit drei Zeilen dargestellt: Titel, Repository-Name (bei Aufgaben ohne Repository der Projektname) und eine Symbolzeile. Am Zeilenanfang steht bei bekannter Auftragsart ein Badge aus Symbol und Klartext — `✋` Manuell, `📣` Anweisung, `🔀` Pull Request, `⚠` Alert, `🔍` Issue-Aufbereitung; Aufgaben ohne bestimmbare Auftragsart zeigen kein Badge. Dahinter folgen SCM-Symbol, KI-Symbol, Statussymbol und To-do-Button. Fahre mit der Maus über ein Element, um den Klartext als Tooltip zu sehen (z. B. „Auftragsart: Manuell", „SCM: GitHub", „KI: Claude CLI"). Das Statussymbol zeigt den aktuellen KI-Ausführungsstatus:
+In der linken Navigationsseitenleiste findest du eine Sektion „Aktive Aufgaben", die alle derzeit aktiven Aufgaben (Status: Gestartet oder Wartend) ohne Mengenlimit anzeigt — es kann also keine Aufgabe durch eine Obergrenze aus der Liste verschwinden. Jede Aufgabe wird als kompakte, gerahmte Kachel mit drei Zeilen dargestellt: Titel, Repository-Name (bei Aufgaben ohne Repository der Projektname) und eine Symbolzeile. Am Zeilenanfang steht bei bekannter Auftragsart ein Badge aus Symbol und Klartext — `✋` Manuell, `📣` Anweisung, `🔀` Pull Request, `⚠` Alert, `🔍` Issue-Aufbereitung; Aufgaben ohne bestimmbare Auftragsart zeigen kein Badge. Dahinter folgen SCM-Symbol, KI-Symbol, Statussymbol und To-do-Button. Fahre mit der Maus über ein Element, um den Klartext als Tooltip zu sehen (z. B. „Auftragsart: Manuell", „SCM: GitHub", „KI: Claude CLI"). Das Statussymbol zeigt den aktuellen KI-Ausführungsstatus:
 
 - `⏸` — Die Aufgabe ist pausiert (der Tooltip zeigt den Countdown „⏸ Pausiert (noch hh:mm:ss)"); die Kachel ist abgeblendet
 - `⏳` — Ein zeitgesteuerter Prompt ist geplant
@@ -24,9 +24,9 @@ Im Dialog siehst du die offenen Todos mit Beschreibung und Erstellungsdatum. Der
 
 **Darstellung umschalten:** Direkt unter der Überschrift „Aktive Aufgaben" findest du vier Umschalt-Buttons — **Datum**, **Repository**, **KI** und **Art**. **Datum** zeigt die flache Liste nach letzter Ausführung sortiert; **Repository** gruppiert die Kacheln alphabetisch nach Repository (Aufgaben ohne Repository landen in der Gruppe „Ohne Repository"); **KI** gruppiert nach der aktiven bzw. zuletzt verwendeten KI (ohne bekannte KI: „Nicht ausgeführt"); **Art** gruppiert nach der Auftragsart in fester Reihenfolge (ohne bestimmbare Art: „Ohne Auftragsart"). Deine Auswahl wird gespeichert und beim nächsten Programmstart wiederhergestellt — das Dashboard hat seine eigene, unabhängige Einstellung.
 
-**Aufgabe öffnen:** Klicke einfach auf die Kachel, um direkt zur Aufgabendetailansicht zu navigieren. Die Seitenleisten-Sektion wird verborgen wenn du das Dashboard aufrufst — dort siehst du stattdessen die vollständige Liste mit denselben Modus-Buttons neben der Überschrift.
+**Aufgabe öffnen:** Klicke einfach auf die Kachel, um direkt zur Aufgabendetailansicht zu navigieren. Die Seitenleisten-Sektion wird verborgen wenn du das Dashboard aufrufst — dort siehst du stattdessen die vollständige, scrollbare Liste mit denselben Modus-Buttons neben der Überschrift.
 
-> **Hinweis:** Die Anzeige ist auf 20 Aufgaben begrenzt. Änderungen an gespeicherten Laufdaten werden zeitnah übernommen; zusätzlich wird die Liste regelmäßig aktualisiert.
+> **Hinweis:** Die Reihenfolge ist priorisiert: In jeder Gruppe bzw. in der flachen Liste stehen zuerst Aufgaben mit laufender KI-Ausführung, dann Aufgaben mit noch zu klärenden SCM-Ereignissen, dann der Rest — innerhalb einer Stufe jeweils nach letzter Ausführung. So findest du laufende und klärungsbedürftige Aufgaben immer oben in der Liste. Änderungen an gespeicherten Laufdaten werden zeitnah übernommen; zusätzlich wird die Liste regelmäßig aktualisiert.
 
 ### 0. Navigation zwischen Projekt und Aufgabe
 

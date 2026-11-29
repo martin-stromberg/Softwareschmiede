@@ -56,6 +56,10 @@ public sealed class ActiveWorkItemPanelItem : ViewModelBase
     /// <summary>Unicode-Glyph der Auftragsart für das Kachel-Badge (<c>null</c> bei <see cref="WorkItemKind.Unspecified"/>/unbekannt).</summary>
     public string? KindSymbol { get; init; }
 
+    /// <summary>Prioritätsrang der Kachel in der Sortierung (Default <see cref="ActiveWorkItemPriority.Other"/>:
+    /// ein nicht gesetzter Rang sortiert nie vor laufenden oder klärungsbedürftigen Aufgaben).</summary>
+    public ActiveWorkItemPriority Priority { get; init; } = ActiveWorkItemPriority.Other;
+
     /// <summary>Sortierzeitpunkt der Liste (letzte Ausführung bzw. Erstellung).</summary>
     public DateTimeOffset SortTimestamp { get; init; }
 

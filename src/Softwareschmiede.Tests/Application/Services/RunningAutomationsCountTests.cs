@@ -186,6 +186,20 @@ public sealed class RunningAutomationsCountTests
         (await sut.CountAsync(TestContext.Current.CancellationToken)).Should().Be(0);
     }
 
+    /// <summary>
+    /// Die aktive Quelle ist nicht mehr mengenbegrenzt: 25 als laufend klassifizierte
+    /// Kandidaten werden vollständig gezählt (Regression der früheren 20er-Kappung, Issue 498).
+    /// </summary>
+    [Fact]
+    public async Task CountAsync_CountsMoreThan20Running_WhenCandidateSetIsUnbounded()
+    {
+        var workItems = Enumerable.Range(0, 25).Select(_ => CreateRunningWorkItem()).ToList();
+        var sut = CreateCount(workItems, new FakeStatusSource(), out var provider);
+        using var _ = provider;
+
+        (await sut.CountAsync(TestContext.Current.CancellationToken)).Should().Be(25);
+    }
+
     /// <summary>In einer gemischten Kandidatenmenge zaehlt nur der Zustand Laeuft.</summary>
     [Fact]
     public async Task CountAsync_CountsMixedSetCorrect()

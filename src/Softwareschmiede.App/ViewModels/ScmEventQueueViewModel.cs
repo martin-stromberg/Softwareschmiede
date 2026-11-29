@@ -322,7 +322,9 @@ public sealed class ScmEventQueueViewModel : ViewModelBase, IDisposable
         if (SelectedEvent is not { CanResend: true, AttemptId: { } attempt } item) return;
         if (!_dialogs.ConfirmDialog("Der vorherige Versuch könnte bereits verarbeitet worden sein. Neu senden kann eine Doppelbearbeitung und doppelte Antworten verursachen. Trotzdem neu senden?", "Mögliche Doppelbearbeitung")) return;
         using var scope = _scopes.CreateScope();
-        await scope.ServiceProvider.GetRequiredService<ScmEventOrchestrator>().ResendAsync(item.Id, attempt, ct);
+        var resent = await scope.ServiceProvider.GetRequiredService<ScmEventOrchestrator>().ResendAsync(item.Id, attempt, ct);
+        if (!resent)
+            Message = "Der Neuversand wurde nicht ausgeführt — der Versuchszustand hat sich geändert. Bitte erneut prüfen.";
     }
 
     private async Task CancelAsync(CancellationToken ct)

@@ -8,14 +8,15 @@ namespace Softwareschmiede.Tests.App.ViewModels;
 /// <summary>Tests für die Sort-/Gruppierungsdeskriptoren von AufgabenListenAnsicht.</summary>
 public sealed class WorkItemsListsViewTests
 {
-    /// <summary>Konfiguriere im Modus Datum sortiert nur nach SortierZeitpunkt absteigend, ohne Gruppierung.</summary>
+    /// <summary>Konfiguriere im Modus Datum führt die Prioritätsstaffel, dann SortierZeitpunkt absteigend, ohne Gruppierung.</summary>
     [Fact]
     public void Configure_ShouldApplyGroupingAndSorting_WhenModeIsDate()
     {
         var sort = WorkItemListLayout.CreateSortDescriptors(WorkItemListMode.Date);
         var grouping = WorkItemListLayout.CreateGroupDescriptor(WorkItemListMode.Date);
 
-        sort[0].Should().Be(new SortDescription(nameof(ActiveWorkItemPanelItem.SortTimestamp), ListSortDirection.Descending));
+        sort[0].Should().Be(new SortDescription(nameof(ActiveWorkItemPanelItem.Priority), ListSortDirection.Ascending));
+        sort[1].Should().Be(new SortDescription(nameof(ActiveWorkItemPanelItem.SortTimestamp), ListSortDirection.Descending));
         grouping.Should().BeNull();
     }
 
@@ -30,7 +31,8 @@ public sealed class WorkItemsListsViewTests
         grouping!.PropertyName.Should().Be(nameof(ActiveWorkItemPanelItem.RepositoryGroupName));
         sort[0].Should().Be(new SortDescription(nameof(ActiveWorkItemPanelItem.RepositoryGroupIsFallback), ListSortDirection.Ascending));
         sort[1].Should().Be(new SortDescription(nameof(ActiveWorkItemPanelItem.RepositoryGroupName), ListSortDirection.Ascending));
-        sort[2].Should().Be(new SortDescription(nameof(ActiveWorkItemPanelItem.SortTimestamp), ListSortDirection.Descending));
+        sort[2].Should().Be(new SortDescription(nameof(ActiveWorkItemPanelItem.Priority), ListSortDirection.Ascending));
+        sort[3].Should().Be(new SortDescription(nameof(ActiveWorkItemPanelItem.SortTimestamp), ListSortDirection.Descending));
     }
 
     /// <summary>Konfiguriere im Modus Ki gruppiert nach KiGruppenName mit Fallback-Gruppe am Ende.</summary>
@@ -44,7 +46,8 @@ public sealed class WorkItemsListsViewTests
         grouping!.PropertyName.Should().Be(nameof(ActiveWorkItemPanelItem.AiGroupName));
         sort[0].Should().Be(new SortDescription(nameof(ActiveWorkItemPanelItem.AiGroupIsFallback), ListSortDirection.Ascending));
         sort[1].Should().Be(new SortDescription(nameof(ActiveWorkItemPanelItem.AiGroupName), ListSortDirection.Ascending));
-        sort[2].Should().Be(new SortDescription(nameof(ActiveWorkItemPanelItem.SortTimestamp), ListSortDirection.Descending));
+        sort[2].Should().Be(new SortDescription(nameof(ActiveWorkItemPanelItem.Priority), ListSortDirection.Ascending));
+        sort[3].Should().Be(new SortDescription(nameof(ActiveWorkItemPanelItem.SortTimestamp), ListSortDirection.Descending));
     }
 
     /// <summary>Konfiguriere im Modus Art gruppiert nach Auftragsart mit Fallback-Gruppe am Ende.</summary>
@@ -57,6 +60,7 @@ public sealed class WorkItemsListsViewTests
         grouping.Should().NotBeNull();
         grouping!.PropertyName.Should().Be(nameof(ActiveWorkItemPanelItem.KindGroupName));
         sort[0].Should().Be(new SortDescription(nameof(ActiveWorkItemPanelItem.KindSortOrder), ListSortDirection.Ascending));
+        sort[1].Should().Be(new SortDescription(nameof(ActiveWorkItemPanelItem.Priority), ListSortDirection.Ascending));
     }
 
     /// <summary>Die Fallback-Gruppe erscheint im gruppierten Modus als letzte Gruppe.</summary>
@@ -75,6 +79,39 @@ public sealed class WorkItemsListsViewTests
 
         var groups = view.Groups!.Cast<System.Windows.Data.CollectionViewGroup>().Select(g => (string)g.Name!).ToArray();
         groups.Should().Equal("alpha-repo", "zeta-repo", WorkItemListLayout.WithoutRepository);
+    }
+
+    /// <summary>Die Prioritätsstaffel ordnet flach und innerhalb einer Gruppe:
+    /// laufende Ausführung, dann klärungsbedürftig, dann der Rest; der Zeit-Tie-Breaker bleibt intakt.</summary>
+    [Fact]
+    public void Configure_ShouldOrderByPriorityWithinGroup_AndFlat()
+    {
+        var now = DateTimeOffset.UtcNow;
+        ActiveWorkItemPanelItem Item(string title, ActiveWorkItemPriority priority, string group, DateTimeOffset timestamp) => new()
+        {
+            Id = Guid.NewGuid(),
+            Title = title,
+            Priority = priority,
+            RepositoryGroupName = group,
+            SortTimestamp = timestamp
+        };
+        var items = new List<ActiveWorkItemPanelItem>
+        {
+            Item("Rest neu", ActiveWorkItemPriority.Other, "repo", now),
+            Item("Klärungsbedürftig", ActiveWorkItemPriority.NeedsClarification, "repo", now.AddHours(-2)),
+            Item("Rest alt", ActiveWorkItemPriority.Other, "repo", now.AddHours(-3)),
+            Item("Laufend", ActiveWorkItemPriority.Running, "repo", now.AddHours(-4))
+        };
+
+        var flat = new System.Windows.Data.ListCollectionView(items);
+        WorkItemListLayout.Configure(flat, WorkItemListMode.Date);
+        flat.Cast<ActiveWorkItemPanelItem>().Select(i => i.Title).Should().Equal(
+            "Laufend", "Klärungsbedürftig", "Rest neu", "Rest alt");
+
+        var grouped = new System.Windows.Data.ListCollectionView(items);
+        WorkItemListLayout.Configure(grouped, WorkItemListMode.Repository);
+        grouped.Cast<ActiveWorkItemPanelItem>().Select(i => i.Title).Should().Equal(
+            "Laufend", "Klärungsbedürftig", "Rest neu", "Rest alt");
     }
 
     /// <summary>Innerhalb einer Gruppe wird absteigend nach SortierZeitpunkt sortiert.</summary>

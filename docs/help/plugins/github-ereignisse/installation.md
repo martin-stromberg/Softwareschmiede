@@ -52,6 +52,6 @@ Für Betreiber bindet die Konfigurationssektion `ScmEvents` technische Laufzeito
 | Parameter | Typ | Standardwert | Beschreibung |
 |-----------|-----|--------------|--------------|
 | `ScmEvents:PollInterval` | `TimeSpan` | `00:01:00` | Poll-Rhythmus der SCM-Hintergrunddienste (`ScmEventOptions`). |
-| `ScmEvents:AcceptanceTimeout` | `TimeSpan` | `00:02:00` | Frist für die korrelierte Annahme (`ScmEventOptions`). |
-| `ScmEvents:CompletionTimeout` | `TimeSpan` | `00:30:00` | Frist für den korrelierten Abschluss (`ScmEventOptions`). |
+| `ScmEvents:AcceptanceTimeout` | `TimeSpan` | `00:02:00` | Frist für die korrelierte Annahme (`ScmEventOptions`). Überschreiten allein deklariert das Ereignis nicht unklar — bei lebender, korrelierter CLI-Sitzung bleibt die Verarbeitung offen; die Frist fließt als Anmerkung in den Grundtext ein, sobald ein Sitzungsproblem (fehlende, beendete oder fremd zugeordnete Sitzung) zur Deklaration „Verarbeitung ungeklärt" führt. |
+| `ScmEvents:CompletionTimeout` | `TimeSpan` | `00:30:00` | Frist für den korrelierten Abschluss (`ScmEventOptions`). Gleiche Semantik wie `AcceptanceTimeout`: Wirksam nur in Verbindung mit einem Sitzungsproblem, nicht als alleinige Unklar-Bedingung bei laufender korrelierter Verarbeitung. |
 | `ScmEvents:RepositoryResolutionCacheTtl` | `TimeSpan` | `00:15:00` | Lebensdauer eines erfolgreich aufgelösten Repository-Ergebnisses im plugin-internen Auflösungscache (`ScmResolutionCacheOptions`). Werte außerhalb 1 Minute bis 24 Stunden werden auf die Grenzen geklemmt; ungültige oder nicht-positive Werte fallen auf den Standard zurück. Längere Laufzeiten sparen API-Aufrufe, verzögern aber die Erkennung von Berechtigungsentzug und Repository-Umbenennungen entsprechend. |

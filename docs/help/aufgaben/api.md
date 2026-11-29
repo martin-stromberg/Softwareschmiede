@@ -533,6 +533,33 @@ Exportiert den im `AiExecutionService` gehaltenen Rohbyte-Mitschnitt einer Aufga
 
 **Beschreibung:** Prüft, ob für die Aufgabe ein Mitschnitt vorliegt — Vorab-Prüfung im `TaskDetailViewModel`, bevor der Speicherdialog geöffnet wird.
 
+## IActiveWorkItemsService — Quelle aktiver Aufgaben
+
+Stellt die gemeinsame, unbegrenzte Datenquelle aktiver Aufgaben bereit (implementiert von `WorkItemService`).
+
+### `GetActiveWorkItemsAsync(CancellationToken ct = default) : Task<List<WorkItem>>`
+
+**Beschreibung:** Gibt alle aktiven Aufgaben (Status `Gestartet` oder `Wartend`, `WorkItemStatusExtensions.ActiveOrWaitingStatuses`) zurück — gemeinsame, unbegrenzte Quelle für die Seitenleisten-/Dashboard-Anzeige, `RunningAutomationsCount` (Auto-Shutdown, Snapshot) und `CliUpdateSafetyService`. Bewusst kein Mengenlimit, damit Anzeige- und Zählmenge nicht divergieren.
+
+**Rückgabe:** Alle aktiven Aufgaben, absteigend nach `LastCliStartUtc ?? CreatedAt` sortiert (Tie-Breaker `Title`, `Id`), `AsNoTracking`.
+
+## ScmEventStore — Klärungsabfrage für die Aufgabenliste
+
+### `GetWorkItemIdsNeedingClarificationAsync(IEnumerable<Guid> workItemIds, CancellationToken ct = default) : Task<IReadOnlySet<Guid>>`
+
+**Beschreibung:** Liefert die Ids der übergebenen Aufgaben mit mindestens einem `ScmIncomingEvents`-Eintrag, der nur durch Benutzereingriff weitergeht: terminal klärbare Klärungsstati (`ScmIncomingEventStatus.NeedsManualClarification` = `VerarbeitungUngeklärt`, `ZustellungUngewiss`) oder Hard-Stop-`Wartend` mit `NextAttemptUtc == long.MaxValue` (Auth-/Berechtigungs-/Konfigurationsfehler).
+
+**Parameter:**
+
+| Name | Typ | Beschreibung |
+|------|-----|--------------|
+| `workItemIds` | `IEnumerable<Guid>` | Kandidatenmenge (typisch die geladenen aktiven Aufgaben). |
+| `ct` | `CancellationToken` | Optionales Abbruch-Token. |
+
+**Rückgabe:** Menge der klärungsbedürftigen Aufgaben-Ids (`AsNoTracking`, `Distinct`); leere Menge bei leerer Eingabe ohne DB-Zugriff.
+
+**Verhalten:** Wird von `MainWindowViewModel.RefreshActiveWorkItemsAsync` je Refresh geladen und steuert den Rang `ActiveWorkItemPriority.NeedsClarification` der Kachelsortierung; nutzt die bestehenden Indizes `(WorkItemId, Sequence)` und `(Status, NextAttemptUtc)`.
+
 ## AufgabenListModeService — Anzeigemodus-Persistenz
 
 Singleton-Service (`src/Softwareschmiede.App/Services/`), der den Anzeigemodus der aktiven WorkItemsList je Ansicht (Seitenleiste, Dashboard) über `AppSettingService` in eigenen DI-Scopes (`IServiceScopeFactory`) liest und schreibt — Muster `DarkModeService`.
@@ -570,7 +597,8 @@ Kapselt die gemeinsame Bindungslogik von `MainWindowViewModel` und `DashboardVie
 ## AufgabenListMode / AufgabenListenAnsicht
 
 - `WorkItemListMode` (Enum): `Datum` (flache Liste nach letzter Ausführung), `Repository` (gruppiert nach Repository-Name), `Ki` (gruppiert nach KI).
-- `WorkItemListLayout` (statisch): `Konfiguriere(ListCollectionView, WorkItemListMode)` setzt die zum Modus gehörigen `SortDescriptions` und optional eine `PropertyGroupDescription`; `CreateSortDescriptors`/`CreateGroupDescriptor` liefern dieselben Deskriptoren als Daten (unit-testbar). Konstanten `NotExecuted` (`"Nicht ausgeführt"`) und `WithoutRepository` (`"Ohne Repository"`) als Fallback-Gruppennamen.
+- `ActiveWorkItemPriority` (Enum): Prioritätsstaffel der Kachelsortierung — `Running = 0` (laufende CLI-Ausführung), `NeedsClarification = 1` (ungeklärte SCM-Ereignisse), `Other = 2` (übrige aktive Aufgaben); die aufsteigende Sortierreihenfolge der Werte ist die fachliche Staffel. `ActiveWorkItemPanelItem.Priority` (`init`, Default `Other`) trägt den Rang — ein nicht gesetzter Rang sortiert nie vor laufenden oder klärungsbedürftigen Aufgaben.
+- `WorkItemListLayout` (statisch): `Konfiguriere(ListCollectionView, WorkItemListMode)` setzt die zum Modus gehörigen `SortDescriptions` und optional eine `PropertyGroupDescription`; `CreateSortDescriptors`/`CreateGroupDescriptor` liefern dieselben Deskriptoren als Daten (unit-testbar) — in allen Modi enthält die Sortierkette `Priority` Ascending nach dem Gruppenkriterium bzw. im `Datum`-Modus als führendes Kriterium. Konstanten `NotExecuted` (`"Nicht ausgeführt"`) und `WithoutRepository` (`"Ohne Repository"`) als Fallback-Gruppennamen.
 - `ActiveTasksListControl.ListMode` (Dependency Property): gebunden an `WorkItemListMode` des jeweiligen ViewModels; Änderungen werden über `OnListModeChanged` → `WorkItemListLayout.Configure` auf die instanz-eigene `ListCollectionView` angewendet.
 - `IPlugin.PluginSymbol` (`string`, Default-Interface-Member → `IPlugin.FallbackSymbol = "◻"`): Unicode-Glyph des Plugins für die Symbolzeile der Aufgabenkachel; `virtual` an `GitPluginBase<TPlugin>`/`CliAiPluginBase`, von allen Repo-Plugins überschrieben. Binärkompatibel — ältere Plugin-DLLs erhalten den Fallback-Glyph. Details: [Plugin-System — API](../plugins/api.md).
 

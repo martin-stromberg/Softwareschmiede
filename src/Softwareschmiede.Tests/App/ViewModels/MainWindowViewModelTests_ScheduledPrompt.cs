@@ -17,6 +17,7 @@ public sealed class MainWindowViewModelTests_ScheduledPrompt : IDisposable
 {
     private readonly Softwareschmiede.Infrastructure.Data.SoftwareschmiedeDbContext _db;
     private readonly TodoService _todoService;
+    private readonly ScmEventStore _scmEventStore;
     private readonly WorkItemService _workItemService;
     private readonly AiExecutionService _aiService;
     private readonly PromptScheduleDispatchService _promptScheduleDispatchService;
@@ -29,6 +30,7 @@ public sealed class MainWindowViewModelTests_ScheduledPrompt : IDisposable
     {
         _db = TestDbContextFactory.Create();
         _todoService = new TodoService(_db, NullLogger<TodoService>.Instance);
+        _scmEventStore = new ScmEventStore(_db, new ScmEventChangeNotifier(), TimeProvider.System);
         _workItemService = new WorkItemService(_db, NullLogger<WorkItemService>.Instance, _todoService);
         _aiService = TestAiExecutionServiceFactory.Create();
         _promptScheduleDispatchService = new PromptScheduleDispatchService(_aiService, TimeProvider.System, NullLogger<PromptScheduleDispatchService>.Instance);
@@ -71,6 +73,7 @@ public sealed class MainWindowViewModelTests_ScheduledPrompt : IDisposable
             _serviceProviderMock.Object,
             _workItemService,
             _todoService,
+            _scmEventStore,
             _promptScheduleDispatchService,
             NullLogger<MainWindowViewModel>.Instance,
             _runningStatusSourceMock.Object,
