@@ -19,6 +19,7 @@ namespace Softwareschmiede.App.ViewModels;
 /// <param name="AutoShutdownOrchestrator">Optionaler Orchestrator des automatischen OS-Shutdowns; <c>null</c> in Tests.</param>
 /// <param name="AutoShutdownSettingsService">Optionaler Persistenz-Service der Auto-Shutdown-Nebenwerte; <c>null</c> in Tests.</param>
 /// <param name="TimeProvider">Optionaler Zeitgeber für den Countdown-Tick (für Tests injizierbar); <c>null</c> → <see cref="TimeProvider.System"/>.</param>
+/// <param name="WorkItemGroupCollapseService">Optionaler Persistenzdienst für den Zugeklappt-Zustand der Aufgabenlisten-Gruppen.</param>
 public sealed record MainWindowOptionalServices(
     Action<Action>? DispatcherInvoke = null,
     IDialogService? DialogService = null,
@@ -28,4 +29,5 @@ public sealed record MainWindowOptionalServices(
     WorkItemListModeService? WorkItemListModeService = null,
     IAutoShutdownOrchestrator? AutoShutdownOrchestrator = null,
     AutoShutdownSettingsService? AutoShutdownSettingsService = null,
-    TimeProvider? TimeProvider = null);
+    TimeProvider? TimeProvider = null,
+    WorkItemGroupCollapseService? WorkItemGroupCollapseService = null);

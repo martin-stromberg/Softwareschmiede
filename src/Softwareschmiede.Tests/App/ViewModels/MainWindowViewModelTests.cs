@@ -980,6 +980,47 @@ public sealed class MainWindowViewModelTests : IDisposable
         fallback.RepositoryGroupIsFallback.Should().BeTrue();
     }
 
+    /// <summary>RefreshActiveWorkItemsAsync mappt die stabilen Gruppen-Persistenzschlüssel je Modus
+    /// (Repository-Id, KI-Präfix, Auftragsart) inklusive der Fallback-Schlüssel (Issue 499).</summary>
+    [Fact]
+    public async Task RefreshActiveWorkItemsAsync_ShouldMapGroupKeys()
+    {
+        // Arrange
+        var repositoryId = Guid.NewGuid();
+        _db.GitRepositories.Add(new Softwareschmiede.Domain.Entities.GitRepository
+        {
+            Id = repositoryId,
+            ProjectId = _projectId,
+            RepositoryName = "schluessel-repo",
+            RepositoryUrl = "https://example.invalid/schluessel-repo.git",
+            PluginType = "LocalDirectoryPlugin",
+            Active = true
+        });
+        await _db.SaveChangesAsync(TestContext.Current.CancellationToken);
+        var withRepoAndAi = await _workItemService.CreateAsync(_projectId, "Repo+KI-Aufgabe", null, repositoryId, TestContext.Current.CancellationToken);
+        await _workItemService.UpdateAsync(withRepoAndAi.Id, withRepoAndAi.Title, withRepoAndAi.RequirementDescription, "Softwareschmiede.Codex", TestContext.Current.CancellationToken);
+        await _workItemService.StartAsync(withRepoAndAi.Id, "feature/repo-ki", "/tmp/repo-ki", ct: TestContext.Current.CancellationToken);
+        var free = await _workItemService.CreateAsync(_projectId, "Freie Aufgabe", null, ct: TestContext.Current.CancellationToken);
+        free.Kind = WorkItemKind.Alert;
+        await _db.SaveChangesAsync(TestContext.Current.CancellationToken);
+        await _workItemService.StartAsync(free.Id, "feature/frei", "/tmp/frei", ct: TestContext.Current.CancellationToken);
+        var sut = CreateSut();
+
+        // Act
+        await sut.RefreshActiveWorkItemsAsync(TestContext.Current.CancellationToken);
+
+        // Assert
+        var bound = sut.ActiveWorkItemsList.Single(a => a.Id == withRepoAndAi.Id);
+        bound.RepositoryGroupKey.Should().Be($"repo:{repositoryId:D}");
+        bound.AiGroupKey.Should().Be("ai:Softwareschmiede.Codex",
+            "der KI-Schlüssel nutzt den stabilen Plugin-Präfix, nicht den auflösbaren Anzeigenamen");
+        bound.KindGroupKey.Should().Be("kind:Manual");
+        var fallback = sut.ActiveWorkItemsList.Single(a => a.Id == free.Id);
+        fallback.RepositoryGroupKey.Should().Be(WorkItemListLayout.WithoutRepositoryKey);
+        fallback.AiGroupKey.Should().Be(WorkItemListLayout.NotExecutedKey);
+        fallback.KindGroupKey.Should().Be("kind:Alert");
+    }
+
     /// <summary>RefreshActiveWorkItemsAsync mappt SortierZeitpunkt auf LastCliStartUtc ?? ErstellungsDatum.</summary>
     [Fact]
     public async Task RefreshActiveWorkItemsAsync_ShouldMapSortTimestamp()

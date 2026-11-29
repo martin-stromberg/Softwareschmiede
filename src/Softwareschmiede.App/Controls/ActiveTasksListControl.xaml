@@ -153,22 +153,45 @@
                 <!-- E2E-Anker 'WorkItemsGroup:{Name}' liegt auf dem GroupItem selbst: Der
                      GroupItemAutomationPeer exponiert nur seine Item-Children - ein
                      AutomationProperties.Name im HeaderTemplate taucht NICHT im UIA-Baum auf
-                     (verifiziert per Visual-/UIA-Tree-Dump). -->
+                     (verifiziert per Visual-/UIA-Tree-Dump). Der Expander im ControlTemplate
+                     wird von GroupItem.OnApplyTemplate automatisch gefunden und über den
+                     GroupItemAutomationPeer als ExpandCollapse-Provider exponiert - dadurch
+                     ist der 'WorkItemsGroup:{Name}'-Anker direkt per FlaUI auf-/zuklappbar
+                     (zusaetzlich traegt der Expander den Anker 'WorkItemsGroupToggle:{Name}').
+                     Der Gruppenkopf (Name + Elementanzahl) wird vollstaendig im Template
+                     gebaut; ein GroupStyle.HeaderTemplate gibt es daher nicht mehr. -->
                 <GroupStyle.ContainerStyle>
                     <Style TargetType="GroupItem">
                         <Setter Property="AutomationProperties.Name"
                                 Value="{Binding Name, StringFormat=WorkItemsGroup:{0}}" />
+                        <Setter Property="Template">
+                            <Setter.Value>
+                                <ControlTemplate TargetType="GroupItem">
+                                    <Expander IsExpanded="True"
+                                              Margin="8,10,8,2"
+                                              AutomationProperties.Name="{Binding Name, StringFormat=WorkItemsGroupToggle:{0}}"
+                                              Loaded="OnGroupExpanderLoaded"
+                                              Expanded="OnGroupExpanderToggled"
+                                              Collapsed="OnGroupExpanderToggled">
+                                        <Expander.Header>
+                                            <StackPanel Orientation="Horizontal">
+                                                <TextBlock Text="{Binding Name}"
+                                                           FontSize="12"
+                                                           FontWeight="SemiBold"
+                                                           Foreground="{DynamicResource SecondaryTextBrush}" />
+                                                <TextBlock Text="{Binding ItemCount, StringFormat=({0})}"
+                                                           FontSize="12"
+                                                           Foreground="{DynamicResource SecondaryTextBrush}"
+                                                           Margin="4,0,0,0" />
+                                            </StackPanel>
+                                        </Expander.Header>
+                                        <ItemsPresenter />
+                                    </Expander>
+                                </ControlTemplate>
+                            </Setter.Value>
+                        </Setter>
                     </Style>
                 </GroupStyle.ContainerStyle>
-                <GroupStyle.HeaderTemplate>
-                    <DataTemplate>
-                        <TextBlock Text="{Binding Name}"
-                                   FontSize="12"
-                                   FontWeight="SemiBold"
-                                   Foreground="{DynamicResource SecondaryTextBrush}"
-                                   Margin="8,10,8,2" />
-                    </DataTemplate>
-                </GroupStyle.HeaderTemplate>
             </GroupStyle>
         </ItemsControl.GroupStyle>
     </ItemsControl>

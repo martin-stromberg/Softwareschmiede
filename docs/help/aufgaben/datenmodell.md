@@ -267,3 +267,16 @@ Der Anzeigemodus der aktiven WorkItemsList wird je Ansicht als eigener Key-Value
 | `aktiveaufgaben.listenmodus.dashboard` (`AppSettingService.ActiveWorkItemsListModeDashboardKey`) | Enum-Name des `WorkItemListMode` | Anzeigemodus der Dashboard-WorkItemsList — unabhängig vom Menü-Modus |
 
 Lesen und Schreiben laufen über den `WorkItemListModeService` (Singleton) mit eigenem DI-Scope pro Operation — kein gemeinsamer `DbContext` mit dem 5-Sekunden-Aufgaben-Refresh. Fehlende oder ungültige Werte fallen beim Lesen auf `Datum` zurück (`Enum.TryParse` + `Enum.IsDefined`). Die Einträge entstehen als Datenzeilen zur Laufzeit über `AppSettingService.SetSettingAsync` beim ersten expliziten Moduswechsel — die Wiederherstellung schreibt nicht zurück.
+
+## Persistierter Zugeklappt-Zustand der Aufgabenlisten-Gruppen
+
+Der Zugeklappt-Zustand der Gruppenköpfe in den Modi `Repository`, `Ai` und `Kind` wird je Ansicht als ein Sammel-Key-Value-Eintrag in der `AppSetting`-Tabelle gespeichert (kein eigenes Schema, keine Migration):
+
+| Schlüssel | Wert | Zweck |
+|-----------|------|-------|
+| `aktiveaufgaben.gruppen.zugeklappt` (`AppSettingService.ActiveWorkItemsGroupCollapseKey`) | JSON-Objekt `{ "<WorkItemListMode-Name>": [ "<Gruppenschlüssel>", … ] }`, z. B. `{"Repository":["repo:none"],"Kind":["kind:Alert"]}` | Zugeklappte Gruppen der Seitenleisten-WorkItemsList je Gruppierungsmodus; beim App-Start wiederhergestellt |
+| `aktiveaufgaben.gruppen.zugeklappt.dashboard` (`AppSettingService.ActiveWorkItemsGroupCollapseDashboardKey`) | dto. | Zugeklappte Gruppen der Dashboard-WorkItemsList — unabhängig vom Menü-Zustand |
+
+Die Gruppenschlüssel sind stabil gebildete Identitäten statt Anzeigenamen: `repo:{GitRepositoryId}` bzw. `repo:none` (Fallback „Ohne Repository"), `ai:{AiPluginPrefix}` bzw. `ai:none` (Fallback „Nicht ausgeführt") und `kind:{WorkItemKind-Enum-Name}` (`kind:Unspecified` deckt die Fallback-Gruppe „Ohne Auftragsart" ab). Namensgleiche Gruppen mit uneinheitlichen Element-Schlüsseln erzeugen keinen Persistenzeintrag (`WorkItemListLayout.ResolveGroupKey` → `null`).
+
+Lesen und Schreiben laufen über den `WorkItemGroupCollapseService` (Singleton) mit eigenem DI-Scope pro Operation; die ansichtsgebundene Verwaltung liegt in `WorkItemGroupCollapseBinding`/`WorkItemGroupCollapseState`. Fehlende oder ungültige Werte (kein Eintrag, ungültiges JSON, unbekannte Modus-Namen, Nicht-String-Elemente) werden tolerant als leerer Zustand gelesen — alle Gruppen aufgeklappt. Einträge zu aktuell nicht existierenden Gruppen werden mitgeführt (kein Cleanup), damit eine wiederkehrende Gruppe ihren gespeicherten Zustand zurückerhält. Die Einträge entstehen als Datenzeilen zur Laufzeit beim ersten Zuklappen über `AppSettingService.SetSettingAsync` — die Wiederherstellung schreibt nicht zurück.

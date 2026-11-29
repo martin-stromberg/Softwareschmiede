@@ -18,6 +18,12 @@ public static class WorkItemListLayout
     /// <summary>Gruppenname für Aufgaben ohne bestimmbare Auftragsart im Auftragsart-Modus.</summary>
     public const string WithoutKind = "Ohne Auftragsart";
 
+    /// <summary>Stabiler Persistenzschlüssel der Fallback-Gruppe ohne Repository-Verknüpfung (Repository-Modus).</summary>
+    public const string WithoutRepositoryKey = "repo:none";
+
+    /// <summary>Stabiler Persistenzschlüssel der Fallback-Gruppe ohne KI-Zuordnung (KI-Modus).</summary>
+    public const string NotExecutedKey = "ai:none";
+
     /// <summary>Deutscher Anzeigename einer <see cref="Domain.Enums.WorkItemKind"/> — dient als
     /// Gruppenname im Auftragsart-Modus und als sichtbare Typ-Markierung auf der Kachel.</summary>
     public static string KindGroupName(Domain.Enums.WorkItemKind kind)
@@ -30,6 +36,68 @@ public static class WorkItemListLayout
             Domain.Enums.WorkItemKind.Alert => "Alert",
             _ => WithoutKind
         };
+
+    /// <summary>Stabiler Persistenzschlüssel einer Repository-Gruppe — gebildet aus der
+    /// <c>GitRepositoryId</c>, damit der Zugeklappt-Zustand Repository-Umbenennungen überlebt;
+    /// <see cref="WithoutRepositoryKey"/> für die Fallback-Gruppe.</summary>
+    public static string RepositoryGroupKey(Guid? gitRepositoryId)
+        => gitRepositoryId.HasValue ? $"repo:{gitRepositoryId.Value:D}" : WithoutRepositoryKey;
+
+    /// <summary>Stabiler Persistenzschlüssel einer KI-Gruppe — gebildet aus dem gespeicherten
+    /// <c>AiPluginPrefix</c> (roher DB-Prefix, nicht dem aufgelösten Plugin-Anzeigenamen);
+    /// <see cref="NotExecutedKey"/> für die Fallback-Gruppe.</summary>
+    public static string AiGroupKey(string? aiPluginPrefix)
+        => string.IsNullOrWhiteSpace(aiPluginPrefix) ? NotExecutedKey : $"ai:{aiPluginPrefix}";
+
+    /// <summary>Stabiler Persistenzschlüssel einer Auftragsart-Gruppe — gebildet aus dem
+    /// <see cref="Domain.Enums.WorkItemKind"/>-Enum-Namen (<c>Unspecified</c> deckt dabei die
+    /// Fallback-Gruppe <see cref="WithoutKind"/> bereits ab).</summary>
+    public static string KindGroupKey(Domain.Enums.WorkItemKind kind)
+        => $"kind:{kind}";
+
+    /// <summary>
+    /// Löst den Persistenzschlüssel einer Anzeigegruppe aus den Element-Schlüsseln
+    /// (<see cref="ActiveWorkItemPanelItem.RepositoryGroupKey"/>/<see cref="ActiveWorkItemPanelItem.AiGroupKey"/>/
+    /// <see cref="ActiveWorkItemPanelItem.KindGroupKey"/>) auf. Die Gruppierung erfolgt über den
+    /// *Anzeigenamen* (<see cref="CreateGroupDescriptor"/>), der Schlüssel über die *Identität* —
+    /// darum liefert die Methode nur bei einem für <b>alle</b> Elemente einheitlichen Schlüssel
+    /// diesen zurück. Bei uneinheitlichen Element-Schlüsseln (z. B. namensgleiche Repositorys aus
+    /// verschiedenen Projekten, mehrere unbekannte Auftragsarten in der Fallback-Gruppe oder zwei
+    /// KI-Plugins mit gleichem Anzeigenamen), bei leeren Gruppen und im un-gruppierten Modus
+    /// wird <c>null</c> geliefert: die Gruppe bleibt visuell klappbar, ihr Zustand wird aber
+    /// weder persistiert noch wiederhergestellt — so kann der gespeicherte Schlüssel nicht
+    /// sortierabhängig flippen und keine verwaisten Einträge im Zustands-JSON akkumulieren.
+    /// </summary>
+    /// <param name="mode">Der anzuzeigende Modus.</param>
+    /// <param name="items">Die in der Gruppe enthaltenen Elemente.</param>
+    /// <returns>Der gemeinsame Persistenzschlüssel oder <c>null</c> (kein persistierbarer Schlüssel).</returns>
+    public static string? ResolveGroupKey(WorkItemListMode mode, IEnumerable<ActiveWorkItemPanelItem> items)
+    {
+        string? key = null;
+        var seenAny = false;
+        foreach (var item in items)
+        {
+            var itemKey = mode switch
+            {
+                WorkItemListMode.Repository => item.RepositoryGroupKey,
+                WorkItemListMode.Ai => item.AiGroupKey,
+                WorkItemListMode.Kind => item.KindGroupKey,
+                _ => null
+            };
+
+            if (!seenAny)
+            {
+                key = itemKey;
+                seenAny = true;
+            }
+            else if (key != itemKey)
+            {
+                return null;
+            }
+        }
+
+        return seenAny ? key : null;
+    }
 
     /// <summary>Unicode-Glyph einer <see cref="Domain.Enums.WorkItemKind"/> für das Auftragsart-Badge
     /// auf der Kachel — <c>null</c> bedeutet „kein Symbol/kein Badge" (<c>Unspecified</c> und

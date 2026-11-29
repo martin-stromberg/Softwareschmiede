@@ -342,6 +342,7 @@ public sealed partial class App : System.Windows.Application
             sp.GetRequiredService<AiExecutionService>());
         services.AddSingleton<DarkModeService>();
         services.AddSingleton<WorkItemListModeService>();
+        services.AddSingleton<WorkItemGroupCollapseService>();
 
         // Auto-Shutdown bei Abschluss: Zähler und Orchestrator sind Singletons (greifen für
         // scoped Dienste selbst über IServiceScopeFactory zu); der Einstellungen-Service
@@ -379,7 +380,8 @@ public sealed partial class App : System.Windows.Application
             WorkItemListModeService: sp.GetService<WorkItemListModeService>(),
             AutoShutdownOrchestrator: sp.GetService<IAutoShutdownOrchestrator>(),
             AutoShutdownSettingsService: sp.GetService<AutoShutdownSettingsService>(),
-            TimeProvider: sp.GetService<TimeProvider>()));
+            TimeProvider: sp.GetService<TimeProvider>(),
+            WorkItemGroupCollapseService: sp.GetService<WorkItemGroupCollapseService>()));
 
         // Plugin Infrastructure
         services.AddSingleton<PluginManager>();
