@@ -96,6 +96,12 @@ public sealed class AppSettingService
     /// <summary>Schlüssel für den Anzeigemodus der Aufgabenliste im Dashboard (<c>AufgabenListenModus</c>-Name).</summary>
     public const string ActiveWorkItemsListModeDashboardKey = "aktiveaufgaben.listenmodus.dashboard";
 
+    /// <summary>Schlüssel für die zugeklappten Gruppen der Aufgabenliste in der Seitenleiste (JSON-Objekt: Anzeigemodus → Liste der Gruppenschlüssel).</summary>
+    public const string ActiveWorkItemsGroupCollapseKey = "aktiveaufgaben.gruppen.zugeklappt";
+
+    /// <summary>Schlüssel für die zugeklappten Gruppen der Aufgabenliste im Dashboard (JSON-Objekt: Anzeigemodus → Liste der Gruppenschlüssel).</summary>
+    public const string ActiveWorkItemsGroupCollapseDashboardKey = "aktiveaufgaben.gruppen.zugeklappt.dashboard";
+
     /// <summary>Schlüssel für den Backmerge-Aktivierungsmodus (<see cref="ScmBackmergeMode"/>-Wert als Zahl gespeichert).</summary>
     public const string ScmBackmergeModeKey = "scm.backmerge.mode";
 

@@ -35,6 +35,7 @@ public sealed class MainWindowViewModel : ViewModelBase, IDisposable
     private readonly IPluginManager? _pluginManager;
     private readonly WorkItemRunDataChangedNotifier? _runDataChangedNotifier;
     private readonly WorkItemListModeBinding _modeBinding;
+    private readonly WorkItemGroupCollapseBinding _groupCollapseBinding;
     private readonly Action<Action> _dispatcherInvoke;
     private readonly DispatcherTimer _updateTimer;
     private readonly MainWindowAutoShutdownFlow _autoShutdownFlow;
@@ -112,6 +113,13 @@ public sealed class MainWindowViewModel : ViewModelBase, IDisposable
         get => _modeBinding.Value;
         set => _modeBinding.Value = value;
     }
+
+    /// <summary>
+    /// Zugeklappt-Zustand der Seitenleisten-Aufgabenlisten-Gruppen — Bindungsquelle der
+    /// <c>GroupCollapseState</c>-Dependency-Property des <c>ActiveTasksListControl</c>.
+    /// Änderungen werden über den <see cref="WorkItemGroupCollapseService"/> persistiert.
+    /// </summary>
+    public WorkItemGroupCollapseBinding WorkItemGroupCollapse => _groupCollapseBinding;
 
     /// <summary>Gibt an, ob aktuell das Dashboard angezeigt wird.</summary>
     public bool IsDashboardVisible => CurrentView is DashboardViewModel;
@@ -255,6 +263,8 @@ public sealed class MainWindowViewModel : ViewModelBase, IDisposable
         _modeBinding = WorkItemListModeBinding.ForMenu(
             optionalServices?.WorkItemListModeService, logger, _dispatcherInvoke);
         _modeBinding.ValueChanged += () => OnPropertyChanged(nameof(WorkItemListMode));
+        _groupCollapseBinding = WorkItemGroupCollapseBinding.ForMenu(
+            optionalServices?.WorkItemGroupCollapseService, logger, _dispatcherInvoke);
         _updateFlow = new MainWindowUpdateFlow(
             serviceProvider, logger, optionalServices?.UpdateServices, optionalServices?.DialogService);
         _updateFlow.PropertyChanged += (_, e) => OnPropertyChanged(e.PropertyName);
@@ -288,6 +298,8 @@ public sealed class MainWindowViewModel : ViewModelBase, IDisposable
         VersionLoadInBackground();
         LoadSavedWorkItemsListModeAsync()
             .SafeFireAndForget(_logger, "Aufgabenlisten-Modus laden");
+        LoadSavedWorkItemGroupCollapseAsync()
+            .SafeFireAndForget(_logger, "Aufgabengruppen-Zustand laden");
         LoadAutoShutdownSettingsAsync()
             .SafeFireAndForget(_logger, "Auto-Shutdown--Einstellungen laden");
         OnScmChanged();
@@ -302,6 +314,17 @@ public sealed class MainWindowViewModel : ViewModelBase, IDisposable
     /// <param name="ct">Token zum Abbrechen der Operation.</param>
     public Task LoadSavedWorkItemsListModeAsync(CancellationToken ct = default)
         => _modeBinding.LoadSavedValueAsync(ct);
+
+    /// <summary>
+    /// Lädt den persistierten Zugeklappt-Zustand der Seitenleisten-Aufgabenlisten-Gruppen
+    /// und wendet ihn an, ohne ihn zurückzuschreiben. Wird im Konstruktor per
+    /// <c>SafeFireAndForget</c> gestartet und ist für Tests direkt awaitbar. Ein
+    /// zwischenzeitlich vom Anwender geänderter Zustand wird nicht überschrieben
+    /// (Race-Guard in <see cref="WorkItemGroupCollapseBinding"/>).
+    /// </summary>
+    /// <param name="ct">Token zum Abbrechen der Operation.</param>
+    public Task LoadSavedWorkItemGroupCollapseAsync(CancellationToken ct = default)
+        => _groupCollapseBinding.LoadSavedStateAsync(ct);
 
     /// <summary>
     /// Lädt die persistierten Auto-Shutdown-Nebenwerte (Erzwingen, Toleranz) einmalig und
@@ -507,10 +530,13 @@ public sealed class MainWindowViewModel : ViewModelBase, IDisposable
                 ? WorkItemListLayout.WithoutRepository
                 : repositoryName!,
             RepositoryGroupIsFallback = string.IsNullOrWhiteSpace(repositoryName),
+            RepositoryGroupKey = WorkItemListLayout.RepositoryGroupKey(workItem.GitRepositoryId),
             AiGroupName = aiPluginName ?? WorkItemListLayout.NotExecuted,
             AiGroupIsFallback = aiPluginName is null,
+            AiGroupKey = WorkItemListLayout.AiGroupKey(workItem.AiPluginPrefix),
             Kind = workItem.Kind,
             KindGroupName = kindGroupName,
+            KindGroupKey = WorkItemListLayout.KindGroupKey(workItem.Kind),
             KindSymbol = kindSymbol,
             KindLabel = kindSymbol is null
                 ? string.Empty

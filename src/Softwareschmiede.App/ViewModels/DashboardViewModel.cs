@@ -14,6 +14,7 @@ public sealed class DashboardViewModel : ViewModelBase
     private readonly WorkItemService _workItemService;
     private readonly WorkItemRecoveryService _recoveryService;
     private readonly WorkItemListModeBinding _modeBinding;
+    private readonly WorkItemGroupCollapseBinding _groupCollapseBinding;
     private readonly ILogger<DashboardViewModel> _logger;
 
     private int _projectCount;
@@ -94,19 +95,29 @@ public sealed class DashboardViewModel : ViewModelBase
         set => _modeBinding.Value = value;
     }
 
+    /// <summary>
+    /// Zugeklappt-Zustand der Dashboard-Aufgabenlisten-Gruppen — Bindungsquelle der
+    /// <c>GroupCollapseState</c>-Dependency-Property des <c>ActiveTasksListControl</c>.
+    /// Änderungen werden über den <see cref="WorkItemGroupCollapseService"/> unter dem
+    /// Dashboard-eigenen Einstellungsschlüssel persistiert — unabhängig vom Seitenleisten-Zustand.
+    /// </summary>
+    public WorkItemGroupCollapseBinding WorkItemGroupCollapse => _groupCollapseBinding;
+
     /// <inheritdoc cref="DashboardViewModel"/>
     public DashboardViewModel(
         ProjectService projectService,
         WorkItemService workItemService,
         WorkItemRecoveryService recoveryService,
         ILogger<DashboardViewModel> logger,
-        WorkItemListModeService? workItemsListModeService = null)
+        WorkItemListModeService? workItemsListModeService = null,
+        WorkItemGroupCollapseService? workItemGroupCollapseService = null)
     {
         _projectService = projectService;
         _workItemService = workItemService;
         _recoveryService = recoveryService;
         _modeBinding = WorkItemListModeBinding.ForDashboard(workItemsListModeService, logger);
         _modeBinding.ValueChanged += () => OnPropertyChanged(nameof(WorkItemListMode));
+        _groupCollapseBinding = WorkItemGroupCollapseBinding.ForDashboard(workItemGroupCollapseService, logger);
         _logger = logger;
 
         LoadCommand = new AsyncRelayCommand(LoadAsync);
@@ -161,6 +172,8 @@ public sealed class DashboardViewModel : ViewModelBase
         NavigateToWorkItemAction = navigateToWorkItemAction;
         LoadSavedWorkItemsListModeAsync()
             .SafeFireAndForget(_logger, "Dashboard-Aufgabenlisten-Modus laden");
+        LoadSavedWorkItemGroupCollapseAsync()
+            .SafeFireAndForget(_logger, "Dashboard-Aufgabengruppen-Zustand laden");
     }
 
     /// <summary>
@@ -172,4 +185,15 @@ public sealed class DashboardViewModel : ViewModelBase
     /// <param name="ct">Token zum Abbrechen der Operation.</param>
     public Task LoadSavedWorkItemsListModeAsync(CancellationToken ct = default)
         => _modeBinding.LoadSavedValueAsync(ct);
+
+    /// <summary>
+    /// Lädt den persistierten Zugeklappt-Zustand der Dashboard-Aufgabenlisten-Gruppen und
+    /// wendet ihn an, ohne ihn zurückzuschreiben. Wird aus <see cref="Initialize"/> per
+    /// <c>SafeFireAndForget</c> angestoßen und ist für Tests direkt awaitbar. Ein
+    /// zwischenzeitlich vom Anwender geänderter Zustand wird nicht überschrieben
+    /// (Race-Guard in <see cref="WorkItemGroupCollapseBinding"/>).
+    /// </summary>
+    /// <param name="ct">Token zum Abbrechen der Operation.</param>
+    public Task LoadSavedWorkItemGroupCollapseAsync(CancellationToken ct = default)
+        => _groupCollapseBinding.LoadSavedStateAsync(ct);
 }
