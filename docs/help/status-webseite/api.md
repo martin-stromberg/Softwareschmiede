@@ -28,7 +28,22 @@ Authentifizierte `Ueberwacher` auf Admin-Routen erhalten 403 mit der Seite
 ### `GET /`
 
 **Beschreibung:** Server-gerenderte HTML-Status-Seite (Meta-Refresh
-`Page:RefreshSeconds`), inkl. Navigationszeile mit Abmelden-Formular.
+`Page:RefreshSeconds`), inkl. fixierter Kopfzeile mit Navigation und
+Abmelden-Formular. Aufbau der Seite: Gesamtstatus-Kopfzeile mit
+Status-Kennzeichen (online / teilweise veraltet / offline / „keine Daten"),
+der Bereich **App-Instanzen** mit je einer Instanzkarte (Name, Kurz-ID,
+Status- und Versions-Chip, letzter Kontakt, Zahl aktiver Automatisierungen —
+bei getrennten bzw. veralteten Instanzen mit Warnzeile), die instanz-
+übergreifende Tabelle **Aktuelle Aufgaben** (Aufgabe mit Issue-Referenz,
+Status, Substatus, Art/Zweck, Instanz, Repository, PR-Referenzen, letzter
+Heartbeat), der instanzübergreifende Feed **Letzte SCM-Ereignisse**
+(neueste zuerst, mit Status-Kennzeichen, Ereignis-Typ, verlinkter Referenz
+und Quell-Instanz) sowie je konfiguriertem Repository ein **GitHub**-Bereich
+(Letzte Releases, Offene Pull Requests; bei Abruffehlern eine Fehlerkarte
+mit Zeitpunkt und „Erneut prüfen"-Link). Ohne registrierte Instanzen zeigt
+der Bereich eine geführte Onboarding-Karte (Token erstellen → Token
+hinterlegen → Verbindung prüfen); der Link in die Token-Verwaltung erscheint
+nur für die Stufe Administration.
 
 **Authentifizierung:** Cookie, Policy `PageAccess`.
 
@@ -85,13 +100,23 @@ bereits Angemeldete auf `/` weiter.
 **Fehlerfälle:** generische Meldung bei falschen Daten; `IsLockedOut` →
 Sperr-Hinweis mit Restdauer; `IsDeactivated` → „Dieses Konto ist deaktiviert."
 
-### `GET /profile`, `POST /profile/password`
+### `GET /profile`, `POST /profile/password`, `POST /profile/theme`
 
-**Beschreibung:** Profilseite und Passwortänderung des eigenen Kontos
-(`UserManager.ChangePasswordAsync`, danach `RefreshSignInAsync`).
+**Beschreibung:** Profilseite mit Konto-Übersicht, Anzeige-Einstellung und
+Passwortänderung des eigenen Kontos. `POST /profile/password` ruft
+`UserManager.ChangePasswordAsync` (danach `RefreshSignInAsync`);
+`POST /profile/theme` speichert die Theme-Einstellung über
+`UserManager.UpdateAsync` in der `AspNetUsers`-Spalte `Theme`.
 
-**Formularfelder:** `currentPassword`, `newPassword`, `confirmPassword`,
-Antiforgery-Hidden-Feld. Erfolg → Redirect `/profile?msg=…`.
+**Formularfelder (password):** `currentPassword`, `newPassword`,
+`confirmPassword`, Antiforgery-Hidden-Feld. Erfolg → Redirect
+`/profile?msg=password-changed`.
+
+**Formularfelder (theme):** `theme` (`auto`/`light`/`dark`, case-insensitiv,
+`Enum.IsDefined`-Prüfung auf `ThemePreference`), Antiforgery-Hidden-Feld.
+Erfolg → Redirect `/profile?msg=theme-saved`; ungültige oder fehlende Werte
+rendern die Profilseite direkt mit der Fehlermeldung „Unbekannte
+Anzeigeeinstellung." (kein Redirect).
 
 ### `GET /access-denied`
 
@@ -111,17 +136,17 @@ angemeldetem Benutzer die Navigation).
 | `/admin/users/{id}/unlock` | POST | Sperrung zurücksetzen |
 | `/admin/tokens` | GET | Token-Liste (`?created={guid}` liefert einmalig den Klartext) |
 | `/admin/tokens` | POST | Token anlegen (`label`, 1–200 Zeichen) → Redirect `?created={guid}` |
-| `/admin/tokens/{id}/revoke` | GET/POST | Bestätigungsseite / Widerruf |
+| `/admin/tokens/{id}/revoke` | GET/POST | Bestätigungsseite / Widerruf — erfordert die gesetzte Checkbox `confirmRevoke`; ohne sie wird die Bestätigungsseite mit Fehlermeldung erneut gerendert |
 | `/admin/settings` | GET | Einstellungsseite (Sitzungsdauer, Update-Status/-Formular) |
 | `/admin/settings/session-duration` | POST | Sitzungsdauer setzen (`minutes`, 5–43200) |
 | `/admin/settings/update` | POST | Update-Einstellungen speichern (`channel` ∈ `stable`/`prerelease`, `mode` ∈ `off`/`check`/`install`, `installTime` `HH:mm` — Pflicht bei `mode=install`) |
 | `/admin/settings/update/check` | POST | Update-Prüfung auslösen (Prüfung + Download eines gefundenen Pakets) |
-| `/admin/settings/update/install` | POST | Installation starten — erfordert die gesetzte Checkbox `confirmDowntime`; bei Erfolg statische Seite „Der Server startet neu" statt Redirect |
+| `/admin/settings/update/install` | POST | Installation starten — erfordert die gesetzte Checkbox `confirmDowntime`; bei Erfolg statische Seite „Update wird installiert" statt Redirect |
 | `/admin/settings/update/lock-reset` | POST | Verwaiste Installations-Sperre zurücksetzen (nur wenn Lock existiert und `IsLockStale` gilt) |
 
 **Erfolgsantworten:** Redirect auf die jeweilige GET-Seite mit
 `?msg=<meldung>` (Post/Redirect/Get) — Ausnahme: Ein erfolgreich gestarteter
-Update-Installationslauf antwortet mit der statischen Seite „Der Server
-startet neu", weil das Installationsskript den Prozess anhält und ein
+Update-Installationslauf antwortet mit der statischen Seite „Update wird
+installiert", weil das Installationsskript den Prozess anhält und ein
 Redirect-Ziel nicht mehr ausgeliefert werden könnte. Fachliche Fehlschläge
 rendern die Seite direkt mit `?err`-bzw. Inline-Fehlermeldung.

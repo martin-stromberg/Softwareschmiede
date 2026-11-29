@@ -77,6 +77,14 @@ Beteiligte Komponenten:
   bei Erfolg `RefreshSignInAsync` (neuer Security Stamp, Session bleibt) und
   Post/Redirect/Get auf `/profile?msg=…`. `UserAdminService.DescribeErrors`
   übersetzt `IdentityResult`-Codes in deutsche Meldungen.
+- `POST /profile/theme` (Policy `PageAccess`, Antiforgery): parst
+  `form["theme"]` case-insensitiv gegen `ThemePreference` (`Enum.TryParse` +
+  `Enum.IsDefined`), setzt `user.Theme` und persistiert via
+  `UserManager.UpdateAsync` → Redirect `/profile?msg=theme-saved`. Ungültige
+  oder fehlende Werte rendern `AuthPagesComposer.RenderProfile` direkt mit
+  `isError`-Meldung „Unbekannte Anzeigeeinstellung." (kein Redirect, kein
+  Write). Die Anzeige-Eigenschaft berührt weder Security-Stamp noch Session —
+  `ValidatePrincipal` bleibt unverändert.
 
 ### 4. Cookie-Revalidierung je Request
 
@@ -97,6 +105,52 @@ Anfrage:
    die aktuell konfigurierte Sitzungsdauer gesetzt und `ShouldRenew = true` —
    sonst würde jede Antwort neu signiert und die Sliding-Expiration wirkungslos.
 
+### 4a. Theme-Auslieferung (`data-theme` + CSS Custom Properties)
+
+`EndpointSecurityExtensions.BuildUserContextAsync` trägt `user?.Theme ??
+ThemePreference.Auto` in den `PageUserContext` (kein Mehr-DB-Zugriff — das
+`ApplicationUser`-Objekt liegt ohnehin vor). Beide HTML-Dokument-Pfade setzen
+die wirksame Einstellung als `data-theme="auto|light|dark"` am `<html>`-Tag
+(`PageShell.ThemeName`): `PageShell.BeginPage` über den optionalen Parameter
+`theme` (Default `Auto` — anonyme Composer-Aufrufe wie `RenderLogin`,
+`RenderRegister`, `RenderFormExpired` bleiben so auf „Automatisch"),
+`StatusPageComposer.Render` aus `user.Theme` an seinem eigenen
+`<html>`-Tag.
+
+Das Farbschema liegt vollständig im eingebetteten CSS: `PageShell.ThemeCss`
+definiert die Light-Palette („Precision Operations", Primärakzent `#2563EB`)
+als `:root`-Custom-Properties und den Dark-Deklarationsblock (`DarkThemeVars`)
+zweifach — unter `:root[data-theme="dark"]` sowie innerhalb
+`@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) }`,
+sodass `auto` dem System folgt (Fallback Light), explizites `light` aber auch
+bei dunkler Systemeinstellung gewinnt. `color-scheme` je Schema zieht native
+Controls (Scrollbars, Eingabefelder) mit. `PageShell.Css`, `PageShell.NavCss`
+und `StatusPageComposer.Css` referenzieren ausschließlich `var(--…)`; der
+`ThemeCss`-Block wird von `BeginPage` und `StatusPageComposer.Render`
+gemeinsam eingebettet, damit die Palette nur an einer Stelle gepflegt wird.
+Es gibt kein JavaScript — das Schema gilt jeweils ab dem ausgelieferten
+Dokument, also ab dem nächsten Seitenaufruf bzw. Meta-Refresh.
+
+### 4b. Seitengerüst (Shell-Kopfzeile, Seitenkopf, Fußzeile)
+
+Alle HTML-Antworten teilen ein gemeinsames Gerüst in `PageShell`:
+
+- **`AppendShellHeader(sb, user)`** rendert die fixierte Kopfzeile
+  (`header.shell`, `position: sticky`): Produkt-Signet als Inline-SVG in
+  Primary-Quadrat + Schriftzug, bei angemeldetem `user` zusätzlich
+  `nav.shell-nav` (Status, Profil sowie die Administration-Gruppe
+  `.nav-group` — ein CSS-only-Dropdown via `:hover`/`:focus-within`, dessen
+  Label-Link direkt auf `/admin/users` führt) und `.shell-user`
+  (Benutzername, `.role-chip` für beide Stufen, Logout-POST-Formular mit
+  Antiforgery-Hidden-Feld). Anonyme Aufrufe (`user == null`) erhalten nur das
+  Signet. `BeginPage` ruft die Methode mit dem optionalen `user`-Parameter
+  auf; `StatusPageComposer` ruft sie nach seinem eigenen Kopf direkt.
+- **`AppendPageHead(sb, title, context)`** rendert im Inhaltsbereich die
+  Überschrift plus optionale Kontext-/Breadcrumb-Zeile (`.crumb`, z. B.
+  „Administration / Benutzerverwaltung").
+- **`EndPage`** schließt mit `footer.page-foot` (Produkthinweis +
+  `href=""`-Reload-Link).
+
 ### 5. Admin-Verwaltung
 
 Alle Admin-Routen tragen `RequireAuthorization(AdminOnly)`; POSTs laufen über
@@ -115,7 +169,9 @@ direkt mit Fehlermeldung.
   Deaktivieren aktualisiert zusätzlich den Security-Stamp (Sessions sterben
   per `ValidatePrincipal`).
 - `GET`/`POST /admin/users/{id}/delete` — GET rendert die Bestätigungsseite
-  `RenderUserDeleteConfirm`, POST `DeleteUserAsync` (Letzter-Admin-Schutz).
+  `RenderUserDeleteConfirm` mit dem `UserAdminListItem` aus
+  `ListUsersAsync` (Profilkarte: Rolle, Status, `IsLastActiveAdmin`),
+  POST `DeleteUserAsync` (Letzter-Admin-Schutz).
 - `POST /admin/users/{id}/unlock` — `ResetLockoutAsync`:
   `SetLockoutEndDateAsync(null)` + `ResetAccessFailedCountAsync`.
 - `GET`/`POST /admin/tokens` — `RelayTokenService.CreateAsync` erzeugt 32
@@ -123,8 +179,10 @@ direkt mit Fehlermeldung.
   Klartext geht über den Single-Use-Puffer `RelayTokenPlaintextStore` an
   `GET /admin/tokens?created={guid}` — `Take` liefert ihn genau einmal
   (Einträge verfallen nach 2 Minuten).
-- `GET`/`POST /admin/tokens/{id}/revoke` — Bestätigungsseite +
-  `RevokeAsync` (setzt `RevokedUtc`, Datensatz bleibt).
+- `GET`/`POST /admin/tokens/{id}/revoke` — Bestätigungsseite mit Pflicht-
+  Checkbox `confirmRevoke` (POST ohne sie rendert die Seite direkt mit
+  Fehlermeldung, Muster wie `confirmDowntime`), dann `RevokeAsync`
+  (setzt `RevokedUtc`, Datensatz bleibt).
 - `GET`/`POST /admin/settings/session-duration` — `ServerSettingsService`
   (Bereich 5–43200, Default 480).
 

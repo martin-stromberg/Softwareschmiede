@@ -17,7 +17,7 @@ Identity + SQLite).
 | `GET`/`POST /register` | Erst-Registrierung (nur solange kein Benutzer existiert) | anonym |
 | `GET`/`POST /login` | Anmeldung (3 Fehlversuche → Sperrung für 1 Stunde) | anonym |
 | `POST /logout` | Abmeldung | angemeldet |
-| `GET /profile`, `POST /profile/password` | Eigenes Profil / Passwort ändern | angemeldet |
+| `GET /profile`, `POST /profile/password`, `POST /profile/theme` | Eigenes Profil / Passwort ändern / Anzeige-Theme wählen | angemeldet |
 | `GET /access-denied` | Hinweisseite bei fehlender Berechtigung (z. B. `Ueberwacher` auf Admin-URLs) | anonym |
 | `/admin/users`, `/admin/tokens`, `/admin/settings` | Verwaltungs-UI (Benutzer, Relay-Tokens, Sitzungsdauer, Updates) | Stufe `Administration` |
 
@@ -39,7 +39,9 @@ geschlossen und weitere Benutzer legt ausschließlich die Administration über
   Stufenänderungen und Deaktivierungen wirken zeitnah auch auf bestehende Sessions.
 - **Relay-Tokens** (`/admin/tokens`): Token mit Label anlegen — der **Klartext wird
   genau einmal** angezeigt und gehört in die App-Einstellungen (Remote-Übersicht);
-  gespeichert wird nur der SHA-256-Hash. Widerrufene Tokens bleiben zur
+  gespeichert wird nur der SHA-256-Hash. Der Widerruf läuft über eine eigene
+  Bestätigungsseite mit Pflicht-Bestätigung (Checkbox) — ohne Markierung wird
+  nichts widerrufen. Widerrufene Tokens bleiben zur
   Nachvollziehbarkeit in der Liste, berechtigen aber nicht mehr zum `/relay`-Connect.
   Ohne Tokens lehnt der Hub alle Verbindungen ab.
 - **Einstellungen** (`/admin/settings`): Sitzungsdauer der Anmeldesession in Minuten
@@ -57,6 +59,23 @@ geschlossen und weitere Benutzer legt ausschließlich die Administration über
   das `data`-Verzeichnis löschen und den Server neu starten — der Setup-Lauf
   (`/register`) beginnt von vorn. Snapshots im Arbeitsspeicher-Cache gehen dabei
   ohnehin verloren.
+
+## Anzeige-Theme (Light/Dark)
+
+Die gesamte Web-UI unterstützt ein Light- und ein Dark-Schema ohne JavaScript —
+das wirksame Schema steht als `data-theme`-Attribut am `<html>`-Tag, die
+Umschaltung läuft über CSS Custom Properties:
+
+- Jeder angemeldete Benutzer wählt auf der Profilseite (`/profile`) zwischen
+  **„Automatisch (System)"**, **„Light"** und **„Dark"**; die Auswahl wird pro
+  Benutzer in der Datenbank persistiert (`AspNetUsers`-Spalte `Theme`, Default
+  `Automatisch` für Bestandskonten) und gilt ab dem nächsten Seitenaufruf —
+  es gibt kein Live-Umschalten.
+- **„Automatisch"** folgt der `prefers-color-scheme`-Media-Query des Browsers
+  (Fallback Light); explizit gewähltes `Light`/`Dark` gewinnt gegen die
+  Systemeinstellung.
+- Anonyme Seiten (Login, Registrierung, Fehlerseiten) rendern immer im
+  Automatisch-Modus — ohne Konto gibt es keine manuelle Auswahl.
 
 ## Lokal starten
 

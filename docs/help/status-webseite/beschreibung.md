@@ -23,13 +23,36 @@ legt die Administration an.
   - **Überwacher (nur lesen)** darf die Status-Übersicht und die maschinelle
     Ansicht lesen sowie das eigene Passwort im Profil ändern.
   - **Administration (Verwaltung)** erhält zusätzlich die Verwaltungsbereiche
-    **Benutzer**, **Tokens** und **Einstellungen** in der Navigationszeile.
-- Die Navigationszeile oben auf jeder Seite zeigt **Status**, **Profil**, den
-  eigenen Benutzernamen und eine **Abmelden**-Schaltfläche; die Verwaltungslinks
-  erscheinen nur bei der Stufe Administration.
+    **Benutzer**, **Tokens** und **Einstellungen** — gruppiert unter dem
+    Eintrag **Administration** in der Navigationszeile.
+- Jede Seite trägt oben eine fixierte Kopfzeile mit dem Produkt-Signet
+  („Softwareschmiede Status"), der Navigation (**Status**, **Profil** sowie
+  bei Bedarf **Administration**) und rechts dem Benutzer-Kontext: Benutzername,
+  ein Rollen-Kennzeichen („Administration" bzw. „Überwacher") und die
+  **Abmelden**-Schaltfläche. Die Administration-Gruppe erscheint nur bei der
+  Stufe Administration; Administrationsseiten zeigen den Kontext zusätzlich
+  als Breadcrumb über der Seitenüberschrift.
 - Die Anmeldung bleibt für die eingestellte **Sitzungsdauer** bestehen und
   verlängert sich bei Nutzung automatisch. Wer sich abmeldet oder dessen Konto
   deaktiviert wird, verliert den Zugriff sofort.
+
+### Anzeige (Farbschema)
+
+- Die gesamte Webseite folgt dem Farbschema „Precision Operations"
+  (Primärakzent Blau) und ist in einer hellen (**Light**) oder dunklen
+  (**Dark**) Variante darstellbar. Jeder angemeldete Benutzer wählt im Profil
+  in der Karte **Farbschema** eine von drei Optionskarten:
+  - **Automatisch**: Die Seite folgt der Hell-/Dunkel-Einstellung
+    des eigenen Betriebssystems bzw. Browsers — voreingestellt für alle
+    Konten.
+  - **Hell** / **Dunkel**: Erzwingt das gewählte Schema unabhängig von der
+    Systemeinstellung.
+- Die Auswahl wird dauerhaft zum eigenen Konto gespeichert, bleibt über
+  Abmeldungen und Server-Neustarts erhalten und gilt auf allen Seiten der
+  Web-Oberfläche ab dem nächsten Seitenaufruf.
+- Ohne Anmeldung (Anmeldung, Ersteinrichtung, Hinweisseiten) folgt die
+  Darstellung immer der Systemeinstellung — eine manuelle Auswahl gibt es
+  nur mit Konto.
 
 ### Sperrung und Deaktivierung
 
@@ -44,16 +67,21 @@ legt die Administration an.
 
 ### Verwaltung (Stufe Administration)
 
-- **Benutzer**: Liste aller Konten mit Stufe und Status (aktiv, gesperrt bis,
+- **Benutzer**: Kennzahlen-Zeile (registriert, aktiv, gesperrt, deaktiviert)
+  und Liste aller Konten mit Stufen-Badge und Status (aktiv, gesperrt bis,
   deaktiviert, letzter Admin). Aktionen je Konto: Berechtigungsstufe ändern,
   deaktivieren/aktivieren, Sperrung zurücksetzen, löschen (mit
-  Bestätigungsseite). Darunter das Formular **Benutzer anlegen** mit
-  Benutzername, Passwort und Stufen-Auswahl.
-- **Tokens**: Liste der Relay-Tokens, mit denen sich App-Instanzen am Server
-  anmelden. Ein neu angelegtes Token wird **genau einmal** im Klartext
-  angezeigt; danach ist es nicht mehr abrufbar. Tokens können über eine
-  Bestätigungsseite **widerrufen** werden — widerrufene Tokens bleiben in der
-  Liste sichtbar, berechtigen aber nicht mehr zum Verbindungsaufbau.
+  Bestätigungsseite, die das Konto-Profil zeigt und alternativ das
+  Deaktivieren anbietet). Darunter das Formular **Benutzer anlegen** mit
+  Benutzername, Passwort und Stufen-Auswahl als Optionskarten.
+- **Tokens**: Kennzahlen-Zeile (registriert, gültig, widerrufen) und Liste
+  der Relay-Tokens, mit denen sich App-Instanzen am Server anmelden. Ein neu
+  angelegtes Token wird **genau einmal** im Klartext angezeigt; danach ist
+  es nicht mehr abrufbar. Tokens können über eine Bestätigungsseite mit
+  Pflicht-Bestätigung **widerrufen** werden — widerrufene Tokens bleiben in
+  der Liste sichtbar, berechtigen aber nicht mehr zum Verbindungsaufbau.
+  Ohne Tokens zeigt die Seite einen geführten Leerzustand mit Erklärung
+  und Anlege-Formular.
 - **Einstellungen**: Die **Sitzungsdauer** der Anmeldung in Minuten
   (5–43200, voreingestellt 480) sowie die Sektion **Updates** für die
   automatische Aktualisierung des Servers.
@@ -64,9 +92,9 @@ Der Status-Server kann sich selbst aus den GitHub-Releases des
 Softwareschmiede-Repositories aktualisieren (Bibliothek `msTools.Updater`).
 Die Sektion **Updates** auf der Seite **Einstellungen** bündelt dafür:
 
-- **Statustabelle**: Installierte Version (aus der Datei
-  `release-metadata.json` des Pakets), aktueller **Zustand**, **verfügbare
-  Version**, **letzte Prüfung**, **letzter Fehler**, die
+- **Status-Übersicht**: Installierte Version (aus der Datei
+  `release-metadata.json` des Pakets), aktueller **Zustand** als Status-Pill,
+  **verfügbare Version**, **letzte Prüfung**, **letzter Fehler**, die
   **Installationssperre** sowie der Pfad des **Update-Protokolls**.
 - **Kanal und Automatisierung**: Der **Release-Kanal** bestimmt, ob nur
   endgültige Releases („Stable") oder auch Vorabversionen („Pre-Release")
@@ -114,6 +142,10 @@ werden vorher gesichert und danach restauriert.
   herabgestuft werden.
 - Der Klartext eines Relay-Tokens wird nur einmal angezeigt — geht er verloren,
   muss ein neues Token angelegt und das alte widerrufen werden.
+- Das Farbschema lässt sich nur mit Benutzerkonto wählen; nicht angemeldete
+  Besucher sehen die Seiten im Schema ihrer Systemeinstellung. Ein Wechsel
+  wirkt erst beim nächsten Seitenaufruf — die Seite schaltet nicht im
+  laufenden Bild um.
 - Sind alle Administratoren ausgesperrt, gibt es keinen Wiederherstellungsweg in
   der Anwendung; der Server-Betreiber muss die gespeicherten Daten verwerfen und
   die Ersteinrichtung neu durchlaufen (siehe
