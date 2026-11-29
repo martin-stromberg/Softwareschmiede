@@ -18,6 +18,7 @@ public sealed class MainWindowViewModelTests : IDisposable
 {
     private readonly Softwareschmiede.Infrastructure.Data.SoftwareschmiedeDbContext _db;
     private readonly TodoService _todoService;
+    private readonly ScmEventStore _scmEventStore;
     private readonly WorkItemService _workItemService;
     private readonly Mock<IServiceProvider> _serviceProviderMock;
     private readonly Mock<IDialogService> _dialogServiceMock;
@@ -30,6 +31,7 @@ public sealed class MainWindowViewModelTests : IDisposable
     {
         _db = TestDbContextFactory.Create();
         _todoService = new TodoService(_db, NullLogger<TodoService>.Instance);
+        _scmEventStore = new ScmEventStore(_db, new ScmEventChangeNotifier(), TimeProvider.System);
         _workItemService = new WorkItemService(_db, NullLogger<WorkItemService>.Instance, _todoService);
         _serviceProviderMock = new Mock<IServiceProvider>();
         _dialogServiceMock = new Mock<IDialogService>();
@@ -93,6 +95,7 @@ public sealed class MainWindowViewModelTests : IDisposable
             _serviceProviderMock.Object,
             workItemService ?? _workItemService,
             _todoService,
+            _scmEventStore,
             promptScheduleDispatchService,
             NullLogger<MainWindowViewModel>.Instance,
             _runningStatusSourceMock.Object,
@@ -1080,6 +1083,63 @@ public sealed class MainWindowViewModelTests : IDisposable
             await sut.LoadSavedWorkItemsListModeAsync(TestContext.Current.CancellationToken);
             sut.WorkItemListMode.Should().Be(WorkItemListMode.Ai);
         }
+    }
+
+    /// <summary>RefreshActiveWorkItemsAsync markiert Aufgaben mit SCM-Ereignissen im
+    /// Klärungsstatus als NeedsClarification; Aufgaben ohne Ereignis bleiben Other.</summary>
+    [Theory]
+    [InlineData(Softwareschmiede.Domain.Entities.ScmIncomingEventStatus.VerarbeitungUngeklärt)]
+    [InlineData(Softwareschmiede.Domain.Entities.ScmIncomingEventStatus.ZustellungUngewiss)]
+    public async Task RefreshActiveWorkItemsAsync_ShouldMarkClarificationNeeded_WhenScmEventInClarificationStatus(string status)
+    {
+        // Arrange
+        var unclear = await _workItemService.CreateAsync(_projectId, "Klärungsbedürftige Aufgabe", null, ct: TestContext.Current.CancellationToken);
+        var plain = await _workItemService.CreateAsync(_projectId, "Reguläre Aufgabe", null, ct: TestContext.Current.CancellationToken);
+        await _workItemService.StartAsync(unclear.Id, "feature/unklar", "/tmp/unklar", ct: TestContext.Current.CancellationToken);
+        await _workItemService.StartAsync(plain.Id, "feature/regulaer", "/tmp/regulaer", ct: TestContext.Current.CancellationToken);
+        _db.ScmIncomingEvents.Add(new Softwareschmiede.Domain.Entities.ScmIncomingEvent
+        {
+            WorkItemId = unclear.Id,
+            EventKey = $"test/{Guid.NewGuid():N}",
+            Status = status,
+            ReceivedUtc = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()
+        });
+        await _db.SaveChangesAsync(TestContext.Current.CancellationToken);
+        var sut = CreateSut();
+
+        // Act
+        await sut.RefreshActiveWorkItemsAsync(TestContext.Current.CancellationToken);
+
+        // Assert
+        sut.ActiveWorkItemsList.Single(a => a.Id == unclear.Id).Priority.Should().Be(ActiveWorkItemPriority.NeedsClarification);
+        sut.ActiveWorkItemsList.Single(a => a.Id == plain.Id).Priority.Should().Be(ActiveWorkItemPriority.Other);
+    }
+
+    /// <summary>Eine als laufend klassifizierte Aufgabe hat Vorrang vor der Klärungsstaffel.</summary>
+    [Fact]
+    public async Task RefreshActiveWorkItemsAsync_ShouldRankRunningBeforeClarification_WhenClassifiedRunning()
+    {
+        // Arrange
+        var workItem = await _workItemService.CreateAsync(_projectId, "Laufende klärungsbedürftige Aufgabe", null, ct: TestContext.Current.CancellationToken);
+        await _workItemService.StartAsync(workItem.Id, "feature/laufend", "/tmp/laufend", ct: TestContext.Current.CancellationToken);
+        await _workItemService.SetActiveRunAsync(workItem.Id, Guid.NewGuid().ToString("N"), TestContext.Current.CancellationToken);
+        var tracked = await _db.WorkItems.FindAsync(new object?[] { workItem.Id }, TestContext.Current.CancellationToken);
+        tracked!.RunStatus = WorkItemRunStatus.Running;
+        _db.ScmIncomingEvents.Add(new Softwareschmiede.Domain.Entities.ScmIncomingEvent
+        {
+            WorkItemId = workItem.Id,
+            EventKey = $"test/{Guid.NewGuid():N}",
+            Status = Softwareschmiede.Domain.Entities.ScmIncomingEventStatus.VerarbeitungUngeklärt,
+            ReceivedUtc = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()
+        });
+        await _db.SaveChangesAsync(TestContext.Current.CancellationToken);
+        var sut = CreateSut();
+
+        // Act
+        await sut.RefreshActiveWorkItemsAsync(TestContext.Current.CancellationToken);
+
+        // Assert
+        sut.ActiveWorkItemsList.Single(a => a.Id == workItem.Id).Priority.Should().Be(ActiveWorkItemPriority.Running);
     }
 
     /// <summary>Test-Datenquelle, die aktive Aufgaben kontrolliert blockierend zurueckgibt.</summary>

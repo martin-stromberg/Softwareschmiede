@@ -25,6 +25,7 @@ public sealed class MainWindowViewModel : ViewModelBase, IDisposable
     private readonly IServiceProvider _serviceProvider;
     private readonly IActiveWorkItemsService _workItemService;
     private readonly TodoService _todoService;
+    private readonly ScmEventStore _scmEventStore;
     private readonly PromptScheduleDispatchService _promptScheduleDispatchService;
     private readonly ILogger<MainWindowViewModel> _logger;
     private readonly IRunningAutomationStatusSource _runningStatusSource;
@@ -214,6 +215,7 @@ public sealed class MainWindowViewModel : ViewModelBase, IDisposable
         IServiceProvider serviceProvider,
         IActiveWorkItemsService workItemService,
         TodoService todoService,
+        ScmEventStore scmEventStore,
         PromptScheduleDispatchService promptScheduleDispatchService,
         ILogger<MainWindowViewModel> logger,
         IRunningAutomationStatusSource runningStatusSource,
@@ -223,6 +225,7 @@ public sealed class MainWindowViewModel : ViewModelBase, IDisposable
         _serviceProvider = serviceProvider;
         _workItemService = workItemService;
         _todoService = todoService;
+        _scmEventStore = scmEventStore;
         _promptScheduleDispatchService = promptScheduleDispatchService;
         _logger = logger;
         _runningStatusSource = runningStatusSource;
@@ -423,8 +426,10 @@ public sealed class MainWindowViewModel : ViewModelBase, IDisposable
         try
         {
             var workItems = await _workItemService.GetActiveWorkItemsAsync(ct);
-            var openTodoCounts = await _todoService.GetOpenTodoCountsAsync(workItems.Select(a => a.Id), ct);
-            ActiveWorkItemsList.ReplaceAll(workItems.Select(a => MapActiveWorkItemPanelItem(a, openTodoCounts)));
+            var workItemIds = workItems.Select(a => a.Id);
+            var openTodoCounts = await _todoService.GetOpenTodoCountsAsync(workItemIds, ct);
+            var clarificationNeededIds = await _scmEventStore.GetWorkItemIdsNeedingClarificationAsync(workItemIds, ct);
+            ActiveWorkItemsList.ReplaceAll(workItems.Select(a => MapActiveWorkItemPanelItem(a, openTodoCounts, clarificationNeededIds)));
             RunningAutomationsCount = ActiveWorkItemsList.Count(item =>
                 Softwareschmiede.App.Converters.AiExecutionStatusAdapter.Classify(item, out _)
                     == AiExecutionState.Running);
@@ -463,7 +468,8 @@ public sealed class MainWindowViewModel : ViewModelBase, IDisposable
 
     private ActiveWorkItemPanelItem MapActiveWorkItemPanelItem(
         WorkItem workItem,
-        IReadOnlyDictionary<Guid, int> openTodoCounts)
+        IReadOnlyDictionary<Guid, int> openTodoCounts,
+        IReadOnlySet<Guid> clarificationNeededIds)
     {
         var openTodoCount = openTodoCounts.GetValueOrDefault(workItem.Id);
         var openTodosCommand = new AsyncRelayCommand(
@@ -476,6 +482,15 @@ public sealed class MainWindowViewModel : ViewModelBase, IDisposable
         var repositoryName = workItem.GitRepository?.RepositoryName;
         var kindSymbol = WorkItemListLayout.KindSymbol(workItem.Kind);
         var kindGroupName = WorkItemListLayout.KindGroupName(workItem.Kind);
+        var liveRunStatus = _runningStatusSource.GetLiveRunStatus(workItem.Id);
+        var hasScheduledPrompt = _promptScheduleDispatchService.GetScheduledPromptStatus(workItem.Id) is not null;
+        var executionState = AiExecutionStatusClassification.Classify(
+            AiExecutionStatusData.FromWorkItem(workItem, liveRunStatus, hasScheduledPrompt), out _);
+        var priority = executionState == AiExecutionState.Running
+            ? ActiveWorkItemPriority.Running
+            : clarificationNeededIds.Contains(workItem.Id)
+                ? ActiveWorkItemPriority.NeedsClarification
+                : ActiveWorkItemPriority.Other;
 
         return new ActiveWorkItemPanelItem
         {
@@ -500,17 +515,18 @@ public sealed class MainWindowViewModel : ViewModelBase, IDisposable
             KindLabel = kindSymbol is null
                 ? string.Empty
                 : kindGroupName,
+            Priority = priority,
             SortTimestamp = workItem.LastCliStartUtc ?? workItem.CreatedAt,
             Status = workItem.Status,
             ExecutionStatus = workItem.ExecutionStatus,
             ActiveRunId = workItem.ActiveRunId,
             LastHeartbeatUtc = workItem.LastHeartbeatUtc,
             RunStatus = workItem.RunStatus,
-            LiveRunStatus = _runningStatusSource.GetLiveRunStatus(workItem.Id),
+            LiveRunStatus = liveRunStatus,
             LastCliStartUtc = workItem.LastCliStartUtc,
             PausedUntilUtc = workItem.PausedUntilUtc,
             IsActive = GetActiveWorkItemId() == workItem.Id,
-            HasScheduledPrompt = _promptScheduleDispatchService.GetScheduledPromptStatus(workItem.Id) is not null,
+            HasScheduledPrompt = hasScheduledPrompt,
             OpenTodoCount = openTodoCount,
             ShowOpenTodosCommand = openTodosCommand
         };

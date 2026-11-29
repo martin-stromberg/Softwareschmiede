@@ -68,6 +68,8 @@ public abstract class MainWindowViewModelUpdateTestBase : IDisposable
         services.AddScoped<PluginSettingsService>();
         services.AddScoped<PromptTemplateService>();
         services.AddScoped<TodoService>();
+        services.AddSingleton<ScmEventChangeNotifier>();
+        services.AddScoped<ScmEventStore>();
         services.AddScoped<WorkItemService>();
         services.AddScoped<IActiveWorkItemsService>(sp => sp.GetRequiredService<WorkItemService>());
         services.AddScoped<ProjectService>();
@@ -116,6 +118,7 @@ public abstract class MainWindowViewModelUpdateTestBase : IDisposable
             _provider,
             _provider.GetRequiredService<IActiveWorkItemsService>(),
             _provider.GetRequiredService<TodoService>(),
+            _provider.GetRequiredService<ScmEventStore>(),
             promptTimeDispatch,
             NullLogger<MainWindowViewModel>.Instance,
             _runningStatusSourceMock.Object,

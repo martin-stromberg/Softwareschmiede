@@ -1007,6 +1007,26 @@ public abstract class WpfTestBase : IDisposable
     }
 
     /// <summary>
+    /// Schreibt einen optionalen Nachweis-Screenshot des Elements in das Verzeichnis aus der
+    /// Umgebungsvariable <c>SOFTWARESCHMIEDE_E2E_SCREENSHOT_DIR</c>. Ohne gesetzte Variable ist
+    /// der Aufruf ein No-Op, sodass reguläre Testläufe keine Bilddateien erzeugen.
+    /// </summary>
+    /// <param name="element">Das zu erfassende UI-Element (z. B. das Hauptfenster).</param>
+    /// <param name="fileName">Dateiname des Bildes (Endung bestimmt das Format, z. B. .png).</param>
+    protected static void CaptureEvidence(AutomationElement element, string fileName)
+    {
+        var dir = Environment.GetEnvironmentVariable("SOFTWARESCHMIEDE_E2E_SCREENSHOT_DIR");
+        if (string.IsNullOrWhiteSpace(dir))
+        {
+            return;
+        }
+
+        Directory.CreateDirectory(dir);
+        using var shot = element.Capture();
+        shot.Save(Path.Combine(dir, fileName));
+    }
+
+    /// <summary>
     /// Klickt den "Starten"-Button und bedient den anschließend erscheinenden Plugin-Auswahl-Dialog:
     /// wählt das angegebene KI-Plugin aus, setzt optional die "UseForProject"-Checkbox
     /// (Projekt-Standard speichern) und bestätigt mit "OK". Delegiert an

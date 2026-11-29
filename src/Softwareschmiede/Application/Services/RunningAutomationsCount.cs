@@ -9,8 +9,9 @@ namespace Softwareschmiede.Application.Services;
 
 /// <summary>
 /// Singleton-Zähler der fachlich laufenden Automatisierungen: wendet die gemeinsame
-/// <see cref="AiExecutionStatusClassification"/> auf die Kandidatenmenge der Seitenleiste
-/// (<see cref="IActiveWorkItemsService.GetActiveWorkItemsAsync"/>) an und zählt den Zustand
+/// <see cref="AiExecutionStatusClassification"/> auf die unbegrenzte Kandidatenmenge
+/// (<see cref="IActiveWorkItemsService.GetActiveWorkItemsAsync"/>, gemeinsame Quelle von
+/// Anzeige und Zählung) an und zählt den Zustand
 /// <see cref="AiExecutionState.Running"/>. Laufender gehandelter Prozess und
 /// zeitgesteuerter Prompt werden dabei wie in der UI-Klassifikation berücksichtigt.
 /// Zusätzlich zählt jedes SCM-Ereignis im Status <see cref="ScmIncomingEventStatus.Verzögert"/> als ausstehende

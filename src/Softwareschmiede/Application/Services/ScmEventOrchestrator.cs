@@ -446,8 +446,9 @@ public sealed class ScmEventOrchestrator(
         return Task.FromResult(true);
     }, ct);
 
-    /// <summary>Expliziter Neuversand nach sichtbarer Warnung; veraltete UI-Bestätigungen sind wirkungslos.</summary>
-    public Task ResendAsync(Guid eventId, Guid displayedAttemptId, CancellationToken ct = default)
+    /// <summary>Expliziter Neuversand nach sichtbarer Warnung; veraltete UI-Bestätigungen sind wirkungslos.
+    /// Gibt zurück, ob die Mutation ausgeführt wurde (<see langword="false"/> bei verändertem Versuchszustand).</summary>
+    public Task<bool> ResendAsync(Guid eventId, Guid displayedAttemptId, CancellationToken ct = default)
         => MutateAndDispatchAsync(eventId, (item, _) =>
     {
         if (item.DeliveryAttemptId != displayedAttemptId || item.Status is not (ScmIncomingEventStatus.ZustellungUngewiss or ScmIncomingEventStatus.VerarbeitungUngeklärt))
@@ -501,10 +502,10 @@ public sealed class ScmEventOrchestrator(
         return changed != 0;
     }
 
-    private async Task MutateAndDispatchAsync(Guid eventId, Func<ScmIncomingEvent, CancellationToken, Task<bool>> mutation, CancellationToken ct)
+    private async Task<bool> MutateAndDispatchAsync(Guid eventId, Func<ScmIncomingEvent, CancellationToken, Task<bool>> mutation, CancellationToken ct)
     {
         var taskId = await db.ScmIncomingEvents.Where(x => x.Id == eventId).Select(x => x.WorkItemId).SingleAsync(ct);
-        await ScmTaskCoordinator.Shared.RunAsync(taskId, async () =>
+        return await ScmTaskCoordinator.Shared.RunAsync(taskId, async () =>
         {
             var owner = Guid.NewGuid().ToString("N");
             if (!await store.ClaimTaskAsync(taskId, owner, ct))
@@ -516,9 +517,10 @@ public sealed class ScmEventOrchestrator(
             {
                 db.ChangeTracker.Clear();
                 var item = await db.ScmIncomingEvents.SingleAsync(x => x.Id == eventId, token);
-                if (!await mutation(item, token)) return;
+                if (!await mutation(item, token)) return false;
                 await db.SaveChangesAsync(token);
                 await DispatchCoreAsync(eventId, taskId, null, token, owner);
+                return true;
             }
             finally
             {
@@ -644,16 +646,7 @@ public sealed class ScmEventOrchestrator(
             item.Reason = "Unterbrochener Zustellversuch; keine automatische Wiederholung.";
         }
         if (item.Status is ScmIncomingEventStatus.Zugestellt or ScmIncomingEventStatus.InBearbeitung)
-        {
-            var timeout = item.AcceptedUtc is null ? options.Value.AcceptanceTimeout : options.Value.CompletionTimeout;
-            var began = item.AcceptedUtc ?? item.DeliveredUtc ?? now;
-            var session = cli.GetScmPromptSession(item.WorkItemId);
-            if (now - began > timeout.TotalMilliseconds || session is null || !session.IsAlive || session.CliRunId != runId)
-            {
-                item.Status = ScmIncomingEventStatus.VerarbeitungUngeklärt;
-                item.Reason = item.AcceptedUtc is null ? "Annahme fehlt oder CLI-Sitzung beendet. Kein automatischer Neuversand." : "Korrelierter Abschluss fehlt oder CLI-Sitzung beendet.";
-            }
-        }
+            FlagCorrelationLossIfSessionProblem(item, runId, now);
         if (await IsCancelledAsync(item.Id, ct)) return;
         await db.SaveChangesAsync(ct);
     }
@@ -1083,16 +1076,7 @@ public sealed class ScmEventOrchestrator(
             item.Reason = "Unterbrochener Zustellversuch; keine automatische Wiederholung.";
         }
         if (item.Status is ScmIncomingEventStatus.Zugestellt or ScmIncomingEventStatus.InBearbeitung)
-        {
-            var timeout = item.AcceptedUtc is null ? options.Value.AcceptanceTimeout : options.Value.CompletionTimeout;
-            var began = item.AcceptedUtc ?? item.DeliveredUtc ?? now;
-            var session = cli.GetScmPromptSession(item.WorkItemId);
-            if (now - began > timeout.TotalMilliseconds || session is null || !session.IsAlive || session.CliRunId != runId)
-            {
-                item.Status = ScmIncomingEventStatus.VerarbeitungUngeklärt;
-                item.Reason = item.AcceptedUtc is null ? "Annahme fehlt oder CLI-Sitzung beendet. Kein automatischer Neuversand." : "Korrelierter Abschluss fehlt oder CLI-Sitzung beendet.";
-            }
-        }
+            FlagCorrelationLossIfSessionProblem(item, runId, now);
         if (await IsCancelledAsync(item.Id, ct)) return;
         await db.SaveChangesAsync(ct);
     }
@@ -1215,5 +1199,29 @@ public sealed class ScmEventOrchestrator(
                 throw new OperationCanceledException("SCM-Aufgabenlease ging verloren.", ct);
             }
         }
+    }
+
+    /// <summary>Markiert ein zugestelltes bzw. in Bearbeitung befindliches Ereignis als unklar,
+    /// wenn die Sitzungskorrelation verloren ging; gemeinsame Statusdiagnose beider Abgleichspfade.</summary>
+    private void FlagCorrelationLossIfSessionProblem(ScmIncomingEvent item, Guid runId, long now)
+    {
+        var timeout = item.AcceptedUtc is null ? options.Value.AcceptanceTimeout : options.Value.CompletionTimeout;
+        var began = item.AcceptedUtc ?? item.DeliveredUtc ?? now;
+        var session = cli.GetScmPromptSession(item.WorkItemId);
+        // Eine lebende, korrelierte Sitzung belegt laufende Verarbeitung und widerspricht der
+        // Diagnose „Abschluss fehlt oder Sitzung beendet" — der Timeout allein deklariert dann
+        // nicht unklar; flag-würdig bleibt der tatsächliche Korrelationsverlust (fehlende,
+        // tote oder fremd zugeordnete Sitzung), ggf. zusammen mit der überschrittenen Frist.
+        var sessionProblem = session is null ? "CLI-Sitzung fehlt"
+            : !session.IsAlive ? "CLI-Sitzung beendet"
+            : session.CliRunId != runId ? "CLI-Sitzung gehört zu einem anderen Lauf"
+            : null;
+        if (sessionProblem is null) return;
+        item.Status = ScmIncomingEventStatus.VerarbeitungUngeklärt;
+        var timedOut = now - began > timeout.TotalMilliseconds;
+        var timeoutNote = timedOut ? $" (Frist von {timeout:g} überschritten)" : string.Empty;
+        item.Reason = item.AcceptedUtc is null
+            ? $"Annahme fehlt oder {sessionProblem}{timeoutNote}. Kein automatischer Neuversand."
+            : $"Korrelierter Abschluss fehlt oder {sessionProblem}{timeoutNote}.";
     }
 }

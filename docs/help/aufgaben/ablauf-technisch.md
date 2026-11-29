@@ -811,11 +811,11 @@ Beteiligte Komponenten:
 Ablauf in `WorkItemService.GetActiveWorkItemsAsync()`:
 1. Filtert Aufgaben mit `Status == WorkItemStatus.Started || Status == WorkItemStatus.Waiting`
 2. Sortiert absteigend nach `LastCliStartUtc ?? CreatedAt` (neueste zuerst), Tie-Breaker `Title`, dann `Id`
-3. Begrenzt auf maximal 20 Ergebnisse
+3. Keine Mengenbegrenzung — die Methode ist die gemeinsame, unbegrenzte Quelle von Anzeige (Seitenleiste/Dashboard) und Zählung (`RunningAutomationsCount`, `CliUpdateSafetyService`), damit Anzeige- und Zählmenge nicht divergieren
 4. Verwendet `AsNoTracking()` für Performance
 5. Gibt `List<WorkItem>` zurück
 
-`MainWindowViewModel.RefreshActiveWorkItemsAsync()` mapped jede `WorkItem` über `MapActiveWorkItemPanelItem` auf ein `ActiveWorkItemPanelItem` und füllt damit die `ActiveWorkItemsList` (siehe „Plugin-Symbol-Auflösung und Mapping").
+`MainWindowViewModel.RefreshActiveWorkItemsAsync()` lädt danach die offenen Todo-Zähler (`TodoService.GetOpenTodoCountsAsync`) sowie die Menge klärungsbedürftiger Aufgaben (`ScmEventStore.GetWorkItemIdsNeedingClarificationAsync` — Aufgaben mit mindestens einem `ScmIncomingEvents`-Eintrag in `ScmIncomingEventStatus.NeedsManualClarification` (`VerarbeitungUngeklärt`, `ZustellungUngewiss`) oder im Hard-Stop-`Wartend` mit `NextAttemptUtc == long.MaxValue`; bei leerer Kandidatenmenge keine DB-Abfrage) und mapped jede `WorkItem` über `MapActiveWorkItemPanelItem` auf ein `ActiveWorkItemPanelItem` — dabei wird der sortierbare Rang `Priority` (`ActiveWorkItemPriority`) gesetzt: `Running` bei `AiExecutionStatusClassification.Classify(...) == AiExecutionState.Running` (identische Klassifikation wie der Fußzeilen-Zähler), sonst `NeedsClarification` bei enthaltener Aufgaben-Id, sonst `Other` — und füllt damit die `ActiveWorkItemsList` (siehe „Plugin-Symbol-Auflösung und Mapping").
 
 ### Seitenleisten-Rendering (MainWindow.xaml / ActiveTasksListControl)
 
@@ -855,11 +855,11 @@ Ablauf bei Moduswechsel:
 1. `RadioButton`-Auswahl setzt `WorkItemListMode` im ViewModel (Zwei-Wege über `EnumToBoolConverter.ConvertBack`)
 2. Die gebundene Dependency Property `ListMode` ändert sich; `OnListModeChanged` ruft `WorkItemListLayout.Configure(view, modus)` auf
 3. `Konfiguriere` löscht `GroupDescriptions`/`SortDescriptions` der View und setzt je Modus:
-   - `Datum`: keine Gruppierung, Sort `[SortierZeitpunkt desc, Title asc, Id asc]`
-   - `Repository`: `PropertyGroupDescription(RepositoryGruppenName)` + Sort `[RepositoryGroupIsFallback asc, RepositoryGruppenName asc, SortierZeitpunkt desc, Title asc, Id asc]`
-   - `Ki`: `PropertyGroupDescription(KiGruppenName)` + Sort `[AiGroupIsFallback asc, KiGruppenName asc, SortierZeitpunkt desc, Title asc, Id asc]`
-   - `Art` (`Kind`): `PropertyGroupDescription(KindGroupName)` + Sort `[KindSortOrder asc, SortTimestamp desc, Title asc, Id asc]` — Gruppenköpfe bleiben Klartext (`KindGroupName` = deutscher Anzeigename der Auftragsart, Fallback „Ohne Auftragsart")
-4. Durch die Item-Sortierung erscheinen die Gruppen alphabetisch — im Modus „Art" dagegen in der festen Enum-Reihenfolge von `KindSortOrder` (`Manual`, `Instruction`, `PullRequest`, `Alert`, `IssuePreparation`) — mit der Fallback-Gruppe (`WorkItemListLayout.WithoutRepository` / `NotExecuted` / `WithoutKind`) am Ende; gruppenintern gilt die Sortierung nach letzter Ausführung — identisch zur Datenquelle
+   - `Datum`: keine Gruppierung, Sort `[Priority asc, SortierZeitpunkt desc, Title asc, Id asc]`
+   - `Repository`: `PropertyGroupDescription(RepositoryGruppenName)` + Sort `[RepositoryGroupIsFallback asc, RepositoryGruppenName asc, Priority asc, SortierZeitpunkt desc, Title asc, Id asc]`
+   - `Ki`: `PropertyGroupDescription(KiGruppenName)` + Sort `[AiGroupIsFallback asc, KiGruppenName asc, Priority asc, SortierZeitpunkt desc, Title asc, Id asc]`
+   - `Art` (`Kind`): `PropertyGroupDescription(KindGroupName)` + Sort `[KindSortOrder asc, Priority asc, SortTimestamp desc, Title asc, Id asc]` — Gruppenköpfe bleiben Klartext (`KindGroupName` = deutscher Anzeigename der Auftragsart, Fallback „Ohne Auftragsart")
+4. Durch die Item-Sortierung erscheinen die Gruppen alphabetisch — im Modus „Art" dagegen in der festen Enum-Reihenfolge von `KindSortOrder` (`Manual`, `Instruction`, `PullRequest`, `Alert`, `IssuePreparation`) — mit der Fallback-Gruppe (`WorkItemListLayout.WithoutRepository` / `NotExecuted` / `WithoutKind`) am Ende; das `Priority`-Kriterium (`ActiveWorkItemPriority`: `Running` = 0, `NeedsClarification` = 1, `Other` = 2 — die aufsteigende Sortierreihenfolge ist die fachliche Staffel) sortiert in den Gruppenmodi innerhalb der Gruppe, im flachen `Datum`-Modus führt es die Liste; gruppen- und staffelintern gilt danach die Sortierung nach letzter Ausführung — identisch zur Datenquelle
 5. Die Gruppenheader werden über das `HeaderTemplate` gerendert (`CollectionViewGroup.Name`)
 
 Die Modus-Buttons in der Seitenleiste werden an `IsNavigationExpanded` gebunden — in der eingeklappten 48-px-Leiste sind sie verborgen. Da die Template-Anker (`WorkItemsGroup:*`, `WorkItemNavigate:*` u. a.) in beiden Ansichten existieren, sobald das Dashboard sichtbar ist, tragen die Controls die ansichtsspezifischen `AutomationId`s `ActiveWorkItemsListMenu` bzw. `ActiveWorkItemsListDashboard` als E2E-Scoping-Wurzeln; die Modus-Buttons heißen `WorkItemsMode:*` (Seitenleiste) vs. `DashboardWorkItemsMode:*` (Dashboard).
@@ -1022,7 +1022,7 @@ Ablauf:
 2. Bestehende Logik für Projekte, Recovery, Statistik-Zähler bleibt unverändert
 3. Neue Zeile: `WorkItemService.GetActiveWorkItemsAsync()` wird aufgerufen
 4. `ActiveWorkItemsList.ReplaceAll(items)` füllt die Collection
-5. Dashboard bindet auf `ActiveWorkItemsList` mit demselben `ActiveTasksListControl` wie die Seitenleiste — mit eigener instanz-eigener `ListCollectionView`, eigener `ListMode`-Bindung (`DashboardViewModel.WorkItemListMode`) und den ansichtsspezifischen Modus-Buttons `DashboardWorkItemsMode:*`
+5. Dashboard bindet auf `ActiveWorkItemsList` mit demselben `ActiveTasksListControl` wie die Seitenleiste — mit eigener instanz-eigener `ListCollectionView`, eigener `ListMode`-Bindung (`DashboardViewModel.WorkItemListMode`) und den ansichtsspezifischen Modus-Buttons `DashboardWorkItemsMode:*`; das Control liegt in der Stern-Zeile des Dashboard-Grids innerhalb eines `ScrollViewer` (`VerticalScrollBarVisibility="Auto"`), sodass die unbegrenzte Liste bei mehr Einträgen als Fensterhöhe eingegrenzt wird und scrollt
 6. Gleiche Kachel-Templates (`WorkItemsTileTemplate`/`WorkItemsTileContentTemplate`) wie in der Seitenleiste
 7. Abschnitt ist immer sichtbar wenn auf Dashboard
 

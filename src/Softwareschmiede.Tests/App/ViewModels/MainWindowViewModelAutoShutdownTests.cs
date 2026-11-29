@@ -28,6 +28,7 @@ public sealed class MainWindowViewModelAutoShutdownTests : IDisposable
     private readonly ServiceProvider _settingsProvider;
     private readonly AutoShutdownSettingsService _settingsService;
     private readonly TodoService _todoService;
+    private readonly ScmEventStore _scmEventStore;
     private readonly WorkItemService _workItemService;
     private readonly Mock<IServiceProvider> _serviceProviderMock;
     private readonly Mock<IRunningAutomationStatusSource> _runningStatusSourceMock;
@@ -40,6 +41,7 @@ public sealed class MainWindowViewModelAutoShutdownTests : IDisposable
     {
         _db = TestDbContextFactory.Create();
         _todoService = new TodoService(_db, NullLogger<TodoService>.Instance);
+        _scmEventStore = new ScmEventStore(_db, new ScmEventChangeNotifier(), TimeProvider.System);
         _workItemService = new WorkItemService(_db, NullLogger<WorkItemService>.Instance, _todoService);
         _serviceProviderMock = new Mock<IServiceProvider>();
         _runningStatusSourceMock = new Mock<IRunningAutomationStatusSource>();
@@ -105,6 +107,7 @@ public sealed class MainWindowViewModelAutoShutdownTests : IDisposable
             _serviceProviderMock.Object,
             _workItemService,
             _todoService,
+            _scmEventStore,
             promptScheduleDispatchService,
             NullLogger<MainWindowViewModel>.Instance,
             _runningStatusSourceMock.Object,

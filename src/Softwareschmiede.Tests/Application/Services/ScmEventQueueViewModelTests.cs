@@ -461,6 +461,52 @@ public sealed class ScmEventQueueViewModelTests
         Assert.Contains("deaktiviert", view.Message);
     }
 
+    /// <summary>„Neu senden" gegen einen veralteten Versuchszustand meldet die Ablehnung
+    /// sichtbar statt stiller Nullwirkung; der persistierte Zustand bleibt unverändert.</summary>
+    [Fact]
+    public async Task ResendCommand_WhenAttemptNoLongerMatches_ShowsExplainingMessage()
+    {
+        await using var fixture = new ScmDispatchFixture();
+        await fixture.InitializeAsync();
+        var (_, eventId) = await fixture.AddAsync();
+        var displayedAttemptId = Guid.NewGuid();
+        using (var scope = fixture.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<SoftwareschmiedeDbContext>();
+            var item = await db.ScmIncomingEvents.SingleAsync(x => x.Id == eventId, cancellationToken: TestContext.Current.CancellationToken);
+            item.Status = ScmIncomingEventStatus.ZustellungUngewiss;
+            item.DeliveryAttemptId = displayedAttemptId;
+            await db.SaveChangesAsync(TestContext.Current.CancellationToken);
+        }
+        var dialogs = new Mock<IDialogService>();
+        dialogs.Setup(d => d.ConfirmDialog(It.IsAny<string>(), It.IsAny<string>())).Returns(true);
+        using var view = new ScmEventQueueViewModel(
+            fixture.Services.GetRequiredService<IServiceScopeFactory>(),
+            fixture.Services.GetRequiredService<ScmEventChangeNotifier>(),
+            dialogs.Object,
+            NullLogger<ScmEventQueueViewModel>.Instance);
+        await view.RefreshAsync(TestContext.Current.CancellationToken);
+        view.SelectedEvent = Assert.Single(view.Events);
+        Assert.True(view.ResendCommand.CanExecute(null));
+
+        // Der Versuchszustand ändert sich zwischen Anzeige-Snapshot und bestätigtem Klick.
+        var mutatedAttemptId = (Guid?)Guid.NewGuid();
+        using (var scope = fixture.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<SoftwareschmiedeDbContext>();
+            await db.ScmIncomingEvents.Where(x => x.Id == eventId)
+                .ExecuteUpdateAsync(x => x.SetProperty(e => e.DeliveryAttemptId, mutatedAttemptId),
+                    cancellationToken: TestContext.Current.CancellationToken);
+        }
+
+        await view.ResendCommand.ExecuteAsync();
+
+        Assert.Contains("Versuchszustand hat sich geändert", view.Message);
+        var persisted = await fixture.EventAsync(eventId);
+        Assert.Equal(ScmIncomingEventStatus.ZustellungUngewiss, persisted.Status);
+        Assert.NotEqual(displayedAttemptId, persisted.DeliveryAttemptId);
+    }
+
     private static ScmEventQueueViewModel View(IServiceScopeFactory scopes, ScmDispatchFixture fixture)
         => new(scopes, fixture.Services.GetRequiredService<ScmEventChangeNotifier>(), Mock.Of<IDialogService>(),
             NullLogger<ScmEventQueueViewModel>.Instance);

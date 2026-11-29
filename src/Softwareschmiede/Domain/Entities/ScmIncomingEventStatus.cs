@@ -74,4 +74,16 @@ public static class ScmIncomingEventStatus
     /// </summary>
     public static IReadOnlyCollection<string> StartSlotFreeing { get; } =
         [Aufgenommen, Verzögert, Wartend, ZustellungUngewiss, VerarbeitungUngeklärt, Verarbeitet, Abgebrochen];
+
+    /// <summary>
+    /// Terminale, ausschließlich manuell klärbare Klärungsstati
+    /// (<see cref="VerarbeitungUngeklärt"/> und <see cref="ZustellungUngewiss"/> — deckungsgleich
+    /// mit der <c>CanResend</c>-Menge der Ereignis-Queue). Der Hard-Stop-Fall
+    /// <see cref="Wartend"/> mit <see cref="ScmIncomingEvent.NextAttemptUtc"/> =
+    /// <see cref="long.MaxValue"/> ist bewusst kein Listenmitglied: das Merkmal hängt am
+    /// Versuchsdatum und wird im Abfrageprädikat der Klärungsabfrage codiert
+    /// (<c>ScmEventStore.GetWorkItemIdsNeedingClarificationAsync</c>).
+    /// </summary>
+    public static IReadOnlyCollection<string> NeedsManualClarification { get; } =
+        [VerarbeitungUngeklärt, ZustellungUngewiss];
 }

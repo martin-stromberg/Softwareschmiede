@@ -28,6 +28,10 @@ public sealed class ScmEventDispatchTests_Reconcile
         var delivered = await SeedEventWithExchangeAsync(fixture, eventId);
         clock.Now = clock.Now.AddMinutes(3);
         await WriteCompleteAsync(delivered, pullRequestNumber: 7);
+        // Verlust der zustellenden Sitzung: Ohne lebende, korrelierte Sitzung greift die
+        // überschrittene Annahmefrist und deklariert das Ereignis unklar.
+        fixture.Sessions[taskId].Object.Process.Kill();
+        fixture.Sessions[taskId].Object.Process.WaitForExit();
 
         // Zwei Abgleiche wie beim Sekundentakt des Antwortkanal-Dienstes: Der erste
         // beobachtet die neu abgelegte Datei nur (Stabilitätsprüfung des Protokolls)
@@ -57,10 +61,14 @@ public sealed class ScmEventDispatchTests_Reconcile
         var clock = new TestTimeProvider();
         await using var fixture = new ScmDispatchFixture(time: clock);
         await fixture.InitializeAsync();
-        var (_, eventId) = await fixture.AddAsync(configured: true);
+        var (taskId, eventId) = await fixture.AddAsync(configured: true);
         var delivered = await SeedEventWithExchangeAsync(fixture, eventId);
         clock.Now = clock.Now.AddMinutes(3);
         await WriteCompleteAsync(delivered, pullRequestNumber: 7);
+        // Verlust der zustellenden Sitzung: Ohne lebende, korrelierte Sitzung greift die
+        // überschrittene Annahmefrist und deklariert das Ereignis unklar.
+        fixture.Sessions[taskId].Object.Process.Kill();
+        fixture.Sessions[taskId].Object.Process.WaitForExit();
         // Erster Abgleich stabilisiert nur die Dateibeobachtung; die beiden folgenden
         // lesen den Abschluss und müssen sich dedupliziert verhalten.
         await fixture.DispatchAsync(eventId);
@@ -133,9 +141,13 @@ public sealed class ScmEventDispatchTests_Reconcile
         var clock = new TestTimeProvider();
         await using var fixture = new ScmDispatchFixture(time: clock);
         await fixture.InitializeAsync();
-        var (_, eventId) = await fixture.AddAsync(configured: true);
+        var (taskId, eventId) = await fixture.AddAsync(configured: true);
         var delivered = await SeedEventWithExchangeAsync(fixture, eventId);
         clock.Now = clock.Now.AddMinutes(3);
+        // Verlust der zustellenden Sitzung: Ohne lebende, korrelierte Sitzung greift die
+        // überschrittene Annahmefrist und deklariert das Ereignis unklar.
+        fixture.Sessions[taskId].Object.Process.Kill();
+        fixture.Sessions[taskId].Object.Process.WaitForExit();
         await fixture.DispatchAsync(eventId);
         Assert.Equal(ScmIncomingEventStatus.VerarbeitungUngeklärt, (await fixture.EventAsync(eventId)).Status);
 
@@ -174,6 +186,10 @@ public sealed class ScmEventDispatchTests_Reconcile
         Assert.Equal(ScmIncomingEventStatus.InBearbeitung, (await fixture.EventAsync(eventId)).Status);
 
         clock.Now = clock.Now.AddMinutes(31);
+        // Korrelationsverlust: Die zustellende CLI-Sitzung ist beendet — erst dann greift die
+        // überschrittene Abschlussfrist; eine lebende, korrelierte Sitzung hält InBearbeitung.
+        fixture.Sessions[taskId].Object.Process.Kill();
+        fixture.Sessions[taskId].Object.Process.WaitForExit();
         await fixture.DispatchAsync(eventId);
 
         Assert.Equal(ScmIncomingEventStatus.VerarbeitungUngeklärt, (await fixture.EventAsync(eventId)).Status);
@@ -184,6 +200,32 @@ public sealed class ScmEventDispatchTests_Reconcile
         Assert.Equal(7, reference.PullRequestNumber);
         Assert.Single(await db.LogEntries.ToListAsync(cancellationToken: TestContext.Current.CancellationToken),
             x => x.Content.Contains("Pull Request #7"));
+    }
+
+    /// <summary>Eine lebende, an den zustellenden Lauf korrelierte CLI-Sitzung belegt laufende
+    /// Verarbeitung: Die überschrittene Abschlussfrist allein deklariert das Ereignis nicht
+    /// unklar — der Abgleich lässt es in <see cref="ScmIncomingEventStatus.InBearbeitung"/>.</summary>
+    [Fact]
+    public async Task Reconcile_AliveCorrelatedSession_PastCompletionTimeout_StaysInBearbeitung()
+    {
+        var clock = new TestTimeProvider();
+        await using var fixture = new ScmDispatchFixture(time: clock);
+        await fixture.InitializeAsync();
+        var (taskId, eventId) = await fixture.AddAsync(configured: true);
+        var delivered = await SeedEventWithExchangeAsync(fixture, eventId);
+        await WriteAcceptedAsync(delivered);
+
+        // Erster Abgleich stabilisiert nur die Dateibeobachtung, zweiter verarbeitet sie.
+        await fixture.DispatchAsync(eventId);
+        await fixture.DispatchAsync(eventId);
+        Assert.Equal(ScmIncomingEventStatus.InBearbeitung, (await fixture.EventAsync(eventId)).Status);
+        Assert.True(fixture.Cli.GetScmPromptSession(taskId)?.IsAlive);
+
+        clock.Now = clock.Now.AddMinutes(31);
+        await fixture.DispatchAsync(eventId);
+
+        var persisted = await fixture.EventAsync(eventId);
+        Assert.Equal(ScmIncomingEventStatus.InBearbeitung, persisted.Status);
     }
 
     /// <summary>Liefert ein zugestelltes Ereignis mit gesetztem Versuchskanal

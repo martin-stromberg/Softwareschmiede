@@ -446,6 +446,42 @@ public sealed class MenuView : BaseWindowView
     }
 
     /// <summary>
+    /// Liest die Kacheltitel der Seitenleisten-Aufgabenliste in ihrer sichtbaren Reihenfolge
+    /// (Baumreihenfolge der 'WorkItemNavigate:{titel}'-Buttons, gescoped unter
+    /// 'ActiveWorkItemsListMenu') — Grundlage für Staffelreihenfolge-Prüfungen im flachen Modus.
+    /// </summary>
+    /// <returns>Die Kacheltitel in sichtbarer Reihenfolge.</returns>
+    public string[] GetActiveWorkItemTitlesInOrder()
+        => ReadNavigateTitlesInOrder(ActiveWorkItemsListMenuElement());
+
+    /// <summary>
+    /// Liest die Kacheltitel innerhalb der Gruppe 'WorkItemsGroup:{groupName}' der
+    /// Seitenleisten-Aufgabenliste in sichtbarer Reihenfolge — Grundlage für
+    /// Staffelreihenfolge-Prüfungen innerhalb einer Gruppe.
+    /// </summary>
+    /// <param name="groupName">Der Gruppenname ohne das 'WorkItemsGroup:'-Präfix.</param>
+    /// <returns>Die Kacheltitel der Gruppe in sichtbarer Reihenfolge.</returns>
+    /// <exception cref="TimeoutException">Der Gruppenheader erschien nicht rechtzeitig.</exception>
+    public string[] GetWorkItemTitlesInGroupOrder(string groupName)
+    {
+        var group = WaitForElement(
+            ActiveWorkItemsListMenuElement(),
+            cf => cf.ByName($"WorkItemsGroup:{groupName}"),
+            Short);
+        return ReadNavigateTitlesInOrder(group);
+    }
+
+    private static string[] ReadNavigateTitlesInOrder(AutomationElement scope)
+    {
+        const string prefix = "WorkItemNavigate:";
+        return scope.FindAllDescendants(cf => cf.ByControlType(ControlType.Button))
+            .Select(e => e.Name)
+            .Where(n => n is not null && n.StartsWith(prefix, StringComparison.Ordinal))
+            .Select(n => n![prefix.Length..])
+            .ToArray();
+    }
+
+    /// <summary>
     /// Liest den in der Seitenleiste für die angegebene aktive Aufgabe angezeigten KI-Plugin-Namen
     /// (HelpText "KI: {Name}" - der UIA-Name des Elements ist seit der Symbolzeile der Glyph).
     /// </summary>

@@ -265,6 +265,44 @@ public sealed class ScmEventsE2ETests(ITestOutputHelper output) : WpfTestBase
         Click(window, "ScmEventResend");
         ConfirmResend(window, false);
         Assert.Equal(uncertain.DeliveryAttemptId, (await fixture.WaitEventAsync(1, ScmIncomingEventStatus.ZustellungUngewiss, 104)).DeliveryAttemptId);
+        // Bestätigter Neuversand gegen einen zwischen Anzeige-Snapshot und Klick veränderten
+        // Versuchszustand: Der Orchestrator lehnt still ab, die Queue erklärt die Ablehnung
+        // sichtbar; Status und Versuch bleiben unverändert, es wird kein Prompt gesendet.
+        // Die Ereignisüberwachung wird dafür kurz angehalten: Ihr periodischer Kanalabgleich
+        // würde den mutierten Versuch sonst vor dem Klick legitim als unklar markieren und die
+        // Queue per Notify auf den neuen Stand ziehen — der angezeigte Versuch bliebe dann nicht
+        // veraltet und der Neuversand wäre zulässig statt abgelehnt (instabiler Lauf).
+        await SetScmMonitoringAsync(fixture, false);
+        // Ein bereits laufender Überwachungsdurchlauf darf den Zählerstand nicht mehr verändern;
+        // die Pause deckt den Rest des laufenden Zyklus mit ab.
+        await Task.Delay(2000, TestContext.Current.CancellationToken);
+        var mutatedAttemptId = Guid.NewGuid();
+        await using (var db = fixture.OpenDatabase())
+            await db.ScmIncomingEvents.Where(x => x.Id == uncertain.Id)
+                .ExecuteUpdateAsync(x => x.SetProperty(e => e.DeliveryAttemptId, (Guid?)mutatedAttemptId),
+                    cancellationToken: TestContext.Current.CancellationToken);
+        Click(window, "ScmEventResend");
+        ConfirmResend(window, true);
+        WaitContains(window, "ScmEventMessage", "Versuchszustand hat sich geändert");
+        CaptureEvidence(window, "04-queue-neuversand-abgelehnt.png");
+        await SetScmMonitoringAsync(fixture, true);
+        await using (var db = fixture.OpenDatabase())
+        {
+            var rejected = await db.ScmIncomingEvents.SingleAsync(x => x.Id == uncertain.Id,
+                cancellationToken: TestContext.Current.CancellationToken);
+            // Der abgelehnte Neuversand verändert den DB-Stand nicht. Die periodische
+            // Kanalabstimmung darf das Ereignis zwischenzeitlich legitim als unklar
+            // klassifizieren: Der mutierte Versuch hat kein zugehöriges Austauschverzeichnis
+            // mehr — beide Klärungsstati sind resendfähig, nur ein erneuter Zustellversuch
+            // (Aufgenommen/Zugestellt) wäre ein Regressionsbefund.
+            Assert.Contains(rejected.Status,
+                new[] { ScmIncomingEventStatus.ZustellungUngewiss, ScmIncomingEventStatus.VerarbeitungUngeklärt });
+            Assert.Equal(mutatedAttemptId, rejected.DeliveryAttemptId);
+        }
+        Assert.Equal(promptCount, fixture.Prompts().Count);
+        // Der Refresh im Ablehnungspfad hat den Anzeige-Snapshot auf den mutierten Versuch
+        // nachgezogen — die Auswahl wird für den regulären Neuversand erneut gesetzt.
+        SelectEvent(window, 1);
         fixture.Hold("accepted", true);
         Click(window, "ScmEventResend");
         ConfirmResend(window, true);
@@ -1047,5 +1085,34 @@ public sealed class ScmEventsE2ETests(ITestOutputHelper output) : WpfTestBase
             await Task.Delay(100);
         }
         throw new TimeoutException("SCM-Fehlergrund fehlt: " + reason);
+    }
+
+    /// <summary>Schaltet den Laufzeit-Schalter der SCM-Ereignisüberwachung direkt in der
+    /// Test-Datenbank (entspricht Einstellungen → Automatisierung → Aufgaben ausführen; der
+    /// nächste Durchlauf liest den Wert ohne Zwischencache neu aus der Datenbank).</summary>
+    /// <param name="fixture">Die aktive SCM-Test-Fixture.</param>
+    /// <param name="enabled">Ob die Überwachung aktiv sein soll.</param>
+    private static async Task SetScmMonitoringAsync(ScmE2EFixture fixture, bool enabled)
+    {
+        await using var db = fixture.OpenDatabase();
+        var setting = await db.AppSettings
+            .SingleOrDefaultAsync(s => s.Key == AppSettingService.ScmMonitoringEnabledKey,
+                TestContext.Current.CancellationToken);
+        if (setting is null)
+        {
+            db.AppSettings.Add(new AppSetting
+            {
+                Id = Guid.NewGuid(),
+                Key = AppSettingService.ScmMonitoringEnabledKey,
+                Value = enabled.ToString(),
+                UpdatedAt = DateTimeOffset.UtcNow
+            });
+        }
+        else
+        {
+            setting.Value = enabled.ToString();
+        }
+
+        await db.SaveChangesAsync(TestContext.Current.CancellationToken);
     }
 }

@@ -153,7 +153,7 @@ Position und Größe des Hauptfensters werden automatisch gespeichert, wenn die 
 
 ### Automatisches Herunterfahren
 
-In der Fußzeile der Seitenleiste zeigt ein eigener Block dauerhaft die Anzahl laufender Automatisierungen an („N laufende Automatisierung(en)"). Als laufend gelten dabei nur Aufgaben, deren KI-Ausführung tatsächlich arbeitet — eine Aufgabe im Zustand „Wartet", „Pausiert" oder „Bereit" zählt nicht mit. Ist die Seitenleiste eingeklappt, wird der gesamte Block ausgeblendet.
+In der Fußzeile der Seitenleiste zeigt ein eigener Block dauerhaft die Anzahl laufender Automatisierungen an („N laufende Automatisierung(en)"). Als laufend gelten dabei nur Aufgaben, deren KI-Ausführung tatsächlich arbeitet — eine Aufgabe im Zustand „Wartet", „Pausiert" oder „Bereit" zählt nicht mit. Gezählt werden alle aktiven Aufgaben — es gibt keine Obergrenze, mit der laufende Automatisierungen unterdrückt würden. Ist die Seitenleiste eingeklappt, wird der gesamte Block ausgeblendet.
 
 Sobald mindestens eine Automatisierung läuft, erscheint der Schalter **„Nach Leerlauf PC herunterfahren"**. Ist er aktiviert, werden zwei weitere Optionen eingeblendet:
 

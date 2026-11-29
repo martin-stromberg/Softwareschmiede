@@ -109,6 +109,34 @@ public sealed class CliUpdateSafetyServiceTests : IDisposable
         result.RiskyTasks.Should().Contain(t => t.Contains(expired.Title, StringComparison.Ordinal));
     }
 
+    /// <summary>
+    /// Eine riskante Aufgabe jenseits der früheren Position 20 blockiert die Aktualisierung
+    /// ebenfalls — die gemeinsame aktive Quelle ist nicht mehr mengenbegrenzt (Issue 498).
+    /// </summary>
+    [Fact]
+    public async Task CheckAsync_ShouldTreatRiskyTaskBeyondFormerLimitAsRisky()
+    {
+        var risky = await CreateActiveTaskAsync("Alte riskante Aufgabe", WorkItemRunStatus.Running);
+        var tracked = await _db.WorkItems.FindAsync([risky.Id], TestContext.Current.CancellationToken);
+        tracked!.CreatedAt = DateTimeOffset.UtcNow.AddDays(-30);
+        tracked.LastCliStartUtc = DateTimeOffset.UtcNow.AddDays(-30);
+        await _db.SaveChangesAsync(TestContext.Current.CancellationToken);
+
+        for (var i = 0; i < 21; i++)
+        {
+            var filler = await _workItemService.CreateAsync(_projectId, $"Füller {i:D2}", null,
+                ct: TestContext.Current.CancellationToken);
+            await _workItemService.StartAsync(filler.Id, "feature/test", "C:/repo",
+                ct: TestContext.Current.CancellationToken);
+        }
+        var sut = new CliUpdateSafetyService(_workItemService, _aiPluginLimitService, NullLogger<CliUpdateSafetyService>.Instance);
+
+        var result = await sut.CheckAsync(TestContext.Current.CancellationToken);
+
+        result.RequiresConfirmation.Should().BeTrue();
+        result.RiskyTasks.Should().Contain(t => t.Contains(risky.Title, StringComparison.Ordinal));
+    }
+
     private async Task<Softwareschmiede.Domain.Entities.WorkItem> CreateActiveTaskAsync(
         string title,
         WorkItemRunStatus? runStatus,

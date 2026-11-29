@@ -188,7 +188,7 @@
 - Der Countdown startet erst, wenn die fachliche Anzahl auf 0 fällt — nicht beim Wegfall des letzten Prozess-Handles
 - Wartende oder pausierte Sessions werden beim OS-Shutdown mit beendet (bei „Herunterfahren erzwingen" zwangsweise)
 
-**Umsetzung:** `RunningAutomationsCount.CountAsync` — wendet `AiExecutionStatusClassification.Classify` auf die Kandidatenmenge von `IActiveWorkItemsService.GetActiveWorkItemsAsync` an (gleiche Semantik wie `MainWindowViewModel.RunningAutomationsCount` auf der Seitenleisten-Liste) und addiert die Anzahl der `ScmIncomingEvents` mit Status `Verzögert`.
+**Umsetzung:** `RunningAutomationsCount.CountAsync` — wendet `AiExecutionStatusClassification.Classify` auf die unbegrenzte Kandidatenmenge von `IActiveWorkItemsService.GetActiveWorkItemsAsync` an (gemeinsame Quelle von Anzeige und Zählung; gleiche Semantik wie `MainWindowViewModel.RunningAutomationsCount` auf der Seitenleisten-Liste) und addiert die Anzahl der `ScmIncomingEvents` mit Status `Verzögert`.
 
 ## Automatisches Herunterfahren — Countdown-Semantik
 

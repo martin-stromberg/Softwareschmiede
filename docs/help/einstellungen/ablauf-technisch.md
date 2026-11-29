@@ -197,7 +197,7 @@ Der `AutoShutdownOrchestrator` (Application-Layer, Singleton) überwacht die Anz
 
 #### 1. Fachliche Lauf-Zählung
 
-1. `RunningAutomationsCount.CountAsync` öffnet einen DI-Scope (`IServiceScopeFactory`) und lädt Kandidaten über `IActiveWorkItemsService.GetActiveWorkItemsAsync`.
+1. `RunningAutomationsCount.CountAsync` öffnet einen DI-Scope (`IServiceScopeFactory`) und lädt Kandidaten über `IActiveWorkItemsService.GetActiveWorkItemsAsync` — die unbegrenzte, gemeinsame Quelle von Anzeige und Zählung, sodass auch laufende Automatisierungen jenseits jeder Anzeigemenge voll mitgezählt werden.
 2. Pro Aufgabe wird ein `AiExecutionStatusData` aus `WorkItem.Status`, `ExecutionStatus`, `ActiveRunId`, `LastHeartbeatUtc`, `RunStatus`, `PausedUntilUtc`, `IRunningAutomationStatusSource.GetLiveRunStatus(id)` und `PromptScheduleDispatchService.GetScheduledPromptStatus(id)` befüllt.
 3. `AiExecutionStatusClassification.Classify` (aus der App in den Application-Layer verschoben, `public`) liefert den `AiExecutionState`; gezählt wird ausschließlich `Running`.
 4. Zusätzlich zählt der Dienst `ScmIncomingEvents` mit Status `Verzögert` (per Verzögerungs-Keyword zurückgestellte SCM-Ereignisse) als ausstehende Automatisierungen — ein laufender Delay-Timer blockiert den Shutdown-Countdown unabhängig von der Aufgabenkandidatenmenge.
