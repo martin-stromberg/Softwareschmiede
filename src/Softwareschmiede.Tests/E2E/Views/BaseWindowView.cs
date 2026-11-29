@@ -1,5 +1,6 @@
 using FlaUI.Core.AutomationElements;
 using FlaUI.Core.Conditions;
+using FlaUI.Core.Definitions;
 using Softwareschmiede.Tests.E2E;
 
 namespace Softwareschmiede.Tests.E2E.Views;
@@ -197,6 +198,110 @@ public abstract class BaseWindowView
 
         throw new TimeoutException(
             $"Gruppenheader 'WorkItemsGroup:{name}' erschien nicht innerhalb von {timeout.TotalSeconds}s. Vorhandene Gruppen: {string.Join(", ", zuletzt ?? [])}");
+    }
+
+    /// <summary>
+    /// Schaltet den Auf-/Zuklapp-Zustand des Gruppenkopfs 'WorkItemsGroup:{name}' einer
+    /// Aufgabenliste per ExpandCollapsePattern des GroupItem-Containers um und wartet,
+    /// bis der gemeldete Zustand dem Ziel entspricht.
+    /// </summary>
+    /// <param name="listsAutomationId">Die AutomationId der Listenwurzel.</param>
+    /// <param name="name">Der Gruppenname ohne das 'WorkItemsGroup:'-Präfix.</param>
+    /// <param name="collapsed"><c>true</c> = zuklappen, <c>false</c> = aufklappen.</param>
+    /// <exception cref="TimeoutException">Der Zielzustand wurde nicht rechtzeitig gemeldet.</exception>
+    protected void SetWorkItemsGroupCollapsed(string listsAutomationId, string name, bool collapsed)
+    {
+        var ziel = collapsed ? ExpandCollapseState.Collapsed : ExpandCollapseState.Expanded;
+        var deadline = DateTime.UtcNow + Medium;
+        while (DateTime.UtcNow < deadline)
+        {
+            if (GetWorkItemsGroupCollapseState(listsAutomationId, name) == ziel)
+                return;
+
+            var pattern = FindWorkItemsGroup(listsAutomationId, name)
+                ?.Patterns.ExpandCollapse.PatternOrDefault;
+            if (pattern is not null)
+            {
+                try
+                {
+                    if (collapsed)
+                    {
+                        pattern.Collapse();
+                    }
+                    else
+                    {
+                        pattern.Expand();
+                    }
+                }
+                catch (FlaUI.Core.Exceptions.FlaUIException)
+                {
+                    // UIA-Provider des im Aufbau befindlichen Gruppen-Containers transient
+                    // nicht erreichbar - die Warteschleife versucht es erneut.
+                }
+            }
+
+            Thread.Sleep(200);
+        }
+
+        throw new TimeoutException(
+            $"Gruppe 'WorkItemsGroup:{name}' erreichte nicht innerhalb von {Medium.TotalSeconds}s den Zustand '{ziel}'.");
+    }
+
+    /// <summary>
+    /// Liest den <see cref="ExpandCollapseState"/> des Gruppenkopfs 'WorkItemsGroup:{name}' einer
+    /// Aufgabenliste (<c>null</c>, wenn die Gruppe oder ihr ExpandCollapsePattern nicht gefunden wird).
+    /// </summary>
+    /// <param name="listsAutomationId">Die AutomationId der Listenwurzel.</param>
+    /// <param name="name">Der Gruppenname ohne das 'WorkItemsGroup:'-Präfix.</param>
+    /// <returns>Der gemeldete Zustand oder <c>null</c>.</returns>
+    protected ExpandCollapseState? GetWorkItemsGroupCollapseState(string listsAutomationId, string name)
+    {
+        try
+        {
+            var pattern = FindWorkItemsGroup(listsAutomationId, name)
+                ?.Patterns.ExpandCollapse.PatternOrDefault;
+            return pattern?.ExpandCollapseState;
+        }
+        catch (FlaUI.Core.Exceptions.FlaUIException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// Wartet, bis der Gruppenkopf 'WorkItemsGroup:{name}' einer Aufgabenliste den erwarteten
+    /// <see cref="ExpandCollapseState"/> meldet (deckt die verspätete Wiederherstellung des
+    /// gespeicherten Zugeklappt-Zustands nach Moduswechsel/Neustart ab).
+    /// </summary>
+    /// <param name="listsAutomationId">Die AutomationId der Listenwurzel.</param>
+    /// <param name="name">Der Gruppenname ohne das 'WorkItemsGroup:'-Präfix.</param>
+    /// <param name="expected">Der erwartete Zustand.</param>
+    /// <param name="timeout">Maximale Wartezeit.</param>
+    /// <returns>Der gemeldete Zielzustand.</returns>
+    /// <exception cref="TimeoutException">Der Zielzustand wurde nicht rechtzeitig gemeldet.</exception>
+    protected ExpandCollapseState WaitForWorkItemsGroupCollapseState(
+        string listsAutomationId, string name, ExpandCollapseState expected, TimeSpan timeout)
+    {
+        var deadline = DateTime.UtcNow + timeout;
+        ExpandCollapseState? zuletzt = null;
+        while (DateTime.UtcNow < deadline)
+        {
+            zuletzt = GetWorkItemsGroupCollapseState(listsAutomationId, name);
+            if (zuletzt == expected)
+                return expected;
+
+            Thread.Sleep(200);
+        }
+
+        throw new TimeoutException(
+            $"Gruppe 'WorkItemsGroup:{name}' meldete nicht innerhalb von {timeout.TotalSeconds}s '{expected}'. Zuletzt gesehen: '{zuletzt?.ToString() ?? "nicht gefunden"}'.");
+    }
+
+    /// <summary>Sucht das GroupItem-Element 'WorkItemsGroup:{name}' unter der Listenwurzel.</summary>
+    private AutomationElement? FindWorkItemsGroup(string listsAutomationId, string name)
+    {
+        var list = Window.FindFirstDescendant(cf => cf.ByAutomationId(listsAutomationId));
+        return list?.FindFirstDescendant(cf => cf.ByName($"WorkItemsGroup:{name}"));
     }
 
     /// <summary>Liest den <c>HelpText</c> eines Elements aus; fällt auf <c>Name</c> zurück, falls leer oder nicht unterstützt.</summary>

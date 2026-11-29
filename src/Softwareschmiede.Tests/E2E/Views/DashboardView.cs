@@ -70,4 +70,39 @@ public sealed class DashboardView : BaseWindowView
         WaitForWorkItemsGroup(WorkItemsListAutomationId, name, timeout);
         return this;
     }
+
+    /// <summary>
+    /// Schaltet den Auf-/Zuklapp-Zustand des Gruppenkopfs 'WorkItemsGroup:{name}' der
+    /// Dashboard-Aufgabenliste per ExpandCollapsePattern um und wartet den Zielzustand ab.
+    /// </summary>
+    /// <param name="name">Der Gruppenname ohne das 'WorkItemsGroup:'-Präfix.</param>
+    /// <param name="collapsed"><c>true</c> = zuklappen, <c>false</c> = aufklappen.</param>
+    /// <returns>Diese Instanz.</returns>
+    /// <exception cref="TimeoutException">Der Zielzustand wurde nicht rechtzeitig gemeldet.</exception>
+    public DashboardView SetWorkItemsGroupCollapsed(string name, bool collapsed)
+    {
+        SetWorkItemsGroupCollapsed(WorkItemsListAutomationId, name, collapsed);
+        return this;
+    }
+
+    /// <summary>
+    /// Liest den ExpandCollapseState des Gruppenkopfs 'WorkItemsGroup:{name}' der
+    /// Dashboard-Aufgabenliste (<c>null</c>, wenn nicht gefunden).
+    /// </summary>
+    /// <param name="name">Der Gruppenname ohne das 'WorkItemsGroup:'-Präfix.</param>
+    /// <returns>Der gemeldete Zustand oder <c>null</c>.</returns>
+    public ExpandCollapseState? GetWorkItemsGroupCollapseState(string name)
+        => GetWorkItemsGroupCollapseState(WorkItemsListAutomationId, name);
+
+    /// <summary>
+    /// Wartet, bis der Gruppenkopf 'WorkItemsGroup:{name}' der Dashboard-Aufgabenliste
+    /// den erwarteten Zustand meldet.
+    /// </summary>
+    /// <param name="name">Der Gruppenname ohne das 'WorkItemsGroup:'-Präfix.</param>
+    /// <param name="expected">Der erwartete Zustand.</param>
+    /// <param name="timeout">Maximale Wartezeit.</param>
+    /// <returns>Der gemeldete Zielzustand.</returns>
+    /// <exception cref="TimeoutException">Der Zielzustand wurde nicht rechtzeitig gemeldet.</exception>
+    public ExpandCollapseState WaitForWorkItemsGroupCollapseState(string name, ExpandCollapseState expected, TimeSpan timeout)
+        => WaitForWorkItemsGroupCollapseState(WorkItemsListAutomationId, name, expected, timeout);
 }
