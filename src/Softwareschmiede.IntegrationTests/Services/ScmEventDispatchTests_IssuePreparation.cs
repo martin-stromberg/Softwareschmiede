@@ -3,7 +3,6 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Moq;
 using Softwareschmiede.Application.Services;
-using Softwareschmiede.Domain.Entities;
 using Softwareschmiede.Domain.Enums;
 using Softwareschmiede.Domain.Interfaces;
 using Softwareschmiede.Domain.ValueObjects;
@@ -30,7 +29,7 @@ public sealed class ScmEventDispatchTests_IssuePreparation
         await fixture.InitializeAsync();
         await EnableAsync(fixture);
         fixture.ConfigureIssue();
-        var (_, eventId) = await AddPreparationAsync(fixture, ScmDispatchFixture.AiPrefix);
+        var (_, eventId) = await fixture.AddPreparationAsync(ScmDispatchFixture.AiPrefix);
 
         await fixture.DispatchAsync(eventId);
 
@@ -98,7 +97,7 @@ public sealed class ScmEventDispatchTests_IssuePreparation
         await EnableAsync(fixture);
         await fixture.SetSettingAsync(AppSettingService.ScmIssuePreparationCommentEnabledKey, "false");
         fixture.ConfigureIssue();
-        var (_, eventId) = await AddPreparationAsync(fixture, ScmDispatchFixture.AiPrefix);
+        var (_, eventId) = await fixture.AddPreparationAsync(ScmDispatchFixture.AiPrefix);
         await fixture.DispatchAsync(eventId);
         var delivered = await fixture.EventAsync(eventId);
         var runId = Guid.Parse(delivered.CliRunId!);
@@ -132,7 +131,7 @@ public sealed class ScmEventDispatchTests_IssuePreparation
         await fixture.InitializeAsync();
         await EnableAsync(fixture);
         fixture.ConfigureIssue();
-        var (_, eventId) = await AddPreparationAsync(fixture, ScmDispatchFixture.AiPrefix);
+        var (_, eventId) = await fixture.AddPreparationAsync(ScmDispatchFixture.AiPrefix);
         await fixture.DispatchAsync(eventId);
         var delivered = await fixture.EventAsync(eventId);
         var runId = Guid.Parse(delivered.CliRunId!);
@@ -163,7 +162,7 @@ public sealed class ScmEventDispatchTests_IssuePreparation
         await fixture.InitializeAsync();
         await EnableAsync(fixture);
         fixture.ConfigureIssue();
-        var (_, eventId) = await AddPreparationAsync(fixture, aiPluginPrefix: null);
+        var (_, eventId) = await fixture.AddPreparationAsync(aiPluginPrefix: null);
 
         await fixture.DispatchAsync(eventId);
 
@@ -185,7 +184,7 @@ public sealed class ScmEventDispatchTests_IssuePreparation
         await EnableAsync(fixture);
         await fixture.SetSettingAsync(AppSettingService.ScmIssuePreparationPluginKey, "custom.auf");
         fixture.ConfigureIssue();
-        var (_, eventId) = await AddPreparationAsync(fixture, aiPluginPrefix: null);
+        var (_, eventId) = await fixture.AddPreparationAsync(aiPluginPrefix: null);
 
         await fixture.DispatchAsync(eventId);
 
@@ -210,7 +209,7 @@ public sealed class ScmEventDispatchTests_IssuePreparation
         fixture.ConfigureIssue();
         await fixture.SetSettingAsync(ScmEventExecutionLimitService.GlobalLimitKey, "1");
         var (_, blockerId) = await fixture.AddAsync(configured: true);
-        var (_, eventId) = await AddPreparationAsync(fixture, ScmDispatchFixture.AiPrefix);
+        var (_, eventId) = await fixture.AddPreparationAsync(ScmDispatchFixture.AiPrefix);
         await fixture.DispatchAsync(blockerId);
         Assert.Equal("Zugestellt", (await fixture.EventAsync(blockerId)).Status);
 
@@ -230,7 +229,7 @@ public sealed class ScmEventDispatchTests_IssuePreparation
         await using var fixture = new ScmDispatchFixture();
         await fixture.InitializeAsync();
         fixture.ConfigureIssue();
-        var (_, eventId) = await AddPreparationAsync(fixture, ScmDispatchFixture.AiPrefix);
+        var (_, eventId) = await fixture.AddPreparationAsync(ScmDispatchFixture.AiPrefix);
 
         await fixture.DispatchAsync(eventId);
 
@@ -249,7 +248,7 @@ public sealed class ScmEventDispatchTests_IssuePreparation
         await fixture.InitializeAsync();
         await EnableAsync(fixture);
         fixture.ConfigureIssue();
-        var (_, eventId) = await AddPreparationAsync(fixture, ScmDispatchFixture.AiPrefix, issuePreparationEnabled: false);
+        var (_, eventId) = await fixture.AddPreparationAsync(ScmDispatchFixture.AiPrefix, issuePreparationEnabled: false);
 
         await fixture.DispatchAsync(eventId);
 
@@ -272,7 +271,7 @@ public sealed class ScmEventDispatchTests_IssuePreparation
                 "Issue Titel " + reference.Number, "Beschreibungstext", Array.Empty<string>(), null,
                 "https://github.com/owner/repo/issues/" + reference.Number)
             { IsClosed = true });
-        var (taskId, eventId) = await AddPreparationAsync(fixture, ScmDispatchFixture.AiPrefix);
+        var (taskId, eventId) = await fixture.AddPreparationAsync(ScmDispatchFixture.AiPrefix);
 
         await fixture.DispatchAsync(eventId);
 
@@ -295,7 +294,7 @@ public sealed class ScmEventDispatchTests_IssuePreparation
         await fixture.InitializeAsync();
         await EnableAsync(fixture);
         fixture.ConfigureIssue();
-        var (taskId, eventId) = await AddPreparationAsync(fixture, ScmDispatchFixture.AiPrefix);
+        var (taskId, eventId) = await fixture.AddPreparationAsync(ScmDispatchFixture.AiPrefix);
         fixture.Git.As<IScmEventResponder>().Setup(x => x.ExecuteResponseAsync(
             It.Is<ScmResponseRequest>(r => r.Kind == ScmResponseKind.IssueBodyUpdate), It.IsAny<CancellationToken>()))
             .ThrowsAsync(new ScmProviderException(ScmProviderFailureKind.Permanent, "Remote-Fehler beim Schreiben."));
@@ -333,7 +332,7 @@ public sealed class ScmEventDispatchTests_IssuePreparation
         await fixture.InitializeAsync();
         await EnableAsync(fixture);
         fixture.ConfigureIssue();
-        var (_, eventId) = await AddPreparationAsync(fixture, ScmDispatchFixture.AiPrefix);
+        var (_, eventId) = await fixture.AddPreparationAsync(ScmDispatchFixture.AiPrefix);
         await fixture.DispatchAsync(eventId);
         var delivered = await fixture.EventAsync(eventId);
         var runId = Guid.Parse(delivered.CliRunId!);
@@ -364,7 +363,7 @@ public sealed class ScmEventDispatchTests_IssuePreparation
                 "Issue Titel " + reference.Number, "Beschreibungstext", Array.Empty<string>(), null,
                 "https://github.com/owner/repo/issues/" + reference.Number)
             { IsClosed = Interlocked.Increment(ref reads) > 1 });
-        var (taskId, eventId) = await AddPreparationAsync(fixture, ScmDispatchFixture.AiPrefix);
+        var (taskId, eventId) = await fixture.AddPreparationAsync(ScmDispatchFixture.AiPrefix);
 
         await fixture.DispatchAsync(eventId);
 
@@ -394,7 +393,7 @@ public sealed class ScmEventDispatchTests_IssuePreparation
                 "Issue Titel " + reference.Number, "Beschreibungstext", Array.Empty<string>(), null,
                 "https://github.com/owner/repo/issues/" + reference.Number)
             { IsClosed = closed });
-        var (taskId, eventId) = await AddPreparationAsync(fixture, ScmDispatchFixture.AiPrefix);
+        var (taskId, eventId) = await fixture.AddPreparationAsync(ScmDispatchFixture.AiPrefix);
         await fixture.DispatchAsync(eventId);
         var delivered = await fixture.EventAsync(eventId);
         Assert.Equal("Zugestellt", delivered.Status);
@@ -445,7 +444,7 @@ public sealed class ScmEventDispatchTests_IssuePreparation
                 ? new Issue(reference.Number, "Issue Titel " + reference.Number, "Beschreibungstext",
                     Array.Empty<string>(), null, "https://github.com/owner/repo/issues/" + reference.Number)
                 : (Issue?)null);
-        var (_, eventId) = await AddPreparationAsync(fixture, ScmDispatchFixture.AiPrefix);
+        var (_, eventId) = await fixture.AddPreparationAsync(ScmDispatchFixture.AiPrefix);
 
         await fixture.DispatchAsync(eventId);
 
@@ -473,7 +472,7 @@ public sealed class ScmEventDispatchTests_IssuePreparation
         await fixture.InitializeAsync();
         await EnableAsync(fixture);
         fixture.ConfigureIssue();
-        var (_, eventId) = await AddPreparationAsync(fixture, ScmDispatchFixture.AiPrefix);
+        var (_, eventId) = await fixture.AddPreparationAsync(ScmDispatchFixture.AiPrefix);
         await fixture.DispatchAsync(eventId);
         var delivered = await fixture.EventAsync(eventId);
         Assert.Equal("Zugestellt", delivered.Status);
@@ -520,7 +519,7 @@ public sealed class ScmEventDispatchTests_IssuePreparation
         await fixture.InitializeAsync();
         await EnableAsync(fixture);
         fixture.ConfigureIssue();
-        var (_, eventId) = await AddPreparationAsync(fixture, ScmDispatchFixture.AiPrefix);
+        var (_, eventId) = await fixture.AddPreparationAsync(ScmDispatchFixture.AiPrefix);
         using var scope = fixture.Services.CreateScope();
         var orchestrator = scope.ServiceProvider.GetRequiredService<ScmEventOrchestrator>();
 
@@ -545,59 +544,4 @@ public sealed class ScmEventDispatchTests_IssuePreparation
 
     private static async Task EnableAsync(ScmDispatchFixture fixture)
         => await fixture.SetSettingAsync(AppSettingService.ScmIssuePreparationEnabledKey, "true");
-
-    /// <summary>Legt die Schritt-5-Artefakte direkt an: Zweck-markierte Aufgabe mit
-    /// IssueReferenz und internem, sofort fälligem Aufbereitungsereignis.</summary>
-    private static async Task<(Guid TaskId, Guid EventId)> AddPreparationAsync(ScmDispatchFixture fixture,
-        string? aiPluginPrefix, bool issuePreparationEnabled = true)
-    {
-        using var scope = fixture.Services.CreateScope();
-        var db = scope.ServiceProvider.GetRequiredService<SoftwareschmiedeDbContext>();
-        var project = new Project { Id = Guid.NewGuid(), Name = "Aufbereitung" };
-        var repository = new GitRepository
-        {
-            Id = Guid.NewGuid(),
-            ProjectId = project.Id,
-            RepositoryUrl = "https://github.com/owner/repo",
-            RepositoryName = "repo",
-            PluginType = fixture.Repository.ProviderPrefix,
-            Active = true,
-            IssuePreparationEnabled = issuePreparationEnabled
-        };
-        var task = new WorkItem
-        {
-            Id = Guid.NewGuid(),
-            Title = "Issue Titel 9",
-            ProjectId = project.Id,
-            GitRepositoryId = repository.Id,
-            Purpose = ScmIssuePreparationService.Purpose,
-            AiPluginPrefix = aiPluginPrefix
-        };
-        var reference = new IssueReference
-        {
-            Id = Guid.NewGuid(),
-            WorkItemId = task.Id,
-            IssueNumber = 9,
-            Title = "Issue Titel 9",
-            Body = "Issue-Beschreibung",
-            IssueUrl = "https://github.com/owner/repo/issues/9",
-            SourceKey = "test-scm/github.com/R_1/IssueAufbereitung/9"
-        };
-        var time = DateTimeOffset.UtcNow;
-        var observation = new ScmEventObservation(new(fixture.Repository, ScmReferenceKind.Issue, 9),
-            ScmContentKind.Description, "I_9", null, time, time, null, "U_1", "owner", null, null,
-            "Issue-Beschreibung", "https://github.com/owner/repo/issues/9", time);
-        var item = new ScmIncomingEvent
-        {
-            WorkItemId = task.Id,
-            EventKey = observation.ContentKey + "/" + ScmIssuePreparationService.Purpose,
-            ObservationJson = JsonSerializer.Serialize(observation, ScmEventStore.JsonOptions),
-            ReceivedUtc = time.ToUnixTimeMilliseconds(),
-            Purpose = ScmIssuePreparationService.Purpose,
-            Reason = "Interner Aufbereitungsauftrag für Issue #9."
-        };
-        db.AddRange(project, repository, task, reference, item);
-        await db.SaveChangesAsync();
-        return (task.Id, item.Id);
-    }
 }

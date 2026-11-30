@@ -67,4 +67,10 @@ public sealed class ScmIncomingEvent
     /// reguläres externes Ereignis. Intern erzeugte Ereignisse (z. B. <c>"IssueAufbereitung"</c>)
     /// umgehen die Trigger-Validierung und folgen ihrem eigenen Ausführungspfad.</summary>
     public string? Purpose { get; set; }
+
+    /// <summary>Persistierte Einmal-Freischaltung (Unix-ms) der Anwenderaktion „Jetzt verarbeiten":
+    /// der Dispatch-Pfad konsumiert das Flag genau einmal (genullt) und überstimmt dabei die
+    /// Zulassungs- und Verzögerungs-Gates — nicht die Zustell-Validierungen und Schutzprüfungen.
+    /// <see langword="null"/> = keine ausstehende Erzwingung.</summary>
+    public long? ForceRequestedUtc { get; set; }
 }

@@ -194,6 +194,60 @@ internal sealed class ScmDispatchFixture : IAsyncDisposable
         return (task.Id, await db.ScmIncomingEvents.Where(x => x.WorkItemId == task.Id).Select(x => x.Id).SingleAsync());
     }
 
+    /// <summary>Legt die Aufbereitungs-Artefakte direkt an: Zweck-markierte Aufgabe mit
+    /// IssueReferenz und internem, sofort fälligem Aufbereitungsereignis.</summary>
+    internal async Task<(Guid TaskId, Guid EventId)> AddPreparationAsync(string? aiPluginPrefix, bool issuePreparationEnabled = true)
+    {
+        using var scope = Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<SoftwareschmiedeDbContext>();
+        var project = new Project { Id = Guid.NewGuid(), Name = "Aufbereitung" };
+        var repository = new GitRepository
+        {
+            Id = Guid.NewGuid(),
+            ProjectId = project.Id,
+            RepositoryUrl = "https://github.com/owner/repo",
+            RepositoryName = "repo",
+            PluginType = Repository.ProviderPrefix,
+            Active = true,
+            IssuePreparationEnabled = issuePreparationEnabled
+        };
+        var task = new WorkItem
+        {
+            Id = Guid.NewGuid(),
+            Title = "Issue Titel 9",
+            ProjectId = project.Id,
+            GitRepositoryId = repository.Id,
+            Purpose = ScmIssuePreparationService.Purpose,
+            AiPluginPrefix = aiPluginPrefix
+        };
+        var reference = new IssueReference
+        {
+            Id = Guid.NewGuid(),
+            WorkItemId = task.Id,
+            IssueNumber = 9,
+            Title = "Issue Titel 9",
+            Body = "Issue-Beschreibung",
+            IssueUrl = "https://github.com/owner/repo/issues/9",
+            SourceKey = "test-scm/github.com/R_1/IssueAufbereitung/9"
+        };
+        var time = DateTimeOffset.UtcNow;
+        var observation = new ScmEventObservation(new(Repository, ScmReferenceKind.Issue, 9),
+            ScmContentKind.Description, "I_9", null, time, time, null, "U_1", "owner", null, null,
+            "Issue-Beschreibung", "https://github.com/owner/repo/issues/9", time);
+        var item = new ScmIncomingEvent
+        {
+            WorkItemId = task.Id,
+            EventKey = observation.ContentKey + "/" + ScmIssuePreparationService.Purpose,
+            ObservationJson = JsonSerializer.Serialize(observation, ScmEventStore.JsonOptions),
+            ReceivedUtc = time.ToUnixTimeMilliseconds(),
+            Purpose = ScmIssuePreparationService.Purpose,
+            Reason = "Interner Aufbereitungsauftrag für Issue #9."
+        };
+        db.AddRange(project, repository, task, reference, item);
+        await db.SaveChangesAsync();
+        return (task.Id, item.Id);
+    }
+
     /// <summary>Registriert eine Inbox-Notification, die die gemockte <see cref="IScmNotificationSource"/> liefert.</summary>
     internal void AddNotification(ScmNotification notification) => Notifications.Add(notification);
 

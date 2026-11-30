@@ -123,6 +123,9 @@ public sealed class DevelopmentProcessService
     /// <param name="ct">Abbruch-Token.</param>
     /// <param name="strictPluginSelection">Verhindert Ersatzplugins bei automatischer SCM-Zustellung.</param>
     /// <param name="optionalParameters">Explizite Startparameter des gewählten Plugins.</param>
+    /// <param name="allowPaused">Erlaubt den Start trotz anwendergesetzter Aufgabenpause — nur für
+    /// die einmalig erzwungene SCM-Zustellung („Jetzt verarbeiten"); alle anderen Aufrufer
+    /// behalten die Sperre bei.</param>
     public Task StartProcessAndCliAsync(
         Guid workItemId,
         string repositoryUrl,
@@ -130,12 +133,13 @@ public sealed class DevelopmentProcessService
         string? aiPluginPrefix,
         CancellationToken ct = default,
         bool strictPluginSelection = false,
-        string? optionalParameters = null)
+        string? optionalParameters = null,
+        bool allowPaused = false)
         => ScmTaskCoordinator.Shared.RunAsync(workItemId,
-            () => ProcessAndCliCoordinatedAsync(workItemId, repositoryUrl, baseBranchName, aiPluginPrefix, ct, strictPluginSelection, optionalParameters), ct);
+            () => ProcessAndCliCoordinatedAsync(workItemId, repositoryUrl, baseBranchName, aiPluginPrefix, ct, strictPluginSelection, optionalParameters, allowPaused), ct);
 
     private async Task ProcessAndCliCoordinatedAsync(Guid workItemId, string repositoryUrl,
-        string? baseBranchName, string? aiPluginPrefix, CancellationToken ct, bool strictPluginSelection, string? optionalParameters)
+        string? baseBranchName, string? aiPluginPrefix, CancellationToken ct, bool strictPluginSelection, string? optionalParameters, bool allowPaused)
     {
         if (_options.AiExecutionService is null)
         {
@@ -147,7 +151,7 @@ public sealed class DevelopmentProcessService
         // die Aufgabe bei aktiver Pause gar nicht angefasst werden soll.
         var prerequisiteWorkItem = await _workItemService.GetByIdAsync(workItemId, ct)
             ?? throw new InvalidOperationException($"Aufgabe {workItemId} nicht gefunden.");
-        ThrowIfPaused(prerequisiteWorkItem);
+        if (!allowPaused) ThrowIfPaused(prerequisiteWorkItem);
         if (prerequisiteWorkItem.Status is WorkItemStatus.Completed or WorkItemStatus.Archived)
             throw new InvalidOperationException("Beendete oder archivierte Aufgaben können nicht gestartet werden.");
         // Ein konkurrierender automatischer/manueller Start kann abgeschlossen worden sein, während
@@ -155,7 +159,7 @@ public sealed class DevelopmentProcessService
         // dessen Rollback-Bereich betreten wird.
         if (!string.IsNullOrWhiteSpace(prerequisiteWorkItem.LocalClonePath))
         {
-            await RestartCliAsync(workItemId, aiPluginPrefix, optionalParameters, ct, strictPluginSelection);
+            await RestartCliAsync(workItemId, aiPluginPrefix, optionalParameters, ct, strictPluginSelection, allowPaused);
             return;
         }
         var previousClone = prerequisiteWorkItem.LocalClonePath;
@@ -234,17 +238,26 @@ public sealed class DevelopmentProcessService
     }
 
     /// <summary>Startet die KI-CLI erneut im bereits vorbereiteten Klon einer Aufgabe.</summary>
+    /// <param name="workItemId">ID der Aufgabe.</param>
+    /// <param name="aiPluginPrefix">Optionaler Prefix des zu verwendenden KI-Plugins.</param>
+    /// <param name="optionalParameters">Explizite Startparameter des gewählten Plugins.</param>
+    /// <param name="ct">Abbruch-Token.</param>
+    /// <param name="strictPluginSelection">Verhindert Ersatzplugins bei automatischer SCM-Zustellung.</param>
+    /// <param name="allowPaused">Erlaubt den Start trotz anwendergesetzter Aufgabenpause — nur für
+    /// die einmalig erzwungene SCM-Zustellung („Jetzt verarbeiten"); alle anderen Aufrufer
+    /// behalten die Sperre bei.</param>
     public Task RestartCliAsync(
         Guid workItemId,
         string? aiPluginPrefix,
         string? optionalParameters,
         CancellationToken ct = default,
-        bool strictPluginSelection = false)
+        bool strictPluginSelection = false,
+        bool allowPaused = false)
         => ScmTaskCoordinator.Shared.RunAsync(workItemId,
-            () => RestartCliCoordinatedAsync(workItemId, aiPluginPrefix, optionalParameters, ct, strictPluginSelection), ct);
+            () => RestartCliCoordinatedAsync(workItemId, aiPluginPrefix, optionalParameters, ct, strictPluginSelection, allowPaused), ct);
 
     private async Task RestartCliCoordinatedAsync(Guid workItemId, string? aiPluginPrefix,
-        string? optionalParameters, CancellationToken ct, bool strictPluginSelection)
+        string? optionalParameters, CancellationToken ct, bool strictPluginSelection, bool allowPaused)
     {
         if (_options.AiExecutionService is null)
         {
@@ -260,7 +273,7 @@ public sealed class DevelopmentProcessService
         }
 
         // Deckt auch den Plugin-Wechsel-Pfad (SwitchPluginAsync → CliNeustartenAsync) ab.
-        ThrowIfPaused(workItem);
+        if (!allowPaused) ThrowIfPaused(workItem);
 
         var current = _options.AiExecutionService.GetTerminalSession(workItemId);
         if (current is not null)
