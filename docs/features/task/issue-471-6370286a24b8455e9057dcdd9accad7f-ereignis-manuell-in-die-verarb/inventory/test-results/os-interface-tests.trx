@@ -1,0 +1,773 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<TestRun id="30d7a805-1ccd-448b-be3e-6943a86a7ea2" name="Martin@DESKTOP-CM8OBSG 2026-11-30 05:08:31" runUser="DESKTOP-CM8OBSG\Martin" xmlns="http://microsoft.com/schemas/VisualStudio/TeamTest/2010">
+  <Times creation="2026-11-30T05:08:31.1068383+01:00" queuing="2026-11-30T05:08:31.1068384+01:00" start="2026-11-30T05:07:59.4015270+01:00" finish="2026-11-30T05:09:13.4878725+01:00" />
+  <TestSettings name="default" id="e32091d8-01c5-49a0-9644-c8bdf0af5345">
+    <Deployment runDeploymentRoot="Martin_DESKTOP-CM8OBSG_2026-11-30_05_08_31" />
+  </TestSettings>
+  <Results>
+    <UnitTestResult executionId="f3188c28-2edd-49b0-ba6e-9964f3c832e6" testId="0187a4a5-dca2-bc18-2a18-5fcecd370a72" testName="Softwareschmiede.Tests.Infrastructure.Terminal.SimulatedPseudoConsoleProcessLauncherTests.Start_ProcessCompletedSelfOnKillEntireProcessTree" computerName="DESKTOP-CM8OBSG" duration="00:00:00.0260000" startTime="2026-11-30T05:09:01.2577606+01:00" endTime="2026-11-30T05:09:01.2842215+01:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="f3188c28-2edd-49b0-ba6e-9964f3c832e6" />
+    <UnitTestResult executionId="8d4f59c7-03d6-4290-93c0-65af7d71d36f" testId="df9f3c1d-6290-ddb6-31c4-9342e0e6a44f" testName="Softwareschmiede.Tests.E2E.End2EndTest.ConPty_FurtherLifecycleScenarios_E2E" computerName="DESKTOP-CM8OBSG" duration="00:00:00.0010000" startTime="2026-11-30T05:09:06.7511273+01:00" endTime="2026-11-30T05:09:06.8092411+01:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="NotExecuted" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="8d4f59c7-03d6-4290-93c0-65af7d71d36f">
+      <Output>
+        <ErrorInfo>
+          <Message>Umgebungsvariable SOFTWARESCHMIEDE_SKIP_CONPTY_TESTS=1 gesetzt (siehe CLAUDE.md, Abschnitt Testing) - bestätigte Sandbox-Limitation dieses Ausführungskontexts, keine automatische Erkennung.</Message>
+        </ErrorInfo>
+      </Output>
+    </UnitTestResult>
+    <UnitTestResult executionId="25850e51-2db6-4fb2-ae6e-c0a108cbfae2" testId="5b6cd845-eaff-b48c-45f7-051f2e695057" testName="Softwareschmiede.Tests.Application.Services.AiExecutionServiceTests.StartTerminalSessionAsync_PersistedSessionOutputAsCliOutput" computerName="DESKTOP-CM8OBSG" duration="00:00:00.1140000" startTime="2026-11-30T05:09:00.0377249+01:00" endTime="2026-11-30T05:09:00.1527267+01:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="25850e51-2db6-4fb2-ae6e-c0a108cbfae2" />
+    <UnitTestResult executionId="d8659bff-f921-4f80-b695-0fc8c575a981" testId="24807c71-4302-f1e4-2d0f-145348717eb1" testName="Softwareschmiede.Tests.Application.Services.AiExecutionServiceTests.StopCliAsync_EndPersistedExecutionCompletedWithoutOverallstatusTo" computerName="DESKTOP-CM8OBSG" duration="00:00:00.0380000" startTime="2026-11-30T05:09:00.4422992+01:00" endTime="2026-11-30T05:09:00.4808665+01:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="d8659bff-f921-4f80-b695-0fc8c575a981" />
+    <UnitTestResult executionId="efa72b40-84d2-4be2-a8fe-73607c1ec31b" testId="808e5885-8aa5-4bf7-0dd4-4a20bc9d7cd9" testName="Softwareschmiede.Tests.App.Controls.TerminalControlTests.ReadClipboardAndInsertAsync_Success_WritesEncodedBytesToInputStream" computerName="DESKTOP-CM8OBSG" duration="00:00:00.0160000" startTime="2026-11-30T05:08:52.5240568+01:00" endTime="2026-11-30T05:08:52.5405913+01:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="efa72b40-84d2-4be2-a8fe-73607c1ec31b" />
+    <UnitTestResult executionId="266b874d-0148-4b86-8211-1543a8cde04d" testId="52959b34-fb1a-1347-8593-5e88caacb8e0" testName="Softwareschmiede.Tests.E2E.E2E_RepositoryInitializationExecutionTests.InitializationscriptExecution" computerName="DESKTOP-CM8OBSG" duration="00:00:00.0010000" startTime="2026-11-30T05:09:11.3957679+01:00" endTime="2026-11-30T05:09:11.4545850+01:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="NotExecuted" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="266b874d-0148-4b86-8211-1543a8cde04d">
+      <Output>
+        <ErrorInfo>
+          <Message>Umgebungsvariable SOFTWARESCHMIEDE_SKIP_CONPTY_TESTS=1 gesetzt (siehe CLAUDE.md, Abschnitt Testing) - bestätigte Sandbox-Limitation dieses Ausführungskontexts, keine automatische Erkennung.</Message>
+        </ErrorInfo>
+      </Output>
+    </UnitTestResult>
+    <UnitTestResult executionId="814ecf10-d19b-4c2b-bd9e-a9ace40d600b" testId="5a39ed86-ebe6-1b99-9dbb-804b064eca0c" testName="Softwareschmiede.Tests.Application.Services.AiExecutionServiceTests.StartTerminalSessionAsync_ProcessBeforeWiringCompleted_MapsExitCodeOnStatus(exitCode: 1, expectedStatus: Error)" computerName="DESKTOP-CM8OBSG" duration="00:00:00.0240000" startTime="2026-11-30T05:09:00.5814088+01:00" endTime="2026-11-30T05:09:00.6055834+01:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="814ecf10-d19b-4c2b-bd9e-a9ace40d600b" />
+    <UnitTestResult executionId="b8ed811d-c376-450b-8df3-15d88b0c5e7f" testId="5a95b975-de79-13e0-283c-3f8e8e82d4bc" testName="Softwareschmiede.Tests.App.Controls.TerminalControlTests.ReadClipboardAndInsertAsync_LongerMultilineText_WritesCompleteEncodedBytes" computerName="DESKTOP-CM8OBSG" duration="00:00:00.0150000" startTime="2026-11-30T05:08:31.3078908+01:00" endTime="2026-11-30T05:08:31.3231340+01:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="b8ed811d-c376-450b-8df3-15d88b0c5e7f" />
+    <UnitTestResult executionId="6fc10293-407d-42bd-9603-e15ac155e258" testId="afe215dd-4d17-06a9-74f8-84a18cda79b6" testName="Softwareschmiede.Tests.Application.Services.AiExecutionServiceTests.TestCliStartAsync" computerName="DESKTOP-CM8OBSG" duration="00:00:00.0240000" startTime="2026-11-30T05:09:00.5062336+01:00" endTime="2026-11-30T05:09:00.5303545+01:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="6fc10293-407d-42bd-9603-e15ac155e258" />
+    <UnitTestResult executionId="cd8339e8-b6fb-405b-ace8-4b01da684511" testId="656b3de5-598f-01b6-3660-713a6eed02dc" testName="Softwareschmiede.Tests.App.Controls.TerminalControlTests.ReadClipboardAndInsertAsync_ClipboardAccessThrows_LogsWarningAndContinues" computerName="DESKTOP-CM8OBSG" duration="00:00:00.0950000" startTime="2026-11-30T05:08:52.3409209+01:00" endTime="2026-11-30T05:08:52.4518424+01:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Failed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="cd8339e8-b6fb-405b-ace8-4b01da684511">
+      <Output>
+        <ErrorInfo>
+          <Message>Moq.MockException : ein Fehler beim Zwischenablage-Einfügen muss geloggt werden statt still verworfen zu werden&#xD;
+Expected invocation on the mock at least once, but was never performed: l =&gt; l.Log&lt;It.IsAnyType&gt;(It.Is&lt;LogLevel&gt;(lvl =&gt; (int)lvl == 3), It.IsAny&lt;EventId&gt;(), It.IsAny&lt;It.IsAnyType&gt;(), It.IsAny&lt;Exception&gt;(), It.IsAny&lt;Func&lt;It.IsAnyType, Exception, string&gt;&gt;())&#xD;
+&#xD;
+Performed invocations:&#xD;
+&#xD;
+   Mock&lt;ILogger&lt;TerminalControl&gt;:1&gt; (l):&#xD;
+   No invocations performed.&#xD;
+</Message>
+          <StackTrace>   at Moq.Mock.Verify(Mock mock, LambdaExpression expression, Times times, String failMessage) in /_/src/Moq/Mock.cs:line 332&#xD;
+   at Moq.Mock`1.Verify(Expression`1 expression, Times times, String failMessage) in /_/src/Moq/Mock`1.cs:line 777&#xD;
+   at Softwareschmiede.Tests.App.Controls.TerminalControlTests.ReadClipboardAndInsertAsync_ClipboardAccessThrows_LogsWarningAndContinues() in D:\Repositories\softwareschmiede\6370286a-24b8-455e-9057-dcdd9accad7f\src\Softwareschmiede.Tests\App\Controls\TerminalControlTests.ClipboardPaste.cs:line 191&#xD;
+   at System.Reflection.MethodBaseInvoker.InterpretedInvoke_Method(Object obj, IntPtr* args)&#xD;
+   at System.Reflection.MethodBaseInvoker.InvokeWithNoArgs(Object obj, BindingFlags invokeAttr)</StackTrace>
+        </ErrorInfo>
+      </Output>
+    </UnitTestResult>
+    <UnitTestResult executionId="a66a2704-e448-4a85-97dc-e6c82e7660d0" testId="160ff907-1a90-a1d1-b420-4acf0eeff737" testName="Softwareschmiede.Tests.E2E.End2EndTest.General_RepositoryAndWorkItems_E2E" computerName="DESKTOP-CM8OBSG" duration="00:00:00.0010000" startTime="2026-11-30T05:09:10.9898606+01:00" endTime="2026-11-30T05:09:11.0470557+01:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="NotExecuted" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="a66a2704-e448-4a85-97dc-e6c82e7660d0">
+      <Output>
+        <ErrorInfo>
+          <Message>Umgebungsvariable SOFTWARESCHMIEDE_SKIP_WPF_E2E_TESTS=1 gesetzt - keine interaktive Windows-Desktop-Session in dieser Ausführungsumgebung (z. B. GitHub-gehosteter CI-Runner oder Sandbox); echte Fenster-E2E-Tests werden übersprungen statt mit TimeoutException zu scheitern.</Message>
+        </ErrorInfo>
+      </Output>
+    </UnitTestResult>
+    <UnitTestResult executionId="4b424d39-fec3-4729-9242-dd028925ab43" testId="2d72145c-4fb6-9d0b-b862-9f309bf8f11a" testName="Softwareschmiede.Tests.E2E.AppStartupLogInspectorTests.CheckAppStartupException_DetectsMainWindowError" computerName="DESKTOP-CM8OBSG" duration="00:00:00.0010000" startTime="2026-11-30T05:09:00.9855053+01:00" endTime="2026-11-30T05:09:00.9867743+01:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="4b424d39-fec3-4729-9242-dd028925ab43" />
+    <UnitTestResult executionId="b9eb6423-ed1e-49ad-835a-19571ba81249" testId="2b13532d-663d-504f-e17e-300403e92e78" testName="Softwareschmiede.Tests.App.Controls.TerminalControlTests.GetClipboardText_ClipboardAccessThrows_ReturnsEmptyString" computerName="DESKTOP-CM8OBSG" duration="00:00:00.0140000" startTime="2026-11-30T05:08:52.4534707+01:00" endTime="2026-11-30T05:08:52.4684008+01:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="b9eb6423-ed1e-49ad-835a-19571ba81249" />
+    <UnitTestResult executionId="5fd756ba-591d-4790-8a81-4a4d48ab9902" testId="c5d9ec48-3267-f209-2aa1-c40f6feb79c3" testName="Softwareschmiede.Tests.Application.Services.AiExecutionServiceTests.StartTerminalSessionAsync_WithInjectedFakeLauncher_ReachesStarted" computerName="DESKTOP-CM8OBSG" duration="00:00:00.0260000" startTime="2026-11-30T05:08:58.8039229+01:00" endTime="2026-11-30T05:08:58.8304167+01:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="5fd756ba-591d-4790-8a81-4a4d48ab9902" />
+    <UnitTestResult executionId="f6b5078e-23bd-4b9b-83f7-6eaff87f2434" testId="1b47e86c-f94c-b3ef-cc8f-52960c0cdbe8" testName="Softwareschmiede.Tests.E2E.ScmEventsE2ETests.ScmEvents_RepositoryResolution_StaysWithinBudgetAndGates_OnRateLimit" computerName="DESKTOP-CM8OBSG" duration="00:00:00.0010000" startTime="2026-11-30T05:09:11.0485972+01:00" endTime="2026-11-30T05:09:11.1099944+01:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="NotExecuted" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="f6b5078e-23bd-4b9b-83f7-6eaff87f2434">
+      <Output>
+        <ErrorInfo>
+          <Message>Umgebungsvariable SOFTWARESCHMIEDE_SKIP_WPF_E2E_TESTS=1 gesetzt - keine interaktive Windows-Desktop-Session in dieser Ausführungsumgebung (z. B. GitHub-gehosteter CI-Runner oder Sandbox); echte Fenster-E2E-Tests werden übersprungen statt mit TimeoutException zu scheitern.</Message>
+        </ErrorInfo>
+      </Output>
+    </UnitTestResult>
+    <UnitTestResult executionId="40418fb9-c8db-42ca-9f15-beb17a7c81b1" testId="ff222e22-1b76-b36d-1893-e7bce8f88ff5" testName="Softwareschmiede.Tests.App.Controls.TerminalControlTests.OnPreviewKeyDown_CtrlShiftV_SetsHandledTrue" computerName="DESKTOP-CM8OBSG" duration="00:00:00.0230000" startTime="2026-11-30T05:08:31.2826663+01:00" endTime="2026-11-30T05:08:31.3062502+01:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="40418fb9-c8db-42ca-9f15-beb17a7c81b1" />
+    <UnitTestResult executionId="3328b0b7-f07f-4539-aa9a-b4b8bd588955" testId="2054cee0-5180-dbd8-24f4-79855317b1c1" testName="Softwareschmiede.Tests.E2E.E2E_RepositoryInitializationConfigTests.InitializationscriptConfiguration" computerName="DESKTOP-CM8OBSG" duration="00:00:00.0010000" startTime="2026-11-30T05:09:06.5129123+01:00" endTime="2026-11-30T05:09:06.5744823+01:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="NotExecuted" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="3328b0b7-f07f-4539-aa9a-b4b8bd588955">
+      <Output>
+        <ErrorInfo>
+          <Message>Umgebungsvariable SOFTWARESCHMIEDE_SKIP_WPF_E2E_TESTS=1 gesetzt - keine interaktive Windows-Desktop-Session in dieser Ausführungsumgebung (z. B. GitHub-gehosteter CI-Runner oder Sandbox); echte Fenster-E2E-Tests werden übersprungen statt mit TimeoutException zu scheitern.</Message>
+        </ErrorInfo>
+      </Output>
+    </UnitTestResult>
+    <UnitTestResult executionId="27a4331e-5e0e-4244-8f5b-322c66802c2b" testId="d5f586e1-5cfc-49e9-bf75-7ff527ae722c" testName="Softwareschmiede.Tests.App.Controls.TerminalControlTests.ReadClipboardAndInsertAsync_CallsMarkInputActivity" computerName="DESKTOP-CM8OBSG" duration="00:00:00.0090000" startTime="2026-11-30T05:08:31.2390945+01:00" endTime="2026-11-30T05:08:31.2482254+01:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="27a4331e-5e0e-4244-8f5b-322c66802c2b" />
+    <UnitTestResult executionId="bb303774-4cd9-4775-bb59-80d59eaedefc" testId="4e929309-a678-89a4-1235-273abfa7a3a3" testName="Softwareschmiede.Tests.Application.Services.AiExecutionServiceTests.StartTerminalSessionAsync_RemainderlineWithoutLineseparator_PersistedCliOutput" computerName="DESKTOP-CM8OBSG" duration="00:00:00.1080000" startTime="2026-11-30T05:08:59.9042656+01:00" endTime="2026-11-30T05:09:00.0132798+01:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="bb303774-4cd9-4775-bb59-80d59eaedefc" />
+    <UnitTestResult executionId="b3030576-bfd0-4c77-a4c3-fdc1faddd4d8" testId="efef1695-0714-6156-a19d-a2f530e2f0da" testName="Softwareschmiede.Tests.E2E.AppStartupLogInspectorTests.GetNewEntries_AtLogRollover_ReadsNewFileFromStart" computerName="DESKTOP-CM8OBSG" duration="00:00:00.0060000" startTime="2026-11-30T05:09:01.0083925+01:00" endTime="2026-11-30T05:09:01.0147113+01:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="b3030576-bfd0-4c77-a4c3-fdc1faddd4d8" />
+    <UnitTestResult executionId="db18bdef-7424-49fd-ad39-958ca7f1aff8" testId="3e370f4c-6d73-2c43-e9f7-1f4236e01f68" testName="Softwareschmiede.Tests.Application.Services.AiExecutionServiceTests.ProcessExited_ExitCodeZero_EndPersistedExecutionCompletedWithoutOverallstatusTo" computerName="DESKTOP-CM8OBSG" duration="00:00:00.0240000" startTime="2026-11-30T05:09:00.5309179+01:00" endTime="2026-11-30T05:09:00.5559163+01:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="db18bdef-7424-49fd-ad39-958ca7f1aff8" />
+    <UnitTestResult executionId="081db394-71db-4a0a-859b-bcc60e952dbf" testId="86f74bde-ff6a-7a89-001c-0410f661f22f" testName="Softwareschmiede.Tests.Application.Services.AiExecutionServiceTests.AddCliOutputAsync_RateLimitMarkerOutConPtyOutput_CreatesRateLimitEntry" computerName="DESKTOP-CM8OBSG" duration="00:00:00.0290000" startTime="2026-11-30T05:09:00.1540193+01:00" endTime="2026-11-30T05:09:00.1834497+01:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="081db394-71db-4a0a-859b-bcc60e952dbf" />
+    <UnitTestResult executionId="d7247e77-4044-473a-9d33-d2ce54b8e471" testId="b6a7aef4-a3fa-634f-0b89-5cd69543270d" testName="Softwareschmiede.Tests.Application.Services.AiExecutionServiceTests.AiExecutionService_Dispose_CancelsAllSessions" computerName="DESKTOP-CM8OBSG" duration="00:00:00.0240000" startTime="2026-11-30T05:09:00.4169662+01:00" endTime="2026-11-30T05:09:00.4416041+01:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="d7247e77-4044-473a-9d33-d2ce54b8e471" />
+    <UnitTestResult executionId="e66800e0-bb73-4508-b191-87541563e72d" testId="d858140b-2945-9440-da5c-6b7f72486971" testName="Softwareschmiede.Tests.App.Controls.TerminalControlTests.OnPreviewKeyDown_CtrlShiftCWithoutSelection_LetsClipboardAndCliInputUnchanged" computerName="DESKTOP-CM8OBSG" duration="00:00:21.0140000" startTime="2026-11-30T05:08:31.3238555+01:00" endTime="2026-11-30T05:08:52.3382961+01:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="e66800e0-bb73-4508-b191-87541563e72d" />
+    <UnitTestResult executionId="28cd1ece-5acf-411e-8f55-80a4cf129eae" testId="ba96e0a8-b1f4-0fde-5e7d-b3b886b89893" testName="Softwareschmiede.Tests.Infrastructure.Terminal.SimulatedPseudoConsoleProcessLauncherTests.Start_ReturnsRunningProcessAndSession" computerName="DESKTOP-CM8OBSG" duration="00:00:00.0030000" startTime="2026-11-30T05:09:01.2539402+01:00" endTime="2026-11-30T05:09:01.2574111+01:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="28cd1ece-5acf-411e-8f55-80a4cf129eae" />
+    <UnitTestResult executionId="b6f5c6d0-8243-4bae-a8d5-63aaa49b1993" testId="5f70cb93-0cce-9729-4b38-b0212390ee87" testName="Softwareschmiede.Tests.App.Controls.TerminalControlTests.ReadClipboardAndInsertAsync_SessionSwitchesDuringPaste_WritesInSnapshotSession" computerName="DESKTOP-CM8OBSG" duration="00:00:00.0140000" startTime="2026-11-30T05:08:31.2237253+01:00" endTime="2026-11-30T05:08:31.2382819+01:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="b6f5c6d0-8243-4bae-a8d5-63aaa49b1993" />
+    <UnitTestResult executionId="d8b92ab4-ede9-4125-a541-ca2fb4bc54e3" testId="130e334a-1700-e185-e418-bfe7151c0c91" testName="Softwareschmiede.Tests.E2E.End2EndTest.General_ViewNavigation_E2E" computerName="DESKTOP-CM8OBSG" duration="00:00:00.0010000" startTime="2026-11-30T05:09:06.5756535+01:00" endTime="2026-11-30T05:09:06.6347536+01:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="NotExecuted" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="d8b92ab4-ede9-4125-a541-ca2fb4bc54e3">
+      <Output>
+        <ErrorInfo>
+          <Message>Umgebungsvariable SOFTWARESCHMIEDE_SKIP_WPF_E2E_TESTS=1 gesetzt - keine interaktive Windows-Desktop-Session in dieser Ausführungsumgebung (z. B. GitHub-gehosteter CI-Runner oder Sandbox); echte Fenster-E2E-Tests werden übersprungen statt mit TimeoutException zu scheitern.</Message>
+        </ErrorInfo>
+      </Output>
+    </UnitTestResult>
+    <UnitTestResult executionId="6e663240-2e99-4e58-9dfd-5eb15bf46dd5" testId="f52613ec-df23-68c4-2722-e43a34fdf47d" testName="Softwareschmiede.Tests.ServiceIntegration.CliEmbeddingServiceIntegrationTests.StartCliAsync_StartsProcess_AndSetsIsRunningOnTrue" computerName="DESKTOP-CM8OBSG" duration="00:00:00.0210000" startTime="2026-11-30T05:09:01.3693263+01:00" endTime="2026-11-30T05:09:01.3908817+01:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="6e663240-2e99-4e58-9dfd-5eb15bf46dd5" />
+    <UnitTestResult executionId="65854732-4169-4158-8698-813cbc7893d7" testId="15b8ca91-b339-e42c-93a1-3f649627ae9a" testName="Softwareschmiede.Tests.Application.Services.AiExecutionServiceTests.StartTerminalSessionAsync_ProcessBeforeWiringCompleted_MapsExitCodeOnStatus(exitCode: 0, expectedStatus: Stopped)" computerName="DESKTOP-CM8OBSG" duration="00:00:00.0230000" startTime="2026-11-30T05:09:00.5573008+01:00" endTime="2026-11-30T05:09:00.5811675+01:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="65854732-4169-4158-8698-813cbc7893d7" />
+    <UnitTestResult executionId="f2524617-aac6-4b77-a21c-f8a1a584fb3a" testId="d3aa03e6-15c9-a6b3-d2ec-f1b51e394780" testName="Softwareschmiede.Tests.E2E.End2EndTest.General_Konsolenwiedergabe_E2E" computerName="DESKTOP-CM8OBSG" duration="00:00:00.0010000" startTime="2026-11-30T05:09:06.8691859+01:00" endTime="2026-11-30T05:09:06.9257121+01:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="NotExecuted" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="f2524617-aac6-4b77-a21c-f8a1a584fb3a">
+      <Output>
+        <ErrorInfo>
+          <Message>Umgebungsvariable SOFTWARESCHMIEDE_SKIP_WPF_E2E_TESTS=1 gesetzt - keine interaktive Windows-Desktop-Session in dieser Ausführungsumgebung (z. B. GitHub-gehosteter CI-Runner oder Sandbox); echte Fenster-E2E-Tests werden übersprungen statt mit TimeoutException zu scheitern.</Message>
+        </ErrorInfo>
+      </Output>
+    </UnitTestResult>
+    <UnitTestResult executionId="578d666e-54a9-4b8c-ae5a-659a3928d203" testId="9dbea0d9-a9e5-dcf7-06e8-caab182fc9bc" testName="Softwareschmiede.Tests.Application.Services.ScmEventExchangeAttachmentTests.Collect_RejectsReparsePointInDeclaredPath" computerName="DESKTOP-CM8OBSG" duration="00:00:00.2080000" startTime="2026-11-30T05:09:00.7202621+01:00" endTime="2026-11-30T05:09:00.9290612+01:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="578d666e-54a9-4b8c-ae5a-659a3928d203" />
+    <UnitTestResult executionId="e2ad3d67-753b-4f0f-aa63-4bbc066e2c88" testId="d12226bf-6a43-14e1-3248-0e0f1a60f934" testName="Softwareschmiede.Tests.E2E.End2EndTest.ConPty_SessionReattach_NoDoubleoutput_E2E" computerName="DESKTOP-CM8OBSG" duration="00:00:00.0010000" startTime="2026-11-30T05:09:10.9280412+01:00" endTime="2026-11-30T05:09:10.9890012+01:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="NotExecuted" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="e2ad3d67-753b-4f0f-aa63-4bbc066e2c88">
+      <Output>
+        <ErrorInfo>
+          <Message>Umgebungsvariable SOFTWARESCHMIEDE_SKIP_CONPTY_TESTS=1 gesetzt (siehe CLAUDE.md, Abschnitt Testing) - bestätigte Sandbox-Limitation dieses Ausführungskontexts, keine automatische Erkennung.</Message>
+        </ErrorInfo>
+      </Output>
+    </UnitTestResult>
+    <UnitTestResult executionId="b99ff675-4bc2-4f76-84a7-24aabdd0a55d" testId="fa7e48cd-33e9-f4df-5476-f73509648588" testName="Softwareschmiede.Tests.Application.Services.AiExecutionServiceTests.StartTerminalSessionAsync_ParallelWorkItems_DisconnectsLogAfterWorkItemId" computerName="DESKTOP-CM8OBSG" duration="00:00:00.0470000" startTime="2026-11-30T05:08:58.8308929+01:00" endTime="2026-11-30T05:08:58.8788915+01:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="b99ff675-4bc2-4f76-84a7-24aabdd0a55d" />
+    <UnitTestResult executionId="dccc37bf-1038-4de2-b60f-3c3d82695145" testId="25cd9bab-9afd-ba5e-3554-044f1b42b8f3" testName="Softwareschmiede.Tests.E2E.AppStartupLogInspectorTests.GetNewEntries_ReadsOnlyContentAfterOffset" computerName="DESKTOP-CM8OBSG" duration="00:00:00.0100000" startTime="2026-11-30T05:09:01.0152953+01:00" endTime="2026-11-30T05:09:01.0256177+01:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="dccc37bf-1038-4de2-b60f-3c3d82695145" />
+    <UnitTestResult executionId="310adc41-8949-4875-813b-260ac88e01f8" testId="bb6e04ae-a803-0b41-d4bb-54acad558fa4" testName="Softwareschmiede.Tests.App.Controls.TerminalControlTests.ReadClipboardAndInsertAsync_ClipboardEmpty_DoesNothing" computerName="DESKTOP-CM8OBSG" duration="00:00:00.0100000" startTime="2026-11-30T05:08:31.1749716+01:00" endTime="2026-11-30T05:08:31.1850571+01:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="310adc41-8949-4875-813b-260ac88e01f8" />
+    <UnitTestResult executionId="7c90f28f-a37b-4345-8d0e-b952fd15e99e" testId="2826b394-011d-3031-5fb8-abe1a76badb4" testName="Softwareschmiede.Tests.App.Controls.TerminalControlTests.OnPreviewKeyDown_CtrlV_CallsReadClipboardAndInsertAsync" computerName="DESKTOP-CM8OBSG" duration="00:00:00.0780000" startTime="2026-11-30T05:08:31.0952294+01:00" endTime="2026-11-30T05:08:31.1740989+01:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="7c90f28f-a37b-4345-8d0e-b952fd15e99e" />
+    <UnitTestResult executionId="f8b8ad90-e988-4c0c-918f-8aef005ad02d" testId="c45cc0a9-c9d4-c2fd-7a42-c152ff8b3e28" testName="Softwareschmiede.Tests.Application.Services.AiExecutionServiceTests.StartTerminalSessionAsync_SessionFailed_ReportsErrorInsteadStopped" computerName="DESKTOP-CM8OBSG" duration="00:00:01.0580000" startTime="2026-11-30T05:08:57.6828054+01:00" endTime="2026-11-30T05:08:58.7410908+01:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="f8b8ad90-e988-4c0c-918f-8aef005ad02d" />
+    <UnitTestResult executionId="9a4d2b5b-89dd-4ccd-9ab5-b945764ece5d" testId="2ee7436c-3c5c-cd4d-e504-27a3d7ec0d71" testName="Softwareschmiede.Tests.App.Controls.TerminalControlTests.OnPreviewKeyDown_CtrlShiftV_CallsReadClipboardAndInsertAsync" computerName="DESKTOP-CM8OBSG" duration="00:00:00.0310000" startTime="2026-11-30T05:08:31.2496456+01:00" endTime="2026-11-30T05:08:31.2816826+01:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="9a4d2b5b-89dd-4ccd-9ab5-b945764ece5d" />
+    <UnitTestResult executionId="8558f009-40e2-4ba3-a098-635d14e91437" testId="29b92bf8-7383-c4bd-1e74-7dda84b70506" testName="Softwareschmiede.Tests.Helpers.TempDirectoryCleanupTests.DeleteBestEffort_ProcessesToKill_KillsProcessAndDeletesDirectory" computerName="DESKTOP-CM8OBSG" duration="00:00:00.0310000" startTime="2026-11-30T05:09:01.3374458+01:00" endTime="2026-11-30T05:09:01.3685894+01:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="8558f009-40e2-4ba3-a098-635d14e91437" />
+    <UnitTestResult executionId="5a1e2697-dd94-4cc3-9755-95f4e142f330" testId="9deac719-dbd8-4d2e-2643-cdbdd46b5d24" testName="Softwareschmiede.Tests.Application.Services.AiExecutionServiceTests.ProcessExited_SubscriberThrows_LogsAndDoesNotCrash" computerName="DESKTOP-CM8OBSG" duration="00:00:00.0230000" startTime="2026-11-30T05:09:00.0140875+01:00" endTime="2026-11-30T05:09:00.0371701+01:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="5a1e2697-dd94-4cc3-9755-95f4e142f330" />
+    <UnitTestResult executionId="f2b3e4ae-9de0-4584-aaf8-11fb5e4b5a89" testId="3a1192d0-376e-d14f-c08b-2b325a78fd22" testName="Softwareschmiede.Tests.E2E.End2EndTest.ReplayText_MarkAndCopyViaMouse_E2E" computerName="DESKTOP-CM8OBSG" duration="00:00:00.0010000" startTime="2026-11-30T05:09:06.8097745+01:00" endTime="2026-11-30T05:09:06.8684853+01:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="NotExecuted" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="f2b3e4ae-9de0-4584-aaf8-11fb5e4b5a89">
+      <Output>
+        <ErrorInfo>
+          <Message>Umgebungsvariable SOFTWARESCHMIEDE_SKIP_WPF_E2E_TESTS=1 gesetzt - keine interaktive Windows-Desktop-Session in dieser Ausführungsumgebung (z. B. GitHub-gehosteter CI-Runner oder Sandbox); echte Fenster-E2E-Tests werden übersprungen statt mit TimeoutException zu scheitern.</Message>
+        </ErrorInfo>
+      </Output>
+    </UnitTestResult>
+    <UnitTestResult executionId="6c14158a-cb52-40b0-9154-2fe09e9d6e83" testId="690da870-18b8-350f-e0b0-f8b2ed8a04b7" testName="Softwareschmiede.Tests.Application.Services.AiExecutionServiceTests.ConPtyProcessExited_SubscriberThrows_LogsAndDoesNotCrash" computerName="DESKTOP-CM8OBSG" duration="00:00:00.0869999" startTime="2026-11-30T05:08:52.5475927+01:00" endTime="2026-11-30T05:08:52.6370527+01:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="6c14158a-cb52-40b0-9154-2fe09e9d6e83" />
+    <UnitTestResult executionId="0b8c5252-7080-473d-b8f2-f42dc6364d5a" testId="7ef0410e-a9b3-e4d3-6fff-8946fd8526db" testName="Softwareschmiede.Tests.App.Controls.TerminalControlTests.GetClipboardText_ClipboardContainsText_ReturnsText" computerName="DESKTOP-CM8OBSG" duration="00:00:30.1550000" startTime="2026-11-30T05:08:00.9249001+01:00" endTime="2026-11-30T05:08:31.0891829+01:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="0b8c5252-7080-473d-b8f2-f42dc6364d5a" />
+    <UnitTestResult executionId="892c4473-2b95-4960-93cc-96f2eab8fb5e" testId="4c917f72-9af7-6270-4f42-e148f3bb9c97" testName="Softwareschmiede.Tests.Application.Services.AiExecutionServiceTests.ProcessExited_ExitCodeNonZero_EndPersistedExecutionCompletedWithoutOverallstatusTo" computerName="DESKTOP-CM8OBSG" duration="00:00:00.0330000" startTime="2026-11-30T05:08:58.7695678+01:00" endTime="2026-11-30T05:08:58.8034571+01:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="892c4473-2b95-4960-93cc-96f2eab8fb5e" />
+    <UnitTestResult executionId="56ecade8-83ad-4cc5-8b90-523dd1b16c09" testId="d08126be-9297-d22b-132b-3a7c66fc6c64" testName="Softwareschmiede.Tests.App.Controls.TerminalControlTests.OnPreviewKeyDown_CtrlV_SetsHandledTrue" computerName="DESKTOP-CM8OBSG" duration="00:00:00.0530000" startTime="2026-11-30T05:08:52.4692986+01:00" endTime="2026-11-30T05:08:52.5227944+01:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="56ecade8-83ad-4cc5-8b90-523dd1b16c09" />
+    <UnitTestResult executionId="12468da5-da14-4298-8076-8897d71e5a6f" testId="2b64689d-4f00-de88-c093-9d06ab0aea88" testName="Softwareschmiede.Tests.E2E.End2EndTest.TerminalText_LiveMarkCopyAndKeepSelection_E2E" computerName="DESKTOP-CM8OBSG" duration="00:00:00.0010000" startTime="2026-11-30T05:09:09.4088605+01:00" endTime="2026-11-30T05:09:09.4713994+01:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="NotExecuted" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="12468da5-da14-4298-8076-8897d71e5a6f">
+      <Output>
+        <ErrorInfo>
+          <Message>Umgebungsvariable SOFTWARESCHMIEDE_SKIP_CONPTY_TESTS=1 gesetzt (siehe CLAUDE.md, Abschnitt Testing) - bestätigte Sandbox-Limitation dieses Ausführungskontexts, keine automatische Erkennung.</Message>
+        </ErrorInfo>
+      </Output>
+    </UnitTestResult>
+    <UnitTestResult executionId="bf752500-764c-485b-879b-1f4d904c98b6" testId="597d967d-4bb5-9da2-a988-9f065eb00485" testName="Softwareschmiede.Tests.E2E.AppStartupLogInspectorTests.CheckAppStartupException_WithoutError_ReturnsNull" computerName="DESKTOP-CM8OBSG" duration="00:00:00.0010000" startTime="2026-11-30T05:09:01.0008567+01:00" endTime="2026-11-30T05:09:01.0015287+01:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="bf752500-764c-485b-879b-1f4d904c98b6" />
+    <UnitTestResult executionId="c7f24a4a-e07c-48ff-b959-a87e94dd541a" testId="6ee0db3f-6b35-c017-b1c7-e545b30f4b49" testName="Softwareschmiede.Tests.E2E.End2EndTest.Simulator_PluginswitchProjectdefaultWorkitemstartAndNavigation_E2E" computerName="DESKTOP-CM8OBSG" duration="00:00:00.0010000" startTime="2026-11-30T05:09:06.6949243+01:00" endTime="2026-11-30T05:09:06.7506989+01:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="NotExecuted" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="c7f24a4a-e07c-48ff-b959-a87e94dd541a">
+      <Output>
+        <ErrorInfo>
+          <Message>Umgebungsvariable SOFTWARESCHMIEDE_SKIP_WPF_E2E_TESTS=1 gesetzt - keine interaktive Windows-Desktop-Session in dieser Ausführungsumgebung (z. B. GitHub-gehosteter CI-Runner oder Sandbox); echte Fenster-E2E-Tests werden übersprungen statt mit TimeoutException zu scheitern.</Message>
+        </ErrorInfo>
+      </Output>
+    </UnitTestResult>
+    <UnitTestResult executionId="e0c1ec71-5f61-4946-9cef-df13f9186d60" testId="cc243721-ccf1-a3a1-a183-6e21dc76c9a6" testName="Softwareschmiede.Tests.Application.Services.AiExecutionServiceTests_WorkingDirectory.StartCliAsync_ShouldUseEffectiveWorkingDirectory" computerName="DESKTOP-CM8OBSG" duration="00:00:00.0260000" startTime="2026-11-30T05:09:01.2851465+01:00" endTime="2026-11-30T05:09:01.3113185+01:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="e0c1ec71-5f61-4946-9cef-df13f9186d60" />
+    <UnitTestResult executionId="8ce5aeaa-f62f-4436-b474-8e52e0c9e74b" testId="19fd7c42-fd8c-4f85-e96d-83a875bf153b" testName="Softwareschmiede.Tests.App.Controls.TerminalControlTests.OnPreviewKeyDown_CtrlShiftC_CopiesSelectionWithoutCliInput" computerName="DESKTOP-CM8OBSG" duration="00:00:00.0350000" startTime="2026-11-30T05:08:31.1856979+01:00" endTime="2026-11-30T05:08:31.2216596+01:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="8ce5aeaa-f62f-4436-b474-8e52e0c9e74b" />
+    <UnitTestResult executionId="4b1aec7c-4edd-4fca-b62a-2608f57a555a" testId="dd5e4969-6cc4-9fdc-769d-5d720d542444" testName="Softwareschmiede.Tests.Application.Services.AiExecutionServiceTests.StartCliAsync_ShouldReturnHandle_WhenPluginProvidesValidProcessStartInfo" computerName="DESKTOP-CM8OBSG" duration="00:00:00.0240000" startTime="2026-11-30T05:09:00.4813794+01:00" endTime="2026-11-30T05:09:00.5056986+01:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="4b1aec7c-4edd-4fca-b62a-2608f57a555a" />
+    <UnitTestResult executionId="0aa3b906-38b3-4fa2-82c4-a60193ebcdbd" testId="6c69a8ea-c82e-aab3-f15b-8d0ff0fd84a7" testName="Softwareschmiede.Tests.E2E.WpfE2ETests.WpfBaseScenarios" computerName="DESKTOP-CM8OBSG" duration="00:00:00.0010000" startTime="2026-11-30T05:09:11.2398450+01:00" endTime="2026-11-30T05:09:11.3083356+01:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="NotExecuted" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="0aa3b906-38b3-4fa2-82c4-a60193ebcdbd">
+      <Output>
+        <ErrorInfo>
+          <Message>Umgebungsvariable SOFTWARESCHMIEDE_SKIP_WPF_E2E_TESTS=1 gesetzt - keine interaktive Windows-Desktop-Session in dieser Ausführungsumgebung (z. B. GitHub-gehosteter CI-Runner oder Sandbox); echte Fenster-E2E-Tests werden übersprungen statt mit TimeoutException zu scheitern.</Message>
+        </ErrorInfo>
+      </Output>
+    </UnitTestResult>
+    <UnitTestResult executionId="b87f33ce-6ffb-4dd4-9583-70b223e9dc27" testId="321d59de-a596-d832-a06c-e892a53d6ec2" testName="Softwareschmiede.Tests.Infrastructure.Terminal.SimulatedPseudoConsoleProcessLauncherTests.Start_OverWritePromptAsyncSentPromptWillExecuted" computerName="DESKTOP-CM8OBSG" duration="00:00:00.1070000" startTime="2026-11-30T05:09:01.1456718+01:00" endTime="2026-11-30T05:09:01.2531441+01:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="b87f33ce-6ffb-4dd4-9583-70b223e9dc27" />
+    <UnitTestResult executionId="26793ca6-8079-4b7b-93ff-5bd521562fa0" testId="585225a1-c6d2-2f04-9d0f-d2f88ac870f9" testName="Softwareschmiede.Tests.Application.Services.AiExecutionServiceTests.StartTerminalSessionAsync_ProcessEndBeforeReadLoopDrain_LosesTailOutputNot" computerName="DESKTOP-CM8OBSG" duration="00:00:00.2320000" startTime="2026-11-30T05:09:00.1839645+01:00" endTime="2026-11-30T05:09:00.4160871+01:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="26793ca6-8079-4b7b-93ff-5bd521562fa0" />
+    <UnitTestResult executionId="6c507852-60f2-4d27-9c90-28775a7e62a1" testId="a62fd63d-0a9f-f1f9-8e60-ef49c43d3242" testName="Softwareschmiede.Tests.E2E.E2E_RepositoryManagementTests.BaseBranchManagement" computerName="DESKTOP-CM8OBSG" duration="00:00:00.0010000" startTime="2026-11-30T05:09:11.3342854+01:00" endTime="2026-11-30T05:09:11.3950035+01:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="NotExecuted" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="6c507852-60f2-4d27-9c90-28775a7e62a1">
+      <Output>
+        <ErrorInfo>
+          <Message>Umgebungsvariable SOFTWARESCHMIEDE_SKIP_WPF_E2E_TESTS=1 gesetzt - keine interaktive Windows-Desktop-Session in dieser Ausführungsumgebung (z. B. GitHub-gehosteter CI-Runner oder Sandbox); echte Fenster-E2E-Tests werden übersprungen statt mit TimeoutException zu scheitern.</Message>
+        </ErrorInfo>
+      </Output>
+    </UnitTestResult>
+    <UnitTestResult executionId="e381265c-9508-4517-9974-d7c2a547e156" testId="35a1be71-5929-afc4-4ea3-c0dc6ce7db2b" testName="Softwareschmiede.Tests.E2E.End2EndTest.General_UpdateStartvarianten_E2E" computerName="DESKTOP-CM8OBSG" duration="00:00:00.0010000" startTime="2026-11-30T05:09:06.9889892+01:00" endTime="2026-11-30T05:09:09.2856097+01:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="NotExecuted" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="e381265c-9508-4517-9974-d7c2a547e156">
+      <Output>
+        <ErrorInfo>
+          <Message>Umgebungsvariable SOFTWARESCHMIEDE_SKIP_WPF_E2E_TESTS=1 gesetzt - keine interaktive Windows-Desktop-Session in dieser Ausführungsumgebung (z. B. GitHub-gehosteter CI-Runner oder Sandbox); echte Fenster-E2E-Tests werden übersprungen statt mit TimeoutException zu scheitern.</Message>
+        </ErrorInfo>
+      </Output>
+    </UnitTestResult>
+    <UnitTestResult executionId="d48596b1-5d85-4544-a96b-9575b6988c43" testId="52eeddba-be89-3f91-ca55-93ed9e2df38b" testName="Softwareschmiede.Tests.E2E.End2EndTest.ReplayText_CopyShortcutWithFocusedSelection_E2E" computerName="DESKTOP-CM8OBSG" duration="00:00:00.0010000" startTime="2026-11-30T05:09:06.9263208+01:00" endTime="2026-11-30T05:09:06.9884119+01:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="NotExecuted" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="d48596b1-5d85-4544-a96b-9575b6988c43">
+      <Output>
+        <ErrorInfo>
+          <Message>Umgebungsvariable SOFTWARESCHMIEDE_SKIP_WPF_E2E_TESTS=1 gesetzt - keine interaktive Windows-Desktop-Session in dieser Ausführungsumgebung (z. B. GitHub-gehosteter CI-Runner oder Sandbox); echte Fenster-E2E-Tests werden übersprungen statt mit TimeoutException zu scheitern.</Message>
+        </ErrorInfo>
+      </Output>
+    </UnitTestResult>
+    <UnitTestResult executionId="8aef53fb-222a-4199-b6fb-7cfa9d2224fe" testId="0fbdccf6-5146-fb99-3517-27dc8581bca7" testName="Softwareschmiede.Tests.Infrastructure.Terminal.SimulatedPseudoConsoleProcessLauncherTests.Start_SentCommandWillExecuted" computerName="DESKTOP-CM8OBSG" duration="00:00:00.1180000" startTime="2026-11-30T05:09:01.0266441+01:00" endTime="2026-11-30T05:09:01.1451313+01:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="8aef53fb-222a-4199-b6fb-7cfa9d2224fe" />
+    <UnitTestResult executionId="879ae7fd-b803-4601-9342-48257b92eb75" testId="86814a1f-5321-655f-bf38-6e70c7da1002" testName="Softwareschmiede.Tests.E2E.AppStartupLogInspectorTests.GetNewEntries_WithoutRollover_AppliesOffsetStillAn" computerName="DESKTOP-CM8OBSG" duration="00:00:00.0110000" startTime="2026-11-30T05:09:00.9884284+01:00" endTime="2026-11-30T05:09:01.0003902+01:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="879ae7fd-b803-4601-9342-48257b92eb75" />
+    <UnitTestResult executionId="11544ea4-6301-4083-b977-c46396d4dbd6" testId="2e2a0b7c-1c43-0886-f0d1-1d09e04fd6d0" testName="Softwareschmiede.Tests.Infrastructure.Plugins.GitHubEventSourceTests.CommentAttachments_ReparsePath_PostsSkippedNote" computerName="DESKTOP-CM8OBSG" duration="00:00:00.0950000" startTime="2026-11-30T05:09:00.6239987+01:00" endTime="2026-11-30T05:09:00.7194353+01:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="11544ea4-6301-4083-b977-c46396d4dbd6" />
+    <UnitTestResult executionId="1f1ad335-983e-4bd2-b347-5fa12c3dffe1" testId="8f9f55f6-107a-ba58-c78d-3d5ab614e09b" testName="Softwareschmiede.Tests.E2E.ScmEventsE2ETests.ScmEvents_QueueReceptionDispatchAndReplies_UseRealPipeline" computerName="DESKTOP-CM8OBSG" duration="00:00:00.0010000" startTime="2026-11-30T05:09:11.1704746+01:00" endTime="2026-11-30T05:09:11.2391736+01:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="NotExecuted" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="1f1ad335-983e-4bd2-b347-5fa12c3dffe1">
+      <Output>
+        <ErrorInfo>
+          <Message>Umgebungsvariable SOFTWARESCHMIEDE_SKIP_WPF_E2E_TESTS=1 gesetzt - keine interaktive Windows-Desktop-Session in dieser Ausführungsumgebung (z. B. GitHub-gehosteter CI-Runner oder Sandbox); echte Fenster-E2E-Tests werden übersprungen statt mit TimeoutException zu scheitern.</Message>
+        </ErrorInfo>
+      </Output>
+    </UnitTestResult>
+    <UnitTestResult executionId="a972772f-242e-44ff-875b-57c99096c884" testId="28f0765b-bd35-ef3f-aa37-cda960980fbb" testName="Softwareschmiede.Tests.E2E.ScmEventsE2ETests.ScmEvents_NewIssueWithTriggerComment_CreatesSingleTask_E2E" computerName="DESKTOP-CM8OBSG" duration="00:00:00.0010000" startTime="2026-11-30T05:09:11.1104503+01:00" endTime="2026-11-30T05:09:11.1698581+01:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="NotExecuted" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="a972772f-242e-44ff-875b-57c99096c884">
+      <Output>
+        <ErrorInfo>
+          <Message>Umgebungsvariable SOFTWARESCHMIEDE_SKIP_WPF_E2E_TESTS=1 gesetzt - keine interaktive Windows-Desktop-Session in dieser Ausführungsumgebung (z. B. GitHub-gehosteter CI-Runner oder Sandbox); echte Fenster-E2E-Tests werden übersprungen statt mit TimeoutException zu scheitern.</Message>
+        </ErrorInfo>
+      </Output>
+    </UnitTestResult>
+    <UnitTestResult executionId="ad195b4e-f8f6-4d50-b3f2-99e7f8df9625" testId="52090d3f-96d3-4d3c-d144-cc459860a670" testName="Softwareschmiede.Tests.ServiceIntegration.CliEmbeddingServiceIntegrationTests.StartTerminalSessionAsync_StartsProcess_AndSetsPseudoConsoleSession" computerName="DESKTOP-CM8OBSG" duration="00:00:05.0060000" startTime="2026-11-30T05:09:01.3919375+01:00" endTime="2026-11-30T05:09:06.3987142+01:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="ad195b4e-f8f6-4d50-b3f2-99e7f8df9625" />
+    <UnitTestResult executionId="6d82fb35-2464-4397-906e-94a792b3fd52" testId="e4d6b5d8-9e3d-7b65-3b0b-19fc03c46f3d" testName="Softwareschmiede.Tests.Application.Services.AiExecutionServiceTests_WorkingDirectory.StartCliAsync_ShouldUseRepoRootWhenConfigNull" computerName="DESKTOP-CM8OBSG" duration="00:00:00.0250000" startTime="2026-11-30T05:09:01.3116966+01:00" endTime="2026-11-30T05:09:01.3368302+01:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="6d82fb35-2464-4397-906e-94a792b3fd52" />
+    <UnitTestResult executionId="443baa79-20d9-48de-b3e4-130f11c11a67" testId="f67acbb4-79a8-9478-0506-df8da418a538" testName="Softwareschmiede.Tests.E2E.End2EndTest.General_AutoShutdown_E2E" computerName="DESKTOP-CM8OBSG" duration="00:00:00.0010000" startTime="2026-11-30T05:09:09.2868470+01:00" endTime="2026-11-30T05:09:09.3471551+01:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="NotExecuted" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="443baa79-20d9-48de-b3e4-130f11c11a67">
+      <Output>
+        <ErrorInfo>
+          <Message>Umgebungsvariable SOFTWARESCHMIEDE_SKIP_WPF_E2E_TESTS=1 gesetzt - keine interaktive Windows-Desktop-Session in dieser Ausführungsumgebung (z. B. GitHub-gehosteter CI-Runner oder Sandbox); echte Fenster-E2E-Tests werden übersprungen statt mit TimeoutException zu scheitern.</Message>
+        </ErrorInfo>
+      </Output>
+    </UnitTestResult>
+    <UnitTestResult executionId="02dab484-bda5-4958-831c-eb91eb21ed09" testId="df6552e7-c185-5ad2-84ee-3f83b74756f1" testName="Softwareschmiede.Tests.Application.Services.AiExecutionServiceTests.ProcessExited_ScopeFactoryDisposed_PersistedNotAndThrowsNot" computerName="DESKTOP-CM8OBSG" duration="00:00:00.0260000" startTime="2026-11-30T05:08:58.7422310+01:00" endTime="2026-11-30T05:08:58.7690881+01:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="02dab484-bda5-4958-831c-eb91eb21ed09" />
+    <UnitTestResult executionId="c107deec-633e-4a93-b1f1-fada9d4b9e45" testId="9fbb2502-7103-047c-85b7-ae36a163282c" testName="Softwareschmiede.Tests.E2E.AppStartupLogInspectorTests.GetNewEntries_NoDirectory_ReturnsEmpty" computerName="DESKTOP-CM8OBSG" duration="00:00:00.0010000" startTime="2026-11-30T05:09:00.9871524+01:00" endTime="2026-11-30T05:09:00.9882606+01:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="c107deec-633e-4a93-b1f1-fada9d4b9e45" />
+    <UnitTestResult executionId="f2c65716-d5ec-4baa-b39f-ccf9c6027c39" testId="a549a94e-d430-0f28-2c36-3f2ec3ccd238" testName="Softwareschmiede.Tests.Application.Services.AiExecutionServiceTests_WorkingDirectory_InSourceDirectory.StartCliAsync_ShouldResolveConfiguredWorkingDirectory_ViaSourcePath_WhenPluginIsInSourceDirectoryMode" computerName="DESKTOP-CM8OBSG" duration="00:00:00.0530000" startTime="2026-11-30T05:09:00.9299149+01:00" endTime="2026-11-30T05:09:00.9838503+01:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="f2c65716-d5ec-4baa-b39f-ccf9c6027c39" />
+    <UnitTestResult executionId="76342d82-ad77-49bd-81cb-05897060ca40" testId="626153dd-3133-a72c-1cb5-47687651b5ba" testName="Softwareschmiede.Tests.E2E.ProjectDetailE2ETests.ProjectDetailScenarios" computerName="DESKTOP-CM8OBSG" duration="00:00:00.0010000" startTime="2026-11-30T05:09:06.4030966+01:00" endTime="2026-11-30T05:09:06.5120326+01:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="NotExecuted" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="76342d82-ad77-49bd-81cb-05897060ca40">
+      <Output>
+        <ErrorInfo>
+          <Message>Umgebungsvariable SOFTWARESCHMIEDE_SKIP_WPF_E2E_TESTS=1 gesetzt - keine interaktive Windows-Desktop-Session in dieser Ausführungsumgebung (z. B. GitHub-gehosteter CI-Runner oder Sandbox); echte Fenster-E2E-Tests werden übersprungen statt mit TimeoutException zu scheitern.</Message>
+        </ErrorInfo>
+      </Output>
+    </UnitTestResult>
+    <UnitTestResult executionId="4b5aa95b-7e14-44ed-acea-90b974a2e1bd" testId="ec226011-8ccb-c7ea-e0d3-fedaa2b3983a" testName="Softwareschmiede.Tests.Application.Services.AiExecutionServiceTests.AiExecutionService_HandleProcessExited_DisposesSession" computerName="DESKTOP-CM8OBSG" duration="00:00:05.0390000" startTime="2026-11-30T05:08:52.6427861+01:00" endTime="2026-11-30T05:08:57.6823111+01:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="4b5aa95b-7e14-44ed-acea-90b974a2e1bd" />
+    <UnitTestResult executionId="ffaf1f83-5fff-4180-bed2-3c309dd4cf49" testId="6c6205bd-0460-1900-1fe8-9b011479d826" testName="Softwareschmiede.Tests.E2E.AppStartupLogInspectorTests.GetNewEntries_SelectsNewestFile" computerName="DESKTOP-CM8OBSG" duration="00:00:00.0060000" startTime="2026-11-30T05:09:01.0017755+01:00" endTime="2026-11-30T05:09:01.0079300+01:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="ffaf1f83-5fff-4180-bed2-3c309dd4cf49" />
+    <UnitTestResult executionId="2f7e1cd6-8de7-472d-855c-51da7cabf70e" testId="7642bc76-711c-0b21-0520-e0fdb0ca5f8a" testName="Softwareschmiede.Tests.Application.Services.AiExecutionServiceTests.StartTerminalSessionAsync_FailedBeforeWiring_WillDetectedAndAsErrorReported" computerName="DESKTOP-CM8OBSG" duration="00:00:00.0140000" startTime="2026-11-30T05:09:00.6060181+01:00" endTime="2026-11-30T05:09:00.6209755+01:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="2f7e1cd6-8de7-472d-855c-51da7cabf70e" />
+    <UnitTestResult executionId="5452837d-1797-4eab-b6ce-55b9d0261092" testId="1fe7737e-30dc-82ed-8c33-bd7b7acaac00" testName="Softwareschmiede.Tests.E2E.End2EndTest.ConPty_LifecycleAndReplay_E2E" computerName="DESKTOP-CM8OBSG" duration="00:00:00.0010000" startTime="2026-11-30T05:09:06.6354294+01:00" endTime="2026-11-30T05:09:06.6943570+01:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="NotExecuted" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="5452837d-1797-4eab-b6ce-55b9d0261092">
+      <Output>
+        <ErrorInfo>
+          <Message>Umgebungsvariable SOFTWARESCHMIEDE_SKIP_CONPTY_TESTS=1 gesetzt (siehe CLAUDE.md, Abschnitt Testing) - bestätigte Sandbox-Limitation dieses Ausführungskontexts, keine automatische Erkennung.</Message>
+        </ErrorInfo>
+      </Output>
+    </UnitTestResult>
+    <UnitTestResult executionId="1a22605c-e2fb-4533-89a0-af5fe16db0df" testId="080e5cfb-5500-3cb2-de0f-d7cfb2356b41" testName="Softwareschmiede.Tests.E2E.End2EndTest.General_BaseAndSettings_E2E" computerName="DESKTOP-CM8OBSG" duration="00:00:00.0010000" startTime="2026-11-30T05:09:09.3481045+01:00" endTime="2026-11-30T05:09:09.4081745+01:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="NotExecuted" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="1a22605c-e2fb-4533-89a0-af5fe16db0df">
+      <Output>
+        <ErrorInfo>
+          <Message>Umgebungsvariable SOFTWARESCHMIEDE_SKIP_WPF_E2E_TESTS=1 gesetzt - keine interaktive Windows-Desktop-Session in dieser Ausführungsumgebung (z. B. GitHub-gehosteter CI-Runner oder Sandbox); echte Fenster-E2E-Tests werden übersprungen statt mit TimeoutException zu scheitern.</Message>
+        </ErrorInfo>
+      </Output>
+    </UnitTestResult>
+    <UnitTestResult executionId="4ea948a6-c43d-48d6-9e8d-c0e8afd58165" testId="7837a351-9cb6-ba81-9b2f-4214f9400b7a" testName="Softwareschmiede.Tests.Application.Services.AiExecutionServiceTests.StartTerminalSessionAsync_EarlyProcessend_NoWarningBecauseofClosedStream" computerName="DESKTOP-CM8OBSG" duration="00:00:01.0230000" startTime="2026-11-30T05:08:58.8795695+01:00" endTime="2026-11-30T05:08:59.9037297+01:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="4ea948a6-c43d-48d6-9e8d-c0e8afd58165" />
+    <UnitTestResult executionId="cdb7764e-8e0d-40f1-8de0-1c2050dd353f" testId="db3d871a-379a-83d4-76b1-45a0f752e7ab" testName="Softwareschmiede.Tests.E2E.End2EndTest.General_UpdateFixtureSmoke_E2E" computerName="DESKTOP-CM8OBSG" duration="00:00:00.0010000" startTime="2026-11-30T05:09:09.4719577+01:00" endTime="2026-11-30T05:09:10.9263087+01:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="NotExecuted" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="cdb7764e-8e0d-40f1-8de0-1c2050dd353f">
+      <Output>
+        <ErrorInfo>
+          <Message>Umgebungsvariable SOFTWARESCHMIEDE_SKIP_WPF_E2E_TESTS=1 gesetzt - keine interaktive Windows-Desktop-Session in dieser Ausführungsumgebung (z. B. GitHub-gehosteter CI-Runner oder Sandbox); echte Fenster-E2E-Tests werden übersprungen statt mit TimeoutException zu scheitern.</Message>
+        </ErrorInfo>
+      </Output>
+    </UnitTestResult>
+  </Results>
+  <TestDefinitions>
+    <UnitTest name="Softwareschmiede.Tests.Application.Services.AiExecutionServiceTests.TestCliStartAsync" storage="d:\repositories\softwareschmiede\6370286a-24b8-455e-9057-dcdd9accad7f\src\softwareschmiede.tests\bin\debug\net11.0-windows10.0.17763.0\softwareschmiede.tests.dll" id="afe215dd-4d17-06a9-74f8-84a18cda79b6">
+      <Execution id="6fc10293-407d-42bd-9603-e15ac155e258" />
+      <TestMethod codeBase="D:\Repositories\softwareschmiede\6370286a-24b8-455e-9057-dcdd9accad7f\src\Softwareschmiede.Tests\bin\Debug\net11.0-windows10.0.17763.0\Softwareschmiede.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner3/netcore/" className="Softwareschmiede.Tests.Application.Services.AiExecutionServiceTests" name="TestCliStartAsync" />
+    </UnitTest>
+    <UnitTest name="Softwareschmiede.Tests.E2E.ScmEventsE2ETests.ScmEvents_NewIssueWithTriggerComment_CreatesSingleTask_E2E" storage="d:\repositories\softwareschmiede\6370286a-24b8-455e-9057-dcdd9accad7f\src\softwareschmiede.tests\bin\debug\net11.0-windows10.0.17763.0\softwareschmiede.tests.dll" id="28f0765b-bd35-ef3f-aa37-cda960980fbb">
+      <Execution id="a972772f-242e-44ff-875b-57c99096c884" />
+      <TestMethod codeBase="D:\Repositories\softwareschmiede\6370286a-24b8-455e-9057-dcdd9accad7f\src\Softwareschmiede.Tests\bin\Debug\net11.0-windows10.0.17763.0\Softwareschmiede.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner3/netcore/" className="Softwareschmiede.Tests.E2E.ScmEventsE2ETests" name="ScmEvents_NewIssueWithTriggerComment_CreatesSingleTask_E2E" />
+    </UnitTest>
+    <UnitTest name="Softwareschmiede.Tests.E2E.AppStartupLogInspectorTests.GetNewEntries_WithoutRollover_AppliesOffsetStillAn" storage="d:\repositories\softwareschmiede\6370286a-24b8-455e-9057-dcdd9accad7f\src\softwareschmiede.tests\bin\debug\net11.0-windows10.0.17763.0\softwareschmiede.tests.dll" id="86814a1f-5321-655f-bf38-6e70c7da1002">
+      <Execution id="879ae7fd-b803-4601-9342-48257b92eb75" />
+      <TestMethod codeBase="D:\Repositories\softwareschmiede\6370286a-24b8-455e-9057-dcdd9accad7f\src\Softwareschmiede.Tests\bin\Debug\net11.0-windows10.0.17763.0\Softwareschmiede.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner3/netcore/" className="Softwareschmiede.Tests.E2E.AppStartupLogInspectorTests" name="GetNewEntries_WithoutRollover_AppliesOffsetStillAn" />
+    </UnitTest>
+    <UnitTest name="Softwareschmiede.Tests.Application.Services.AiExecutionServiceTests.ProcessExited_SubscriberThrows_LogsAndDoesNotCrash" storage="d:\repositories\softwareschmiede\6370286a-24b8-455e-9057-dcdd9accad7f\src\softwareschmiede.tests\bin\debug\net11.0-windows10.0.17763.0\softwareschmiede.tests.dll" id="9deac719-dbd8-4d2e-2643-cdbdd46b5d24">
+      <Execution id="5a1e2697-dd94-4cc3-9755-95f4e142f330" />
+      <TestMethod codeBase="D:\Repositories\softwareschmiede\6370286a-24b8-455e-9057-dcdd9accad7f\src\Softwareschmiede.Tests\bin\Debug\net11.0-windows10.0.17763.0\Softwareschmiede.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner3/netcore/" className="Softwareschmiede.Tests.Application.Services.AiExecutionServiceTests" name="ProcessExited_SubscriberThrows_LogsAndDoesNotCrash" />
+    </UnitTest>
+    <UnitTest name="Softwareschmiede.Tests.E2E.AppStartupLogInspectorTests.GetNewEntries_SelectsNewestFile" storage="d:\repositories\softwareschmiede\6370286a-24b8-455e-9057-dcdd9accad7f\src\softwareschmiede.tests\bin\debug\net11.0-windows10.0.17763.0\softwareschmiede.tests.dll" id="6c6205bd-0460-1900-1fe8-9b011479d826">
+      <Execution id="ffaf1f83-5fff-4180-bed2-3c309dd4cf49" />
+      <TestMethod codeBase="D:\Repositories\softwareschmiede\6370286a-24b8-455e-9057-dcdd9accad7f\src\Softwareschmiede.Tests\bin\Debug\net11.0-windows10.0.17763.0\Softwareschmiede.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner3/netcore/" className="Softwareschmiede.Tests.E2E.AppStartupLogInspectorTests" name="GetNewEntries_SelectsNewestFile" />
+    </UnitTest>
+    <UnitTest name="Softwareschmiede.Tests.E2E.ScmEventsE2ETests.ScmEvents_RepositoryResolution_StaysWithinBudgetAndGates_OnRateLimit" storage="d:\repositories\softwareschmiede\6370286a-24b8-455e-9057-dcdd9accad7f\src\softwareschmiede.tests\bin\debug\net11.0-windows10.0.17763.0\softwareschmiede.tests.dll" id="1b47e86c-f94c-b3ef-cc8f-52960c0cdbe8">
+      <Execution id="f6b5078e-23bd-4b9b-83f7-6eaff87f2434" />
+      <TestMethod codeBase="D:\Repositories\softwareschmiede\6370286a-24b8-455e-9057-dcdd9accad7f\src\Softwareschmiede.Tests\bin\Debug\net11.0-windows10.0.17763.0\Softwareschmiede.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner3/netcore/" className="Softwareschmiede.Tests.E2E.ScmEventsE2ETests" name="ScmEvents_RepositoryResolution_StaysWithinBudgetAndGates_OnRateLimit" />
+    </UnitTest>
+    <UnitTest name="Softwareschmiede.Tests.E2E.ProjectDetailE2ETests.ProjectDetailScenarios" storage="d:\repositories\softwareschmiede\6370286a-24b8-455e-9057-dcdd9accad7f\src\softwareschmiede.tests\bin\debug\net11.0-windows10.0.17763.0\softwareschmiede.tests.dll" id="626153dd-3133-a72c-1cb5-47687651b5ba">
+      <Execution id="76342d82-ad77-49bd-81cb-05897060ca40" />
+      <TestMethod codeBase="D:\Repositories\softwareschmiede\6370286a-24b8-455e-9057-dcdd9accad7f\src\Softwareschmiede.Tests\bin\Debug\net11.0-windows10.0.17763.0\Softwareschmiede.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner3/netcore/" className="Softwareschmiede.Tests.E2E.ProjectDetailE2ETests" name="ProjectDetailScenarios" />
+    </UnitTest>
+    <UnitTest name="Softwareschmiede.Tests.Application.Services.AiExecutionServiceTests.StartTerminalSessionAsync_ProcessBeforeWiringCompleted_MapsExitCodeOnStatus(exitCode: 1, expectedStatus: Error)" storage="d:\repositories\softwareschmiede\6370286a-24b8-455e-9057-dcdd9accad7f\src\softwareschmiede.tests\bin\debug\net11.0-windows10.0.17763.0\softwareschmiede.tests.dll" id="5a39ed86-ebe6-1b99-9dbb-804b064eca0c">
+      <Execution id="814ecf10-d19b-4c2b-bd9e-a9ace40d600b" />
+      <TestMethod codeBase="D:\Repositories\softwareschmiede\6370286a-24b8-455e-9057-dcdd9accad7f\src\Softwareschmiede.Tests\bin\Debug\net11.0-windows10.0.17763.0\Softwareschmiede.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner3/netcore/" className="Softwareschmiede.Tests.Application.Services.AiExecutionServiceTests" name="StartTerminalSessionAsync_ProcessBeforeWiringCompleted_MapsExitCodeOnStatus" />
+    </UnitTest>
+    <UnitTest name="Softwareschmiede.Tests.App.Controls.TerminalControlTests.OnPreviewKeyDown_CtrlShiftCWithoutSelection_LetsClipboardAndCliInputUnchanged" storage="d:\repositories\softwareschmiede\6370286a-24b8-455e-9057-dcdd9accad7f\src\softwareschmiede.tests\bin\debug\net11.0-windows10.0.17763.0\softwareschmiede.tests.dll" id="d858140b-2945-9440-da5c-6b7f72486971">
+      <Execution id="e66800e0-bb73-4508-b191-87541563e72d" />
+      <TestMethod codeBase="D:\Repositories\softwareschmiede\6370286a-24b8-455e-9057-dcdd9accad7f\src\Softwareschmiede.Tests\bin\Debug\net11.0-windows10.0.17763.0\Softwareschmiede.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner3/netcore/" className="Softwareschmiede.Tests.App.Controls.TerminalControlTests" name="OnPreviewKeyDown_CtrlShiftCWithoutSelection_LetsClipboardAndCliInputUnchanged" />
+    </UnitTest>
+    <UnitTest name="Softwareschmiede.Tests.App.Controls.TerminalControlTests.OnPreviewKeyDown_CtrlV_CallsReadClipboardAndInsertAsync" storage="d:\repositories\softwareschmiede\6370286a-24b8-455e-9057-dcdd9accad7f\src\softwareschmiede.tests\bin\debug\net11.0-windows10.0.17763.0\softwareschmiede.tests.dll" id="2826b394-011d-3031-5fb8-abe1a76badb4">
+      <Execution id="7c90f28f-a37b-4345-8d0e-b952fd15e99e" />
+      <TestMethod codeBase="D:\Repositories\softwareschmiede\6370286a-24b8-455e-9057-dcdd9accad7f\src\Softwareschmiede.Tests\bin\Debug\net11.0-windows10.0.17763.0\Softwareschmiede.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner3/netcore/" className="Softwareschmiede.Tests.App.Controls.TerminalControlTests" name="OnPreviewKeyDown_CtrlV_CallsReadClipboardAndInsertAsync" />
+    </UnitTest>
+    <UnitTest name="Softwareschmiede.Tests.Infrastructure.Terminal.SimulatedPseudoConsoleProcessLauncherTests.Start_ProcessCompletedSelfOnKillEntireProcessTree" storage="d:\repositories\softwareschmiede\6370286a-24b8-455e-9057-dcdd9accad7f\src\softwareschmiede.tests\bin\debug\net11.0-windows10.0.17763.0\softwareschmiede.tests.dll" id="0187a4a5-dca2-bc18-2a18-5fcecd370a72">
+      <Execution id="f3188c28-2edd-49b0-ba6e-9964f3c832e6" />
+      <TestMethod codeBase="D:\Repositories\softwareschmiede\6370286a-24b8-455e-9057-dcdd9accad7f\src\Softwareschmiede.Tests\bin\Debug\net11.0-windows10.0.17763.0\Softwareschmiede.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner3/netcore/" className="Softwareschmiede.Tests.Infrastructure.Terminal.SimulatedPseudoConsoleProcessLauncherTests" name="Start_ProcessCompletedSelfOnKillEntireProcessTree" />
+    </UnitTest>
+    <UnitTest name="Softwareschmiede.Tests.ServiceIntegration.CliEmbeddingServiceIntegrationTests.StartTerminalSessionAsync_StartsProcess_AndSetsPseudoConsoleSession" storage="d:\repositories\softwareschmiede\6370286a-24b8-455e-9057-dcdd9accad7f\src\softwareschmiede.tests\bin\debug\net11.0-windows10.0.17763.0\softwareschmiede.tests.dll" id="52090d3f-96d3-4d3c-d144-cc459860a670">
+      <Execution id="ad195b4e-f8f6-4d50-b3f2-99e7f8df9625" />
+      <TestMethod codeBase="D:\Repositories\softwareschmiede\6370286a-24b8-455e-9057-dcdd9accad7f\src\Softwareschmiede.Tests\bin\Debug\net11.0-windows10.0.17763.0\Softwareschmiede.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner3/netcore/" className="Softwareschmiede.Tests.ServiceIntegration.CliEmbeddingServiceIntegrationTests" name="StartTerminalSessionAsync_StartsProcess_AndSetsPseudoConsoleSession" />
+    </UnitTest>
+    <UnitTest name="Softwareschmiede.Tests.App.Controls.TerminalControlTests.OnPreviewKeyDown_CtrlShiftV_CallsReadClipboardAndInsertAsync" storage="d:\repositories\softwareschmiede\6370286a-24b8-455e-9057-dcdd9accad7f\src\softwareschmiede.tests\bin\debug\net11.0-windows10.0.17763.0\softwareschmiede.tests.dll" id="2ee7436c-3c5c-cd4d-e504-27a3d7ec0d71">
+      <Execution id="9a4d2b5b-89dd-4ccd-9ab5-b945764ece5d" />
+      <TestMethod codeBase="D:\Repositories\softwareschmiede\6370286a-24b8-455e-9057-dcdd9accad7f\src\Softwareschmiede.Tests\bin\Debug\net11.0-windows10.0.17763.0\Softwareschmiede.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner3/netcore/" className="Softwareschmiede.Tests.App.Controls.TerminalControlTests" name="OnPreviewKeyDown_CtrlShiftV_CallsReadClipboardAndInsertAsync" />
+    </UnitTest>
+    <UnitTest name="Softwareschmiede.Tests.App.Controls.TerminalControlTests.ReadClipboardAndInsertAsync_CallsMarkInputActivity" storage="d:\repositories\softwareschmiede\6370286a-24b8-455e-9057-dcdd9accad7f\src\softwareschmiede.tests\bin\debug\net11.0-windows10.0.17763.0\softwareschmiede.tests.dll" id="d5f586e1-5cfc-49e9-bf75-7ff527ae722c">
+      <Execution id="27a4331e-5e0e-4244-8f5b-322c66802c2b" />
+      <TestMethod codeBase="D:\Repositories\softwareschmiede\6370286a-24b8-455e-9057-dcdd9accad7f\src\Softwareschmiede.Tests\bin\Debug\net11.0-windows10.0.17763.0\Softwareschmiede.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner3/netcore/" className="Softwareschmiede.Tests.App.Controls.TerminalControlTests" name="ReadClipboardAndInsertAsync_CallsMarkInputActivity" />
+    </UnitTest>
+    <UnitTest name="Softwareschmiede.Tests.ServiceIntegration.CliEmbeddingServiceIntegrationTests.StartCliAsync_StartsProcess_AndSetsIsRunningOnTrue" storage="d:\repositories\softwareschmiede\6370286a-24b8-455e-9057-dcdd9accad7f\src\softwareschmiede.tests\bin\debug\net11.0-windows10.0.17763.0\softwareschmiede.tests.dll" id="f52613ec-df23-68c4-2722-e43a34fdf47d">
+      <Execution id="6e663240-2e99-4e58-9dfd-5eb15bf46dd5" />
+      <TestMethod codeBase="D:\Repositories\softwareschmiede\6370286a-24b8-455e-9057-dcdd9accad7f\src\Softwareschmiede.Tests\bin\Debug\net11.0-windows10.0.17763.0\Softwareschmiede.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner3/netcore/" className="Softwareschmiede.Tests.ServiceIntegration.CliEmbeddingServiceIntegrationTests" name="StartCliAsync_StartsProcess_AndSetsIsRunningOnTrue" />
+    </UnitTest>
+    <UnitTest name="Softwareschmiede.Tests.Application.Services.AiExecutionServiceTests.StartTerminalSessionAsync_EarlyProcessend_NoWarningBecauseofClosedStream" storage="d:\repositories\softwareschmiede\6370286a-24b8-455e-9057-dcdd9accad7f\src\softwareschmiede.tests\bin\debug\net11.0-windows10.0.17763.0\softwareschmiede.tests.dll" id="7837a351-9cb6-ba81-9b2f-4214f9400b7a">
+      <Execution id="4ea948a6-c43d-48d6-9e8d-c0e8afd58165" />
+      <TestMethod codeBase="D:\Repositories\softwareschmiede\6370286a-24b8-455e-9057-dcdd9accad7f\src\Softwareschmiede.Tests\bin\Debug\net11.0-windows10.0.17763.0\Softwareschmiede.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner3/netcore/" className="Softwareschmiede.Tests.Application.Services.AiExecutionServiceTests" name="StartTerminalSessionAsync_EarlyProcessend_NoWarningBecauseofClosedStream" />
+    </UnitTest>
+    <UnitTest name="Softwareschmiede.Tests.E2E.End2EndTest.General_BaseAndSettings_E2E" storage="d:\repositories\softwareschmiede\6370286a-24b8-455e-9057-dcdd9accad7f\src\softwareschmiede.tests\bin\debug\net11.0-windows10.0.17763.0\softwareschmiede.tests.dll" id="080e5cfb-5500-3cb2-de0f-d7cfb2356b41">
+      <Execution id="1a22605c-e2fb-4533-89a0-af5fe16db0df" />
+      <TestMethod codeBase="D:\Repositories\softwareschmiede\6370286a-24b8-455e-9057-dcdd9accad7f\src\Softwareschmiede.Tests\bin\Debug\net11.0-windows10.0.17763.0\Softwareschmiede.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner3/netcore/" className="Softwareschmiede.Tests.E2E.End2EndTest" name="General_BaseAndSettings_E2E" />
+    </UnitTest>
+    <UnitTest name="Softwareschmiede.Tests.Application.Services.AiExecutionServiceTests_WorkingDirectory_InSourceDirectory.StartCliAsync_ShouldResolveConfiguredWorkingDirectory_ViaSourcePath_WhenPluginIsInSourceDirectoryMode" storage="d:\repositories\softwareschmiede\6370286a-24b8-455e-9057-dcdd9accad7f\src\softwareschmiede.tests\bin\debug\net11.0-windows10.0.17763.0\softwareschmiede.tests.dll" id="a549a94e-d430-0f28-2c36-3f2ec3ccd238">
+      <Execution id="f2c65716-d5ec-4baa-b39f-ccf9c6027c39" />
+      <TestMethod codeBase="D:\Repositories\softwareschmiede\6370286a-24b8-455e-9057-dcdd9accad7f\src\Softwareschmiede.Tests\bin\Debug\net11.0-windows10.0.17763.0\Softwareschmiede.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner3/netcore/" className="Softwareschmiede.Tests.Application.Services.AiExecutionServiceTests_WorkingDirectory_InSourceDirectory" name="StartCliAsync_ShouldResolveConfiguredWorkingDirectory_ViaSourcePath_WhenPluginIsInSourceDirectoryMode" />
+    </UnitTest>
+    <UnitTest name="Softwareschmiede.Tests.Application.Services.AiExecutionServiceTests.ProcessExited_ScopeFactoryDisposed_PersistedNotAndThrowsNot" storage="d:\repositories\softwareschmiede\6370286a-24b8-455e-9057-dcdd9accad7f\src\softwareschmiede.tests\bin\debug\net11.0-windows10.0.17763.0\softwareschmiede.tests.dll" id="df6552e7-c185-5ad2-84ee-3f83b74756f1">
+      <Execution id="02dab484-bda5-4958-831c-eb91eb21ed09" />
+      <TestMethod codeBase="D:\Repositories\softwareschmiede\6370286a-24b8-455e-9057-dcdd9accad7f\src\Softwareschmiede.Tests\bin\Debug\net11.0-windows10.0.17763.0\Softwareschmiede.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner3/netcore/" className="Softwareschmiede.Tests.Application.Services.AiExecutionServiceTests" name="ProcessExited_ScopeFactoryDisposed_PersistedNotAndThrowsNot" />
+    </UnitTest>
+    <UnitTest name="Softwareschmiede.Tests.Infrastructure.Plugins.GitHubEventSourceTests.CommentAttachments_ReparsePath_PostsSkippedNote" storage="d:\repositories\softwareschmiede\6370286a-24b8-455e-9057-dcdd9accad7f\src\softwareschmiede.tests\bin\debug\net11.0-windows10.0.17763.0\softwareschmiede.tests.dll" id="2e2a0b7c-1c43-0886-f0d1-1d09e04fd6d0">
+      <Execution id="11544ea4-6301-4083-b977-c46396d4dbd6" />
+      <TestMethod codeBase="D:\Repositories\softwareschmiede\6370286a-24b8-455e-9057-dcdd9accad7f\src\Softwareschmiede.Tests\bin\Debug\net11.0-windows10.0.17763.0\Softwareschmiede.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner3/netcore/" className="Softwareschmiede.Tests.Infrastructure.Plugins.GitHubEventSourceTests" name="CommentAttachments_ReparsePath_PostsSkippedNote" />
+    </UnitTest>
+    <UnitTest name="Softwareschmiede.Tests.E2E.E2E_RepositoryManagementTests.BaseBranchManagement" storage="d:\repositories\softwareschmiede\6370286a-24b8-455e-9057-dcdd9accad7f\src\softwareschmiede.tests\bin\debug\net11.0-windows10.0.17763.0\softwareschmiede.tests.dll" id="a62fd63d-0a9f-f1f9-8e60-ef49c43d3242">
+      <Execution id="6c507852-60f2-4d27-9c90-28775a7e62a1" />
+      <TestMethod codeBase="D:\Repositories\softwareschmiede\6370286a-24b8-455e-9057-dcdd9accad7f\src\Softwareschmiede.Tests\bin\Debug\net11.0-windows10.0.17763.0\Softwareschmiede.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner3/netcore/" className="Softwareschmiede.Tests.E2E.E2E_RepositoryManagementTests" name="BaseBranchManagement" />
+    </UnitTest>
+    <UnitTest name="Softwareschmiede.Tests.E2E.End2EndTest.ReplayText_CopyShortcutWithFocusedSelection_E2E" storage="d:\repositories\softwareschmiede\6370286a-24b8-455e-9057-dcdd9accad7f\src\softwareschmiede.tests\bin\debug\net11.0-windows10.0.17763.0\softwareschmiede.tests.dll" id="52eeddba-be89-3f91-ca55-93ed9e2df38b">
+      <Execution id="d48596b1-5d85-4544-a96b-9575b6988c43" />
+      <TestMethod codeBase="D:\Repositories\softwareschmiede\6370286a-24b8-455e-9057-dcdd9accad7f\src\Softwareschmiede.Tests\bin\Debug\net11.0-windows10.0.17763.0\Softwareschmiede.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner3/netcore/" className="Softwareschmiede.Tests.E2E.End2EndTest" name="ReplayText_CopyShortcutWithFocusedSelection_E2E" />
+    </UnitTest>
+    <UnitTest name="Softwareschmiede.Tests.E2E.End2EndTest.ConPty_SessionReattach_NoDoubleoutput_E2E" storage="d:\repositories\softwareschmiede\6370286a-24b8-455e-9057-dcdd9accad7f\src\softwareschmiede.tests\bin\debug\net11.0-windows10.0.17763.0\softwareschmiede.tests.dll" id="d12226bf-6a43-14e1-3248-0e0f1a60f934">
+      <Execution id="e2ad3d67-753b-4f0f-aa63-4bbc066e2c88" />
+      <TestMethod codeBase="D:\Repositories\softwareschmiede\6370286a-24b8-455e-9057-dcdd9accad7f\src\Softwareschmiede.Tests\bin\Debug\net11.0-windows10.0.17763.0\Softwareschmiede.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner3/netcore/" className="Softwareschmiede.Tests.E2E.End2EndTest" name="ConPty_SessionReattach_NoDoubleoutput_E2E" />
+    </UnitTest>
+    <UnitTest name="Softwareschmiede.Tests.Application.Services.AiExecutionServiceTests.StopCliAsync_EndPersistedExecutionCompletedWithoutOverallstatusTo" storage="d:\repositories\softwareschmiede\6370286a-24b8-455e-9057-dcdd9accad7f\src\softwareschmiede.tests\bin\debug\net11.0-windows10.0.17763.0\softwareschmiede.tests.dll" id="24807c71-4302-f1e4-2d0f-145348717eb1">
+      <Execution id="d8659bff-f921-4f80-b695-0fc8c575a981" />
+      <TestMethod codeBase="D:\Repositories\softwareschmiede\6370286a-24b8-455e-9057-dcdd9accad7f\src\Softwareschmiede.Tests\bin\Debug\net11.0-windows10.0.17763.0\Softwareschmiede.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner3/netcore/" className="Softwareschmiede.Tests.Application.Services.AiExecutionServiceTests" name="StopCliAsync_EndPersistedExecutionCompletedWithoutOverallstatusTo" />
+    </UnitTest>
+    <UnitTest name="Softwareschmiede.Tests.App.Controls.TerminalControlTests.ReadClipboardAndInsertAsync_LongerMultilineText_WritesCompleteEncodedBytes" storage="d:\repositories\softwareschmiede\6370286a-24b8-455e-9057-dcdd9accad7f\src\softwareschmiede.tests\bin\debug\net11.0-windows10.0.17763.0\softwareschmiede.tests.dll" id="5a95b975-de79-13e0-283c-3f8e8e82d4bc">
+      <Execution id="b8ed811d-c376-450b-8df3-15d88b0c5e7f" />
+      <TestMethod codeBase="D:\Repositories\softwareschmiede\6370286a-24b8-455e-9057-dcdd9accad7f\src\Softwareschmiede.Tests\bin\Debug\net11.0-windows10.0.17763.0\Softwareschmiede.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner3/netcore/" className="Softwareschmiede.Tests.App.Controls.TerminalControlTests" name="ReadClipboardAndInsertAsync_LongerMultilineText_WritesCompleteEncodedBytes" />
+    </UnitTest>
+    <UnitTest name="Softwareschmiede.Tests.Application.Services.ScmEventExchangeAttachmentTests.Collect_RejectsReparsePointInDeclaredPath" storage="d:\repositories\softwareschmiede\6370286a-24b8-455e-9057-dcdd9accad7f\src\softwareschmiede.tests\bin\debug\net11.0-windows10.0.17763.0\softwareschmiede.tests.dll" id="9dbea0d9-a9e5-dcf7-06e8-caab182fc9bc">
+      <Execution id="578d666e-54a9-4b8c-ae5a-659a3928d203" />
+      <TestMethod codeBase="D:\Repositories\softwareschmiede\6370286a-24b8-455e-9057-dcdd9accad7f\src\Softwareschmiede.Tests\bin\Debug\net11.0-windows10.0.17763.0\Softwareschmiede.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner3/netcore/" className="Softwareschmiede.Tests.Application.Services.ScmEventExchangeAttachmentTests" name="Collect_RejectsReparsePointInDeclaredPath" />
+    </UnitTest>
+    <UnitTest name="Softwareschmiede.Tests.Application.Services.AiExecutionServiceTests.AiExecutionService_Dispose_CancelsAllSessions" storage="d:\repositories\softwareschmiede\6370286a-24b8-455e-9057-dcdd9accad7f\src\softwareschmiede.tests\bin\debug\net11.0-windows10.0.17763.0\softwareschmiede.tests.dll" id="b6a7aef4-a3fa-634f-0b89-5cd69543270d">
+      <Execution id="d7247e77-4044-473a-9d33-d2ce54b8e471" />
+      <TestMethod codeBase="D:\Repositories\softwareschmiede\6370286a-24b8-455e-9057-dcdd9accad7f\src\Softwareschmiede.Tests\bin\Debug\net11.0-windows10.0.17763.0\Softwareschmiede.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner3/netcore/" className="Softwareschmiede.Tests.Application.Services.AiExecutionServiceTests" name="AiExecutionService_Dispose_CancelsAllSessions" />
+    </UnitTest>
+    <UnitTest name="Softwareschmiede.Tests.E2E.AppStartupLogInspectorTests.GetNewEntries_AtLogRollover_ReadsNewFileFromStart" storage="d:\repositories\softwareschmiede\6370286a-24b8-455e-9057-dcdd9accad7f\src\softwareschmiede.tests\bin\debug\net11.0-windows10.0.17763.0\softwareschmiede.tests.dll" id="efef1695-0714-6156-a19d-a2f530e2f0da">
+      <Execution id="b3030576-bfd0-4c77-a4c3-fdc1faddd4d8" />
+      <TestMethod codeBase="D:\Repositories\softwareschmiede\6370286a-24b8-455e-9057-dcdd9accad7f\src\Softwareschmiede.Tests\bin\Debug\net11.0-windows10.0.17763.0\Softwareschmiede.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner3/netcore/" className="Softwareschmiede.Tests.E2E.AppStartupLogInspectorTests" name="GetNewEntries_AtLogRollover_ReadsNewFileFromStart" />
+    </UnitTest>
+    <UnitTest name="Softwareschmiede.Tests.E2E.WpfE2ETests.WpfBaseScenarios" storage="d:\repositories\softwareschmiede\6370286a-24b8-455e-9057-dcdd9accad7f\src\softwareschmiede.tests\bin\debug\net11.0-windows10.0.17763.0\softwareschmiede.tests.dll" id="6c69a8ea-c82e-aab3-f15b-8d0ff0fd84a7">
+      <Execution id="0aa3b906-38b3-4fa2-82c4-a60193ebcdbd" />
+      <TestMethod codeBase="D:\Repositories\softwareschmiede\6370286a-24b8-455e-9057-dcdd9accad7f\src\Softwareschmiede.Tests\bin\Debug\net11.0-windows10.0.17763.0\Softwareschmiede.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner3/netcore/" className="Softwareschmiede.Tests.E2E.WpfE2ETests" name="WpfBaseScenarios" />
+    </UnitTest>
+    <UnitTest name="Softwareschmiede.Tests.E2E.AppStartupLogInspectorTests.CheckAppStartupException_WithoutError_ReturnsNull" storage="d:\repositories\softwareschmiede\6370286a-24b8-455e-9057-dcdd9accad7f\src\softwareschmiede.tests\bin\debug\net11.0-windows10.0.17763.0\softwareschmiede.tests.dll" id="597d967d-4bb5-9da2-a988-9f065eb00485">
+      <Execution id="bf752500-764c-485b-879b-1f4d904c98b6" />
+      <TestMethod codeBase="D:\Repositories\softwareschmiede\6370286a-24b8-455e-9057-dcdd9accad7f\src\Softwareschmiede.Tests\bin\Debug\net11.0-windows10.0.17763.0\Softwareschmiede.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner3/netcore/" className="Softwareschmiede.Tests.E2E.AppStartupLogInspectorTests" name="CheckAppStartupException_WithoutError_ReturnsNull" />
+    </UnitTest>
+    <UnitTest name="Softwareschmiede.Tests.E2E.AppStartupLogInspectorTests.CheckAppStartupException_DetectsMainWindowError" storage="d:\repositories\softwareschmiede\6370286a-24b8-455e-9057-dcdd9accad7f\src\softwareschmiede.tests\bin\debug\net11.0-windows10.0.17763.0\softwareschmiede.tests.dll" id="2d72145c-4fb6-9d0b-b862-9f309bf8f11a">
+      <Execution id="4b424d39-fec3-4729-9242-dd028925ab43" />
+      <TestMethod codeBase="D:\Repositories\softwareschmiede\6370286a-24b8-455e-9057-dcdd9accad7f\src\Softwareschmiede.Tests\bin\Debug\net11.0-windows10.0.17763.0\Softwareschmiede.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner3/netcore/" className="Softwareschmiede.Tests.E2E.AppStartupLogInspectorTests" name="CheckAppStartupException_DetectsMainWindowError" />
+    </UnitTest>
+    <UnitTest name="Softwareschmiede.Tests.E2E.End2EndTest.General_UpdateFixtureSmoke_E2E" storage="d:\repositories\softwareschmiede\6370286a-24b8-455e-9057-dcdd9accad7f\src\softwareschmiede.tests\bin\debug\net11.0-windows10.0.17763.0\softwareschmiede.tests.dll" id="db3d871a-379a-83d4-76b1-45a0f752e7ab">
+      <Execution id="cdb7764e-8e0d-40f1-8de0-1c2050dd353f" />
+      <TestMethod codeBase="D:\Repositories\softwareschmiede\6370286a-24b8-455e-9057-dcdd9accad7f\src\Softwareschmiede.Tests\bin\Debug\net11.0-windows10.0.17763.0\Softwareschmiede.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner3/netcore/" className="Softwareschmiede.Tests.E2E.End2EndTest" name="General_UpdateFixtureSmoke_E2E" />
+    </UnitTest>
+    <UnitTest name="Softwareschmiede.Tests.App.Controls.TerminalControlTests.ReadClipboardAndInsertAsync_ClipboardEmpty_DoesNothing" storage="d:\repositories\softwareschmiede\6370286a-24b8-455e-9057-dcdd9accad7f\src\softwareschmiede.tests\bin\debug\net11.0-windows10.0.17763.0\softwareschmiede.tests.dll" id="bb6e04ae-a803-0b41-d4bb-54acad558fa4">
+      <Execution id="310adc41-8949-4875-813b-260ac88e01f8" />
+      <TestMethod codeBase="D:\Repositories\softwareschmiede\6370286a-24b8-455e-9057-dcdd9accad7f\src\Softwareschmiede.Tests\bin\Debug\net11.0-windows10.0.17763.0\Softwareschmiede.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner3/netcore/" className="Softwareschmiede.Tests.App.Controls.TerminalControlTests" name="ReadClipboardAndInsertAsync_ClipboardEmpty_DoesNothing" />
+    </UnitTest>
+    <UnitTest name="Softwareschmiede.Tests.E2E.End2EndTest.General_ViewNavigation_E2E" storage="d:\repositories\softwareschmiede\6370286a-24b8-455e-9057-dcdd9accad7f\src\softwareschmiede.tests\bin\debug\net11.0-windows10.0.17763.0\softwareschmiede.tests.dll" id="130e334a-1700-e185-e418-bfe7151c0c91">
+      <Execution id="d8b92ab4-ede9-4125-a541-ca2fb4bc54e3" />
+      <TestMethod codeBase="D:\Repositories\softwareschmiede\6370286a-24b8-455e-9057-dcdd9accad7f\src\Softwareschmiede.Tests\bin\Debug\net11.0-windows10.0.17763.0\Softwareschmiede.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner3/netcore/" className="Softwareschmiede.Tests.E2E.End2EndTest" name="General_ViewNavigation_E2E" />
+    </UnitTest>
+    <UnitTest name="Softwareschmiede.Tests.E2E.End2EndTest.General_AutoShutdown_E2E" storage="d:\repositories\softwareschmiede\6370286a-24b8-455e-9057-dcdd9accad7f\src\softwareschmiede.tests\bin\debug\net11.0-windows10.0.17763.0\softwareschmiede.tests.dll" id="f67acbb4-79a8-9478-0506-df8da418a538">
+      <Execution id="443baa79-20d9-48de-b3e4-130f11c11a67" />
+      <TestMethod codeBase="D:\Repositories\softwareschmiede\6370286a-24b8-455e-9057-dcdd9accad7f\src\Softwareschmiede.Tests\bin\Debug\net11.0-windows10.0.17763.0\Softwareschmiede.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner3/netcore/" className="Softwareschmiede.Tests.E2E.End2EndTest" name="General_AutoShutdown_E2E" />
+    </UnitTest>
+    <UnitTest name="Softwareschmiede.Tests.Application.Services.AiExecutionServiceTests.AiExecutionService_HandleProcessExited_DisposesSession" storage="d:\repositories\softwareschmiede\6370286a-24b8-455e-9057-dcdd9accad7f\src\softwareschmiede.tests\bin\debug\net11.0-windows10.0.17763.0\softwareschmiede.tests.dll" id="ec226011-8ccb-c7ea-e0d3-fedaa2b3983a">
+      <Execution id="4b5aa95b-7e14-44ed-acea-90b974a2e1bd" />
+      <TestMethod codeBase="D:\Repositories\softwareschmiede\6370286a-24b8-455e-9057-dcdd9accad7f\src\Softwareschmiede.Tests\bin\Debug\net11.0-windows10.0.17763.0\Softwareschmiede.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner3/netcore/" className="Softwareschmiede.Tests.Application.Services.AiExecutionServiceTests" name="AiExecutionService_HandleProcessExited_DisposesSession" />
+    </UnitTest>
+    <UnitTest name="Softwareschmiede.Tests.Infrastructure.Terminal.SimulatedPseudoConsoleProcessLauncherTests.Start_SentCommandWillExecuted" storage="d:\repositories\softwareschmiede\6370286a-24b8-455e-9057-dcdd9accad7f\src\softwareschmiede.tests\bin\debug\net11.0-windows10.0.17763.0\softwareschmiede.tests.dll" id="0fbdccf6-5146-fb99-3517-27dc8581bca7">
+      <Execution id="8aef53fb-222a-4199-b6fb-7cfa9d2224fe" />
+      <TestMethod codeBase="D:\Repositories\softwareschmiede\6370286a-24b8-455e-9057-dcdd9accad7f\src\Softwareschmiede.Tests\bin\Debug\net11.0-windows10.0.17763.0\Softwareschmiede.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner3/netcore/" className="Softwareschmiede.Tests.Infrastructure.Terminal.SimulatedPseudoConsoleProcessLauncherTests" name="Start_SentCommandWillExecuted" />
+    </UnitTest>
+    <UnitTest name="Softwareschmiede.Tests.App.Controls.TerminalControlTests.GetClipboardText_ClipboardContainsText_ReturnsText" storage="d:\repositories\softwareschmiede\6370286a-24b8-455e-9057-dcdd9accad7f\src\softwareschmiede.tests\bin\debug\net11.0-windows10.0.17763.0\softwareschmiede.tests.dll" id="7ef0410e-a9b3-e4d3-6fff-8946fd8526db">
+      <Execution id="0b8c5252-7080-473d-b8f2-f42dc6364d5a" />
+      <TestMethod codeBase="D:\Repositories\softwareschmiede\6370286a-24b8-455e-9057-dcdd9accad7f\src\Softwareschmiede.Tests\bin\Debug\net11.0-windows10.0.17763.0\Softwareschmiede.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner3/netcore/" className="Softwareschmiede.Tests.App.Controls.TerminalControlTests" name="GetClipboardText_ClipboardContainsText_ReturnsText" />
+    </UnitTest>
+    <UnitTest name="Softwareschmiede.Tests.Application.Services.AiExecutionServiceTests.StartTerminalSessionAsync_RemainderlineWithoutLineseparator_PersistedCliOutput" storage="d:\repositories\softwareschmiede\6370286a-24b8-455e-9057-dcdd9accad7f\src\softwareschmiede.tests\bin\debug\net11.0-windows10.0.17763.0\softwareschmiede.tests.dll" id="4e929309-a678-89a4-1235-273abfa7a3a3">
+      <Execution id="bb303774-4cd9-4775-bb59-80d59eaedefc" />
+      <TestMethod codeBase="D:\Repositories\softwareschmiede\6370286a-24b8-455e-9057-dcdd9accad7f\src\Softwareschmiede.Tests\bin\Debug\net11.0-windows10.0.17763.0\Softwareschmiede.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner3/netcore/" className="Softwareschmiede.Tests.Application.Services.AiExecutionServiceTests" name="StartTerminalSessionAsync_RemainderlineWithoutLineseparator_PersistedCliOutput" />
+    </UnitTest>
+    <UnitTest name="Softwareschmiede.Tests.Application.Services.AiExecutionServiceTests_WorkingDirectory.StartCliAsync_ShouldUseRepoRootWhenConfigNull" storage="d:\repositories\softwareschmiede\6370286a-24b8-455e-9057-dcdd9accad7f\src\softwareschmiede.tests\bin\debug\net11.0-windows10.0.17763.0\softwareschmiede.tests.dll" id="e4d6b5d8-9e3d-7b65-3b0b-19fc03c46f3d">
+      <Execution id="6d82fb35-2464-4397-906e-94a792b3fd52" />
+      <TestMethod codeBase="D:\Repositories\softwareschmiede\6370286a-24b8-455e-9057-dcdd9accad7f\src\Softwareschmiede.Tests\bin\Debug\net11.0-windows10.0.17763.0\Softwareschmiede.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner3/netcore/" className="Softwareschmiede.Tests.Application.Services.AiExecutionServiceTests_WorkingDirectory" name="StartCliAsync_ShouldUseRepoRootWhenConfigNull" />
+    </UnitTest>
+    <UnitTest name="Softwareschmiede.Tests.Application.Services.AiExecutionServiceTests_WorkingDirectory.StartCliAsync_ShouldUseEffectiveWorkingDirectory" storage="d:\repositories\softwareschmiede\6370286a-24b8-455e-9057-dcdd9accad7f\src\softwareschmiede.tests\bin\debug\net11.0-windows10.0.17763.0\softwareschmiede.tests.dll" id="cc243721-ccf1-a3a1-a183-6e21dc76c9a6">
+      <Execution id="e0c1ec71-5f61-4946-9cef-df13f9186d60" />
+      <TestMethod codeBase="D:\Repositories\softwareschmiede\6370286a-24b8-455e-9057-dcdd9accad7f\src\Softwareschmiede.Tests\bin\Debug\net11.0-windows10.0.17763.0\Softwareschmiede.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner3/netcore/" className="Softwareschmiede.Tests.Application.Services.AiExecutionServiceTests_WorkingDirectory" name="StartCliAsync_ShouldUseEffectiveWorkingDirectory" />
+    </UnitTest>
+    <UnitTest name="Softwareschmiede.Tests.Infrastructure.Terminal.SimulatedPseudoConsoleProcessLauncherTests.Start_ReturnsRunningProcessAndSession" storage="d:\repositories\softwareschmiede\6370286a-24b8-455e-9057-dcdd9accad7f\src\softwareschmiede.tests\bin\debug\net11.0-windows10.0.17763.0\softwareschmiede.tests.dll" id="ba96e0a8-b1f4-0fde-5e7d-b3b886b89893">
+      <Execution id="28cd1ece-5acf-411e-8f55-80a4cf129eae" />
+      <TestMethod codeBase="D:\Repositories\softwareschmiede\6370286a-24b8-455e-9057-dcdd9accad7f\src\Softwareschmiede.Tests\bin\Debug\net11.0-windows10.0.17763.0\Softwareschmiede.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner3/netcore/" className="Softwareschmiede.Tests.Infrastructure.Terminal.SimulatedPseudoConsoleProcessLauncherTests" name="Start_ReturnsRunningProcessAndSession" />
+    </UnitTest>
+    <UnitTest name="Softwareschmiede.Tests.Application.Services.AiExecutionServiceTests.StartTerminalSessionAsync_FailedBeforeWiring_WillDetectedAndAsErrorReported" storage="d:\repositories\softwareschmiede\6370286a-24b8-455e-9057-dcdd9accad7f\src\softwareschmiede.tests\bin\debug\net11.0-windows10.0.17763.0\softwareschmiede.tests.dll" id="7642bc76-711c-0b21-0520-e0fdb0ca5f8a">
+      <Execution id="2f7e1cd6-8de7-472d-855c-51da7cabf70e" />
+      <TestMethod codeBase="D:\Repositories\softwareschmiede\6370286a-24b8-455e-9057-dcdd9accad7f\src\Softwareschmiede.Tests\bin\Debug\net11.0-windows10.0.17763.0\Softwareschmiede.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner3/netcore/" className="Softwareschmiede.Tests.Application.Services.AiExecutionServiceTests" name="StartTerminalSessionAsync_FailedBeforeWiring_WillDetectedAndAsErrorReported" />
+    </UnitTest>
+    <UnitTest name="Softwareschmiede.Tests.E2E.End2EndTest.TerminalText_LiveMarkCopyAndKeepSelection_E2E" storage="d:\repositories\softwareschmiede\6370286a-24b8-455e-9057-dcdd9accad7f\src\softwareschmiede.tests\bin\debug\net11.0-windows10.0.17763.0\softwareschmiede.tests.dll" id="2b64689d-4f00-de88-c093-9d06ab0aea88">
+      <Execution id="12468da5-da14-4298-8076-8897d71e5a6f" />
+      <TestMethod codeBase="D:\Repositories\softwareschmiede\6370286a-24b8-455e-9057-dcdd9accad7f\src\Softwareschmiede.Tests\bin\Debug\net11.0-windows10.0.17763.0\Softwareschmiede.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner3/netcore/" className="Softwareschmiede.Tests.E2E.End2EndTest" name="TerminalText_LiveMarkCopyAndKeepSelection_E2E" />
+    </UnitTest>
+    <UnitTest name="Softwareschmiede.Tests.Infrastructure.Terminal.SimulatedPseudoConsoleProcessLauncherTests.Start_OverWritePromptAsyncSentPromptWillExecuted" storage="d:\repositories\softwareschmiede\6370286a-24b8-455e-9057-dcdd9accad7f\src\softwareschmiede.tests\bin\debug\net11.0-windows10.0.17763.0\softwareschmiede.tests.dll" id="321d59de-a596-d832-a06c-e892a53d6ec2">
+      <Execution id="b87f33ce-6ffb-4dd4-9583-70b223e9dc27" />
+      <TestMethod codeBase="D:\Repositories\softwareschmiede\6370286a-24b8-455e-9057-dcdd9accad7f\src\Softwareschmiede.Tests\bin\Debug\net11.0-windows10.0.17763.0\Softwareschmiede.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner3/netcore/" className="Softwareschmiede.Tests.Infrastructure.Terminal.SimulatedPseudoConsoleProcessLauncherTests" name="Start_OverWritePromptAsyncSentPromptWillExecuted" />
+    </UnitTest>
+    <UnitTest name="Softwareschmiede.Tests.Application.Services.AiExecutionServiceTests.StartTerminalSessionAsync_ProcessBeforeWiringCompleted_MapsExitCodeOnStatus(exitCode: 0, expectedStatus: Stopped)" storage="d:\repositories\softwareschmiede\6370286a-24b8-455e-9057-dcdd9accad7f\src\softwareschmiede.tests\bin\debug\net11.0-windows10.0.17763.0\softwareschmiede.tests.dll" id="15b8ca91-b339-e42c-93a1-3f649627ae9a">
+      <Execution id="65854732-4169-4158-8698-813cbc7893d7" />
+      <TestMethod codeBase="D:\Repositories\softwareschmiede\6370286a-24b8-455e-9057-dcdd9accad7f\src\Softwareschmiede.Tests\bin\Debug\net11.0-windows10.0.17763.0\Softwareschmiede.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner3/netcore/" className="Softwareschmiede.Tests.Application.Services.AiExecutionServiceTests" name="StartTerminalSessionAsync_ProcessBeforeWiringCompleted_MapsExitCodeOnStatus" />
+    </UnitTest>
+    <UnitTest name="Softwareschmiede.Tests.Application.Services.AiExecutionServiceTests.AddCliOutputAsync_RateLimitMarkerOutConPtyOutput_CreatesRateLimitEntry" storage="d:\repositories\softwareschmiede\6370286a-24b8-455e-9057-dcdd9accad7f\src\softwareschmiede.tests\bin\debug\net11.0-windows10.0.17763.0\softwareschmiede.tests.dll" id="86f74bde-ff6a-7a89-001c-0410f661f22f">
+      <Execution id="081db394-71db-4a0a-859b-bcc60e952dbf" />
+      <TestMethod codeBase="D:\Repositories\softwareschmiede\6370286a-24b8-455e-9057-dcdd9accad7f\src\Softwareschmiede.Tests\bin\Debug\net11.0-windows10.0.17763.0\Softwareschmiede.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner3/netcore/" className="Softwareschmiede.Tests.Application.Services.AiExecutionServiceTests" name="AddCliOutputAsync_RateLimitMarkerOutConPtyOutput_CreatesRateLimitEntry" />
+    </UnitTest>
+    <UnitTest name="Softwareschmiede.Tests.E2E.E2E_RepositoryInitializationConfigTests.InitializationscriptConfiguration" storage="d:\repositories\softwareschmiede\6370286a-24b8-455e-9057-dcdd9accad7f\src\softwareschmiede.tests\bin\debug\net11.0-windows10.0.17763.0\softwareschmiede.tests.dll" id="2054cee0-5180-dbd8-24f4-79855317b1c1">
+      <Execution id="3328b0b7-f07f-4539-aa9a-b4b8bd588955" />
+      <TestMethod codeBase="D:\Repositories\softwareschmiede\6370286a-24b8-455e-9057-dcdd9accad7f\src\Softwareschmiede.Tests\bin\Debug\net11.0-windows10.0.17763.0\Softwareschmiede.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner3/netcore/" className="Softwareschmiede.Tests.E2E.E2E_RepositoryInitializationConfigTests" name="InitializationscriptConfiguration" />
+    </UnitTest>
+    <UnitTest name="Softwareschmiede.Tests.E2E.E2E_RepositoryInitializationExecutionTests.InitializationscriptExecution" storage="d:\repositories\softwareschmiede\6370286a-24b8-455e-9057-dcdd9accad7f\src\softwareschmiede.tests\bin\debug\net11.0-windows10.0.17763.0\softwareschmiede.tests.dll" id="52959b34-fb1a-1347-8593-5e88caacb8e0">
+      <Execution id="266b874d-0148-4b86-8211-1543a8cde04d" />
+      <TestMethod codeBase="D:\Repositories\softwareschmiede\6370286a-24b8-455e-9057-dcdd9accad7f\src\Softwareschmiede.Tests\bin\Debug\net11.0-windows10.0.17763.0\Softwareschmiede.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner3/netcore/" className="Softwareschmiede.Tests.E2E.E2E_RepositoryInitializationExecutionTests" name="InitializationscriptExecution" />
+    </UnitTest>
+    <UnitTest name="Softwareschmiede.Tests.E2E.ScmEventsE2ETests.ScmEvents_QueueReceptionDispatchAndReplies_UseRealPipeline" storage="d:\repositories\softwareschmiede\6370286a-24b8-455e-9057-dcdd9accad7f\src\softwareschmiede.tests\bin\debug\net11.0-windows10.0.17763.0\softwareschmiede.tests.dll" id="8f9f55f6-107a-ba58-c78d-3d5ab614e09b">
+      <Execution id="1f1ad335-983e-4bd2-b347-5fa12c3dffe1" />
+      <TestMethod codeBase="D:\Repositories\softwareschmiede\6370286a-24b8-455e-9057-dcdd9accad7f\src\Softwareschmiede.Tests\bin\Debug\net11.0-windows10.0.17763.0\Softwareschmiede.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner3/netcore/" className="Softwareschmiede.Tests.E2E.ScmEventsE2ETests" name="ScmEvents_QueueReceptionDispatchAndReplies_UseRealPipeline" />
+    </UnitTest>
+    <UnitTest name="Softwareschmiede.Tests.E2E.AppStartupLogInspectorTests.GetNewEntries_ReadsOnlyContentAfterOffset" storage="d:\repositories\softwareschmiede\6370286a-24b8-455e-9057-dcdd9accad7f\src\softwareschmiede.tests\bin\debug\net11.0-windows10.0.17763.0\softwareschmiede.tests.dll" id="25cd9bab-9afd-ba5e-3554-044f1b42b8f3">
+      <Execution id="dccc37bf-1038-4de2-b60f-3c3d82695145" />
+      <TestMethod codeBase="D:\Repositories\softwareschmiede\6370286a-24b8-455e-9057-dcdd9accad7f\src\Softwareschmiede.Tests\bin\Debug\net11.0-windows10.0.17763.0\Softwareschmiede.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner3/netcore/" className="Softwareschmiede.Tests.E2E.AppStartupLogInspectorTests" name="GetNewEntries_ReadsOnlyContentAfterOffset" />
+    </UnitTest>
+    <UnitTest name="Softwareschmiede.Tests.Application.Services.AiExecutionServiceTests.ProcessExited_ExitCodeNonZero_EndPersistedExecutionCompletedWithoutOverallstatusTo" storage="d:\repositories\softwareschmiede\6370286a-24b8-455e-9057-dcdd9accad7f\src\softwareschmiede.tests\bin\debug\net11.0-windows10.0.17763.0\softwareschmiede.tests.dll" id="4c917f72-9af7-6270-4f42-e148f3bb9c97">
+      <Execution id="892c4473-2b95-4960-93cc-96f2eab8fb5e" />
+      <TestMethod codeBase="D:\Repositories\softwareschmiede\6370286a-24b8-455e-9057-dcdd9accad7f\src\Softwareschmiede.Tests\bin\Debug\net11.0-windows10.0.17763.0\Softwareschmiede.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner3/netcore/" className="Softwareschmiede.Tests.Application.Services.AiExecutionServiceTests" name="ProcessExited_ExitCodeNonZero_EndPersistedExecutionCompletedWithoutOverallstatusTo" />
+    </UnitTest>
+    <UnitTest name="Softwareschmiede.Tests.Application.Services.AiExecutionServiceTests.StartTerminalSessionAsync_ProcessEndBeforeReadLoopDrain_LosesTailOutputNot" storage="d:\repositories\softwareschmiede\6370286a-24b8-455e-9057-dcdd9accad7f\src\softwareschmiede.tests\bin\debug\net11.0-windows10.0.17763.0\softwareschmiede.tests.dll" id="585225a1-c6d2-2f04-9d0f-d2f88ac870f9">
+      <Execution id="26793ca6-8079-4b7b-93ff-5bd521562fa0" />
+      <TestMethod codeBase="D:\Repositories\softwareschmiede\6370286a-24b8-455e-9057-dcdd9accad7f\src\Softwareschmiede.Tests\bin\Debug\net11.0-windows10.0.17763.0\Softwareschmiede.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner3/netcore/" className="Softwareschmiede.Tests.Application.Services.AiExecutionServiceTests" name="StartTerminalSessionAsync_ProcessEndBeforeReadLoopDrain_LosesTailOutputNot" />
+    </UnitTest>
+    <UnitTest name="Softwareschmiede.Tests.Application.Services.AiExecutionServiceTests.StartTerminalSessionAsync_WithInjectedFakeLauncher_ReachesStarted" storage="d:\repositories\softwareschmiede\6370286a-24b8-455e-9057-dcdd9accad7f\src\softwareschmiede.tests\bin\debug\net11.0-windows10.0.17763.0\softwareschmiede.tests.dll" id="c5d9ec48-3267-f209-2aa1-c40f6feb79c3">
+      <Execution id="5fd756ba-591d-4790-8a81-4a4d48ab9902" />
+      <TestMethod codeBase="D:\Repositories\softwareschmiede\6370286a-24b8-455e-9057-dcdd9accad7f\src\Softwareschmiede.Tests\bin\Debug\net11.0-windows10.0.17763.0\Softwareschmiede.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner3/netcore/" className="Softwareschmiede.Tests.Application.Services.AiExecutionServiceTests" name="StartTerminalSessionAsync_WithInjectedFakeLauncher_ReachesStarted" />
+    </UnitTest>
+    <UnitTest name="Softwareschmiede.Tests.E2E.End2EndTest.ConPty_FurtherLifecycleScenarios_E2E" storage="d:\repositories\softwareschmiede\6370286a-24b8-455e-9057-dcdd9accad7f\src\softwareschmiede.tests\bin\debug\net11.0-windows10.0.17763.0\softwareschmiede.tests.dll" id="df9f3c1d-6290-ddb6-31c4-9342e0e6a44f">
+      <Execution id="8d4f59c7-03d6-4290-93c0-65af7d71d36f" />
+      <TestMethod codeBase="D:\Repositories\softwareschmiede\6370286a-24b8-455e-9057-dcdd9accad7f\src\Softwareschmiede.Tests\bin\Debug\net11.0-windows10.0.17763.0\Softwareschmiede.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner3/netcore/" className="Softwareschmiede.Tests.E2E.End2EndTest" name="ConPty_FurtherLifecycleScenarios_E2E" />
+    </UnitTest>
+    <UnitTest name="Softwareschmiede.Tests.App.Controls.TerminalControlTests.GetClipboardText_ClipboardAccessThrows_ReturnsEmptyString" storage="d:\repositories\softwareschmiede\6370286a-24b8-455e-9057-dcdd9accad7f\src\softwareschmiede.tests\bin\debug\net11.0-windows10.0.17763.0\softwareschmiede.tests.dll" id="2b13532d-663d-504f-e17e-300403e92e78">
+      <Execution id="b9eb6423-ed1e-49ad-835a-19571ba81249" />
+      <TestMethod codeBase="D:\Repositories\softwareschmiede\6370286a-24b8-455e-9057-dcdd9accad7f\src\Softwareschmiede.Tests\bin\Debug\net11.0-windows10.0.17763.0\Softwareschmiede.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner3/netcore/" className="Softwareschmiede.Tests.App.Controls.TerminalControlTests" name="GetClipboardText_ClipboardAccessThrows_ReturnsEmptyString" />
+    </UnitTest>
+    <UnitTest name="Softwareschmiede.Tests.App.Controls.TerminalControlTests.ReadClipboardAndInsertAsync_Success_WritesEncodedBytesToInputStream" storage="d:\repositories\softwareschmiede\6370286a-24b8-455e-9057-dcdd9accad7f\src\softwareschmiede.tests\bin\debug\net11.0-windows10.0.17763.0\softwareschmiede.tests.dll" id="808e5885-8aa5-4bf7-0dd4-4a20bc9d7cd9">
+      <Execution id="efa72b40-84d2-4be2-a8fe-73607c1ec31b" />
+      <TestMethod codeBase="D:\Repositories\softwareschmiede\6370286a-24b8-455e-9057-dcdd9accad7f\src\Softwareschmiede.Tests\bin\Debug\net11.0-windows10.0.17763.0\Softwareschmiede.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner3/netcore/" className="Softwareschmiede.Tests.App.Controls.TerminalControlTests" name="ReadClipboardAndInsertAsync_Success_WritesEncodedBytesToInputStream" />
+    </UnitTest>
+    <UnitTest name="Softwareschmiede.Tests.App.Controls.TerminalControlTests.OnPreviewKeyDown_CtrlShiftC_CopiesSelectionWithoutCliInput" storage="d:\repositories\softwareschmiede\6370286a-24b8-455e-9057-dcdd9accad7f\src\softwareschmiede.tests\bin\debug\net11.0-windows10.0.17763.0\softwareschmiede.tests.dll" id="19fd7c42-fd8c-4f85-e96d-83a875bf153b">
+      <Execution id="8ce5aeaa-f62f-4436-b474-8e52e0c9e74b" />
+      <TestMethod codeBase="D:\Repositories\softwareschmiede\6370286a-24b8-455e-9057-dcdd9accad7f\src\Softwareschmiede.Tests\bin\Debug\net11.0-windows10.0.17763.0\Softwareschmiede.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner3/netcore/" className="Softwareschmiede.Tests.App.Controls.TerminalControlTests" name="OnPreviewKeyDown_CtrlShiftC_CopiesSelectionWithoutCliInput" />
+    </UnitTest>
+    <UnitTest name="Softwareschmiede.Tests.Application.Services.AiExecutionServiceTests.ProcessExited_ExitCodeZero_EndPersistedExecutionCompletedWithoutOverallstatusTo" storage="d:\repositories\softwareschmiede\6370286a-24b8-455e-9057-dcdd9accad7f\src\softwareschmiede.tests\bin\debug\net11.0-windows10.0.17763.0\softwareschmiede.tests.dll" id="3e370f4c-6d73-2c43-e9f7-1f4236e01f68">
+      <Execution id="db18bdef-7424-49fd-ad39-958ca7f1aff8" />
+      <TestMethod codeBase="D:\Repositories\softwareschmiede\6370286a-24b8-455e-9057-dcdd9accad7f\src\Softwareschmiede.Tests\bin\Debug\net11.0-windows10.0.17763.0\Softwareschmiede.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner3/netcore/" className="Softwareschmiede.Tests.Application.Services.AiExecutionServiceTests" name="ProcessExited_ExitCodeZero_EndPersistedExecutionCompletedWithoutOverallstatusTo" />
+    </UnitTest>
+    <UnitTest name="Softwareschmiede.Tests.Helpers.TempDirectoryCleanupTests.DeleteBestEffort_ProcessesToKill_KillsProcessAndDeletesDirectory" storage="d:\repositories\softwareschmiede\6370286a-24b8-455e-9057-dcdd9accad7f\src\softwareschmiede.tests\bin\debug\net11.0-windows10.0.17763.0\softwareschmiede.tests.dll" id="29b92bf8-7383-c4bd-1e74-7dda84b70506">
+      <Execution id="8558f009-40e2-4ba3-a098-635d14e91437" />
+      <TestMethod codeBase="D:\Repositories\softwareschmiede\6370286a-24b8-455e-9057-dcdd9accad7f\src\Softwareschmiede.Tests\bin\Debug\net11.0-windows10.0.17763.0\Softwareschmiede.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner3/netcore/" className="Softwareschmiede.Tests.Helpers.TempDirectoryCleanupTests" name="DeleteBestEffort_ProcessesToKill_KillsProcessAndDeletesDirectory" />
+    </UnitTest>
+    <UnitTest name="Softwareschmiede.Tests.Application.Services.AiExecutionServiceTests.StartCliAsync_ShouldReturnHandle_WhenPluginProvidesValidProcessStartInfo" storage="d:\repositories\softwareschmiede\6370286a-24b8-455e-9057-dcdd9accad7f\src\softwareschmiede.tests\bin\debug\net11.0-windows10.0.17763.0\softwareschmiede.tests.dll" id="dd5e4969-6cc4-9fdc-769d-5d720d542444">
+      <Execution id="4b1aec7c-4edd-4fca-b62a-2608f57a555a" />
+      <TestMethod codeBase="D:\Repositories\softwareschmiede\6370286a-24b8-455e-9057-dcdd9accad7f\src\Softwareschmiede.Tests\bin\Debug\net11.0-windows10.0.17763.0\Softwareschmiede.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner3/netcore/" className="Softwareschmiede.Tests.Application.Services.AiExecutionServiceTests" name="StartCliAsync_ShouldReturnHandle_WhenPluginProvidesValidProcessStartInfo" />
+    </UnitTest>
+    <UnitTest name="Softwareschmiede.Tests.App.Controls.TerminalControlTests.OnPreviewKeyDown_CtrlShiftV_SetsHandledTrue" storage="d:\repositories\softwareschmiede\6370286a-24b8-455e-9057-dcdd9accad7f\src\softwareschmiede.tests\bin\debug\net11.0-windows10.0.17763.0\softwareschmiede.tests.dll" id="ff222e22-1b76-b36d-1893-e7bce8f88ff5">
+      <Execution id="40418fb9-c8db-42ca-9f15-beb17a7c81b1" />
+      <TestMethod codeBase="D:\Repositories\softwareschmiede\6370286a-24b8-455e-9057-dcdd9accad7f\src\Softwareschmiede.Tests\bin\Debug\net11.0-windows10.0.17763.0\Softwareschmiede.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner3/netcore/" className="Softwareschmiede.Tests.App.Controls.TerminalControlTests" name="OnPreviewKeyDown_CtrlShiftV_SetsHandledTrue" />
+    </UnitTest>
+    <UnitTest name="Softwareschmiede.Tests.E2E.End2EndTest.ConPty_LifecycleAndReplay_E2E" storage="d:\repositories\softwareschmiede\6370286a-24b8-455e-9057-dcdd9accad7f\src\softwareschmiede.tests\bin\debug\net11.0-windows10.0.17763.0\softwareschmiede.tests.dll" id="1fe7737e-30dc-82ed-8c33-bd7b7acaac00">
+      <Execution id="5452837d-1797-4eab-b6ce-55b9d0261092" />
+      <TestMethod codeBase="D:\Repositories\softwareschmiede\6370286a-24b8-455e-9057-dcdd9accad7f\src\Softwareschmiede.Tests\bin\Debug\net11.0-windows10.0.17763.0\Softwareschmiede.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner3/netcore/" className="Softwareschmiede.Tests.E2E.End2EndTest" name="ConPty_LifecycleAndReplay_E2E" />
+    </UnitTest>
+    <UnitTest name="Softwareschmiede.Tests.App.Controls.TerminalControlTests.OnPreviewKeyDown_CtrlV_SetsHandledTrue" storage="d:\repositories\softwareschmiede\6370286a-24b8-455e-9057-dcdd9accad7f\src\softwareschmiede.tests\bin\debug\net11.0-windows10.0.17763.0\softwareschmiede.tests.dll" id="d08126be-9297-d22b-132b-3a7c66fc6c64">
+      <Execution id="56ecade8-83ad-4cc5-8b90-523dd1b16c09" />
+      <TestMethod codeBase="D:\Repositories\softwareschmiede\6370286a-24b8-455e-9057-dcdd9accad7f\src\Softwareschmiede.Tests\bin\Debug\net11.0-windows10.0.17763.0\Softwareschmiede.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner3/netcore/" className="Softwareschmiede.Tests.App.Controls.TerminalControlTests" name="OnPreviewKeyDown_CtrlV_SetsHandledTrue" />
+    </UnitTest>
+    <UnitTest name="Softwareschmiede.Tests.E2E.AppStartupLogInspectorTests.GetNewEntries_NoDirectory_ReturnsEmpty" storage="d:\repositories\softwareschmiede\6370286a-24b8-455e-9057-dcdd9accad7f\src\softwareschmiede.tests\bin\debug\net11.0-windows10.0.17763.0\softwareschmiede.tests.dll" id="9fbb2502-7103-047c-85b7-ae36a163282c">
+      <Execution id="c107deec-633e-4a93-b1f1-fada9d4b9e45" />
+      <TestMethod codeBase="D:\Repositories\softwareschmiede\6370286a-24b8-455e-9057-dcdd9accad7f\src\Softwareschmiede.Tests\bin\Debug\net11.0-windows10.0.17763.0\Softwareschmiede.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner3/netcore/" className="Softwareschmiede.Tests.E2E.AppStartupLogInspectorTests" name="GetNewEntries_NoDirectory_ReturnsEmpty" />
+    </UnitTest>
+    <UnitTest name="Softwareschmiede.Tests.App.Controls.TerminalControlTests.ReadClipboardAndInsertAsync_SessionSwitchesDuringPaste_WritesInSnapshotSession" storage="d:\repositories\softwareschmiede\6370286a-24b8-455e-9057-dcdd9accad7f\src\softwareschmiede.tests\bin\debug\net11.0-windows10.0.17763.0\softwareschmiede.tests.dll" id="5f70cb93-0cce-9729-4b38-b0212390ee87">
+      <Execution id="b6f5c6d0-8243-4bae-a8d5-63aaa49b1993" />
+      <TestMethod codeBase="D:\Repositories\softwareschmiede\6370286a-24b8-455e-9057-dcdd9accad7f\src\Softwareschmiede.Tests\bin\Debug\net11.0-windows10.0.17763.0\Softwareschmiede.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner3/netcore/" className="Softwareschmiede.Tests.App.Controls.TerminalControlTests" name="ReadClipboardAndInsertAsync_SessionSwitchesDuringPaste_WritesInSnapshotSession" />
+    </UnitTest>
+    <UnitTest name="Softwareschmiede.Tests.Application.Services.AiExecutionServiceTests.StartTerminalSessionAsync_SessionFailed_ReportsErrorInsteadStopped" storage="d:\repositories\softwareschmiede\6370286a-24b8-455e-9057-dcdd9accad7f\src\softwareschmiede.tests\bin\debug\net11.0-windows10.0.17763.0\softwareschmiede.tests.dll" id="c45cc0a9-c9d4-c2fd-7a42-c152ff8b3e28">
+      <Execution id="f8b8ad90-e988-4c0c-918f-8aef005ad02d" />
+      <TestMethod codeBase="D:\Repositories\softwareschmiede\6370286a-24b8-455e-9057-dcdd9accad7f\src\Softwareschmiede.Tests\bin\Debug\net11.0-windows10.0.17763.0\Softwareschmiede.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner3/netcore/" className="Softwareschmiede.Tests.Application.Services.AiExecutionServiceTests" name="StartTerminalSessionAsync_SessionFailed_ReportsErrorInsteadStopped" />
+    </UnitTest>
+    <UnitTest name="Softwareschmiede.Tests.E2E.End2EndTest.General_RepositoryAndWorkItems_E2E" storage="d:\repositories\softwareschmiede\6370286a-24b8-455e-9057-dcdd9accad7f\src\softwareschmiede.tests\bin\debug\net11.0-windows10.0.17763.0\softwareschmiede.tests.dll" id="160ff907-1a90-a1d1-b420-4acf0eeff737">
+      <Execution id="a66a2704-e448-4a85-97dc-e6c82e7660d0" />
+      <TestMethod codeBase="D:\Repositories\softwareschmiede\6370286a-24b8-455e-9057-dcdd9accad7f\src\Softwareschmiede.Tests\bin\Debug\net11.0-windows10.0.17763.0\Softwareschmiede.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner3/netcore/" className="Softwareschmiede.Tests.E2E.End2EndTest" name="General_RepositoryAndWorkItems_E2E" />
+    </UnitTest>
+    <UnitTest name="Softwareschmiede.Tests.E2E.End2EndTest.ReplayText_MarkAndCopyViaMouse_E2E" storage="d:\repositories\softwareschmiede\6370286a-24b8-455e-9057-dcdd9accad7f\src\softwareschmiede.tests\bin\debug\net11.0-windows10.0.17763.0\softwareschmiede.tests.dll" id="3a1192d0-376e-d14f-c08b-2b325a78fd22">
+      <Execution id="f2b3e4ae-9de0-4584-aaf8-11fb5e4b5a89" />
+      <TestMethod codeBase="D:\Repositories\softwareschmiede\6370286a-24b8-455e-9057-dcdd9accad7f\src\Softwareschmiede.Tests\bin\Debug\net11.0-windows10.0.17763.0\Softwareschmiede.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner3/netcore/" className="Softwareschmiede.Tests.E2E.End2EndTest" name="ReplayText_MarkAndCopyViaMouse_E2E" />
+    </UnitTest>
+    <UnitTest name="Softwareschmiede.Tests.Application.Services.AiExecutionServiceTests.StartTerminalSessionAsync_ParallelWorkItems_DisconnectsLogAfterWorkItemId" storage="d:\repositories\softwareschmiede\6370286a-24b8-455e-9057-dcdd9accad7f\src\softwareschmiede.tests\bin\debug\net11.0-windows10.0.17763.0\softwareschmiede.tests.dll" id="fa7e48cd-33e9-f4df-5476-f73509648588">
+      <Execution id="b99ff675-4bc2-4f76-84a7-24aabdd0a55d" />
+      <TestMethod codeBase="D:\Repositories\softwareschmiede\6370286a-24b8-455e-9057-dcdd9accad7f\src\Softwareschmiede.Tests\bin\Debug\net11.0-windows10.0.17763.0\Softwareschmiede.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner3/netcore/" className="Softwareschmiede.Tests.Application.Services.AiExecutionServiceTests" name="StartTerminalSessionAsync_ParallelWorkItems_DisconnectsLogAfterWorkItemId" />
+    </UnitTest>
+    <UnitTest name="Softwareschmiede.Tests.Application.Services.AiExecutionServiceTests.StartTerminalSessionAsync_PersistedSessionOutputAsCliOutput" storage="d:\repositories\softwareschmiede\6370286a-24b8-455e-9057-dcdd9accad7f\src\softwareschmiede.tests\bin\debug\net11.0-windows10.0.17763.0\softwareschmiede.tests.dll" id="5b6cd845-eaff-b48c-45f7-051f2e695057">
+      <Execution id="25850e51-2db6-4fb2-ae6e-c0a108cbfae2" />
+      <TestMethod codeBase="D:\Repositories\softwareschmiede\6370286a-24b8-455e-9057-dcdd9accad7f\src\Softwareschmiede.Tests\bin\Debug\net11.0-windows10.0.17763.0\Softwareschmiede.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner3/netcore/" className="Softwareschmiede.Tests.Application.Services.AiExecutionServiceTests" name="StartTerminalSessionAsync_PersistedSessionOutputAsCliOutput" />
+    </UnitTest>
+    <UnitTest name="Softwareschmiede.Tests.App.Controls.TerminalControlTests.ReadClipboardAndInsertAsync_ClipboardAccessThrows_LogsWarningAndContinues" storage="d:\repositories\softwareschmiede\6370286a-24b8-455e-9057-dcdd9accad7f\src\softwareschmiede.tests\bin\debug\net11.0-windows10.0.17763.0\softwareschmiede.tests.dll" id="656b3de5-598f-01b6-3660-713a6eed02dc">
+      <Execution id="cd8339e8-b6fb-405b-ace8-4b01da684511" />
+      <TestMethod codeBase="D:\Repositories\softwareschmiede\6370286a-24b8-455e-9057-dcdd9accad7f\src\Softwareschmiede.Tests\bin\Debug\net11.0-windows10.0.17763.0\Softwareschmiede.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner3/netcore/" className="Softwareschmiede.Tests.App.Controls.TerminalControlTests" name="ReadClipboardAndInsertAsync_ClipboardAccessThrows_LogsWarningAndContinues" />
+    </UnitTest>
+    <UnitTest name="Softwareschmiede.Tests.E2E.End2EndTest.General_Konsolenwiedergabe_E2E" storage="d:\repositories\softwareschmiede\6370286a-24b8-455e-9057-dcdd9accad7f\src\softwareschmiede.tests\bin\debug\net11.0-windows10.0.17763.0\softwareschmiede.tests.dll" id="d3aa03e6-15c9-a6b3-d2ec-f1b51e394780">
+      <Execution id="f2524617-aac6-4b77-a21c-f8a1a584fb3a" />
+      <TestMethod codeBase="D:\Repositories\softwareschmiede\6370286a-24b8-455e-9057-dcdd9accad7f\src\Softwareschmiede.Tests\bin\Debug\net11.0-windows10.0.17763.0\Softwareschmiede.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner3/netcore/" className="Softwareschmiede.Tests.E2E.End2EndTest" name="General_Konsolenwiedergabe_E2E" />
+    </UnitTest>
+    <UnitTest name="Softwareschmiede.Tests.E2E.End2EndTest.General_UpdateStartvarianten_E2E" storage="d:\repositories\softwareschmiede\6370286a-24b8-455e-9057-dcdd9accad7f\src\softwareschmiede.tests\bin\debug\net11.0-windows10.0.17763.0\softwareschmiede.tests.dll" id="35a1be71-5929-afc4-4ea3-c0dc6ce7db2b">
+      <Execution id="e381265c-9508-4517-9974-d7c2a547e156" />
+      <TestMethod codeBase="D:\Repositories\softwareschmiede\6370286a-24b8-455e-9057-dcdd9accad7f\src\Softwareschmiede.Tests\bin\Debug\net11.0-windows10.0.17763.0\Softwareschmiede.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner3/netcore/" className="Softwareschmiede.Tests.E2E.End2EndTest" name="General_UpdateStartvarianten_E2E" />
+    </UnitTest>
+    <UnitTest name="Softwareschmiede.Tests.E2E.End2EndTest.Simulator_PluginswitchProjectdefaultWorkitemstartAndNavigation_E2E" storage="d:\repositories\softwareschmiede\6370286a-24b8-455e-9057-dcdd9accad7f\src\softwareschmiede.tests\bin\debug\net11.0-windows10.0.17763.0\softwareschmiede.tests.dll" id="6ee0db3f-6b35-c017-b1c7-e545b30f4b49">
+      <Execution id="c7f24a4a-e07c-48ff-b959-a87e94dd541a" />
+      <TestMethod codeBase="D:\Repositories\softwareschmiede\6370286a-24b8-455e-9057-dcdd9accad7f\src\Softwareschmiede.Tests\bin\Debug\net11.0-windows10.0.17763.0\Softwareschmiede.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner3/netcore/" className="Softwareschmiede.Tests.E2E.End2EndTest" name="Simulator_PluginswitchProjectdefaultWorkitemstartAndNavigation_E2E" />
+    </UnitTest>
+    <UnitTest name="Softwareschmiede.Tests.Application.Services.AiExecutionServiceTests.ConPtyProcessExited_SubscriberThrows_LogsAndDoesNotCrash" storage="d:\repositories\softwareschmiede\6370286a-24b8-455e-9057-dcdd9accad7f\src\softwareschmiede.tests\bin\debug\net11.0-windows10.0.17763.0\softwareschmiede.tests.dll" id="690da870-18b8-350f-e0b0-f8b2ed8a04b7">
+      <Execution id="6c14158a-cb52-40b0-9154-2fe09e9d6e83" />
+      <TestMethod codeBase="D:\Repositories\softwareschmiede\6370286a-24b8-455e-9057-dcdd9accad7f\src\Softwareschmiede.Tests\bin\Debug\net11.0-windows10.0.17763.0\Softwareschmiede.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner3/netcore/" className="Softwareschmiede.Tests.Application.Services.AiExecutionServiceTests" name="ConPtyProcessExited_SubscriberThrows_LogsAndDoesNotCrash" />
+    </UnitTest>
+  </TestDefinitions>
+  <TestEntries>
+    <TestEntry testId="0187a4a5-dca2-bc18-2a18-5fcecd370a72" executionId="f3188c28-2edd-49b0-ba6e-9964f3c832e6" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="df9f3c1d-6290-ddb6-31c4-9342e0e6a44f" executionId="8d4f59c7-03d6-4290-93c0-65af7d71d36f" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="5b6cd845-eaff-b48c-45f7-051f2e695057" executionId="25850e51-2db6-4fb2-ae6e-c0a108cbfae2" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="24807c71-4302-f1e4-2d0f-145348717eb1" executionId="d8659bff-f921-4f80-b695-0fc8c575a981" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="808e5885-8aa5-4bf7-0dd4-4a20bc9d7cd9" executionId="efa72b40-84d2-4be2-a8fe-73607c1ec31b" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="52959b34-fb1a-1347-8593-5e88caacb8e0" executionId="266b874d-0148-4b86-8211-1543a8cde04d" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="5a39ed86-ebe6-1b99-9dbb-804b064eca0c" executionId="814ecf10-d19b-4c2b-bd9e-a9ace40d600b" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="5a95b975-de79-13e0-283c-3f8e8e82d4bc" executionId="b8ed811d-c376-450b-8df3-15d88b0c5e7f" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="afe215dd-4d17-06a9-74f8-84a18cda79b6" executionId="6fc10293-407d-42bd-9603-e15ac155e258" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="656b3de5-598f-01b6-3660-713a6eed02dc" executionId="cd8339e8-b6fb-405b-ace8-4b01da684511" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="160ff907-1a90-a1d1-b420-4acf0eeff737" executionId="a66a2704-e448-4a85-97dc-e6c82e7660d0" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="2d72145c-4fb6-9d0b-b862-9f309bf8f11a" executionId="4b424d39-fec3-4729-9242-dd028925ab43" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="2b13532d-663d-504f-e17e-300403e92e78" executionId="b9eb6423-ed1e-49ad-835a-19571ba81249" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="c5d9ec48-3267-f209-2aa1-c40f6feb79c3" executionId="5fd756ba-591d-4790-8a81-4a4d48ab9902" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="1b47e86c-f94c-b3ef-cc8f-52960c0cdbe8" executionId="f6b5078e-23bd-4b9b-83f7-6eaff87f2434" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="ff222e22-1b76-b36d-1893-e7bce8f88ff5" executionId="40418fb9-c8db-42ca-9f15-beb17a7c81b1" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="2054cee0-5180-dbd8-24f4-79855317b1c1" executionId="3328b0b7-f07f-4539-aa9a-b4b8bd588955" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="d5f586e1-5cfc-49e9-bf75-7ff527ae722c" executionId="27a4331e-5e0e-4244-8f5b-322c66802c2b" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="4e929309-a678-89a4-1235-273abfa7a3a3" executionId="bb303774-4cd9-4775-bb59-80d59eaedefc" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="efef1695-0714-6156-a19d-a2f530e2f0da" executionId="b3030576-bfd0-4c77-a4c3-fdc1faddd4d8" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="3e370f4c-6d73-2c43-e9f7-1f4236e01f68" executionId="db18bdef-7424-49fd-ad39-958ca7f1aff8" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="86f74bde-ff6a-7a89-001c-0410f661f22f" executionId="081db394-71db-4a0a-859b-bcc60e952dbf" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="b6a7aef4-a3fa-634f-0b89-5cd69543270d" executionId="d7247e77-4044-473a-9d33-d2ce54b8e471" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="d858140b-2945-9440-da5c-6b7f72486971" executionId="e66800e0-bb73-4508-b191-87541563e72d" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="ba96e0a8-b1f4-0fde-5e7d-b3b886b89893" executionId="28cd1ece-5acf-411e-8f55-80a4cf129eae" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="5f70cb93-0cce-9729-4b38-b0212390ee87" executionId="b6f5c6d0-8243-4bae-a8d5-63aaa49b1993" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="130e334a-1700-e185-e418-bfe7151c0c91" executionId="d8b92ab4-ede9-4125-a541-ca2fb4bc54e3" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="f52613ec-df23-68c4-2722-e43a34fdf47d" executionId="6e663240-2e99-4e58-9dfd-5eb15bf46dd5" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="15b8ca91-b339-e42c-93a1-3f649627ae9a" executionId="65854732-4169-4158-8698-813cbc7893d7" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="d3aa03e6-15c9-a6b3-d2ec-f1b51e394780" executionId="f2524617-aac6-4b77-a21c-f8a1a584fb3a" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="9dbea0d9-a9e5-dcf7-06e8-caab182fc9bc" executionId="578d666e-54a9-4b8c-ae5a-659a3928d203" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="d12226bf-6a43-14e1-3248-0e0f1a60f934" executionId="e2ad3d67-753b-4f0f-aa63-4bbc066e2c88" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="fa7e48cd-33e9-f4df-5476-f73509648588" executionId="b99ff675-4bc2-4f76-84a7-24aabdd0a55d" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="25cd9bab-9afd-ba5e-3554-044f1b42b8f3" executionId="dccc37bf-1038-4de2-b60f-3c3d82695145" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="bb6e04ae-a803-0b41-d4bb-54acad558fa4" executionId="310adc41-8949-4875-813b-260ac88e01f8" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="2826b394-011d-3031-5fb8-abe1a76badb4" executionId="7c90f28f-a37b-4345-8d0e-b952fd15e99e" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="c45cc0a9-c9d4-c2fd-7a42-c152ff8b3e28" executionId="f8b8ad90-e988-4c0c-918f-8aef005ad02d" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="2ee7436c-3c5c-cd4d-e504-27a3d7ec0d71" executionId="9a4d2b5b-89dd-4ccd-9ab5-b945764ece5d" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="29b92bf8-7383-c4bd-1e74-7dda84b70506" executionId="8558f009-40e2-4ba3-a098-635d14e91437" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="9deac719-dbd8-4d2e-2643-cdbdd46b5d24" executionId="5a1e2697-dd94-4cc3-9755-95f4e142f330" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="3a1192d0-376e-d14f-c08b-2b325a78fd22" executionId="f2b3e4ae-9de0-4584-aaf8-11fb5e4b5a89" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="690da870-18b8-350f-e0b0-f8b2ed8a04b7" executionId="6c14158a-cb52-40b0-9154-2fe09e9d6e83" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="7ef0410e-a9b3-e4d3-6fff-8946fd8526db" executionId="0b8c5252-7080-473d-b8f2-f42dc6364d5a" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="4c917f72-9af7-6270-4f42-e148f3bb9c97" executionId="892c4473-2b95-4960-93cc-96f2eab8fb5e" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="d08126be-9297-d22b-132b-3a7c66fc6c64" executionId="56ecade8-83ad-4cc5-8b90-523dd1b16c09" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="2b64689d-4f00-de88-c093-9d06ab0aea88" executionId="12468da5-da14-4298-8076-8897d71e5a6f" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="597d967d-4bb5-9da2-a988-9f065eb00485" executionId="bf752500-764c-485b-879b-1f4d904c98b6" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="6ee0db3f-6b35-c017-b1c7-e545b30f4b49" executionId="c7f24a4a-e07c-48ff-b959-a87e94dd541a" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="cc243721-ccf1-a3a1-a183-6e21dc76c9a6" executionId="e0c1ec71-5f61-4946-9cef-df13f9186d60" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="19fd7c42-fd8c-4f85-e96d-83a875bf153b" executionId="8ce5aeaa-f62f-4436-b474-8e52e0c9e74b" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="dd5e4969-6cc4-9fdc-769d-5d720d542444" executionId="4b1aec7c-4edd-4fca-b62a-2608f57a555a" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="6c69a8ea-c82e-aab3-f15b-8d0ff0fd84a7" executionId="0aa3b906-38b3-4fa2-82c4-a60193ebcdbd" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="321d59de-a596-d832-a06c-e892a53d6ec2" executionId="b87f33ce-6ffb-4dd4-9583-70b223e9dc27" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="585225a1-c6d2-2f04-9d0f-d2f88ac870f9" executionId="26793ca6-8079-4b7b-93ff-5bd521562fa0" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="a62fd63d-0a9f-f1f9-8e60-ef49c43d3242" executionId="6c507852-60f2-4d27-9c90-28775a7e62a1" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="35a1be71-5929-afc4-4ea3-c0dc6ce7db2b" executionId="e381265c-9508-4517-9974-d7c2a547e156" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="52eeddba-be89-3f91-ca55-93ed9e2df38b" executionId="d48596b1-5d85-4544-a96b-9575b6988c43" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="0fbdccf6-5146-fb99-3517-27dc8581bca7" executionId="8aef53fb-222a-4199-b6fb-7cfa9d2224fe" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="86814a1f-5321-655f-bf38-6e70c7da1002" executionId="879ae7fd-b803-4601-9342-48257b92eb75" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="2e2a0b7c-1c43-0886-f0d1-1d09e04fd6d0" executionId="11544ea4-6301-4083-b977-c46396d4dbd6" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="8f9f55f6-107a-ba58-c78d-3d5ab614e09b" executionId="1f1ad335-983e-4bd2-b347-5fa12c3dffe1" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="28f0765b-bd35-ef3f-aa37-cda960980fbb" executionId="a972772f-242e-44ff-875b-57c99096c884" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="52090d3f-96d3-4d3c-d144-cc459860a670" executionId="ad195b4e-f8f6-4d50-b3f2-99e7f8df9625" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="e4d6b5d8-9e3d-7b65-3b0b-19fc03c46f3d" executionId="6d82fb35-2464-4397-906e-94a792b3fd52" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="f67acbb4-79a8-9478-0506-df8da418a538" executionId="443baa79-20d9-48de-b3e4-130f11c11a67" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="df6552e7-c185-5ad2-84ee-3f83b74756f1" executionId="02dab484-bda5-4958-831c-eb91eb21ed09" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="9fbb2502-7103-047c-85b7-ae36a163282c" executionId="c107deec-633e-4a93-b1f1-fada9d4b9e45" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="a549a94e-d430-0f28-2c36-3f2ec3ccd238" executionId="f2c65716-d5ec-4baa-b39f-ccf9c6027c39" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="626153dd-3133-a72c-1cb5-47687651b5ba" executionId="76342d82-ad77-49bd-81cb-05897060ca40" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="ec226011-8ccb-c7ea-e0d3-fedaa2b3983a" executionId="4b5aa95b-7e14-44ed-acea-90b974a2e1bd" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="6c6205bd-0460-1900-1fe8-9b011479d826" executionId="ffaf1f83-5fff-4180-bed2-3c309dd4cf49" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="7642bc76-711c-0b21-0520-e0fdb0ca5f8a" executionId="2f7e1cd6-8de7-472d-855c-51da7cabf70e" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="1fe7737e-30dc-82ed-8c33-bd7b7acaac00" executionId="5452837d-1797-4eab-b6ce-55b9d0261092" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="080e5cfb-5500-3cb2-de0f-d7cfb2356b41" executionId="1a22605c-e2fb-4533-89a0-af5fe16db0df" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="7837a351-9cb6-ba81-9b2f-4214f9400b7a" executionId="4ea948a6-c43d-48d6-9e8d-c0e8afd58165" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="db3d871a-379a-83d4-76b1-45a0f752e7ab" executionId="cdb7764e-8e0d-40f1-8de0-1c2050dd353f" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+  </TestEntries>
+  <TestLists>
+    <TestList name="Ergebnisse nicht in einer Liste" id="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestList name="Alle geladenen Ergebnisse" id="19431567-8539-422a-85d7-44ee4e166bda" />
+  </TestLists>
+  <ResultSummary outcome="Failed">
+    <Counters total="76" executed="54" passed="53" failed="1" error="0" timeout="0" aborted="0" inconclusive="0" passedButRunAborted="0" notRunnable="0" notExecuted="0" disconnected="0" warning="0" completed="0" inProgress="0" pending="0" />
+    <Output>
+      <StdOut>[xUnit.net 00:00:00.00] xUnit.net VSTest Adapter v4.0.1+0f7d528729 (64-bit .NET 11.0.0)&#xD;
+[xUnit.net 00:00:00.24]   Discovering: Softwareschmiede.Tests&#xD;
+[xUnit.net 00:00:01.04]   Discovered:  Softwareschmiede.Tests&#xD;
+[xUnit.net 00:00:01.19]   Starting:    Softwareschmiede.Tests&#xD;
+[xUnit.net 00:00:52.78]       Moq.MockException : ein Fehler beim Zwischenablage-Einfügen muss geloggt werden statt still verworfen zu werden&#xD;
+[xUnit.net 00:00:52.79]       Expected invocation on the mock at least once, but was never performed: l =&gt; l.Log&lt;It.IsAnyType&gt;(It.Is&lt;LogLevel&gt;(lvl =&gt; (int)lvl == 3), It.IsAny&lt;EventId&gt;(), It.IsAny&lt;It.IsAnyType&gt;(), It.IsAny&lt;Exception&gt;(), It.IsAny&lt;Func&lt;It.IsAnyType, Exception, string&gt;&gt;())&#xD;
+[xUnit.net 00:00:52.79]       &#xD;
+[xUnit.net 00:00:52.79]       Performed invocations:&#xD;
+[xUnit.net 00:00:52.79]       &#xD;
+[xUnit.net 00:00:52.79]          Mock&lt;ILogger&lt;TerminalControl&gt;:1&gt; (l):&#xD;
+[xUnit.net 00:00:52.79]          No invocations performed.&#xD;
+[xUnit.net 00:00:52.79]       &#xD;
+[xUnit.net 00:00:52.79]       Stack Trace:&#xD;
+[xUnit.net 00:00:52.79]         /_/src/Moq/Mock.cs(332,0): at Moq.Mock.Verify(Mock mock, LambdaExpression expression, Times times, String failMessage)&#xD;
+[xUnit.net 00:00:52.79]         /_/src/Moq/Mock`1.cs(777,0): at Moq.Mock`1.Verify(Expression`1 expression, Times times, String failMessage)&#xD;
+[xUnit.net 00:00:52.79]         D:\Repositories\softwareschmiede\6370286a-24b8-455e-9057-dcdd9accad7f\src\Softwareschmiede.Tests\App\Controls\TerminalControlTests.ClipboardPaste.cs(191,0): at Softwareschmiede.Tests.App.Controls.TerminalControlTests.ReadClipboardAndInsertAsync_ClipboardAccessThrows_LogsWarningAndContinues()&#xD;
+[xUnit.net 00:00:52.79]            at System.Reflection.MethodBaseInvoker.InterpretedInvoke_Method(Object obj, IntPtr* args)&#xD;
+[xUnit.net 00:00:52.79]            at System.Reflection.MethodBaseInvoker.InvokeWithNoArgs(Object obj, BindingFlags invokeAttr)&#xD;
+timeout: invalid time interval '/t'&#xD;
+Try 'timeout --help' for more information.&#xD;
+timeout: invalid time interval '/t'&#xD;
+Try 'timeout --help' for more information.&#xD;
+timeout: invalid time interval '/t'&#xD;
+Try 'timeout --help' for more information.&#xD;
+timeout: invalid time interval '/t'&#xD;
+Try 'timeout --help' for more information.&#xD;
+timeout: invalid time interval '/t'&#xD;
+Try 'timeout --help' for more information.&#xD;
+[xUnit.net 00:01:06.84]       Umgebungsvariable SOFTWARESCHMIEDE_SKIP_WPF_E2E_TESTS=1 gesetzt - keine interaktive Windows-Desktop-Session in dieser Ausführungsumgebung (z. B. GitHub-gehosteter CI-Runner oder Sandbox); echte Fenster-E2E-Tests werden übersprungen statt mit TimeoutException zu scheitern.&#xD;
+[xUnit.net 00:01:06.90]       Umgebungsvariable SOFTWARESCHMIEDE_SKIP_WPF_E2E_TESTS=1 gesetzt - keine interaktive Windows-Desktop-Session in dieser Ausführungsumgebung (z. B. GitHub-gehosteter CI-Runner oder Sandbox); echte Fenster-E2E-Tests werden übersprungen statt mit TimeoutException zu scheitern.&#xD;
+[xUnit.net 00:01:06.96]       Umgebungsvariable SOFTWARESCHMIEDE_SKIP_WPF_E2E_TESTS=1 gesetzt - keine interaktive Windows-Desktop-Session in dieser Ausführungsumgebung (z. B. GitHub-gehosteter CI-Runner oder Sandbox); echte Fenster-E2E-Tests werden übersprungen statt mit TimeoutException zu scheitern.&#xD;
+[xUnit.net 00:01:07.02]       Umgebungsvariable SOFTWARESCHMIEDE_SKIP_CONPTY_TESTS=1 gesetzt (siehe CLAUDE.md, Abschnitt Testing) - bestätigte Sandbox-Limitation dieses Ausführungskontexts, keine automatische Erkennung.&#xD;
+[xUnit.net 00:01:07.08]       Umgebungsvariable SOFTWARESCHMIEDE_SKIP_WPF_E2E_TESTS=1 gesetzt - keine interaktive Windows-Desktop-Session in dieser Ausführungsumgebung (z. B. GitHub-gehosteter CI-Runner oder Sandbox); echte Fenster-E2E-Tests werden übersprungen statt mit TimeoutException zu scheitern.&#xD;
+[xUnit.net 00:01:07.13]       Umgebungsvariable SOFTWARESCHMIEDE_SKIP_CONPTY_TESTS=1 gesetzt (siehe CLAUDE.md, Abschnitt Testing) - bestätigte Sandbox-Limitation dieses Ausführungskontexts, keine automatische Erkennung.&#xD;
+[xUnit.net 00:01:07.19]       Umgebungsvariable SOFTWARESCHMIEDE_SKIP_WPF_E2E_TESTS=1 gesetzt - keine interaktive Windows-Desktop-Session in dieser Ausführungsumgebung (z. B. GitHub-gehosteter CI-Runner oder Sandbox); echte Fenster-E2E-Tests werden übersprungen statt mit TimeoutException zu scheitern.&#xD;
+[xUnit.net 00:01:07.25]       Umgebungsvariable SOFTWARESCHMIEDE_SKIP_WPF_E2E_TESTS=1 gesetzt - keine interaktive Windows-Desktop-Session in dieser Ausführungsumgebung (z. B. GitHub-gehosteter CI-Runner oder Sandbox); echte Fenster-E2E-Tests werden übersprungen statt mit TimeoutException zu scheitern.&#xD;
+[xUnit.net 00:01:07.31]       Umgebungsvariable SOFTWARESCHMIEDE_SKIP_WPF_E2E_TESTS=1 gesetzt - keine interaktive Windows-Desktop-Session in dieser Ausführungsumgebung (z. B. GitHub-gehosteter CI-Runner oder Sandbox); echte Fenster-E2E-Tests werden übersprungen statt mit TimeoutException zu scheitern.&#xD;
+Der Test "Softwareschmiede.Tests.E2E.ProjectDetailE2ETests.ProjectDetailScenarios" wurde im Testlauf übersprungen.&#xD;
+Der Test "Softwareschmiede.Tests.E2E.E2E_RepositoryInitializationConfigTests.InitializationscriptConfiguration" wurde im Testlauf übersprungen.&#xD;
+Der Test "Softwareschmiede.Tests.E2E.End2EndTest.General_ViewNavigation_E2E" wurde im Testlauf übersprungen.&#xD;
+Der Test "Softwareschmiede.Tests.E2E.End2EndTest.ConPty_LifecycleAndReplay_E2E" wurde im Testlauf übersprungen.&#xD;
+Der Test "Softwareschmiede.Tests.E2E.End2EndTest.Simulator_PluginswitchProjectdefaultWorkitemstartAndNavigation_E2E" wurde im Testlauf übersprungen.&#xD;
+Der Test "Softwareschmiede.Tests.E2E.End2EndTest.ConPty_FurtherLifecycleScenarios_E2E" wurde im Testlauf übersprungen.&#xD;
+Der Test "Softwareschmiede.Tests.E2E.End2EndTest.ReplayText_MarkAndCopyViaMouse_E2E" wurde im Testlauf übersprungen.&#xD;
+Der Test "Softwareschmiede.Tests.E2E.End2EndTest.General_Konsolenwiedergabe_E2E" wurde im Testlauf übersprungen.&#xD;
+Der Test "Softwareschmiede.Tests.E2E.End2EndTest.ReplayText_CopyShortcutWithFocusedSelection_E2E" wurde im Testlauf übersprungen.&#xD;
+[xUnit.net 00:01:09.61]       Umgebungsvariable SOFTWARESCHMIEDE_SKIP_WPF_E2E_TESTS=1 gesetzt - keine interaktive Windows-Desktop-Session in dieser Ausführungsumgebung (z. B. GitHub-gehosteter CI-Runner oder Sandbox); echte Fenster-E2E-Tests werden übersprungen statt mit TimeoutException zu scheitern.&#xD;
+Der Test "Softwareschmiede.Tests.E2E.End2EndTest.General_UpdateStartvarianten_E2E" wurde im Testlauf übersprungen.&#xD;
+[xUnit.net 00:01:09.67]       Umgebungsvariable SOFTWARESCHMIEDE_SKIP_WPF_E2E_TESTS=1 gesetzt - keine interaktive Windows-Desktop-Session in dieser Ausführungsumgebung (z. B. GitHub-gehosteter CI-Runner oder Sandbox); echte Fenster-E2E-Tests werden übersprungen statt mit TimeoutException zu scheitern.&#xD;
+[xUnit.net 00:01:09.73]       Umgebungsvariable SOFTWARESCHMIEDE_SKIP_WPF_E2E_TESTS=1 gesetzt - keine interaktive Windows-Desktop-Session in dieser Ausführungsumgebung (z. B. GitHub-gehosteter CI-Runner oder Sandbox); echte Fenster-E2E-Tests werden übersprungen statt mit TimeoutException zu scheitern.&#xD;
+[xUnit.net 00:01:09.80]       Umgebungsvariable SOFTWARESCHMIEDE_SKIP_CONPTY_TESTS=1 gesetzt (siehe CLAUDE.md, Abschnitt Testing) - bestätigte Sandbox-Limitation dieses Ausführungskontexts, keine automatische Erkennung.&#xD;
+Der Test "Softwareschmiede.Tests.E2E.End2EndTest.General_AutoShutdown_E2E" wurde im Testlauf übersprungen.&#xD;
+Der Test "Softwareschmiede.Tests.E2E.End2EndTest.General_BaseAndSettings_E2E" wurde im Testlauf übersprungen.&#xD;
+Der Test "Softwareschmiede.Tests.E2E.End2EndTest.TerminalText_LiveMarkCopyAndKeepSelection_E2E" wurde im Testlauf übersprungen.&#xD;
+[xUnit.net 00:01:11.25]       Umgebungsvariable SOFTWARESCHMIEDE_SKIP_WPF_E2E_TESTS=1 gesetzt - keine interaktive Windows-Desktop-Session in dieser Ausführungsumgebung (z. B. GitHub-gehosteter CI-Runner oder Sandbox); echte Fenster-E2E-Tests werden übersprungen statt mit TimeoutException zu scheitern.&#xD;
+[xUnit.net 00:01:11.31]       Umgebungsvariable SOFTWARESCHMIEDE_SKIP_CONPTY_TESTS=1 gesetzt (siehe CLAUDE.md, Abschnitt Testing) - bestätigte Sandbox-Limitation dieses Ausführungskontexts, keine automatische Erkennung.&#xD;
+[xUnit.net 00:01:11.37]       Umgebungsvariable SOFTWARESCHMIEDE_SKIP_WPF_E2E_TESTS=1 gesetzt - keine interaktive Windows-Desktop-Session in dieser Ausführungsumgebung (z. B. GitHub-gehosteter CI-Runner oder Sandbox); echte Fenster-E2E-Tests werden übersprungen statt mit TimeoutException zu scheitern.&#xD;
+[xUnit.net 00:01:11.44]       Umgebungsvariable SOFTWARESCHMIEDE_SKIP_WPF_E2E_TESTS=1 gesetzt - keine interaktive Windows-Desktop-Session in dieser Ausführungsumgebung (z. B. GitHub-gehosteter CI-Runner oder Sandbox); echte Fenster-E2E-Tests werden übersprungen statt mit TimeoutException zu scheitern.&#xD;
+[xUnit.net 00:01:11.50]       Umgebungsvariable SOFTWARESCHMIEDE_SKIP_WPF_E2E_TESTS=1 gesetzt - keine interaktive Windows-Desktop-Session in dieser Ausführungsumgebung (z. B. GitHub-gehosteter CI-Runner oder Sandbox); echte Fenster-E2E-Tests werden übersprungen statt mit TimeoutException zu scheitern.&#xD;
+[xUnit.net 00:01:11.56]       Umgebungsvariable SOFTWARESCHMIEDE_SKIP_WPF_E2E_TESTS=1 gesetzt - keine interaktive Windows-Desktop-Session in dieser Ausführungsumgebung (z. B. GitHub-gehosteter CI-Runner oder Sandbox); echte Fenster-E2E-Tests werden übersprungen statt mit TimeoutException zu scheitern.&#xD;
+[xUnit.net 00:01:11.63]       Umgebungsvariable SOFTWARESCHMIEDE_SKIP_WPF_E2E_TESTS=1 gesetzt - keine interaktive Windows-Desktop-Session in dieser Ausführungsumgebung (z. B. GitHub-gehosteter CI-Runner oder Sandbox); echte Fenster-E2E-Tests werden übersprungen statt mit TimeoutException zu scheitern.&#xD;
+[xUnit.net 00:01:11.72]       Umgebungsvariable SOFTWARESCHMIEDE_SKIP_WPF_E2E_TESTS=1 gesetzt - keine interaktive Windows-Desktop-Session in dieser Ausführungsumgebung (z. B. GitHub-gehosteter CI-Runner oder Sandbox); echte Fenster-E2E-Tests werden übersprungen statt mit TimeoutException zu scheitern.&#xD;
+[xUnit.net 00:01:11.78]       Umgebungsvariable SOFTWARESCHMIEDE_SKIP_CONPTY_TESTS=1 gesetzt (siehe CLAUDE.md, Abschnitt Testing) - bestätigte Sandbox-Limitation dieses Ausführungskontexts, keine automatische Erkennung.&#xD;
+Der Test "Softwareschmiede.Tests.E2E.End2EndTest.General_UpdateFixtureSmoke_E2E" wurde im Testlauf übersprungen.&#xD;
+Der Test "Softwareschmiede.Tests.E2E.End2EndTest.ConPty_SessionReattach_NoDoubleoutput_E2E" wurde im Testlauf übersprungen.&#xD;
+Der Test "Softwareschmiede.Tests.E2E.End2EndTest.General_RepositoryAndWorkItems_E2E" wurde im Testlauf übersprungen.&#xD;
+Der Test "Softwareschmiede.Tests.E2E.ScmEventsE2ETests.ScmEvents_RepositoryResolution_StaysWithinBudgetAndGates_OnRateLimit" wurde im Testlauf übersprungen.&#xD;
+Der Test "Softwareschmiede.Tests.E2E.ScmEventsE2ETests.ScmEvents_NewIssueWithTriggerComment_CreatesSingleTask_E2E" wurde im Testlauf übersprungen.&#xD;
+Der Test "Softwareschmiede.Tests.E2E.ScmEventsE2ETests.ScmEvents_QueueReceptionDispatchAndReplies_UseRealPipeline" wurde im Testlauf übersprungen.&#xD;
+Der Test "Softwareschmiede.Tests.E2E.WpfE2ETests.WpfBaseScenarios" wurde im Testlauf übersprungen.&#xD;
+Der Test "Softwareschmiede.Tests.E2E.E2E_RepositoryManagementTests.BaseBranchManagement" wurde im Testlauf übersprungen.&#xD;
+Der Test "Softwareschmiede.Tests.E2E.E2E_RepositoryInitializationExecutionTests.InitializationscriptExecution" wurde im Testlauf übersprungen.&#xD;
+[xUnit.net 00:01:13.69]   Finished:    Softwareschmiede.Tests (ID = '4ae183b5d956b84384166083af5f7e1a25557e09768a38123582ce15f7fa61c5')&#xD;
+</StdOut>
+    </Output>
+    <RunInfos>
+      <RunInfo computerName="DESKTOP-CM8OBSG" outcome="Error" timestamp="2026-11-30T05:08:52.4594975+01:00">
+        <Text>[xUnit.net 00:00:52.78]     Softwareschmiede.Tests.App.Controls.TerminalControlTests.ReadClipboardAndInsertAsync_ClipboardAccessThrows_LogsWarningAndContinues [FAIL]</Text>
+      </RunInfo>
+      <RunInfo computerName="DESKTOP-CM8OBSG" outcome="Warning" timestamp="2026-11-30T05:09:06.5135333+01:00">
+        <Text>[xUnit.net 00:01:06.84]     Softwareschmiede.Tests.E2E.ProjectDetailE2ETests.ProjectDetailScenarios [SKIP]</Text>
+      </RunInfo>
+      <RunInfo computerName="DESKTOP-CM8OBSG" outcome="Warning" timestamp="2026-11-30T05:09:06.5749598+01:00">
+        <Text>[xUnit.net 00:01:06.90]     Softwareschmiede.Tests.E2E.E2E_RepositoryInitializationConfigTests.InitializationscriptConfiguration [SKIP]</Text>
+      </RunInfo>
+      <RunInfo computerName="DESKTOP-CM8OBSG" outcome="Warning" timestamp="2026-11-30T05:09:06.6352344+01:00">
+        <Text>[xUnit.net 00:01:06.96]     Softwareschmiede.Tests.E2E.End2EndTest.General_ViewNavigation_E2E [SKIP]</Text>
+      </RunInfo>
+      <RunInfo computerName="DESKTOP-CM8OBSG" outcome="Warning" timestamp="2026-11-30T05:09:06.6947446+01:00">
+        <Text>[xUnit.net 00:01:07.02]     Softwareschmiede.Tests.E2E.End2EndTest.ConPty_LifecycleAndReplay_E2E [SKIP]</Text>
+      </RunInfo>
+      <RunInfo computerName="DESKTOP-CM8OBSG" outcome="Warning" timestamp="2026-11-30T05:09:06.7511505+01:00">
+        <Text>[xUnit.net 00:01:07.08]     Softwareschmiede.Tests.E2E.End2EndTest.Simulator_PluginswitchProjectdefaultWorkitemstartAndNavigation_E2E [SKIP]</Text>
+      </RunInfo>
+      <RunInfo computerName="DESKTOP-CM8OBSG" outcome="Warning" timestamp="2026-11-30T05:09:06.8095803+01:00">
+        <Text>[xUnit.net 00:01:07.13]     Softwareschmiede.Tests.E2E.End2EndTest.ConPty_FurtherLifecycleScenarios_E2E [SKIP]</Text>
+      </RunInfo>
+      <RunInfo computerName="DESKTOP-CM8OBSG" outcome="Warning" timestamp="2026-11-30T05:09:06.8690635+01:00">
+        <Text>[xUnit.net 00:01:07.19]     Softwareschmiede.Tests.E2E.End2EndTest.ReplayText_MarkAndCopyViaMouse_E2E [SKIP]</Text>
+      </RunInfo>
+      <RunInfo computerName="DESKTOP-CM8OBSG" outcome="Warning" timestamp="2026-11-30T05:09:06.9260368+01:00">
+        <Text>[xUnit.net 00:01:07.25]     Softwareschmiede.Tests.E2E.End2EndTest.General_Konsolenwiedergabe_E2E [SKIP]</Text>
+      </RunInfo>
+      <RunInfo computerName="DESKTOP-CM8OBSG" outcome="Warning" timestamp="2026-11-30T05:09:06.9888020+01:00">
+        <Text>[xUnit.net 00:01:07.31]     Softwareschmiede.Tests.E2E.End2EndTest.ReplayText_CopyShortcutWithFocusedSelection_E2E [SKIP]</Text>
+      </RunInfo>
+      <RunInfo computerName="DESKTOP-CM8OBSG" outcome="Warning" timestamp="2026-11-30T05:09:09.2859751+01:00">
+        <Text>[xUnit.net 00:01:09.61]     Softwareschmiede.Tests.E2E.End2EndTest.General_UpdateStartvarianten_E2E [SKIP]</Text>
+      </RunInfo>
+      <RunInfo computerName="DESKTOP-CM8OBSG" outcome="Warning" timestamp="2026-11-30T05:09:09.3474348+01:00">
+        <Text>[xUnit.net 00:01:09.67]     Softwareschmiede.Tests.E2E.End2EndTest.General_AutoShutdown_E2E [SKIP]</Text>
+      </RunInfo>
+      <RunInfo computerName="DESKTOP-CM8OBSG" outcome="Warning" timestamp="2026-11-30T05:09:09.4085614+01:00">
+        <Text>[xUnit.net 00:01:09.73]     Softwareschmiede.Tests.E2E.End2EndTest.General_BaseAndSettings_E2E [SKIP]</Text>
+      </RunInfo>
+      <RunInfo computerName="DESKTOP-CM8OBSG" outcome="Warning" timestamp="2026-11-30T05:09:09.4717614+01:00">
+        <Text>[xUnit.net 00:01:09.80]     Softwareschmiede.Tests.E2E.End2EndTest.TerminalText_LiveMarkCopyAndKeepSelection_E2E [SKIP]</Text>
+      </RunInfo>
+      <RunInfo computerName="DESKTOP-CM8OBSG" outcome="Warning" timestamp="2026-11-30T05:09:10.9267610+01:00">
+        <Text>[xUnit.net 00:01:11.25]     Softwareschmiede.Tests.E2E.End2EndTest.General_UpdateFixtureSmoke_E2E [SKIP]</Text>
+      </RunInfo>
+      <RunInfo computerName="DESKTOP-CM8OBSG" outcome="Warning" timestamp="2026-11-30T05:09:10.9893207+01:00">
+        <Text>[xUnit.net 00:01:11.31]     Softwareschmiede.Tests.E2E.End2EndTest.ConPty_SessionReattach_NoDoubleoutput_E2E [SKIP]</Text>
+      </RunInfo>
+      <RunInfo computerName="DESKTOP-CM8OBSG" outcome="Warning" timestamp="2026-11-30T05:09:11.0474067+01:00">
+        <Text>[xUnit.net 00:01:11.37]     Softwareschmiede.Tests.E2E.End2EndTest.General_RepositoryAndWorkItems_E2E [SKIP]</Text>
+      </RunInfo>
+      <RunInfo computerName="DESKTOP-CM8OBSG" outcome="Warning" timestamp="2026-11-30T05:09:11.1103499+01:00">
+        <Text>[xUnit.net 00:01:11.44]     Softwareschmiede.Tests.E2E.ScmEventsE2ETests.ScmEvents_RepositoryResolution_StaysWithinBudgetAndGates_OnRateLimit [SKIP]</Text>
+      </RunInfo>
+      <RunInfo computerName="DESKTOP-CM8OBSG" outcome="Warning" timestamp="2026-11-30T05:09:11.1702623+01:00">
+        <Text>[xUnit.net 00:01:11.50]     Softwareschmiede.Tests.E2E.ScmEventsE2ETests.ScmEvents_NewIssueWithTriggerComment_CreatesSingleTask_E2E [SKIP]</Text>
+      </RunInfo>
+      <RunInfo computerName="DESKTOP-CM8OBSG" outcome="Warning" timestamp="2026-11-30T05:09:11.2395649+01:00">
+        <Text>[xUnit.net 00:01:11.56]     Softwareschmiede.Tests.E2E.ScmEventsE2ETests.ScmEvents_QueueReceptionDispatchAndReplies_UseRealPipeline [SKIP]</Text>
+      </RunInfo>
+      <RunInfo computerName="DESKTOP-CM8OBSG" outcome="Warning" timestamp="2026-11-30T05:09:11.3086108+01:00">
+        <Text>[xUnit.net 00:01:11.63]     Softwareschmiede.Tests.E2E.WpfE2ETests.WpfBaseScenarios [SKIP]</Text>
+      </RunInfo>
+      <RunInfo computerName="DESKTOP-CM8OBSG" outcome="Warning" timestamp="2026-11-30T05:09:11.3952849+01:00">
+        <Text>[xUnit.net 00:01:11.72]     Softwareschmiede.Tests.E2E.E2E_RepositoryManagementTests.BaseBranchManagement [SKIP]</Text>
+      </RunInfo>
+      <RunInfo computerName="DESKTOP-CM8OBSG" outcome="Warning" timestamp="2026-11-30T05:09:11.4549010+01:00">
+        <Text>[xUnit.net 00:01:11.78]     Softwareschmiede.Tests.E2E.E2E_RepositoryInitializationExecutionTests.InitializationscriptExecution [SKIP]</Text>
+      </RunInfo>
+    </RunInfos>
+  </ResultSummary>
+</TestRun>
