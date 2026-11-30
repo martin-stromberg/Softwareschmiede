@@ -385,13 +385,35 @@ public sealed class MenuView : BaseWindowView
     /// </summary>
     /// <returns>Diese Instanz.</returns>
     public MenuView EnsureNavigationExpanded()
+        => EnsureNavigationState(
+            expanded: true,
+            "Die Navigation konnte nicht ausgeklappt werden (WorkItemsMode:Date nicht sichtbar).");
+
+    /// <summary>
+    /// Klappt die Navigation ein, falls sie ausgeklappt ist (in der 48-px-Leiste sind die
+    /// Modus-Umschalter der Aufgabenliste verborgen). Erkennt den Zustand an der Sichtbarkeit
+    /// des 'WorkItemsMode:Date'-Umschalters.
+    /// </summary>
+    /// <returns>Diese Instanz.</returns>
+    public MenuView EnsureNavigationCollapsed()
+        => EnsureNavigationState(
+            expanded: false,
+            "Die Navigation konnte nicht eingeklappt werden (WorkItemsMode:Date blieb sichtbar).");
+
+    /// <summary>Klappt die Navigation in den gewünschten Zustand und wartet auf die zugehörige
+    /// Sichtbarkeit des 'WorkItemsMode:Date'-Umschalters.</summary>
+    /// <param name="expanded"><c>true</c> für ausgeklappt, <c>false</c> für eingeklappt.</param>
+    /// <param name="timeoutMessage">Die Timeout-Meldung bei ausbleibendem Zielzustand.</param>
+    /// <returns>Diese Instanz.</returns>
+    private MenuView EnsureNavigationState(bool expanded, string timeoutMessage)
     {
         var deadline = DateTime.UtcNow + Medium;
         var toggleClicked = false;
         while (DateTime.UtcNow < deadline)
         {
             var modeButton = Window.FindFirstDescendant(cf => cf.ByName($"{WorkItemsModePrefix}Date"));
-            if (modeButton is not null && !modeButton.IsOffscreen)
+            var modeVisible = modeButton is not null && !modeButton.IsOffscreen;
+            if (modeVisible == expanded)
                 return this;
 
             if (!toggleClicked)
@@ -408,7 +430,7 @@ public sealed class MenuView : BaseWindowView
             Thread.Sleep(200);
         }
 
-        throw new TimeoutException("Die Navigation konnte nicht ausgeklappt werden (WorkItemsMode:Date nicht sichtbar).");
+        throw new TimeoutException(timeoutMessage);
     }
 
     /// <summary>
@@ -564,15 +586,6 @@ public sealed class MenuView : BaseWindowView
             cf => cf.ByAutomationId($"ActiveWorkItemKindSymbol_{taskTitle}"),
             Short).Name;
 
-    /// <summary>Liest den Auftragsart-Klartext des Kachel-Badges (UIA-Name des 'ActiveWorkItemKindLabel_{titel}'-TextBlocks).</summary>
-    /// <param name="taskTitle">Der Titel der Aufgabe.</param>
-    /// <returns>Der angezeigte Klartext (z. B. "Manuell").</returns>
-    public string GetActiveTaskKindLabel(string taskTitle)
-        => WaitForElement(
-            ActiveWorkItemsListMenuElement(),
-            cf => cf.ByAutomationId($"ActiveWorkItemKindLabel_{taskTitle}"),
-            Short).Name;
-
     /// <summary>
     /// Liest den Status-Glyph der Kachel. Der UIA-Name des Elements 'WorkItemStatus:{titel}' ist der
     /// E2E-Anker selbst - der sichtbare Text (Glyph) wird daher über das TextPattern gelesen.
@@ -608,11 +621,68 @@ public sealed class MenuView : BaseWindowView
         return this;
     }
 
+    /// <summary>Gibt an, ob die Seitenleisten-Aufgabenliste ('ActiveWorkItemsListMenu')
+    /// aktuell sichtbar ist — bei eingeklapptem Menü (48 px) ist sie ausgeblendet.</summary>
+    /// <returns><c>true</c>, wenn das Listenelement gefunden wird und nicht ausgeblendet ist.</returns>
+    public bool IsActiveWorkItemsListVisible()
+        => IsElementVisible(WorkItemsListAutomationId);
+
+    /// <summary>
+    /// Liefert das Element des 'OpenTodos:{titel}'-Buttons einer Aufgabenliste — Grundlage
+    /// für geometrische Assertions (BoundingRectangle/IsOffscreen); der HelpText enthält
+    /// die OpenTodoLabelText-Variante (z. B. "2 Todos").
+    /// </summary>
+    /// <param name="taskTitle">Der Titel der Aufgabe.</param>
+    /// <param name="listAutomationId">Die AutomationId der Listenwurzel (Seitenleiste oder Dashboard).</param>
+    /// <returns>Das Button-Element.</returns>
+    /// <exception cref="TimeoutException">Der Button wurde nicht rechtzeitig sichtbar.</exception>
+    public AutomationElement GetOpenTodosButton(string taskTitle, string listAutomationId = WorkItemsListAutomationId)
+        => WaitForElement(
+            WorkItemsListElement(listAutomationId),
+            cf => cf.ByName($"OpenTodos:{taskTitle}"),
+            Medium);
+
+    /// <summary>
+    /// Liefert das Element des 'WorkItemNavigate:{titel}'-Kachel-Buttons einer Aufgabenliste —
+    /// UIA-sichtbarer Ersatz für die Kachelgrenzen (Bounds ≈ Kachel minus Margin="4"; der
+    /// 'WorkItem:{titel}'-Border erzeugt keinen AutomationPeer).
+    /// </summary>
+    /// <param name="taskTitle">Der Titel der Aufgabe.</param>
+    /// <param name="listAutomationId">Die AutomationId der Listenwurzel (Seitenleiste oder Dashboard).</param>
+    /// <returns>Das Kachel-Button-Element.</returns>
+    /// <exception cref="TimeoutException">Die Kachel wurde nicht rechtzeitig sichtbar.</exception>
+    public AutomationElement GetWorkItemTile(string taskTitle, string listAutomationId = WorkItemsListAutomationId)
+        => WaitForElement(
+            WorkItemsListElement(listAutomationId),
+            cf => cf.ByName($"WorkItemNavigate:{taskTitle}"),
+            Medium);
+
+    /// <summary>Gibt an, ob noch ein 'ActiveWorkItemKindLabel_{titel}'-Element in der
+    /// Seitenleisten-Aufgabenliste existiert (Badge-Klartext — seit Badge-nur-Symbol nicht
+    /// mehr vorhanden).</summary>
+    /// <param name="taskTitle">Der Titel der Aufgabe.</param>
+    /// <returns><c>true</c>, wenn das Element im Automation-Baum gefunden wird.</returns>
+    public bool HasActiveTaskKindLabel(string taskTitle)
+        => ActiveWorkItemsListMenuElement()
+            .FindFirstDescendant(cf => cf.ByAutomationId($"ActiveWorkItemKindLabel_{taskTitle}")) is not null;
+
+    /// <summary>Gibt an, ob ein 'ActiveWorkItemKindSymbol_{titel}'-Element in der
+    /// Seitenleisten-Aufgabenliste existiert (<c>false</c> bei Aufgaben ohne bestimmbare
+    /// Auftragsart — der Badge-Border ist dann ausgeblendet).</summary>
+    /// <param name="taskTitle">Der Titel der Aufgabe.</param>
+    /// <returns><c>true</c>, wenn das Element im Automation-Baum gefunden wird.</returns>
+    public bool HasActiveTaskKindSymbol(string taskTitle)
+        => ActiveWorkItemsListMenuElement()
+            .FindFirstDescendant(cf => cf.ByAutomationId($"ActiveWorkItemKindSymbol_{taskTitle}")) is not null;
+
     private AutomationElement ActiveWorkItemsListMenuElement()
+        => WorkItemsListElement(WorkItemsListAutomationId);
+
+    private AutomationElement WorkItemsListElement(string listAutomationId)
     {
-        var menu = Window.FindFirstDescendant(cf => cf.ByAutomationId(WorkItemsListAutomationId));
-        return menu ?? throw new InvalidOperationException(
-            $"Das Element '{WorkItemsListAutomationId}' wurde im Hauptfenster nicht gefunden.");
+        var list = Window.FindFirstDescendant(cf => cf.ByAutomationId(listAutomationId));
+        return list ?? throw new InvalidOperationException(
+            $"Das Element '{listAutomationId}' wurde im Hauptfenster nicht gefunden.");
     }
 
     /// <summary>

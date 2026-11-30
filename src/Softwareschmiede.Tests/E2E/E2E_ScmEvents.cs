@@ -931,9 +931,9 @@ public sealed class ScmEventsE2ETests(ITestOutputHelper output) : WpfTestBase
 
         // Sichtbarer Nachweis: genau ein Aufgabeneintrag; beide Ereigniszeilen gehören
         // zur selben Aufgabe (gleicher Aufgabentitel in der SCM-Ereignisliste).
-        var cards = WaitForElement(window, cf => cf.ByAutomationId("ActiveWorkItemKindLabel_SCM Referenz 30"), Long);
+        var cards = WaitForElement(window, cf => cf.ByAutomationId("ActiveWorkItemKindSymbol_SCM Referenz 30"), Long);
         Assert.NotNull(cards);
-        Assert.Single(window.FindAllDescendants(cf => cf.ByAutomationId("ActiveWorkItemKindLabel_SCM Referenz 30")));
+        Assert.Single(window.FindAllDescendants(cf => cf.ByAutomationId("ActiveWorkItemKindSymbol_SCM Referenz 30")));
         NavigateQueue(window);
         Filter(window, ScmIncomingEventStatus.Verarbeitet);
         var rowDeadline = DateTime.UtcNow.AddSeconds(30);
