@@ -4,7 +4,7 @@
 
 ## Überwachung ein- und ausschalten
 
-Die SCM-Ereignisüberwachung lässt sich unter **Einstellungen → Automatisierung → Aufgaben ausführen** über den Schalter „Aufgaben automatisch starten" global deaktivieren (Einstellung `scm.monitoring.enabled`, Standard aktiviert; wirkt ohne Neustart). Im deaktivierten Zustand werden keine Quellen beobachtet oder enumeriert — also keine GitHub-Abfragen und keine `gh`-Aufrufe — und keine Ereignisse automatisch zugestellt oder abgeglichen (keine CLI-Starts, keine Prompts, keine GitHub-Kommentare/-Reaktionen aus den Hintergrunddiensten `ScmEventMonitoringService` und `ScmEventExchangeService`). Bereits in der Inbox vorhandene Ereignisse behalten ihren Status; Checkpoints und Deduplikation bleiben unverändert, sodass nach der Reaktivierung alles normal weiterläuft. Explizite Benutzeraktionen in der Ereignisübersicht — Öffnen/CLI auswählen, Erneut prüfen, Status prüfen, Neu senden, Abbrechen — bleiben auch bei deaktivierter Überwachung funktionsfähig, da sie einen ausdrücklichen Benutzerwunsch darstellen. Lediglich „Quellen erneut prüfen" startet die Ereignisüberwachung nicht, solange sie aus ist — die Aktion setzt allerdings den Fehler-Backoff aller Beobachtungs-Checkpoints zurück und stößt die davon unabhängigen Prüfzyklen an — den Backmerge-Prüfzyklus (der seinen eigenen Modus unter Einstellungen → Automatisierung → Prozessabläufe selbst prüft) und den Entdeckungszyklus der Issue-Aufbereitung (der seinen eigenen Schalter unter Einstellungen → Automatisierung → Issue-Aufbereitung selbst prüft).
+Die SCM-Ereignisüberwachung lässt sich unter **Einstellungen → Automatisierung → Aufgaben ausführen** über den Schalter „Aufgaben automatisch starten" global deaktivieren (Einstellung `scm.monitoring.enabled`, Standard aktiviert; wirkt ohne Neustart). Im deaktivierten Zustand werden keine Quellen beobachtet oder enumeriert — also keine GitHub-Abfragen und keine `gh`-Aufrufe — und keine Ereignisse automatisch zugestellt oder abgeglichen (keine CLI-Starts, keine Prompts, keine GitHub-Kommentare/-Reaktionen aus den Hintergrunddiensten `ScmEventMonitoringService` und `ScmEventExchangeService`). Bereits in der Inbox vorhandene Ereignisse behalten ihren Status; Checkpoints und Deduplikation bleiben unverändert, sodass nach der Reaktivierung alles normal weiterläuft. Explizite Benutzeraktionen in der Ereignisübersicht — Öffnen/CLI auswählen, Erneut prüfen, Jetzt verarbeiten, Status prüfen, Neu senden, Abbrechen — bleiben auch bei deaktivierter Überwachung funktionsfähig, da sie einen ausdrücklichen Benutzerwunsch darstellen. Lediglich „Quellen erneut prüfen" startet die Ereignisüberwachung nicht, solange sie aus ist — die Aktion setzt allerdings den Fehler-Backoff aller Beobachtungs-Checkpoints zurück und stößt die davon unabhängigen Prüfzyklen an — den Backmerge-Prüfzyklus (der seinen eigenen Modus unter Einstellungen → Automatisierung → Prozessabläufe selbst prüft) und den Entdeckungszyklus der Issue-Aufbereitung (der seinen eigenen Schalter unter Einstellungen → Automatisierung → Issue-Aufbereitung selbst prüft).
 
 ## Trigger und Repository-Owner
 
@@ -166,6 +166,38 @@ Der Status eines Inbox-Ereignisses entscheidet an zwei Stellen: ob die Abschluss
 \* Bewusste Ausnahme der Transient-Faustregel: `Wartend` mit `NextAttemptUtc = long.MaxValue` — der Sperrzustand bei Provider-Authentifizierungs-/Berechtigungs- und Konfigurations-/Startfehlern — bewegt sich ohne Benutzereingriff ebenfalls nicht weiter, blockiert aber weiterhin Abschlussprüfung und Folgeereignisse. Das ist gewollt: Der Blocker bleibt sichtbar und erzwingt die fachliche Klärung (z. B. Token-Berechtigungen korrigieren); „Erneut prüfen" am Ereignis löst die Sperre.
 
 Für die Ereignisreihenfolge bedeutet das: Nur ein transient offener (oder in einem unbekannten Status stehender) Vorgänger hält das nächste Ereignis derselben Aufgabe mit dem Wartegrund „Ein früheres Ereignis dieser Aufgabe muss zuerst abgeschlossen oder geklärt werden." zurück — unter den Folgeereignissen selbst bleibt die Reihenfolge gewahrt. Ein finaler oder terminal ungeklärter Vorgänger gibt die Warteschlange frei: Er benötigt zwar weiterhin eine manuelle Klärung, darf aber die Zustellung späterer Ereignisse nicht mehr dauerhaft aufhalten. Dieselbe Einteilung gilt für die Abschlussüberwachung: Transient wartende Ereignisse stellen die Referenzbeobachtung zurück, weil sie sich noch weiterbewegen können; final oder terminal ungeklärte Ereignisse dürfen den automatischen Abschluss nicht mehr aufhalten.
+
+## Einmalig erzwungene Zustellung („Jetzt verarbeiten")
+
+**Beschreibung:** Die Aktion **Jetzt verarbeiten…** der Ereignisübersicht erzwingt die Zustellung eines einzelnen Ereignisses genau einmal, indem sie ausdrücklich benannte Zulassungs- und Verzögerungsregeln für diesen einen Versuch aussetzt — die bewusste Anwenderentscheidung gegen das Warten auf eine automatische Bedingung, nicht der Ersatz für fehlerhafte Zustände. Der Bestätigungsdialog nennt den überstimmten `Reason` ausdrücklich; ein Abbruch hat keine Wirkung.
+
+**Voraussetzungen (UI-Freigabe `ScmEventQueueItem.CanForce`):**
+- Ereignis nicht final — `Verarbeitet` und `Abgebrochen` bieten die Aktion nicht an.
+- Noch kein Versuch begonnen (`DeliveryAttemptId is null`) — mit begonnenem Versuch bleiben „Status erneut prüfen" und „Neu senden" zuständig; der Resend-Pfad erhält bewusst keine Gate-Umgehung.
+- Aufgabe vorhanden und weder `Completed` noch `Archived` — in diesen Fällen würde ohnehin nur die Unzustellbarkeits-Markierung greifen, daher kein wirkungsloser Button.
+
+**Überstimmte Gates (je bestätigtem Durchlauf einmalig):**
+- `NextAttemptUtc`-Fälligkeit einschließlich des `long.MaxValue`-Hard-Stops
+- Vorgänger-Reihenfolge (`Sequence`-Prüfung gegen `ScmIncomingEventStatus.NonBlocking`)
+- Aufgabenpause (`BlockReason`; der CLI-Start läuft mit `allowPaused` an der `ThrowIfPaused`-Sperre vorbei) — die Pause wird **nicht** aufgehoben und sperrt alle übrigen Ereignisse weiter
+- Startplatz-Reservierung der Ausführungsbegrenzung (`ScmEventExecutionLimitService.CheckAndReserveStartSlotAsync`) — der erzwungene Start läuft ohne Platzprüfung und -belegung und kann das konfigurierte Limit überschreiten
+- Stabilisierungsfrist `DeliveryStabilityPeriod` (10 s, `TryGetPendingStabilityDeadlineUtc`)
+
+**Nicht überstimmbar (Schutzprüfungen und Konsistenz):**
+- Strukturelle Unzustellbarkeit (`UndeliverableReason`/`MarkUndeliverableAsync`: entfernte, beendete oder archivierte Aufgabe, fehlende Repository-Zuordnung)
+- Zustell-Validierungen (`ScmEventValidationService.GetRejection` inkl. `AlreadyReactedRejection`, Owner-/Zuweisender-Prüfung, `CanWrite`, remote geschlossene Referenz)
+- Bereitschafts- und Sitzungsblocken (`TrustPrompt`, `IsBusy`, fehlgeschlagene `CheckExchangeAccessAsync`-Kanalprobe, Sitzung ohne geprüften Startvertrag, „Inzwischen läuft eine andere CLI")
+- Aufbereitungs-Schalter (`scm.issueaufbereitung.enabled`, `GitRepository.IssuePreparationEnabled`) — sie gelten als Schutzprüfungen, nicht als Zulassungsregeln
+- Konsistenzsicherung: Aufgabensperre (`ScmTaskCoordinator.Shared`), Aufgabenlease (`ClaimTaskAsync`/`RenewLeaseAsync`/`ReleaseTaskAsync`), `IsCancelledAsync`-Prüfpunkte, Outbox-Kollisionsschutz
+
+**Verhalten:**
+- `ForceFromQueueAsync` persistiert die Einmal-Freischaltung `ForceRequestedUtc` am Datensatz (mit Status-Rücksetzung `Verzögert`/`ZustellungUngewiss`/`VerarbeitungUngeklärt` ohne Versuch → `Aufgenommen`, `ErrorCode = null`, `NextAttemptUtc = null`) und dispatcht unter der regulären Lease; `DispatchCoreAsync` konsumiert das Flag atomar mit dem `SystemMessage`-Protokolleintrag „Zustellung einmalig vom Anwender erzwungen" samt überstimmtem `Reason`.
+- Bei `Verzögert` wird die direktivenabgeleitete `PausedUntilUtc` wie beim Abbruch zurückgestuft (`BackstepDelayPauseAsync`, geteilt mit `CancelAsync`); eine anwendergesetzte Pause bleibt bestehen.
+- Endet der erzwungene Versuch an einer Schutzprüfung wartend, ist die Freischaltung verbraucht — `NextAttemptUtc = null` hält das Ereignis aber poll-fällig, sodass der reguläre Pfad es unter normalen Regeln weiter versucht (die Übersicht meldet „Zustellung erzwungen, aber weiterhin wartend: …").
+- Ein Absturz zwischen Setzen und Konsum verliert die Freischaltung nicht: Sie bleibt am Datensatz und wird vom nächsten Dispatch (Poll oder manuell) einmalig honoriert.
+- Die Aktion funktioniert auch bei deaktivierter Ereignisüberwachung (`scm.monitoring.enabled = false`), da sie — wie die übrigen manuellen Queue-Aktionen — einen ausdrücklichen Benutzerwunsch darstellt.
+
+**Umsetzung:** `ScmEventOrchestrator.ForceFromQueueAsync` über dem gemeinsamen Lease-Gerüst `RunInTaskLeaseAsync`; `forced`-Guards in `DispatchCoreAsync` und `DispatchPreparationAsync` (Issue-Aufbereitung eingeschlossen); `DevelopmentProcessService.StartProcessAndCliAsync`/`RestartCliAsync` mit `allowPaused`; UI: `ScmEventQueueViewModel.ForceCommand`/`ForceAsync`, Button `ScmEventForce` in `ScmEventQueueView`.
 
 ## Screenshot-Nachweise
 

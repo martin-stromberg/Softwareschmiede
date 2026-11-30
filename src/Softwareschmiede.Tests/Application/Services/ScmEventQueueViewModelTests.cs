@@ -61,7 +61,7 @@ public sealed class ScmEventQueueViewModelTests
         await fixture.InitializeAsync();
         using var view = View(fixture.Services.GetRequiredService<IServiceScopeFactory>(), fixture);
         view.SelectedEvent = new(Guid.NewGuid(), Guid.NewGuid(), "task", "owner/repo", "Issue #1", "Kommentar", "now", status,
-            status, "body", "origin", null, null, attempt ? Guid.NewGuid() : null, false, false);
+            status, "body", "origin", null, null, attempt ? Guid.NewGuid() : null, false, false, false);
         Assert.Equal(enabled, view.OpenEventCommand.CanExecute(null));
         Assert.True(view.NavigateToTaskCommand.CanExecute(null));
         Assert.Equal(attempt, view.CheckStatusCommand.CanExecute(null));
@@ -81,7 +81,7 @@ public sealed class ScmEventQueueViewModelTests
         await fixture.InitializeAsync();
         using var view = View(fixture.Services.GetRequiredService<IServiceScopeFactory>(), fixture);
         view.SelectedEvent = new(Guid.NewGuid(), Guid.NewGuid(), "task", "owner/repo", "Issue #1", "Kommentar", "now", status,
-            status, "body", "origin", null, null, null, false, false);
+            status, "body", "origin", null, null, null, false, false, false);
         Assert.Equal(enabled, view.CancelCommand.CanExecute(null));
         Assert.Equal(enabled, view.RetryCommand.CanExecute(null));
         Assert.Equal(enabled, view.OpenEventCommand.CanExecute(null));
@@ -103,7 +103,7 @@ public sealed class ScmEventQueueViewModelTests
         await fixture.InitializeAsync();
         using var view = View(fixture.Services.GetRequiredService<IServiceScopeFactory>(), fixture);
         view.SelectedEvent = new(Guid.NewGuid(), Guid.NewGuid(), "task", "owner/repo", "Issue #1", "Kommentar", "now", status,
-            status, "body", "origin", null, null, null, false, openActions);
+            status, "body", "origin", null, null, null, false, openActions, false);
         Assert.Equal(enabled, view.RetryCommand.CanExecute(null));
     }
 
@@ -263,12 +263,13 @@ public sealed class ScmEventQueueViewModelTests
         await fixture.InitializeAsync();
         using var view = View(fixture.Services.GetRequiredService<IServiceScopeFactory>(), fixture);
         view.SelectedEvent = new(Guid.NewGuid(), Guid.NewGuid(), "task", "owner/repo", "Issue #1", "Kommentar", "now", "Abgebrochen",
-            "Abgebrochen", "body", "origin", "Vom Anwender abgebrochen.", Guid.NewGuid().ToString("D"), Guid.NewGuid(), false, false);
+            "Abgebrochen", "body", "origin", "Vom Anwender abgebrochen.", Guid.NewGuid().ToString("D"), Guid.NewGuid(), false, false, false);
         Assert.False(view.CancelCommand.CanExecute(null));
         Assert.False(view.CheckStatusCommand.CanExecute(null));
         Assert.False(view.RetryCommand.CanExecute(null));
         Assert.False(view.OpenEventCommand.CanExecute(null));
         Assert.False(view.ResendCommand.CanExecute(null));
+        Assert.False(view.ForceCommand.CanExecute(null));
     }
 
     /// <summary>The dedicated filter and "Alle" keep cancelled entries visible; "Wartend" hides them.</summary>
@@ -505,6 +506,186 @@ public sealed class ScmEventQueueViewModelTests
         var persisted = await fixture.EventAsync(eventId);
         Assert.Equal(ScmIncomingEventStatus.ZustellungUngewiss, persisted.Status);
         Assert.NotEqual(displayedAttemptId, persisted.DeliveryAttemptId);
+    }
+
+    /// <summary>„Jetzt verarbeiten" folgt der am Snapshot berechneten Freigabe: nicht final,
+    /// kein begonnener Versuch und keine strukturell unzustellbare Aufgabe. Eine anwenderpausierte
+    /// Aufgabe bleibt erzwingbar, beendete/archivierte/entfernte nicht.</summary>
+    [Theory]
+    [InlineData("Aufgenommen", false, true)]
+    [InlineData("Verzögert", false, true)]
+    [InlineData("Wartend", false, true)]
+    [InlineData("ZustellungUngewiss", false, true)]
+    [InlineData("VerarbeitungUngeklärt", false, true)]
+    [InlineData("Zugestellt", true, false)]
+    [InlineData("ZustellungUngewiss", true, false)]
+    [InlineData("Verarbeitet", false, false)]
+    [InlineData("Abgebrochen", false, false)]
+    public void From_ComputesCanForce_ByStatusAndAttempt(string status, bool attempt, bool expected)
+    {
+        var item = QueueItemFixture.CreateEvent(status, attempt ? Guid.NewGuid() : null);
+        var task = new WorkItem { Id = item.WorkItemId, Title = "task", Status = WorkItemStatus.Started, GitRepositoryId = Guid.NewGuid() };
+        Assert.Equal(expected, ScmEventQueueItem.From(item, task, false).CanForce);
+    }
+
+    /// <summary>Die Aufgabenseite der Freigabe: pausiert bleibt erzwingbar (Pause ist ein
+    /// überstimmbares Gate), beendet/archiviert/entfernt nicht; eine Aufgabe ohne
+    /// Repository-Zuordnung ist strukturell unzustellbar und bietet die Aktion nicht an.</summary>
+    [Theory]
+    [InlineData(WorkItemStatus.New, null, true, true)]
+    [InlineData(WorkItemStatus.Started, null, true, true)]
+    [InlineData(WorkItemStatus.Started, 2, true, true)]
+    [InlineData(WorkItemStatus.Started, null, false, false)]
+    [InlineData(WorkItemStatus.Completed, null, true, false)]
+    [InlineData(WorkItemStatus.Archived, null, true, false)]
+    [InlineData(null, null, false, false)]
+    public void From_ComputesCanForce_ByTaskState(WorkItemStatus? status, int? pauseHours, bool repository, bool expected)
+    {
+        var item = QueueItemFixture.CreateEvent("Wartend");
+        var task = status is null ? null : new WorkItem
+        {
+            Id = item.WorkItemId,
+            Title = "task",
+            Status = status.Value,
+            GitRepositoryId = repository ? Guid.NewGuid() : null,
+            PausedUntilUtc = pauseHours is { } hours ? DateTimeOffset.UtcNow.AddHours(hours) : null
+        };
+        Assert.Equal(expected, ScmEventQueueItem.From(item, task, false).CanForce);
+    }
+
+    /// <summary>Der Abbruch im Bestätigungsdialog ist wirkungslos: kein Orchestrator-Aufruf,
+    /// kein Flag und kein Statuswechsel am persistierten Ereignis.</summary>
+    [Fact]
+    public async Task ForceCommand_DialogAborted_LeavesEventUntouched()
+    {
+        await using var fixture = new ScmDispatchFixture();
+        await fixture.InitializeAsync();
+        var (_, eventId) = await fixture.AddAsync(configured: true);
+        var dialogs = new Mock<IDialogService>();
+        dialogs.Setup(d => d.ConfirmDialog(It.IsAny<string>(), It.IsAny<string>())).Returns(false);
+        using var view = new ScmEventQueueViewModel(
+            fixture.Services.GetRequiredService<IServiceScopeFactory>(),
+            fixture.Services.GetRequiredService<ScmEventChangeNotifier>(),
+            dialogs.Object,
+            NullLogger<ScmEventQueueViewModel>.Instance);
+        await view.RefreshAsync(TestContext.Current.CancellationToken);
+        view.SelectedEvent = Assert.Single(view.Events);
+        Assert.True(view.SelectedEvent.CanForce);
+        Assert.True(view.ForceCommand.CanExecute(null));
+
+        await view.ForceCommand.ExecuteAsync();
+
+        dialogs.Verify(d => d.ConfirmDialog(It.IsAny<string>(), "SCM-Ereignis jetzt verarbeiten"), Times.Once);
+        dialogs.Verify(d => d.ShowPluginSelectionDialogAsync(It.IsAny<IEnumerable<string>>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()), Times.Never);
+        var persisted = await fixture.EventAsync(eventId);
+        Assert.Null(persisted.ForceRequestedUtc);
+        Assert.Equal("Aufgenommen", persisted.Status);
+        Assert.Empty(fixture.Sessions);
+        Assert.Empty(fixture.Prompts);
+    }
+
+    /// <summary>Der bestätigte Dialog benennt den überstimmten Wartegrund und ruft den
+    /// Orchestrator auf: Einmal-Freischaltung wird gesetzt, vom Dispatch konsumiert und der
+    /// hart gestoppte Datensatz läuft bis zur Zustellung durch.</summary>
+    [Fact]
+    public async Task ForceCommand_Confirmed_ForcesHardStoppedEventToDelivery()
+    {
+        await using var fixture = new ScmDispatchFixture();
+        await fixture.InitializeAsync();
+        var (_, eventId) = await fixture.AddAsync(configured: true);
+        using (var scope = fixture.Services.CreateScope())
+            await scope.ServiceProvider.GetRequiredService<SoftwareschmiedeDbContext>().ScmIncomingEvents
+                .Where(x => x.Id == eventId)
+                .ExecuteUpdateAsync(x => x
+                    .SetProperty(e => e.Status, "Wartend")
+                    .SetProperty(e => e.Reason, "Startfehler: kontrolliert.")
+                    .SetProperty(e => e.NextAttemptUtc, (long?)long.MaxValue),
+                    cancellationToken: TestContext.Current.CancellationToken);
+        var dialogs = new Mock<IDialogService>();
+        string? dialogMessage = null;
+        dialogs.Setup(d => d.ConfirmDialog(It.IsAny<string>(), It.IsAny<string>()))
+            .Returns((string message, string _) => { dialogMessage = message; return true; });
+        dialogs.Setup(d => d.ShowPluginSelectionDialogAsync(It.IsAny<IEnumerable<string>>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new PluginSelectionResult(ScmDispatchFixture.AiPrefix, false));
+        using var view = new ScmEventQueueViewModel(
+            fixture.Services.GetRequiredService<IServiceScopeFactory>(),
+            fixture.Services.GetRequiredService<ScmEventChangeNotifier>(),
+            dialogs.Object,
+            NullLogger<ScmEventQueueViewModel>.Instance);
+        await view.RefreshAsync(TestContext.Current.CancellationToken);
+        view.SelectedEvent = Assert.Single(view.Events);
+        Assert.True(view.SelectedEvent.CanForce);
+
+        await view.ForceCommand.ExecuteAsync();
+
+        Assert.NotNull(dialogMessage);
+        Assert.Contains("Startfehler: kontrolliert.", dialogMessage);
+        var persisted = await fixture.EventAsync(eventId);
+        Assert.Equal("Zugestellt", persisted.Status);
+        Assert.Null(persisted.ForceRequestedUtc);
+        Assert.Null(persisted.NextAttemptUtc);
+        Assert.Single(fixture.Prompts);
+    }
+
+    /// <summary>Verliert die Aufgabe zwischen Anzeige-Snapshot und bestätigtem Klick ihre
+    /// Repository-Zuordnung, läuft der Auswahl-Callback gar nicht — die Queue meldet den
+    /// ehrlichen Ist-Stand (terminal unzustellbar mit Grund) statt wirkungslos zu enden.</summary>
+    [Fact]
+    public async Task ForceCommand_TaskLostRepository_ReportsUndeliverableOutcome()
+    {
+        await using var fixture = new ScmDispatchFixture();
+        await fixture.InitializeAsync();
+        var (taskId, eventId) = await fixture.AddAsync(configured: true);
+        var dialogs = new Mock<IDialogService>();
+        dialogs.Setup(d => d.ConfirmDialog(It.IsAny<string>(), It.IsAny<string>())).Returns(true);
+        using var view = new ScmEventQueueViewModel(
+            fixture.Services.GetRequiredService<IServiceScopeFactory>(),
+            fixture.Services.GetRequiredService<ScmEventChangeNotifier>(),
+            dialogs.Object,
+            NullLogger<ScmEventQueueViewModel>.Instance);
+        await view.RefreshAsync(TestContext.Current.CancellationToken);
+        view.SelectedEvent = Assert.Single(view.Events);
+        Assert.True(view.SelectedEvent.CanForce);
+        // Die Repository-Zuordnung geht zwischen Anzeige-Snapshot und bestätigtem Klick verloren.
+        using (var scope = fixture.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<SoftwareschmiedeDbContext>();
+            await db.WorkItems.Where(x => x.Id == taskId)
+                .ExecuteUpdateAsync(x => x.SetProperty(p => p.GitRepositoryId, (Guid?)null),
+                    cancellationToken: TestContext.Current.CancellationToken);
+        }
+
+        await view.ForceCommand.ExecuteAsync();
+
+        dialogs.Verify(d => d.ConfirmDialog(It.IsAny<string>(), "SCM-Ereignis jetzt verarbeiten"), Times.Once);
+        dialogs.Verify(d => d.ShowPluginSelectionDialogAsync(It.IsAny<IEnumerable<string>>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()), Times.Never);
+        var persisted = await fixture.EventAsync(eventId);
+        Assert.Equal("VerarbeitungUngeklärt", persisted.Status);
+        Assert.Null(persisted.ForceRequestedUtc);
+        Assert.Contains("nicht erzwungen", view.Message);
+        Assert.Contains("Git-Repository", view.Message);
+        Assert.Empty(fixture.Prompts);
+    }
+
+    private static class QueueItemFixture
+    {
+        internal static ScmIncomingEvent CreateEvent(string status, Guid? attempt = null)
+        {
+            var time = DateTimeOffset.UtcNow;
+            var observation = new ScmEventObservation(
+                new ScmEventReference(new ScmEventRepository("test", "github.com", "R_1", "owner", "repo", "U_1", "U_1", "owner", true), ScmReferenceKind.Issue, 7),
+                ScmContentKind.IssueComment, "K_1", "42", time, time, null, "U_1", "owner", null, null,
+                "body", "https://github.com/owner/repo/issues/1", time);
+            return new ScmIncomingEvent
+            {
+                WorkItemId = Guid.NewGuid(),
+                EventKey = "k_" + status,
+                ObservationJson = JsonSerializer.Serialize(observation, ScmEventStore.JsonOptions),
+                ReceivedUtc = time.ToUnixTimeMilliseconds(),
+                Status = status,
+                DeliveryAttemptId = attempt
+            };
+        }
     }
 
     private static ScmEventQueueViewModel View(IServiceScopeFactory scopes, ScmDispatchFixture fixture)

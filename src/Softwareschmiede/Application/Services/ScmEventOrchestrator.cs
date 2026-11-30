@@ -84,41 +84,28 @@ public sealed class ScmEventOrchestrator(
         await ScmTaskCoordinator.Shared.RunAsync(taskId.Value, () => DispatchCoreAsync(eventId, taskId.Value, explicitPluginPrefix, ct), ct);
     }
 
-    /// <summary>Hält Queue-Auswahl und Aktivierung unter derselben Aufgabenlease wie die spätere Zustellung.</summary>
-    public async Task OpenFromQueueAsync(Guid eventId, Func<WorkItem, IScmPromptSessionAdapter?, CancellationToken, Task<string?>> select,
-        CancellationToken ct = default)
+    /// <summary>Gemeinsames Gerüst der lease-gebundenen Queue-Aktionen („Öffnen", „Jetzt
+    /// verarbeiten" und die Mutations-Helfer): TaskId auflösen, Aufgabenlease unter der
+    /// Aufgabensperre beanspruchen und erneuern, den Datensatz frisch laden, den
+    /// aktionsspezifischen Rumpf ausführen und in jedem Fall die Lease freigeben und die
+    /// Queue benachrichtigen.</summary>
+    private async Task RunInTaskLeaseAsync(Guid eventId, string claimConflict,
+        Func<ScmIncomingEvent, Guid, string, CancellationToken, Task> body, CancellationToken ct)
     {
         var taskId = await db.ScmIncomingEvents.Where(x => x.Id == eventId).Select(x => x.WorkItemId).SingleAsync(ct);
         await ScmTaskCoordinator.Shared.RunAsync(taskId, async () =>
         {
             var owner = Guid.NewGuid().ToString("N");
             if (!await store.ClaimTaskAsync(taskId, owner, ct))
-                throw new InvalidOperationException("Dieses Ereignis wird bereits in einer anderen Sitzung bearbeitet. Bitte erneut prüfen.");
+                throw new InvalidOperationException(claimConflict);
             using var renewalCancellation = CancellationTokenSource.CreateLinkedTokenSource(ct);
             var renewal = RenewLeaseAsync(taskId, owner, renewalCancellation);
-            ct = renewalCancellation.Token;
+            var token = renewalCancellation.Token;
             try
             {
                 db.ChangeTracker.Clear();
-                var item = await db.ScmIncomingEvents.SingleAsync(x => x.Id == eventId, ct);
-                if (item.Status is ScmIncomingEventStatus.Verarbeitet or ScmIncomingEventStatus.Abgebrochen) return;
-                if (item.DeliveryAttemptId is not null)
-                {
-                    await DispatchCoreAsync(eventId, taskId, null, ct, owner);
-                    return;
-                }
-                var task = await db.WorkItems.SingleOrDefaultAsync(x => x.Id == taskId, ct);
-                if (task is null) { await MarkUndeliverableAsync(item, RemovedTaskUndeliverableReason, ct); return; }
-                if (UndeliverableReason(task) is { } undeliverable) { await MarkUndeliverableAsync(item, undeliverable, ct); return; }
-                if (BlockReason(task) is { } blocked) { await WaitAsync(item, blocked, ct); return; }
-                if (task.Status == WorkItemStatus.New) await tasks.SetStatusAsync(taskId, WorkItemStatus.Started, ct);
-                var session = cli.GetScmPromptSession(taskId);
-                var prefix = await select(task, session?.IsAlive == true ? session : null, ct);
-                if (prefix is null) return;
-                // Eine bestätigte Queue-Auswahl ist ein expliziter Wiederholungsversuch, anders als ein Host-Outbox-Poll.
-                item.NextAttemptUtc = null;
-                await db.SaveChangesAsync(ct);
-                await DispatchCoreAsync(eventId, taskId, prefix, ct, owner);
+                var item = await db.ScmIncomingEvents.SingleAsync(x => x.Id == eventId, token);
+                await body(item, taskId, owner, token);
             }
             finally
             {
@@ -129,6 +116,80 @@ public sealed class ScmEventOrchestrator(
             }
         }, ct);
     }
+
+    /// <summary>Hält Queue-Auswahl und Aktivierung unter derselben Aufgabenlease wie die spätere Zustellung.</summary>
+    public Task OpenFromQueueAsync(Guid eventId, Func<WorkItem, IScmPromptSessionAdapter?, CancellationToken, Task<string?>> select,
+        CancellationToken ct = default)
+        => RunInTaskLeaseAsync(eventId, QueueClaimConflict, async (item, taskId, owner, token) =>
+        {
+            if (item.Status is ScmIncomingEventStatus.Verarbeitet or ScmIncomingEventStatus.Abgebrochen) return;
+            if (item.DeliveryAttemptId is not null)
+            {
+                await DispatchCoreAsync(eventId, taskId, null, token, owner);
+                return;
+            }
+            var task = await db.WorkItems.SingleOrDefaultAsync(x => x.Id == taskId, token);
+            if (task is null) { await MarkUndeliverableAsync(item, RemovedTaskUndeliverableReason, token); return; }
+            if (UndeliverableReason(task) is { } undeliverable) { await MarkUndeliverableAsync(item, undeliverable, token); return; }
+            if (BlockReason(task) is { } blocked) { await WaitAsync(item, blocked, token); return; }
+            if (task.Status == WorkItemStatus.New) await tasks.SetStatusAsync(taskId, WorkItemStatus.Started, token);
+            var session = cli.GetScmPromptSession(taskId);
+            var prefix = await select(task, session?.IsAlive == true ? session : null, token);
+            if (prefix is null) return;
+            // Eine bestätigte Queue-Auswahl ist ein expliziter Wiederholungsversuch, anders als ein Host-Outbox-Poll.
+            item.NextAttemptUtc = null;
+            await db.SaveChangesAsync(token);
+            await DispatchCoreAsync(eventId, taskId, prefix, token, owner);
+        }, ct);
+
+    /// <summary>„Jetzt verarbeiten": Persistiert eine einmalige Freischaltung am Ereignis und
+    /// dispatcht unter denselben Konsistenzmechanismen (Aufgabensperre, Lease, CLI-Auswahl) wie
+    /// <see cref="OpenFromQueueAsync"/>; der Dispatch-Pfad konsumiert sie atomar und überstimmt
+    /// dabei nur die Zulassungs- und Verzögerungs-Gates, nicht die Zustell-Validierungen.</summary>
+    public Task ForceFromQueueAsync(Guid eventId, Func<WorkItem, IScmPromptSessionAdapter?, CancellationToken, Task<string?>> select,
+        CancellationToken ct = default)
+        => RunInTaskLeaseAsync(eventId, QueueClaimConflict, async (item, taskId, owner, token) =>
+        {
+            if (item.Status is ScmIncomingEventStatus.Verarbeitet or ScmIncomingEventStatus.Abgebrochen) return;
+            // Ein begonnener Versuch bleibt dem regulären Abgleich ohne Gate-Überstimmung
+            // vorbehalten (die UI-Freigabe schließt diesen Fall bereits aus).
+            if (item.DeliveryAttemptId is not null)
+            {
+                await DispatchCoreAsync(eventId, taskId, null, token, owner);
+                return;
+            }
+            // Direktiven-Ziel vor den Frühreturns sichern: Auch ein auf einer unzustellbaren
+            // Aufgabe terminal geklärtes Verzögert-Ereignis stuft seine abgeleitete
+            // Aufgabenpause zurück (gleiche Semantik wie beim Abbruch).
+            var deferredUntilMs = item.Status == ScmIncomingEventStatus.Verzögert ? item.NextAttemptUtc : null;
+            var task = await db.WorkItems.SingleOrDefaultAsync(x => x.Id == taskId, token);
+            var undeliverableReason = task is null ? RemovedTaskUndeliverableReason : UndeliverableReason(task);
+            if (undeliverableReason is not null)
+            {
+                await MarkUndeliverableAsync(item, undeliverableReason, token);
+                if (deferredUntilMs is { } undeliverableDeferredMs)
+                    await BackstepDelayPauseAsync(taskId, undeliverableDeferredMs, token);
+                return;
+            }
+            // Die Aufgabenpause wird hier bewusst nicht vorgeprüft: Sie ist überstimmbar,
+            // die Entscheidung liegt im konsumierenden Dispatch.
+            var session = cli.GetScmPromptSession(taskId);
+            var prefix = await select(task!, session?.IsAlive == true ? session : null, token);
+            if (prefix is null) return;
+            // Verzögerte und ohne Versuch unklare Stati beginnen beim Erzwingen von vorn.
+            if (item.Status is ScmIncomingEventStatus.Verzögert
+                or ScmIncomingEventStatus.ZustellungUngewiss or ScmIncomingEventStatus.VerarbeitungUngeklärt)
+                item.Status = ScmIncomingEventStatus.Aufgenommen;
+            item.ForceRequestedUtc = time.GetUtcNow().ToUnixTimeMilliseconds();
+            item.ErrorCode = null;
+            item.NextAttemptUtc = null;
+            await db.SaveChangesAsync(token);
+            // Die zum Ereignis gehörende Verzögerungsdirektive ist mit dem Erzwingen fachlich
+            // konsumiert — ihre abgeleitete Aufgabenpause wird wie beim Abbruch zurückgestuft.
+            if (deferredUntilMs is { } deferredMs)
+                await BackstepDelayPauseAsync(taskId, deferredMs, token);
+            await DispatchCoreAsync(eventId, taskId, prefix, token, owner);
+        }, ct);
 
     private async Task DispatchCoreAsync(Guid eventId, Guid taskId, string? explicitPluginPrefix, CancellationToken ct, string? existingOwner = null)
     {
@@ -144,11 +205,23 @@ public sealed class ScmEventOrchestrator(
             item = await db.ScmIncomingEvents.SingleAsync(x => x.Id == eventId, ct);
             // Ein Abbruch ist endgültig: keine Hostaktionen, kein Abgleich und keine Zustellung mehr.
             if (item.Status == ScmIncomingEventStatus.Abgebrochen) return;
+            // Die persistierte Einmal-Freischaltung („Jetzt verarbeiten") wird am getrackten
+            // Datensatz genau einmal konsumiert; der Protokolleintrag persistiert Konsum und
+            // Audit-Nachweis in derselben Kontextinstanz atomar.
+            var forced = item.ForceRequestedUtc is not null;
+            if (forced)
+            {
+                item.ForceRequestedUtc = null;
+                await log.AddEntryAsync(item.WorkItemId, LogEntryType.SystemMessage,
+                    "Zustellung einmalig vom Anwender erzwungen"
+                        + (item.Reason is { } overriddenReason ? "; überstimmt: " + overriddenReason : "; kein Wartegrund zu überstimmen."),
+                    ct: ct);
+            }
             // Interner Aufbereitungsauftrag: dedizierter Ausführungspfad; der generische
             // Zustellpfad würde den rohen Issue-Body als Prompt zustellen.
             if (item.Purpose == ScmIssuePreparationService.Purpose)
             {
-                await DispatchPreparationAsync(item, explicitPluginPrefix, ct);
+                await DispatchPreparationAsync(item, explicitPluginPrefix, forced, ct);
                 return;
             }
             var observation = ScmEventStore.Observation(item);
@@ -196,8 +269,8 @@ public sealed class ScmEventOrchestrator(
             }
             // Eine fällige Eingangs-/Warte-Antwort kann ein sonst verzögertes Ereignis auswählen. Ihr
             // eigenständiger Retry darf keinen weiteren Health-Check, Start oder Prompt autorisieren.
-            if (item.NextAttemptUtc > time.GetUtcNow().ToUnixTimeMilliseconds()) return;
-            if (await db.ScmIncomingEvents.AnyAsync(x => x.WorkItemId == item.WorkItemId && x.Sequence < item.Sequence && !ScmIncomingEventStatus.NonBlocking.Contains(x.Status), ct))
+            if (!forced && item.NextAttemptUtc > time.GetUtcNow().ToUnixTimeMilliseconds()) return;
+            if (!forced && await db.ScmIncomingEvents.AnyAsync(x => x.WorkItemId == item.WorkItemId && x.Sequence < item.Sequence && !ScmIncomingEventStatus.NonBlocking.Contains(x.Status), ct))
             {
                 await WaitWithCommentAsync(item, observation, responder, "Ein früheres Ereignis dieser Aufgabe muss zuerst abgeschlossen oder geklärt werden.", ct);
                 return;
@@ -206,7 +279,7 @@ public sealed class ScmEventOrchestrator(
             if (task is null) { await MarkUndeliverableAsync(item, RemovedTaskUndeliverableReason, ct); return; }
             if (UndeliverableReason(task) is { } undeliverable) { await MarkUndeliverableAsync(item, undeliverable, ct); return; }
             var blocked = BlockReason(task);
-            if (blocked is not null) { await WaitWithCommentAsync(item, observation, responder, blocked, ct); return; }
+            if (!forced && blocked is not null) { await WaitWithCommentAsync(item, observation, responder, blocked, ct); return; }
             try
             {
                 var currentRepository = await source.GetEventRepositoryAsync(new ScmRepositoryContext(task.GitRepositoryId!.Value,
@@ -265,24 +338,28 @@ public sealed class ScmEventOrchestrator(
                     // gesamte Startfenster (Plugin-Auflösung, Health-Check, Prozessstart) ab und
                     // wird nach der Handle-Registrierung von der echten Laufzählung abgelöst —
                     // so kann kein nebenläufiger Dispatch zwischen Prüfung und Start rutschen.
-                    var admission = await executionLimits.CheckAndReserveStartSlotAsync(prefix, ct);
-                    if (admission.WaitReason is not null)
+                    // Bei anwendererzwungener Zustellung entfällt die Zulassung vollständig: Der
+                    // Start läuft ohne Prüfung und ohne Platzbelegung (bewusste Überstimmung).
+                    var admission = forced ? null : await executionLimits.CheckAndReserveStartSlotAsync(prefix, ct);
+                    if (admission?.WaitReason is { } slotWaitReason)
                     {
-                        if (!string.Equals(item.Reason, admission.WaitReason, StringComparison.Ordinal))
-                            await log.AddEntryAsync(item.WorkItemId, LogEntryType.SystemMessage, admission.WaitReason, ct: ct);
-                        await WaitAsync(item, admission.WaitReason, ct);
+                        if (!string.Equals(item.Reason, slotWaitReason, StringComparison.Ordinal))
+                            await log.AddEntryAsync(item.WorkItemId, LogEntryType.SystemMessage, slotWaitReason, ct: ct);
+                        await WaitAsync(item, slotWaitReason, ct);
                         return;
                     }
-                    using (admission.Reservation)
+                    using (admission?.Reservation)
                     {
                         var aiPlugin = await selection.ResolveDevelopmentAutomationPluginStrictAsync(prefix, ct);
                         if (!await aiPlugin.CheckHealthAsync(ct)) throw new InvalidOperationException("Die ausgewählte CLI ist nicht startbereit.");
                         var parameters = prefix.Contains("KiSimulator", StringComparison.OrdinalIgnoreCase) ? "--scm-exchange" : null;
                         if (string.IsNullOrWhiteSpace(task.LocalClonePath))
                             await development.StartProcessAndCliAsync(task.Id, task.GitRepository!.RepositoryUrl,
-                                task.BaseBranchName, prefix, ct, strictPluginSelection: true, optionalParameters: parameters);
+                                task.BaseBranchName, prefix, ct, strictPluginSelection: true, optionalParameters: parameters,
+                                allowPaused: forced);
                         else
-                            await development.RestartCliAsync(task.Id, prefix, parameters, ct, strictPluginSelection: true);
+                            await development.RestartCliAsync(task.Id, prefix, parameters, ct, strictPluginSelection: true,
+                                allowPaused: forced);
                     }
                     adapter = cli.GetScmPromptSession(task.Id);
                 }
@@ -292,7 +369,7 @@ public sealed class ScmEventOrchestrator(
                 await db.Entry(task).ReloadAsync(ct);
                 if (UndeliverableReason(task) is { } lateUndeliverable) { await MarkUndeliverableAsync(item, lateUndeliverable, ct); return; }
                 blocked = BlockReason(task);
-                if (blocked is not null) { await WaitWithCommentAsync(item, observation, responder, blocked, ct); return; }
+                if (!forced && blocked is not null) { await WaitWithCommentAsync(item, observation, responder, blocked, ct); return; }
                 if (task.Status == WorkItemStatus.New) await tasks.SetStatusAsync(task.Id, WorkItemStatus.Started, ct);
                 // Ein verweigerter Kanal muss den tatsächlich geprüften Lauf trotzdem identifizieren,
                 // damit der Anwender ihn vom Ersatzlauf nach einem regulären Neustart unterscheiden kann.
@@ -315,7 +392,7 @@ public sealed class ScmEventOrchestrator(
                 if (adapter.IsBusy) { await WaitWithCommentAsync(item, observation, responder, "CLI beschäftigt; wartet auf Eingabebereitschaft.", ct); return; }
                 // Stabilisierungsfrist: Erst anhaltend eingabebereite CLIs bekommen einen Prompt;
                 // ein zwischenzeitlicher Statuswechsel hat ReadySinceUtc neu gestempelt.
-                if (TryGetPendingStabilityDeadlineUtc(adapter, out var stabilityAttemptUtc))
+                if (!forced && TryGetPendingStabilityDeadlineUtc(adapter, out var stabilityAttemptUtc))
                 {
                     item.NextAttemptUtc = stabilityAttemptUtc;
                     await WaitWithCommentAsync(item, observation, responder,
@@ -478,19 +555,8 @@ public sealed class ScmEventOrchestrator(
                 .SetProperty(p => p.Status, ScmIncomingEventStatus.Abgebrochen)
                 .SetProperty(p => p.Reason, "Vom Anwender abgebrochen. Eine eventuell laufende CLI-Verarbeitung wird dadurch nicht beendet; es folgen keine weiteren Zustell- oder Prüfversuche.")
                 .SetProperty(p => p.NextAttemptUtc, (long?)null), ct);
-        // Eine von der Verzögerungsdirektive gesetzte Aufgabenpause wird auf das nächste
-        // verbleibende Direktiven-Ziel zurückgestuft bzw. aufgehoben, wenn sie noch unverändert
-        // auf dem Zielzeitpunkt des abgebrochenen Ereignisses steht; fremd gesetzte Pausen bleiben.
         if (changed != 0 && prior?.Status == ScmIncomingEventStatus.Verzögert && prior.NextAttemptUtc is long deferredUntilMs)
-        {
-            var deferredUntil = DateTimeOffset.FromUnixTimeMilliseconds(deferredUntilMs);
-            var nextMs = await db.ScmIncomingEvents
-                .Where(x => x.WorkItemId == prior.WorkItemId && x.Status == ScmIncomingEventStatus.Verzögert && x.NextAttemptUtc != null)
-                .MaxAsync(x => x.NextAttemptUtc, ct);
-            var nextUntil = nextMs is long ms ? DateTimeOffset.FromUnixTimeMilliseconds(ms) : (DateTimeOffset?)null;
-            await db.WorkItems.Where(a => a.Id == prior.WorkItemId && a.PausedUntilUtc == deferredUntil)
-                .ExecuteUpdateAsync(a => a.SetProperty(p => p.PausedUntilUtc, nextUntil), ct);
-        }
+            await BackstepDelayPauseAsync(prior.WorkItemId, deferredUntilMs, ct);
         if (changed != 0)
         {
             notifier.Notify();
@@ -502,34 +568,34 @@ public sealed class ScmEventOrchestrator(
         return changed != 0;
     }
 
+    /// <summary>Stuft eine von der Verzögerungsdirektive gesetzte Aufgabenpause auf das nächste
+    /// verbleibende Direktiven-Ziel zurück bzw. hebt sie auf, wenn sie noch unverändert auf dem
+    /// Zielzeitpunkt des Direktiven-Ereignisses steht; fremd gesetzte Pausen bleiben unberührt.
+    /// Das auslösende Ereignis muss seinen Direktiven-Status bereits verlassen haben (Abbruch bzw.
+    /// Erzwingen), damit es selbst nicht mehr als verbleibendes Ziel zählt.</summary>
+    private async Task BackstepDelayPauseAsync(Guid workItemId, long deferredUntilMs, CancellationToken ct)
+    {
+        var deferredUntil = DateTimeOffset.FromUnixTimeMilliseconds(deferredUntilMs);
+        var nextMs = await db.ScmIncomingEvents
+            .Where(x => x.WorkItemId == workItemId && x.Status == ScmIncomingEventStatus.Verzögert && x.NextAttemptUtc != null)
+            .MaxAsync(x => x.NextAttemptUtc, ct);
+        var nextUntil = nextMs is long ms ? DateTimeOffset.FromUnixTimeMilliseconds(ms) : (DateTimeOffset?)null;
+        await db.WorkItems.Where(a => a.Id == workItemId && a.PausedUntilUtc == deferredUntil)
+            .ExecuteUpdateAsync(a => a.SetProperty(p => p.PausedUntilUtc, nextUntil), ct);
+    }
+
     private async Task<bool> MutateAndDispatchAsync(Guid eventId, Func<ScmIncomingEvent, CancellationToken, Task<bool>> mutation, CancellationToken ct)
     {
-        var taskId = await db.ScmIncomingEvents.Where(x => x.Id == eventId).Select(x => x.WorkItemId).SingleAsync(ct);
-        return await ScmTaskCoordinator.Shared.RunAsync(taskId, async () =>
-        {
-            var owner = Guid.NewGuid().ToString("N");
-            if (!await store.ClaimTaskAsync(taskId, owner, ct))
-                throw new InvalidOperationException("Das Ereignis wird bereits bearbeitet. Bitte erneut prüfen.");
-            using var renewalCancellation = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            var renewal = RenewLeaseAsync(taskId, owner, renewalCancellation);
-            var token = renewalCancellation.Token;
-            try
+        var dispatched = false;
+        await RunInTaskLeaseAsync(eventId, "Das Ereignis wird bereits bearbeitet. Bitte erneut prüfen.",
+            async (item, taskId, owner, token) =>
             {
-                db.ChangeTracker.Clear();
-                var item = await db.ScmIncomingEvents.SingleAsync(x => x.Id == eventId, token);
-                if (!await mutation(item, token)) return false;
+                if (!await mutation(item, token)) return;
                 await db.SaveChangesAsync(token);
                 await DispatchCoreAsync(eventId, taskId, null, token, owner);
-                return true;
-            }
-            finally
-            {
-                renewalCancellation.Cancel();
-                try { await renewal; } catch (OperationCanceledException) { }
-                await store.ReleaseTaskAsync(taskId, owner, CancellationToken.None);
-                notifier.Notify();
-            }
-        }, ct);
+                dispatched = true;
+            }, ct);
+        return dispatched;
     }
 
     /// <summary>Auftragstext (<see cref="ScmExchangeRequest.Body"/>) einer Beobachtung:
@@ -655,8 +721,10 @@ public sealed class ScmEventOrchestrator(
     /// (<see cref="ScmIssuePreparationService.Purpose"/>): Spiegelt den generischen Zustellpfad,
     /// liefert aber den festen Analyse-Prompt statt des Ereignistexts, erzeugt nie einen
     /// Kommentar am Issue und wertet das Analyse-Ergebnis über den eigenen Abgleich aus.
-    /// Die Ausführung zählt über die gemeinsame Reservierung in die #410-Begrenzung.</summary>
-    private async Task DispatchPreparationAsync(ScmIncomingEvent item, string? explicitPluginPrefix, CancellationToken ct)
+    /// Die Ausführung zählt über die gemeinsame Reservierung in die #410-Begrenzung; bei
+    /// <paramref name="forced"/> (anwendererzwungene Zustellung) entfallen Fälligkeit, Aufgabenpause,
+    /// Startplatz-Reservierung und Stabilisierungsfrist — die Schalter und Lebendprüfungen bleiben.</summary>
+    private async Task DispatchPreparationAsync(ScmIncomingEvent item, string? explicitPluginPrefix, bool forced, CancellationToken ct)
     {
         var observation = ScmEventStore.Observation(item);
         var plugin = plugins.GetSourceCodeManagementPlugins().FirstOrDefault(x => x.PluginPrefix == observation.Reference.Repository.ProviderPrefix);
@@ -688,13 +756,13 @@ public sealed class ScmEventOrchestrator(
             }
             return;
         }
-        if (item.NextAttemptUtc > time.GetUtcNow().ToUnixTimeMilliseconds()) return;
+        if (!forced && item.NextAttemptUtc > time.GetUtcNow().ToUnixTimeMilliseconds()) return;
         var task = await db.WorkItems.Include(x => x.GitRepository).Include(x => x.IssueReference)
             .SingleOrDefaultAsync(x => x.Id == item.WorkItemId, ct);
         if (task is null) { await MarkUndeliverableAsync(item, RemovedTaskUndeliverableReason, ct); return; }
         if (UndeliverableReason(task) is { } undeliverable) { await MarkUndeliverableAsync(item, undeliverable, ct); return; }
         var blocked = BlockReason(task);
-        if (blocked is not null) { await WaitAsync(item, blocked, ct); return; }
+        if (!forced && blocked is not null) { await WaitAsync(item, blocked, ct); return; }
         try
         {
             // Wirksamkeitsprüfung der Schalter zum Ausführungszeitpunkt: Eine deaktivierte
@@ -754,25 +822,28 @@ public sealed class ScmEventOrchestrator(
                 if (string.IsNullOrWhiteSpace(prefix))
                 { await WaitAsync(item, "Keine ausführbare CLI für die Issue-Aufbereitung konfiguriert. Ereignis öffnen und CLI auswählen.", ct); return; }
                 // Zulassungskontrolle unmittelbar vor dem CLI-Start: Erreichtes globales oder
-                // Plugin-Limit lässt den Auftrag ohne neue Ausführung ehrlich warten.
-                var admission = await executionLimits.CheckAndReserveStartSlotAsync(prefix, ct);
-                if (admission.WaitReason is not null)
+                // Plugin-Limit lässt den Auftrag ohne neue Ausführung ehrlich warten; bei
+                // anwendererzwungener Zustellung entfällt sie vollständig (bewusste Überstimmung).
+                var admission = forced ? null : await executionLimits.CheckAndReserveStartSlotAsync(prefix, ct);
+                if (admission?.WaitReason is { } slotWaitReason)
                 {
-                    if (!string.Equals(item.Reason, admission.WaitReason, StringComparison.Ordinal))
-                        await log.AddEntryAsync(item.WorkItemId, LogEntryType.SystemMessage, admission.WaitReason, ct: ct);
-                    await WaitAsync(item, admission.WaitReason, ct);
+                    if (!string.Equals(item.Reason, slotWaitReason, StringComparison.Ordinal))
+                        await log.AddEntryAsync(item.WorkItemId, LogEntryType.SystemMessage, slotWaitReason, ct: ct);
+                    await WaitAsync(item, slotWaitReason, ct);
                     return;
                 }
-                using (admission.Reservation)
+                using (admission?.Reservation)
                 {
                     var aiPlugin = await selection.ResolveDevelopmentAutomationPluginStrictAsync(prefix, ct);
                     if (!await aiPlugin.CheckHealthAsync(ct)) throw new InvalidOperationException("Die ausgewählte CLI ist nicht startbereit.");
                     var parameters = prefix.Contains("KiSimulator", StringComparison.OrdinalIgnoreCase) ? "--scm-exchange" : null;
                     if (string.IsNullOrWhiteSpace(task.LocalClonePath))
                         await development.StartProcessAndCliAsync(task.Id, task.GitRepository!.RepositoryUrl,
-                            task.BaseBranchName, prefix, ct, strictPluginSelection: true, optionalParameters: parameters);
+                            task.BaseBranchName, prefix, ct, strictPluginSelection: true, optionalParameters: parameters,
+                            allowPaused: forced);
                     else
-                        await development.RestartCliAsync(task.Id, prefix, parameters, ct, strictPluginSelection: true);
+                        await development.RestartCliAsync(task.Id, prefix, parameters, ct, strictPluginSelection: true,
+                            allowPaused: forced);
                 }
                 adapter = cli.GetScmPromptSession(task.Id);
             }
@@ -781,7 +852,7 @@ public sealed class ScmEventOrchestrator(
             await db.Entry(task).ReloadAsync(ct);
             if (UndeliverableReason(task) is { } lateUndeliverable) { await MarkUndeliverableAsync(item, lateUndeliverable, ct); return; }
             blocked = BlockReason(task);
-            if (blocked is not null) { await WaitAsync(item, blocked, ct); return; }
+            if (!forced && blocked is not null) { await WaitAsync(item, blocked, ct); return; }
             if (task.Status == WorkItemStatus.New) await tasks.SetStatusAsync(task.Id, WorkItemStatus.Started, ct);
             item.CliRunId = adapter.CliRunId.ToString("D");
             var ready = await adapter.WaitForInputReadyAsync(ct);
@@ -799,7 +870,7 @@ public sealed class ScmEventOrchestrator(
             }
             if (adapter.IsBusy) { await WaitAsync(item, "CLI beschäftigt; wartet auf Eingabebereitschaft.", ct); return; }
             // Stabilisierungsfrist wie im generischen Pfad — ohne Hostkommentar.
-            if (TryGetPendingStabilityDeadlineUtc(adapter, out var stabilityAttemptUtc))
+            if (!forced && TryGetPendingStabilityDeadlineUtc(adapter, out var stabilityAttemptUtc))
             {
                 item.NextAttemptUtc = stabilityAttemptUtc;
                 await WaitAsync(item, "Die CLI ist erst seit Kurzem eingabebereit; die Aufbereitung wird nach einer kurzen Stabilisierungsphase erneut versucht.", ct);
@@ -1127,6 +1198,10 @@ public sealed class ScmEventOrchestrator(
     /// <summary>Wartegrund für Ereignisse, deren zugehörige Aufgabe nicht mehr existiert.</summary>
     private const string RemovedTaskUndeliverableReason =
         "Die zugehörige Aufgabe wurde entfernt; das Ereignis kann nicht mehr zugestellt werden.";
+
+    /// <summary>Konfliktmeldung der lease-gebundenen Queue-Aktionen mit CLI-Auswahl.</summary>
+    private const string QueueClaimConflict =
+        "Dieses Ereignis wird bereits in einer anderen Sitzung bearbeitet. Bitte erneut prüfen.";
 
     /// <summary>Strukturelle Unzustellbarkeit: Ereignisse, deren Aufgabe beendet/archiviert
     /// oder ohne Repository-Zuordnung ist, können nie zugestellt werden und erhalten über

@@ -114,6 +114,10 @@
             <WrapPanel Grid.Row="4" Margin="0,10,0,0">
                 <Button Content="Öffnen / CLI auswählen" Command="{Binding OpenEventCommand}" Padding="10,6" Margin="0,0,6,6" AutomationProperties.AutomationId="ScmEventOpen"/>
                 <Button Content="Erneut prüfen" Command="{Binding RetryCommand}" Padding="10,6" Margin="0,0,6,6" AutomationProperties.AutomationId="ScmEventRetry"/>
+                <Button Content="Jetzt verarbeiten…" Command="{Binding ForceCommand}" Padding="10,6" Margin="0,0,6,6"
+                        Visibility="{Binding SelectedEvent.CanForce, Converter={StaticResource BoolToVisibilityConverter}}"
+                        ToolTip="Überstimmt für dieses eine Ereignis einmalig Reihenfolge, Zeitfristen, Aufgabenpause und Ausführungslimits — Validierung und Schutzprüfungen bleiben wirksam. „Erneut prüfen“ belässt alle Bedingungen, „Neu senden“ wiederholt einen ungewissen Versand."
+                        AutomationProperties.AutomationId="ScmEventForce"/>
                 <Button Content="Eingabebereitschaft bestätigen" Command="{Binding ConfirmReadyCommand}" Padding="10,6" Margin="0,0,6,6"
                         Visibility="{Binding SelectedEvent.CanConfirmReady, Converter={StaticResource BoolToVisibilityConverter}}" AutomationProperties.AutomationId="ScmEventConfirmReady"/>
                 <Button Content="Status erneut prüfen" Command="{Binding CheckStatusCommand}" Padding="10,6" Margin="0,0,6,6"
