@@ -77,6 +77,7 @@ public sealed class ScmEventQueueViewModel : ViewModelBase, IDisposable
         ConfirmReadyCommand = Command(ct => WithEventAsync((service, item) => service.ConfirmReadyAsync(item.Id, item.CliRunId!, ct), ct),
             () => SelectedEvent is { CanConfirmReady: true });
         ResendCommand = Command(ResendAsync, () => SelectedEvent is { CanResend: true, IsBlocked: false });
+        ForceCommand = Command(ForceAsync, () => SelectedEvent is { CanForce: true });
         NavigateToTaskCommand = new RelayCommand(() => { if (SelectedEvent is { } item) NavigateToTaskAction?.Invoke(item.TaskId); }, () => SelectedEvent is not null && !IsBusy);
         NavigateToSettingsCommand = new RelayCommand(() => NavigateToSettingsAction?.Invoke(), () => !IsBusy);
         BackCommand = new RelayCommand(() => BackAction?.Invoke(), () => !IsBusy);
@@ -150,6 +151,8 @@ public sealed class ScmEventQueueViewModel : ViewModelBase, IDisposable
     public AsyncRelayCommand ConfirmReadyCommand { get; }
     /// <summary>Erlaubt einen bewussten Neuversand nach Warnung.</summary>
     public AsyncRelayCommand ResendCommand { get; }
+    /// <summary>Erzwingt die einmalige Zustellung des selektierten Ereignisses nach Bestätigung.</summary>
+    public AsyncRelayCommand ForceCommand { get; }
     /// <summary>Bricht ein nicht abgeschlossenes Ereignis nach Bestätigung endgültig ab.</summary>
     public AsyncRelayCommand CancelCommand { get; }
     /// <summary>Navigation zur zugehörigen Aufgabe.</summary>
@@ -270,28 +273,70 @@ public sealed class ScmEventQueueViewModel : ViewModelBase, IDisposable
         if (SelectedEvent is not { } selected) return;
         using var scope = _scopes.CreateScope();
         var selection = scope.ServiceProvider.GetRequiredService<PluginSelectionService>();
-        await scope.ServiceProvider.GetRequiredService<ScmEventOrchestrator>().OpenFromQueueAsync(selected.Id, async (task, session, token) =>
+        await scope.ServiceProvider.GetRequiredService<ScmEventOrchestrator>().OpenFromQueueAsync(selected.Id,
+            (task, session, token) => SelectPluginAsync(selection, task, session, token), ct);
+    }
+
+    private async Task ForceAsync(CancellationToken ct)
+    {
+        if (SelectedEvent is not { CanForce: true } selected) return;
+        if (!_dialogs.ConfirmDialog(
+                "Die Zustellung dieses einen Ereignisses wird einmalig erzwungen. Reihenfolge, Zeitfristen, Aufgabenpause und Ausführungslimits gelten für diesen Versuch nicht; Validierung und Schutzprüfungen bleiben wirksam."
+                + (selected.Reason is { } reason ? "\nÜberstimmter Wartegrund: " + reason : string.Empty)
+                + "\nJetzt verarbeiten?", "SCM-Ereignis jetzt verarbeiten")) return;
+        using var scope = _scopes.CreateScope();
+        var selection = scope.ServiceProvider.GetRequiredService<PluginSelectionService>();
+        var selectionReached = false;
+        var forced = false;
+        await scope.ServiceProvider.GetRequiredService<ScmEventOrchestrator>().ForceFromQueueAsync(selected.Id,
+            async (task, session, token) =>
+            {
+                selectionReached = true;
+                var prefix = await SelectPluginAsync(selection, task, session, token);
+                forced = prefix is not null;
+                return prefix;
+            }, ct);
+        // Die ausdrückliche Anwenderwahl wurde abgebrochen: nichts wurde verändert, nichts zu melden.
+        if (selectionReached && !forced) return;
+        var db = scope.ServiceProvider.GetRequiredService<SoftwareschmiedeDbContext>();
+        var current = await db.ScmIncomingEvents.AsNoTracking().SingleOrDefaultAsync(x => x.Id == selected.Id, ct);
+        // Ergebnisrückmeldung wie bei „Erneut prüfen": Der überstimmte Versuch benennt seinen
+        // Ausgang, statt bei verbleibender Schutzprüfung schweigend in denselben Status zurückzukehren.
+        // Lief die Auswahl gar nicht erst (das Ereignis wurde zwischen Anzeige und Klick
+        // abgeschlossen oder strukturell unzustellbar), wird der geladene Ist-Stand gemeldet.
+        if (current is not null)
+            Message = forced
+                ? current.Status is ScmIncomingEventStatus.Wartend
+                    ? "Zustellung erzwungen, aber weiterhin wartend" + (current.Reason is { } waitReason ? ": " + waitReason : ".")
+                    : "Verarbeitung erzwungen. Status: " + ScmEventQueueItem.DisplayStatus(current.Status) + "."
+                : "Verarbeitung nicht erzwungen. Status: " + ScmEventQueueItem.DisplayStatus(current.Status)
+                    + (current.Reason is { } outcomeReason ? " — " + outcomeReason : ".");
+    }
+
+    /// <summary>Gemeinsame CLI-Auswahl von „Öffnen" und „Jetzt verarbeiten": Eine lebende
+    /// Sitzung wird bestätigt, sonst wählt der Anwender ein KI-Plugin (mit Projekt-Standard).</summary>
+    private async Task<string?> SelectPluginAsync(PluginSelectionService selection, WorkItem task,
+        IScmPromptSessionAdapter? session, CancellationToken ct)
+    {
+        if (session is not null)
         {
-            if (session is not null)
-            {
-                var confirmed = false;
-                _dispatch(() => confirmed = _dialogs.ConfirmDialog(
-                    $"An laufende CLI übergeben: {session.PluginPrefix}\nSitzung: {session.CliRunId:D}\nEine beschäftigte CLI wartet auf Eingabebereitschaft.", "SCM-Ereignis öffnen"));
-                return confirmed ? session.PluginPrefix : null;
-            }
-            var available = await selection.GetAvailableAiPluginPrefixesAsync(token);
-            if (available.Count == 0)
-            {
-                _dispatch(() => Message = "Keine aktivierte CLI verfügbar. Bitte in den Einstellungen eine CLI aktivieren.");
-                return null;
-            }
-            // Absichtlich kein Single-Plugin-Kurzschluss: auch ein einziges Plugin erfordert die Auswahlbestätigung.
-            var result = await _dialogs.ShowPluginSelectionDialogAsync(available, task.AiPluginPrefix, token);
-            if (result.SelectedPluginPrefix is null) return null;
-            if (result.SaveAsProjectDefault)
-                await selection.SaveProjectDefaultPluginPrefixAsync(task.ProjectId, PluginType.DevelopmentAutomation, result.SelectedPluginPrefix, token);
-            return result.SelectedPluginPrefix;
-        }, ct);
+            var confirmed = false;
+            _dispatch(() => confirmed = _dialogs.ConfirmDialog(
+                $"An laufende CLI übergeben: {session.PluginPrefix}\nSitzung: {session.CliRunId:D}\nEine beschäftigte CLI wartet auf Eingabebereitschaft.", "SCM-Ereignis an laufende CLI übergeben"));
+            return confirmed ? session.PluginPrefix : null;
+        }
+        var available = await selection.GetAvailableAiPluginPrefixesAsync(ct);
+        if (available.Count == 0)
+        {
+            _dispatch(() => Message = "Keine aktivierte CLI verfügbar. Bitte in den Einstellungen eine CLI aktivieren.");
+            return null;
+        }
+        // Absichtlich kein Single-Plugin-Kurzschluss: auch ein einziges Plugin erfordert die Auswahlbestätigung.
+        var result = await _dialogs.ShowPluginSelectionDialogAsync(available, task.AiPluginPrefix, ct);
+        if (result.SelectedPluginPrefix is null) return null;
+        if (result.SaveAsProjectDefault)
+            await selection.SaveProjectDefaultPluginPrefixAsync(task.ProjectId, PluginType.DevelopmentAutomation, result.SelectedPluginPrefix, ct);
+        return result.SelectedPluginPrefix;
     }
 
     private async Task WithEventAsync(Func<ScmEventOrchestrator, ScmEventQueueItem, Task> action, CancellationToken ct)
@@ -380,12 +425,23 @@ public sealed class ScmEventQueueViewModel : ViewModelBase, IDisposable
 /// <summary>Unveränderlicher Anzeigesnapshot; Identitäten für Bestätigungen werden nie nachträglich ausgetauscht.</summary>
 public sealed record ScmEventQueueItem(Guid Id, Guid TaskId, string TaskTitle, string Repository, string Reference,
     string Kind, string Received, string Status, string StatusText, string Body, string Origin, string? Reason,
-    string? CliRunId, Guid? AttemptId, bool IsBlocked, bool HasOpenActions)
+    string? CliRunId, Guid? AttemptId, bool IsBlocked, bool HasOpenActions, bool CanForce)
 {
     /// <summary>Der aktuelle Attempt ist abgeschlossen.</summary>
     public bool IsProcessed => Status == ScmIncomingEventStatus.Verarbeitet;
     /// <summary>Verarbeitet und Abgebrochen sind die abschließenden Endstatus ohne weitere Verarbeitung.</summary>
-    public bool IsFinal => Status is ScmIncomingEventStatus.Verarbeitet or ScmIncomingEventStatus.Abgebrochen;
+    public bool IsFinal => IsFinalStatus(Status);
+    /// <summary>Einzige Definition der Endstatus-Menge für Anzeige und Freigabeberechnung.</summary>
+    private static bool IsFinalStatus(string status) => status is ScmIncomingEventStatus.Verarbeitet or ScmIncomingEventStatus.Abgebrochen;
+    /// <summary>Einzige Definition des lesbaren Status-Anzeigetexts für Listenspalte und Aktionsrückmeldungen.</summary>
+    public static string DisplayStatus(string status) => status switch
+    {
+        ScmIncomingEventStatus.ZustellungVorbereitet => "Zustellung vorbereitet",
+        ScmIncomingEventStatus.InBearbeitung => "In Bearbeitung",
+        ScmIncomingEventStatus.ZustellungUngewiss => "Zustellung ungewiss",
+        ScmIncomingEventStatus.VerarbeitungUngeklärt => "Verarbeitung ungeklärt",
+        _ => status
+    };
     /// <summary>Mindestens eine Outbox-Aktion (z. B. Screenshot-Nachweis oder Wartehinweis) ist noch
     /// nicht abgeschlossen; erst dann darf ein „Verarbeitet"-Ereignis bewusst erneut geprüft werden.</summary>
     public bool CanRetryProcessed => IsProcessed && HasOpenActions;
@@ -408,7 +464,11 @@ public sealed record ScmEventQueueItem(Guid Id, Guid TaskId, string TaskTitle, s
             item.Purpose == ScmIssuePreparationService.Purpose ? "Issue-Aufbereitung"
                 : observation.ContentKind switch { Domain.ValueObjects.ScmContentKind.Description => "Beschreibung", Domain.ValueObjects.ScmContentKind.ReviewComment => "Review-Kommentar", Domain.ValueObjects.ScmContentKind.PullRequestReview => "Review", _ => "Kommentar" },
             DateTimeOffset.FromUnixTimeMilliseconds(item.ReceivedUtc).ToLocalTime().ToString("g"), item.Status,
-            item.Status switch { ScmIncomingEventStatus.ZustellungVorbereitet => "Zustellung vorbereitet", ScmIncomingEventStatus.InBearbeitung => "In Bearbeitung", ScmIncomingEventStatus.ZustellungUngewiss => "Zustellung ungewiss", ScmIncomingEventStatus.VerarbeitungUngeklärt => "Verarbeitung ungeklärt", _ => item.Status },
-            observation.Body, observation.Url, reason, item.CliRunId, item.DeliveryAttemptId, blocked, hasOpenActions);
+            DisplayStatus(item.Status),
+            observation.Body, observation.Url, reason, item.CliRunId, item.DeliveryAttemptId, blocked, hasOpenActions,
+            !IsFinalStatus(item.Status)
+                && item.DeliveryAttemptId is null
+                && !(task is null || task.GitRepositoryId is null
+                    || task.Status is WorkItemStatus.Completed or WorkItemStatus.Archived));
     }
 }

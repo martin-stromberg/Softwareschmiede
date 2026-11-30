@@ -153,3 +153,19 @@ Bei einer **Zuweisungs-Benachrichtigung** (`reason = assign`) kommen zusätzlich
 **Ursache:** Die Referenzprüfung oder der automatische Abschluss der Aufgabe ist mehrfach hintereinander an derselben Fehlerursache gescheitert (Fehlersignatur = Exception-Typ und Meldung) — etwa ein nicht löschbarer, von einem Prozess gesperrter lokaler Klon, wiederholt scheiternde SCM-Aufrufe oder offene To-Dos. Nach zehn Fehlversuchen mit wachsendem Abstand (1 Minute bis 60 Minuten Backoff) setzt die Anwendung die automatische Überwachung dieser Aufgabe aus, statt endlos weiterzuprobieren. Der Protokolleintrag nennt den letzten Fehler; bei einer Klon-Dateisperre zusätzlich die erkannten sperrenden Prozesse („offen gehalten von: …"), z. B. eine verwaiste CLI-/Editor-Sitzung, die noch Dateien oder ihr Arbeitsverzeichnis im Klon offen hält.
 
 **Lösung:** Behebe die genannte Ursache — schließe bei einer Dateisperre den genannten Prozess (häufig eine alte CLI-Session oder ein Editor/Terminal mit dem Klon als Arbeitsverzeichnis), kläre die SCM-Anbindung (Token, Netzwerk, Rate-Limit) oder schließe die offenen To-Dos. Danach die Aufgabe manuell abschließen — oder die Anwendung neu starten: Das Wiederholungsbudget liegt im Arbeitsspeicher und beginnt nach einem Neustart neu, sodass die Überwachung von vorn und bei Erfolg wie gewohnt abschließt.
+
+## Die Schaltfläche „Jetzt verarbeiten…" fehlt am Eintrag
+
+**Symptom:** Für einen ausgewählten Eintrag wird die Schaltfläche **Jetzt verarbeiten…** nicht angezeigt.
+
+**Ursache:** Die Aktion steht nur an Einträgen ohne begonnenen Versandversuch bereit und entfällt bei bereits verarbeiteten oder abgebrochenen Einträgen sowie bei Einträgen, deren Aufgabe entfernt wurde oder beendet/archiviert ist.
+
+**Lösung:** Bei einem ungewissen oder unklaren Ausgang eines laufenden Versands zuerst **Status erneut prüfen**, danach gegebenenfalls **Neu senden…** verwenden. Bei einer entfernten oder beendeten Aufgabe ist der Eintrag strukturell unzustellbar — **Erneut prüfen** markiert ihn terminal mit der begründeten Klärung; das Erzwingen könnte dort ohnehin nichts bewirken.
+
+## „Jetzt verarbeiten" endet wieder in einem Wartegrund
+
+**Symptom:** Nach dem Bestätigen von **Jetzt verarbeiten…** bleibt der Eintrag wartend; die Übersicht meldet „Zustellung erzwungen, aber weiterhin wartend: …" mit dem verbleibenden Grund.
+
+**Ursache:** Das Erzwingen überstimmt nur die Wartebedingungen (Reihenfolge, Zeitfristen, Aufgabenpause, Ausführungslimits) — nie die inhaltlichen Prüfungen und Schutzregeln. Liegt der Grund in einer solchen Schutzprüfung — etwa fehlende Schreibberechtigung am Ursprung, eine Vertrauensabfrage oder beschäftigte CLI, eine ausstehende Kanalprobe oder ein deaktivierter Aufbereitungs-Schalter — bleibt er als ehrlicher Wartegrund bestehen, und die Einmal-Freischaltung ist dabei verbraucht.
+
+**Lösung:** Den benannten Grund beheben (Berechtigung, CLI-Zustand, Schalter) und danach **Erneut prüfen** wählen oder den nächsten automatischen Versuch abwarten — der Eintrag bleibt sofort fällig und wird unter den regulären Regeln weiter versucht; ein erneutes Überstimmen erfordert eine neue Bestätigung.

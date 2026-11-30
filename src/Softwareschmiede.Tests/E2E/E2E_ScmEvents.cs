@@ -243,10 +243,34 @@ public sealed class ScmEventsE2ETests(ITestOutputHelper output) : WpfTestBase
         fixture.SaveScenario();
         Click(window, "ScmEventRetry");
         await WaitReasonAsync(fixture, 12, "Keine Standard-CLI");
-        StartSelected(window);
+        // „Jetzt verarbeiten…" an einem wartenden Ereignis ohne Versuch: Die Schaltfläche ist nur
+        // über CanForce sichtbar; der Bestätigungsdialog benennt den überstimmten Wartegrund.
+        // Abbruch lässt Datensatz, Flag und Zähler unverändert; Bestätigung erzwingt genau einen
+        // Versuch (hier nach Plugin-Auswahl, da die Aufgabe keinen Standard-CLI-Wert trägt).
+        SelectEvent(window, 12);
+        Assert.False(Element(window, "ScmEventForce").IsOffscreen);
+        CaptureEvidence(window, "03-queue-force-button.png");
+        Click(window, "ScmEventForce");
+        ConfirmForce(window, false, "Keine Standard-CLI", "04-queue-force-dialog.png");
+        var stillWaiting = await fixture.WaitEventAsync(12, ScmIncomingEventStatus.Wartend);
+        await using (var db = fixture.OpenDatabase())
+            Assert.Null((await db.ScmIncomingEvents.FindAsync(new object?[] { stillWaiting.Sequence }, TestContext.Current.CancellationToken))!.ForceRequestedUtc);
+        Assert.Equal(promptCount, fixture.Prompts().Count);
+        Click(window, "ScmEventForce");
+        ConfirmForce(window, true);
+        ChoosePlugin(window);
         await fixture.WaitEventAsync(12, ScmIncomingEventStatus.Verarbeitet);
         Assert.Equal(promptCount + 1, fixture.Prompts().Count);
-        output.WriteLine("E6-Wiederaufnahme: persisted waiting request survives 401 and missing repository permission, then processes once.");
+        Click(window, "ScmEventRefresh");
+        CaptureEvidence(window, "05-queue-force-verarbeitet.png");
+        await using (var db = fixture.OpenDatabase())
+        {
+            var forceLogs = await db.LogEntries.Where(x => x.WorkItemId == fixture.TaskIds[12])
+                .ToListAsync(TestContext.Current.CancellationToken);
+            var forceEntry = Assert.Single(forceLogs, x => x.Content.Contains("einmalig vom Anwender erzwungen", StringComparison.Ordinal));
+            Assert.Contains("Keine Standard-CLI", forceEntry.Content);
+        }
+        output.WriteLine("E6-Wiederaufnahme+Erzwingen: persisted waiting request survives 401 and missing repository permission; forced processing overrides the wait reason once after dialog abort left everything untouched.");
 
         await MissingVariantsAsync(window, fixture);
 
@@ -259,6 +283,10 @@ public sealed class ScmEventsE2ETests(ITestOutputHelper output) : WpfTestBase
             uncertain.DeliveryAttemptId);
         promptCount = fixture.Prompts().Count;
         Assert.False(Element(window, "ScmEventOpen").IsEnabled);
+        // CanForce-Sichtbarkeitsregel: ein Ereignis mit begonnenem Versuch zeigt die Schaltfläche nicht.
+        // Collapsed-Elemente fehlen im UIA-Kontrollbaum — null und offscreen decken beide Varianten ab.
+        var forceButton = window.FindFirstDescendant(cf => cf.ByAutomationId("ScmEventForce"));
+        Assert.True(forceButton is null || forceButton.IsOffscreen);
         Click(window, "ScmEventCheckStatus");
         Assert.Equal(uncertain.DeliveryAttemptId, (await fixture.WaitEventAsync(1, ScmIncomingEventStatus.ZustellungUngewiss, 104)).DeliveryAttemptId);
         Assert.Equal(promptCount, fixture.Prompts().Count);
@@ -1055,6 +1083,25 @@ public sealed class ScmEventsE2ETests(ITestOutputHelper output) : WpfTestBase
     {
         var dialog = WaitForElement(window, cf => cf.ByName("Mögliche Doppelbearbeitung"), Long);
         Assert.Contains("Doppelbearbeitung", dialog.Name);
+        WaitForElement(dialog, cf => cf.ByAutomationId(confirmed ? "6" : "7"), Long).AsButton().Invoke();
+    }
+
+    /// <summary>Bestätigt oder bricht den „Jetzt verarbeiten…"-Dialog ab; optional wird der im
+    /// Dialog benannte überstimmte Wartegrund geprüft (MessageBox-Text, Yes=6/No=7) und optional
+    /// ein Nachweis-Screenshot des Dialogs geschrieben.</summary>
+    private static void ConfirmForce(Window window, bool confirmed, string? expectedReason = null, string? evidenceFile = null)
+    {
+        var dialog = WaitForElement(window, cf => cf.ByName("SCM-Ereignis jetzt verarbeiten"), Long);
+        if (expectedReason is not null)
+        {
+            var text = dialog.FindFirstDescendant(cf => cf.ByControlType(FlaUI.Core.Definitions.ControlType.Text));
+            Assert.NotNull(text);
+            Assert.Contains(expectedReason, text.Name);
+        }
+        if (evidenceFile is not null)
+        {
+            CaptureEvidence(dialog, evidenceFile);
+        }
         WaitForElement(dialog, cf => cf.ByAutomationId(confirmed ? "6" : "7"), Long).AsButton().Invoke();
     }
 

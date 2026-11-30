@@ -182,6 +182,18 @@ Das Schließen ist kein Eingangs-Ereignis, sondern Aufgabe der Abschlussüberwac
 
 ## Bewusste Nicht-Ziele / dokumentierte Abweichungen
 
+- **„Jetzt verarbeiten" überstimmt nur Zulassungs-Gates, nie Validierung oder
+  Konsistenz:** Die manuelle Einmal-Aktion der Ereignisübersicht
+  (`ScmEventOrchestrator.ForceFromQueueAsync`, `ForceRequestedUtc` am
+  `ScmIncomingEvent`, einmalig konsumiert) setzt für genau einen Dispatch-Durchlauf
+  Fälligkeit (`NextAttemptUtc`), Vorgänger-Reihenfolge, Aufgabenpause
+  (`BlockReason`/`allowPaused`), Startplatz-Reservierung
+  (`CheckAndReserveStartSlotAsync`) und Stabilisierungsfrist
+  (`DeliveryStabilityPeriod`) außer Kraft — in Schritt 5 der gemeinsamen Pipeline
+  wie im Aufbereitungspfad. Trigger-/Identitäts-, Owner- und `CanWrite`-Prüfungen,
+  `UndeliverableReason`, Aufbereitungs-Schalter, CLI-Bereitschafts-/Kanalproben,
+  Aufgabenlease und Abbruchprüfung bleiben in jedem Fall wirksam; Ereignisse mit
+  begonnenem Versuch (`DeliveryAttemptId`) sind vom Erzwingen ausgeschlossen.
 - **Keine Aufgabe pro Issue ohne Auslöser:** Eine Issue-Anlage ohne Trigger und ohne
   aktivierte Aufbereitung bleibt folgenlos — siehe Ablauf A.
 - **Aufbereitung und Anweisung teilen sich seit Issue #463 dieselbe Aufgabe:** Das interne
