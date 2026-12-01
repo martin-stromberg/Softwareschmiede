@@ -31,7 +31,18 @@ Abschluss (Issue #457). Sie ist normativ mit der Implementierung abgeglichen; Be
    normalen Zyklus — ein Statuswechsel innerhalb der Frist lässt sie faktisch neu
    anlaufen, nie wartet ein Versuch in sich.
 6. **Bearbeitung:** `accepted.json` → `InBearbeitung`; `complete.json` → Outbox-Aktionen
-   (Kommentar, Reaktion, PR, `issueBodyUpdate`) → `Verarbeitet`.
+   (Kommentar, Reaktion, PR, `issueBodyUpdate`) → `Verarbeitet`. Ergänzender
+   **Fehler-Rückkanal:** Eine stabil abgelegte, aber ungültige Antwortdatei
+   (`accepted.json`, `actions/{actionId}.json` oder `complete.json`; je Datei isoliert
+   als `ScmExchangeMessages.FileErrors` mit `Kind` `parse`/`schema`) löst eine
+   `error.json` im selben Versuchsverzeichnis aus — das Ereignis bleibt offen,
+   `Reason` nennt Datei und Runde, und die korrigierte Neuablage wird im selben
+   Versuch ohne `Attempts`-Verbrauch verarbeitet. Gezählt werden nur veränderte
+   Fehlerbilder (Signatur `ExchangeErrorJson`, Zähler `ExchangeCorrectionCount`);
+   nach `MaxResponseCorrectionRounds` (Default 3) unterschiedlichen ungültigen
+   Ablagen geht das Ereignis in `VerarbeitungUngeklärt`. Kanalweite
+   Integritätsfehler (verändertes `request.json`, ACL-Verletzung, Fremdbelegung,
+   `MaximumMessageBytes`, >128 Aktionsdateien) bleiben weiterhin sofort unklar.
 7. **Abschluss:** `ScmTaskCompletionMonitoringService` beendet die Aufgabe, sobald ihre
    SCM-Referenz final geschlossen/gemergt ist (siehe Ablauf D).
 
