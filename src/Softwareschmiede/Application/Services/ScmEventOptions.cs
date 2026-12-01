@@ -9,6 +9,9 @@ public sealed class ScmEventOptions
     public TimeSpan AcceptanceTimeout { get; set; } = TimeSpan.FromMinutes(2);
     /// <summary>Frist für den korrelierten Abschluss.</summary>
     public TimeSpan CompletionTimeout { get; set; } = TimeSpan.FromMinutes(30);
+    /// <summary>Maximale Zahl über <c>error.json</c> zurückgemeldeter ungültiger Antwortablagen
+    /// je Zustellversuch, bevor das Ereignis in VerarbeitungUngeklärt übergeht (Werte &lt; 1 gelten als 1).</summary>
+    public int MaxResponseCorrectionRounds { get; set; } = 3;
 }
 
 /// <summary>Benachrichtigt Ansichten erst nach einer dauerhaften Änderung.</summary>

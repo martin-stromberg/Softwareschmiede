@@ -162,16 +162,220 @@ public sealed class ScmEventExchangeServiceTests : IDisposable
         await _protocol.ReadAsync(attempt, TestContext.Current.CancellationToken);
         var result = await _protocol.ReadAsync(attempt, TestContext.Current.CancellationToken);
         result.Actions.Should().BeEmpty();
-        result.Diagnostic.Should().NotBeNullOrWhiteSpace();
+        result.Diagnostic.Should().BeNull("korrigierbare Dateifehler wandern in FileErrors, nicht in die Kanaldiagnose");
+        var error = Assert.Single(result.FileErrors);
+        error.File.Should().Be("actions/" + id + ".json");
+        error.Kind.Should().Be(invalid == "target" ? "parse" : "schema",
+            "Fremdfelder scheitern an der Deserialisierung, Korrelationsverstöße an der fachlichen Prüfung");
     }
 
-    /// <summary>Mutated request data never authorizes a later response.</summary>
+    /// <summary>Mutated request data never authorizes a later response — Host-Integrität bleibt
+    /// eine kanalweite Diagnose ohne korrigierbaren Dateieintrag.</summary>
     [Fact]
-    public async Task Read_RejectsModifiedRequest()
+    public async Task Read_ModifiedRequest_RemainsChannelDiagnostic()
     {
         var attempt = await _protocol.PrepareAsync(Request(), _root, TestContext.Current.CancellationToken);
         await Write(attempt.RequestPath, attempt.Request with { OriginUrl = "https://example.invalid/changed" });
-        (await _protocol.ReadAsync(attempt, TestContext.Current.CancellationToken)).Diagnostic.Should().Contain("verändert");
+        var result = await _protocol.ReadAsync(attempt, TestContext.Current.CancellationToken);
+        result.Diagnostic.Should().Contain("verändert");
+        result.FileErrors.Should().BeEmpty();
+    }
+
+    /// <summary>Ein stabil abgelegtes, syntaktisch ungültiges accepted.json wird als
+    /// korrigierbarer Parse-Fehler je Datei gemeldet — mit Parser-Position, ohne Kanaldiagnose.</summary>
+    [Fact]
+    public async Task Read_InvalidAcceptedJson_ReportsParseFileError()
+    {
+        var attempt = await _protocol.PrepareAsync(Request(), _root, TestContext.Current.CancellationToken);
+        await File.WriteAllTextAsync(Path.Combine(attempt.DirectoryPath, "accepted.json"),
+            "{\"protocolVersion\":1,\"eventId\":", TestContext.Current.CancellationToken);
+        await _protocol.ReadAsync(attempt, TestContext.Current.CancellationToken);
+        var result = await _protocol.ReadAsync(attempt, TestContext.Current.CancellationToken);
+        result.Accepted.Should().BeNull();
+        result.Diagnostic.Should().BeNull();
+        var error = Assert.Single(result.FileErrors);
+        error.File.Should().Be("accepted.json");
+        error.Kind.Should().Be("parse");
+        error.LineNumber.Should().NotBeNull();
+        error.BytePositionInLine.Should().NotBeNull();
+    }
+
+    /// <summary>Fachliche Verstöße je Antwortdatei (Korrelation, Aktionskennung, Aktionsart,
+    /// Aktionsdateiname, Abschluss-Mengenregel) werden als schema-Fehler der benannten Datei gemeldet.</summary>
+    [Theory]
+    [InlineData("correlation")]
+    [InlineData("actionId")]
+    [InlineData("kind")]
+    [InlineData("fileName")]
+    [InlineData("completion")]
+    public async Task Read_SchemaViolation_ReportsSchemaFileError(string violation)
+    {
+        var attempt = await _protocol.PrepareAsync(Request(), _root, TestContext.Current.CancellationToken);
+        var request = attempt.Request;
+        var actionId = Guid.NewGuid();
+        var expectedFile = violation is "correlation" or "completion" ? "complete.json"
+            : violation == "fileName" ? "actions/not-a-guid.json"
+            : "actions/" + actionId + ".json";
+        switch (violation)
+        {
+            case "correlation":
+                await Write(Path.Combine(attempt.DirectoryPath, "complete.json"),
+                    new ScmExchangeComplete(1, Guid.NewGuid(), request.AttemptId, request.CliRunId, [], false, Report: "fertig."));
+                break;
+            case "actionId":
+                await Write(Path.Combine(attempt.DirectoryPath, "actions", actionId + ".json"),
+                    new ScmExchangeAction(1, request.EventId, request.AttemptId, request.CliRunId,
+                        Guid.NewGuid(), "comment", Body: "reply"));
+                break;
+            case "kind":
+                await Write(Path.Combine(attempt.DirectoryPath, "actions", actionId + ".json"),
+                    new ScmExchangeAction(1, request.EventId, request.AttemptId, request.CliRunId,
+                        actionId, "bogus", Body: "reply"));
+                break;
+            case "fileName":
+                await Write(Path.Combine(attempt.DirectoryPath, "actions", "not-a-guid.json"),
+                    new ScmExchangeAction(1, request.EventId, request.AttemptId, request.CliRunId,
+                        Guid.NewGuid(), "comment", Body: "reply"));
+                break;
+            case "completion":
+                await Write(Path.Combine(attempt.DirectoryPath, "complete.json"),
+                    new ScmExchangeComplete(1, request.EventId, request.AttemptId, request.CliRunId, []));
+                break;
+        }
+        await _protocol.ReadAsync(attempt, TestContext.Current.CancellationToken);
+        var result = await _protocol.ReadAsync(attempt, TestContext.Current.CancellationToken);
+        result.Diagnostic.Should().BeNull();
+        var error = Assert.Single(result.FileErrors);
+        error.File.Should().Be(expectedFile);
+        error.Kind.Should().Be("schema");
+    }
+
+    /// <summary>Mischlage: Eine einzelne ungültige Aktionsdatei blockiert weder die Annahme
+    /// noch die übrigen validen Aktionen desselben Reads — nur sie selbst landet in FileErrors.</summary>
+    [Fact]
+    public async Task Read_InvalidActionFile_KeepsValidMessages()
+    {
+        var attempt = await _protocol.PrepareAsync(Request(), _root, TestContext.Current.CancellationToken);
+        var request = attempt.Request;
+        await Write(Path.Combine(attempt.DirectoryPath, "accepted.json"),
+            new ScmExchangeAccepted(1, request.EventId, request.AttemptId, request.CliRunId));
+        var validId = Guid.NewGuid();
+        await Write(Path.Combine(attempt.DirectoryPath, "actions", validId + ".json"),
+            new ScmExchangeAction(1, request.EventId, request.AttemptId, request.CliRunId, validId, "comment", Body: "ok"));
+        var invalidId = Guid.NewGuid();
+        await File.WriteAllTextAsync(Path.Combine(attempt.DirectoryPath, "actions", invalidId + ".json"),
+            "{\"protocolVersion\":", TestContext.Current.CancellationToken);
+        await _protocol.ReadAsync(attempt, TestContext.Current.CancellationToken);
+        var result = await _protocol.ReadAsync(attempt, TestContext.Current.CancellationToken);
+        result.Diagnostic.Should().BeNull();
+        result.Accepted.Should().NotBeNull();
+        result.Actions.Should().ContainSingle().Which.ActionId.Should().Be(validId);
+        var error = Assert.Single(result.FileErrors);
+        error.File.Should().Be("actions/" + invalidId + ".json");
+        error.Kind.Should().Be("parse");
+    }
+
+    /// <summary>Eine übergroße Antwortdatei ist ein kanalweiter Integritätsfehler (Diagnostic) —
+    /// niemals ein korrigierbarer FileError; das Limit gilt in der Vorprüfung wie beim Lesen
+    /// (<see cref="ScmEventExchangeProtocol.MaximumMessageBytes"/>).</summary>
+    [Fact]
+    public async Task Read_OversizedResponseFile_RemainsChannelDiagnostic()
+    {
+        var attempt = await _protocol.PrepareAsync(Request(), _root, TestContext.Current.CancellationToken);
+        await File.WriteAllTextAsync(Path.Combine(attempt.DirectoryPath, "accepted.json"),
+            new string('x', ScmEventExchangeProtocol.MaximumMessageBytes + 1), TestContext.Current.CancellationToken);
+        var result = await _protocol.ReadAsync(attempt, TestContext.Current.CancellationToken);
+        result.Diagnostic.Should().Contain("Größenlimit");
+        result.FileErrors.Should().BeEmpty();
+    }
+
+    /// <summary>Mehr als 128 Aktionsdateien bleiben ein kanalweiter Integritätsfehler —
+    /// keine korrigierbare Einzelablage.</summary>
+    [Fact]
+    public async Task Read_TooManyActions_RemainsChannelDiagnostic()
+    {
+        var attempt = await _protocol.PrepareAsync(Request(), _root, TestContext.Current.CancellationToken);
+        var request = attempt.Request;
+        for (var i = 0; i < 129; i++)
+        {
+            var id = Guid.NewGuid();
+            await Write(Path.Combine(attempt.DirectoryPath, "actions", id + ".json"),
+                new ScmExchangeAction(1, request.EventId, request.AttemptId, request.CliRunId, id, "comment", Body: "x"));
+        }
+        await _protocol.ReadAsync(attempt, TestContext.Current.CancellationToken);
+        var result = await _protocol.ReadAsync(attempt, TestContext.Current.CancellationToken);
+        result.Diagnostic.Should().Contain("Zu viele Aktionen");
+        result.FileErrors.Should().BeEmpty();
+    }
+
+    /// <summary>Die Fehler-Rückmeldung wird atomar mit allen Korrelationsfeldern abgelegt;
+    /// eine neue Fehlerrunde überschreibt die Datei vollständig.</summary>
+    [Fact]
+    public async Task Error_WritesAndOverwritesAtomically()
+    {
+        var attempt = await _protocol.PrepareAsync(Request(), _root, TestContext.Current.CancellationToken);
+        var request = attempt.Request;
+        File.Exists(attempt.ErrorPath).Should().BeFalse();
+        var report = new ScmExchangeErrorReport(1, request.EventId, request.AttemptId, request.CliRunId,
+            [new ScmExchangeFileError("complete.json", "parse", "unexpected end", null, 2, 17)],
+            1, ScmEventExchangeProtocol.ErrorReportInstruction);
+        await _protocol.WriteResponseErrorAsync(attempt, report, TestContext.Current.CancellationToken);
+        var stored = JsonSerializer.Deserialize<ScmExchangeErrorReport>(
+            await File.ReadAllTextAsync(attempt.ErrorPath, TestContext.Current.CancellationToken),
+            ScmEventExchangeProtocol.Json)!;
+        stored.ProtocolVersion.Should().Be(1);
+        stored.EventId.Should().Be(request.EventId);
+        stored.AttemptId.Should().Be(request.AttemptId);
+        stored.CliRunId.Should().Be(request.CliRunId);
+        stored.Round.Should().Be(1);
+        stored.Instruction.Should().Be(ScmEventExchangeProtocol.ErrorReportInstruction);
+        var error = Assert.Single(stored.Errors);
+        error.File.Should().Be("complete.json");
+        error.Kind.Should().Be("parse");
+        error.LineNumber.Should().Be(2);
+        error.BytePositionInLine.Should().Be(17);
+        var next = report with { Round = 2, Errors = [new ScmExchangeFileError("accepted.json", "schema", "falsche Korrelation")] };
+        await _protocol.WriteResponseErrorAsync(attempt, next, TestContext.Current.CancellationToken);
+        var updated = JsonSerializer.Deserialize<ScmExchangeErrorReport>(
+            await File.ReadAllTextAsync(attempt.ErrorPath, TestContext.Current.CancellationToken),
+            ScmEventExchangeProtocol.Json)!;
+        updated.Round.Should().Be(2);
+        Assert.Single(updated.Errors).File.Should().Be("accepted.json");
+    }
+
+    /// <summary>Das Räumen der Fehler-Rückmeldung entfernt error.json; eine fehlende
+    /// Datei wird fehlertolerant ignoriert.</summary>
+    [Fact]
+    public async Task Error_ClearedAfterCleanRead()
+    {
+        var attempt = await _protocol.PrepareAsync(Request(), _root, TestContext.Current.CancellationToken);
+        var request = attempt.Request;
+        await _protocol.ClearResponseErrorAsync(attempt, TestContext.Current.CancellationToken);
+        await _protocol.WriteResponseErrorAsync(attempt, new(1, request.EventId, request.AttemptId,
+            request.CliRunId, [new ScmExchangeFileError("accepted.json", "parse", "x")], 1,
+            ScmEventExchangeProtocol.ErrorReportInstruction), TestContext.Current.CancellationToken);
+        File.Exists(attempt.ErrorPath).Should().BeTrue();
+        await _protocol.ClearResponseErrorAsync(attempt, TestContext.Current.CancellationToken);
+        File.Exists(attempt.ErrorPath).Should().BeFalse();
+    }
+
+    /// <summary>Der Prompt dokumentiert den Fehler-Rückkanal: errorPath als Envelope-Feld,
+    /// das errors-Schema und die Anweisung zur korrigierten Neuablage im selben Versuch.</summary>
+    [Fact]
+    public async Task Prompt_DocumentsErrorChannel()
+    {
+        var attempt = await _protocol.PrepareAsync(Request(), _root, TestContext.Current.CancellationToken);
+        using var document = JsonDocument.Parse(attempt.Prompt);
+        var instruction = document.RootElement.GetProperty("instruction").GetString()!;
+        instruction.Should().Contain("errorPath");
+        instruction.Should().Contain("korrigiere die benannte Datei");
+        instruction.Should().Contain("selben Versuchsverzeichnis");
+        instruction.Should().Contain("begrenzten Zahl");
+        document.RootElement.GetProperty("errorPath").GetString().Should().Be(attempt.ErrorPath);
+        var errorSchema = document.RootElement.GetProperty("errorSchema").GetString()!;
+        errorSchema.Should().Contain("errors:[{file,kind");
+        errorSchema.Should().Contain("bytePositionInLine");
+        errorSchema.Should().Contain("round");
     }
 
     /// <summary>Ein korreliertes Ergebnis darf Fehlschlag in Erfolg überführen, Erfolg ist jedoch unveränderlich.</summary>
@@ -202,6 +406,13 @@ public sealed class ScmEventExchangeServiceTests : IDisposable
         await _protocol.ReadAsync(attempt, TestContext.Current.CancellationToken);
         var result = await _protocol.ReadAsync(attempt, TestContext.Current.CancellationToken);
         (result.Complete is not null).Should().Be(valid);
+        if (!valid)
+        {
+            result.Diagnostic.Should().BeNull();
+            var error = Assert.Single(result.FileErrors);
+            error.File.Should().Be("complete.json");
+            error.Kind.Should().Be("schema");
+        }
     }
 
     /// <summary>Selbst über die SCM-Anbindung ausgeführte Remoteaktionen schließen ohne Kanalaktion
@@ -226,7 +437,11 @@ public sealed class ScmEventExchangeServiceTests : IDisposable
         }
         else
         {
-            result.Diagnostic.Should().Contain("Remoteaktionen");
+            result.Diagnostic.Should().BeNull();
+            var error = Assert.Single(result.FileErrors);
+            error.File.Should().Be("complete.json");
+            error.Kind.Should().Be("schema");
+            error.Error.Should().Contain("Remoteaktionen");
         }
     }
 
@@ -264,9 +479,16 @@ public sealed class ScmEventExchangeServiceTests : IDisposable
         var result = await _protocol.ReadAsync(attempt, TestContext.Current.CancellationToken);
         (result.Complete is not null).Should().Be(valid);
         if (valid)
+        {
             result.Complete!.PullRequestNumber.Should().Be(number);
+        }
         else
-            result.Diagnostic.Should().NotBeNullOrWhiteSpace();
+        {
+            result.Diagnostic.Should().BeNull();
+            var error = Assert.Single(result.FileErrors);
+            error.File.Should().Be("complete.json");
+            error.Kind.Should().Be("schema");
+        }
     }
 
     /// <summary>Der Prompt dokumentiert das pullRequestNumber-Feld für vom Agenten angelegte Pull Requests.</summary>

@@ -15,7 +15,7 @@ partial class SoftwareschmiedeDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261130043455_AddScmEventForceRequested";
+    public override string LastMigrationId => "20261201043847_AddScmEventResponseCorrection";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -997,6 +997,12 @@ partial class SoftwareschmiedeDbContextModelSnapshot : ModelSnapshot
 
                 b.Property<string>("EventKey")
                     .IsRequired()
+                    .HasColumnType("TEXT");
+
+                b.Property<int>("ExchangeCorrectionCount")
+                    .HasColumnType("INTEGER");
+
+                b.Property<string>("ExchangeErrorJson")
                     .HasColumnType("TEXT");
 
                 b.Property<string>("ExchangePath")

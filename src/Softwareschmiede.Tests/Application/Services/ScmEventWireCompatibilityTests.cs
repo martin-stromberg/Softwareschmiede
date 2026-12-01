@@ -50,4 +50,42 @@ public sealed class ScmEventWireCompatibilityTests
 
         Assert.Equal(ScmAccountMode.UserAccount, repository.Account);
     }
+
+    /// <summary>Der Serialisierungsvertrag von <c>error.json</c> (<see cref="ScmExchangeErrorReport"/>
+    /// mit <see cref="ScmExchangeFileError"/>) ist Teil des Kanalprotokolls: Korrelationsfelder,
+    /// das errors-Array je Datei (file/kind/error/path?/line?/bytePositionInLine?), round und
+    /// instruction bleiben unter den kanalseitigen Feldnamen stabil.</summary>
+    [Fact]
+    public void ErrorReport_WireShape_IsStable()
+    {
+        var eventId = Guid.NewGuid();
+        var attemptId = Guid.NewGuid();
+        var runId = Guid.NewGuid();
+        var report = new ScmExchangeErrorReport(1, eventId, attemptId, runId,
+            [new ScmExchangeFileError("complete.json", "parse", "unexpected end", "actionIds", 2, 17),
+             new ScmExchangeFileError("actions/x.json", "schema", "falsche Korrelation")],
+            2, "korrigieren und erneut ablegen");
+
+        var json = JsonSerializer.Serialize(report, ScmEventExchangeProtocol.Json);
+
+        Assert.Contains("\"protocolVersion\":1", json);
+        Assert.Contains($"\"eventId\":\"{eventId}\"", json);
+        Assert.Contains($"\"attemptId\":\"{attemptId}\"", json);
+        Assert.Contains($"\"cliRunId\":\"{runId}\"", json);
+        Assert.Contains("\"errors\":[{", json);
+        Assert.Contains("\"file\":\"complete.json\"", json);
+        Assert.Contains("\"kind\":\"parse\"", json);
+        Assert.Contains("\"error\":\"unexpected end\"", json);
+        Assert.Contains("\"path\":\"actionIds\"", json);
+        Assert.Contains("\"line\":2", json);
+        Assert.Contains("\"bytePositionInLine\":17", json);
+        Assert.DoesNotContain("\"lineNumber\"", json);
+        Assert.Contains("\"round\":2", json);
+        Assert.Contains("\"instruction\":\"korrigieren und erneut ablegen\"", json);
+        // Optionale Positionsfelder entfallen komplett, wenn sie nicht belegt sind.
+        var schemaOnly = JsonSerializer.Serialize(report.Errors[1], ScmEventExchangeProtocol.Json);
+        Assert.DoesNotContain("\"path\"", schemaOnly);
+        Assert.DoesNotContain("\"line\"", schemaOnly);
+        Assert.DoesNotContain("\"bytePositionInLine\"", schemaOnly);
+    }
 }
