@@ -236,7 +236,7 @@ public sealed class CliProcessManager : IDisposable
     }
 
     /// <summary>
-    /// Abonniert <see cref="ITerminalSession.RuntimeStatusChanged"/> für die Terminal-Sitzung einer
+    /// Abonniert <see cref="ICliSession.RuntimeStatusChanged"/> für die Terminal-Sitzung einer
     /// Aufgabe (sofern vorhanden — beim klassischen, nicht-interaktiven Start existiert keine
     /// Sitzung), damit Wechsel zwischen "arbeitet" und "wartet auf Eingabe" über
     /// <see cref="EnsureRunDataAsync"/> → <see cref="WorkItemService.EnsureActiveRunAsync"/>

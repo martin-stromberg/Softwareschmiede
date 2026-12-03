@@ -146,7 +146,7 @@ public sealed class TerminalReplaySessionTests
             "der noch nicht gespielte zweite Chunk darf im Rebuild nicht auftauchen");
     }
 
-    /// <summary>Am Ende der Aufzeichnung feuert <see cref="ITerminalSession.Exited"/> mit
+    /// <summary>Am Ende der Aufzeichnung feuert <see cref="Softwareschmiede.Infrastructure.ICliSession.Exited"/> mit
     /// <c>ExitCode = null</c> und der RuntimeStatus kehrt zu <see cref="CliRuntimeStatus.Inactive"/> zurück.</summary>
     [Fact]
     public async Task Replay_AtEnd_FiresExitedAndSwitchesOnInactive()
@@ -327,7 +327,7 @@ public sealed class TerminalReplaySessionTests
 
     /// <summary><see cref="TerminalReplaySession.StepForward"/> wendet ohne gestartete Wiedergabe
     /// genau einen Chunk pro Aufruf an — zeitstempel-unabhängig (große Offsets werden ignoriert,
-    /// kein Advance nötig); <see cref="ITerminalSession.RuntimeStatus"/> bleibt Inaktiv.</summary>
+    /// kein Advance nötig); <see cref="Softwareschmiede.Infrastructure.ICliSession.RuntimeStatus"/> bleibt Inaktiv.</summary>
     [Fact]
     public void StepBefore_AppliesNextChunkTimeindependentAn()
     {
@@ -373,7 +373,7 @@ public sealed class TerminalReplaySessionTests
     }
 
     /// <summary>Wendet <see cref="TerminalReplaySession.StepForward"/> den letzten Chunk an, feuert
-    /// die Session <see cref="ITerminalSession.Exited"/> (ExitCode null, RuntimeStatus → Inaktiv) —
+    /// die Session <see cref="Softwareschmiede.Infrastructure.ICliSession.Exited"/> (ExitCode null, RuntimeStatus → Inaktiv) —
     /// weitere Schritte sind No-Ops ohne zweites Exited.</summary>
     [Fact]
     public void StepBefore_AtEnd_FiresExited_IsThenNoOp()
@@ -533,7 +533,7 @@ public sealed class TerminalReplaySessionTests
     }
 
     /// <summary>Erreicht <see cref="TerminalReplaySession.StepForward"/> bei einer pausiert parkenden
-    /// Wiedergabe-Schleife das Ende, feuert die Session <see cref="ITerminalSession.Exited"/> und die
+    /// Wiedergabe-Schleife das Ende, feuert die Session <see cref="Softwareschmiede.Infrastructure.ICliSession.Exited"/> und die
     /// Schleife terminiert sauber — das Lauf-Flag ist danach frei (Re-Armierung möglich).</summary>
     [Fact]
     public async Task StepBefore_UntilEndAtPausedLoop_TerminatedClean()
@@ -583,7 +583,7 @@ public sealed class TerminalReplaySessionTests
     /// während eine Wiedergabe-Schleife pausiert am Gate parkt, muss die aufgeweckte Schleife
     /// auch dann terminieren, wenn ein <see cref="TerminalReplaySession.StepBackward"/> die
     /// Position vor dem Positions-Lesen der Schleife wieder senkt — sonst liefe eine
-    /// zeitgesteuerte „Geister-Wiedergabe" weiter, obwohl <see cref="ITerminalSession.Exited"/>
+    /// zeitgesteuerte „Geister-Wiedergabe" weiter, obwohl <see cref="Softwareschmiede.Infrastructure.ICliSession.Exited"/>
     /// bereits gefeuert hat. Der Rückwärtsschritt läuft hier deterministisch im synchronen
     /// Exited-Handler, der im StepForward-Endpfad vor dem Öffnen des Pause-Gates ausgeführt wird.</summary>
     [Fact]

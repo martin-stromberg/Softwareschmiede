@@ -681,9 +681,9 @@ public sealed class AiExecutionServiceTests : IDisposable
         }
     }
 
-    /// <summary>Regressionstest für ein <see cref="ITerminalSession.Failed"/>, das zwischen Session-Erzeugung
+    /// <summary>Regressionstest für ein <see cref="Softwareschmiede.Infrastructure.ICliSession.Failed"/>, das zwischen Session-Erzeugung
     /// und Event-Verdrahtung feuert (Leseschleifen-Fehler bei noch laufendem Prozess): Der Fehlerzustand muss
-    /// über <see cref="ITerminalSession.Failure"/> nachträglich erkannt und wie ein reguläres Failed behandelt
+    /// über <see cref="Softwareschmiede.Infrastructure.ICliSession.Failure"/> nachträglich erkannt und wie ein reguläres Failed behandelt
     /// werden — Status <see cref="CliProcessStatus.Error"/>, Handle entfernt, Session disposed. Zuvor blieb
     /// das Handle mit toter Leseschleife als „Gestartet" hängen.</summary>
     [OsInterfaceFact]
@@ -720,7 +720,7 @@ public sealed class AiExecutionServiceTests : IDisposable
         }
     }
 
-    /// <summary>Fehlschlägt die Leseschleife einer Terminal-Session zur Laufzeit (<see cref="ITerminalSession.Failed"/>
+    /// <summary>Fehlschlägt die Leseschleife einer Terminal-Session zur Laufzeit (<see cref="Softwareschmiede.Infrastructure.ICliSession.Failed"/>
     /// nach der Event-Verdrahtung, Prozess läuft noch), muss der Dienst gemäß Plan
     /// <see cref="CliProcessStatus.Error"/> melden — ein fataler Session-Fehler ist kein reguläres Prozessende
     /// (zuvor wurde hier fälschlich Stopped gemeldet).</summary>
@@ -1196,9 +1196,9 @@ public sealed class AiExecutionServiceTests : IDisposable
     }
 
     /// <summary>Launcher-Double, dessen Session-Leseschleife sofort mit einem IOException aussteigt, während
-    /// der Prozess weiterläuft — reproduziert ein <see cref="ITerminalSession.Failed"/>, das bereits vor der
+    /// der Prozess weiterläuft — reproduziert ein <see cref="Softwareschmiede.Infrastructure.ICliSession.Failed"/>, das bereits vor der
     /// Event-Verdrahtung in <see cref="AiExecutionService.StartTerminalSessionAsync"/> ausgelöst wurde.
-    /// <see cref="Start"/> wartet deterministisch auf <see cref="ITerminalSession.Failure"/>, damit das
+    /// <see cref="Start"/> wartet deterministisch auf <see cref="Softwareschmiede.Infrastructure.ICliSession.Failure"/>, damit das
     /// Timing garantiert ist und der Test nicht von zufälliger Scheduling-Reihenfolge abhängt.</summary>
     private sealed class FailingReadSessionLauncher : IPseudoConsoleProcessLauncher
     {
@@ -1229,7 +1229,7 @@ public sealed class AiExecutionServiceTests : IDisposable
     }
 
     /// <summary>Launcher-Double wie <see cref="FailingReadSessionLauncher"/>, bei dem der Lesefehler erst
-    /// nach einer Verzögerung ausgelöst wird — damit das <see cref="ITerminalSession.Failed"/> erst
+    /// nach einer Verzögerung ausgelöst wird — damit das <see cref="Softwareschmiede.Infrastructure.ICliSession.Failed"/> erst
     /// <em>nach</em> der Event-Verdrahtung in <see cref="AiExecutionService.StartTerminalSessionAsync"/>
     /// feuert und der reguläre Failed-Ereignis-Pfad (statt des Failure-Rechecks) getroffen wird.</summary>
     private sealed class DelayedFailingReadSessionLauncher : IPseudoConsoleProcessLauncher

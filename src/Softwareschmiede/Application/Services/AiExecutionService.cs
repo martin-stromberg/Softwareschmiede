@@ -1026,7 +1026,7 @@ public sealed class AiExecutionService : IRunningAutomationStatusSource, ICliExe
         await HandleExitedCoreAsync(workItemId, handle, TryGetExitCode(process), logContext, preCleanupAsync).ConfigureAwait(false);
     }
 
-    /// <summary>Behandelt das <see cref="ITerminalSession.Exited"/>-Ereignis einer Terminal-Session:
+    /// <summary>Behandelt das <see cref="ICliSession.Exited"/>-Ereignis einer Terminal-Session:
     /// Exit-Code kommt aus <see cref="TerminalSessionExitedEventArgs"/>, die Session-Ressourcen werden
     /// über <see cref="DisposeSessionResourcesAsync"/> aufgeräumt.</summary>
     /// <param name="workItemId">ID der Aufgabe.</param>
@@ -1034,14 +1034,14 @@ public sealed class AiExecutionService : IRunningAutomationStatusSource, ICliExe
     /// <param name="exitCode">Der ermittelte Exit-Code, oder <c>null</c>, wenn keiner bekannt ist.</param>
     /// <param name="logContext">Bezeichnung des Kontexts für die Log-Ausgabe (z. B. "Terminal").</param>
     /// <param name="isErrorEnd"><c>true</c>, wenn das Ende auf einem fatalen
-    /// Laufzeitfehler der Session beruht (<see cref="ITerminalSession.Failed"/>) — dann wird auch ohne
+    /// Laufzeitfehler der Session beruht (<see cref="ICliSession.Failed"/>) — dann wird auch ohne
     /// bekannten Exit-Code der Status <see cref="CliProcessStatus.Error"/> gemeldet.</param>
     private async Task HandleSessionEndedAsync(Guid workItemId, CliProcessHandle handle, int? exitCode, string logContext, bool isErrorEnd = false)
     {
         await HandleExitedCoreAsync(workItemId, handle, exitCode, logContext, () => DisposeSessionResourcesAsync(handle), isErrorEnd).ConfigureAwait(false);
     }
 
-    /// <summary>Behandelt das <see cref="ITerminalSession.Failed"/>-Ereignis einer Terminal-Session:
+    /// <summary>Behandelt das <see cref="ICliSession.Failed"/>-Ereignis einer Terminal-Session:
     /// ein fataler Laufzeitfehler wird wie ein Exit mit Fehlercode behandelt (Status
     /// <see cref="CliProcessStatus.Error"/> inkl. Fehler-Protokolleintrag; ein bekannt gewordener
     /// Exit-Code wird dabei mitgeführt).</summary>
