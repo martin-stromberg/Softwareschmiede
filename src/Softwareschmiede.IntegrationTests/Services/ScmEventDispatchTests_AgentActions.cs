@@ -148,9 +148,10 @@ public sealed class ScmEventDispatchTests_AgentActions
     }
 
     /// <summary>Ein Abschluss ohne Kanalaktionen, Bericht und Begründung bleibt ein Protokollfehler
-    /// und wird nicht als verarbeitet gewertet.</summary>
+    /// und wird nicht als verarbeitet gewertet — der Fehler-Rückkanal meldet die Datei an den
+    /// CLI-Lauf zurück und hält das Ereignis für eine korrigierte Neuablage offen.</summary>
     [Fact]
-    public async Task Dispatch_EmptyCompletionWithoutReportOrReason_StaysUnresolved()
+    public async Task Dispatch_EmptyCompletionWithoutReportOrReason_WaitsForCorrection()
     {
         await using var fixture = new ScmDispatchFixture();
         await fixture.InitializeAsync();
@@ -167,8 +168,12 @@ public sealed class ScmEventDispatchTests_AgentActions
         await fixture.DispatchAsync(eventId);
 
         var item = await fixture.EventAsync(eventId);
-        Assert.Equal("VerarbeitungUngeklärt", item.Status);
-        Assert.Contains("Remoteaktionen", item.Reason);
+        Assert.Equal("InBearbeitung", item.Status);
+        Assert.Equal(1, item.ExchangeCorrectionCount);
+        Assert.NotNull(item.ExchangeErrorJson);
+        Assert.Contains("complete.json", item.Reason);
+        Assert.Contains("error.json", item.Reason);
+        Assert.True(File.Exists(Path.Combine(directory, "error.json")));
     }
 
     /// <summary>Der dokumentierte noRemoteAction-Pfad bleibt unverändert: Begründete Bearbeitung

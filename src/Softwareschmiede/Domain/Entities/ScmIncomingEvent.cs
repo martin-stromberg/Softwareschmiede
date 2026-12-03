@@ -54,6 +54,14 @@ public sealed class ScmIncomingEvent
     /// <summary>Nachgewiesene beschränkende Prozessidentitäten des Antwortkanals, ohne allgemeine Benutzerfreigaben.</summary>
     public string? ExchangeRestrictedWriteSidsJson { get; set; }
 
+    /// <summary>Anzahl bereits zurückgemeldeter unterschiedlicher ungültiger Antwortablagen
+    /// des aktuellen Zustellversuchs; Reset bei jeder neuen Versuchsanlage und bei Neuversand.</summary>
+    public int ExchangeCorrectionCount { get; set; }
+
+    /// <summary>Serialisierte Signatur (<see cref="Softwareschmiede.Application.Services.ScmExchangeErrorReport"/>)
+    /// des zuletzt gemeldeten Antwortdatei-Fehlerbilds; <see langword="null"/> = keine offene Fehlermeldung.</summary>
+    public string? ExchangeErrorJson { get; set; }
+
     /// <summary>DeliveredUtc des Ereignisprozesses.</summary>
     public long? DeliveredUtc { get; set; }
 
