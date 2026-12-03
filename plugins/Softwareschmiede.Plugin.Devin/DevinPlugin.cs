@@ -34,7 +34,7 @@ public sealed class DevinPlugin : CliAiPluginBase, IIssueTemplateTextGenerator
 
     /// <inheritdoc/>
     public override TerminalProviderCapabilities TerminalCapabilities =>
-        TerminalProviderCapabilities.RequiresPty | TerminalProviderCapabilities.SupportsPty;
+        TerminalProviderCapabilities.RequiresPty | TerminalProviderCapabilities.SupportsPty | TerminalProviderCapabilities.SupportsAcp;
 
     /// <summary>Empirisch ermittelte Verzögerung für den Devin-Submit: Die Devin CLI (v3000.11.x,
     /// crossterm/chisel-TUI) wertet ein <c>\r</c>, das im selben Eingabe-Read wie der Prompttext
@@ -83,6 +83,17 @@ public sealed class DevinPlugin : CliAiPluginBase, IIssueTemplateTextGenerator
                 FieldType: PluginSettingFieldType.CommandLineParameters,
                 Description: "Zusaetzliche Parameter fuer den devin-CLI-Aufruf, z. B. --continue, --resume, --model oder --permission-mode.",
                 IsRequired: false)
+        ]),
+        new PluginSettingGroup("Session",
+        [
+            new PluginSettingField(
+                Key: "SessionMode",
+                Label: "Session-Modus",
+                FieldType: PluginSettingFieldType.Enum,
+                EnumOptions: ["Konsole", "ACP"],
+                DefaultValue: "Konsole",
+                Description: "ACP zeigt die Arbeit von Devin als strukturierten Chat mit Nachrichten, Werkzeugen und Rückfragen. Konsole ist die bewährte bisherige Ansicht und bleibt der sichere Fallback. Die Auswahl wird nach dem Speichern beim nächsten Start der KI verwendet; bei Startproblemen mit ACP können Sie hier jederzeit auf Konsole zurückwechseln.",
+                IsRequired: false)
         ])
     ];
 
@@ -107,6 +118,21 @@ public sealed class DevinPlugin : CliAiPluginBase, IIssueTemplateTextGenerator
     {
         _logger.LogInformation("Pruefe Devin-CLI-Plugin-Health.");
         return await CheckHealthWithVersionCommandAsync(GetDevinCommand(), ct);
+    }
+
+    /// <inheritdoc/>
+    public override Task<AcpSessionSpec?> GetAcpSessionSpecAsync(string localRepoPath, string? parameters = null, CancellationToken ct = default)
+    {
+        var psi = new ProcessStartInfo
+        {
+            FileName = GetDevinCommand(),
+            Arguments = "acp",
+            WorkingDirectory = localRepoPath,
+            UseShellExecute = false,
+            CreateNoWindow = true,
+        };
+        AppendCommandLineParameters(psi, _credentialStore, PluginPrefix);
+        return Task.FromResult<AcpSessionSpec?>(BuildAcpSessionSpec(psi, parameters));
     }
 
     /// <inheritdoc/>

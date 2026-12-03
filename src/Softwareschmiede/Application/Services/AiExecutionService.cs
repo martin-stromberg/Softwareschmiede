@@ -7,6 +7,8 @@ using Softwareschmiede.Domain.Entities;
 using Softwareschmiede.Domain.Enums;
 using Softwareschmiede.Domain.Interfaces;
 using Softwareschmiede.Domain.ValueObjects;
+using Softwareschmiede.Infrastructure;
+using Softwareschmiede.Infrastructure.Acp;
 using Softwareschmiede.Infrastructure.Terminal;
 
 namespace Softwareschmiede.Application.Services;
@@ -25,12 +27,16 @@ public sealed class AiExecutionService : IRunningAutomationStatusSource, ICliExe
 
     private readonly ConcurrentDictionary<Guid, CliProcessHandle> _handles = new();
     private readonly ConcurrentDictionary<Guid, CliOutputRecorder> _recordings = new();
+    private readonly ConcurrentDictionary<Guid, AcpTranscriptRecorder> _acpTranscripts = new();
+    private readonly ConcurrentDictionary<Guid, string> _acpSessionIds = new();
+    private readonly LinkedList<Guid> _acpTranscriptOrder = new();
     private readonly LinkedList<Guid> _recordingOrder = new();
     private readonly object _recordingsLock = new();
     private readonly ILogger<AiExecutionService> _logger;
     private readonly ILoggerFactory _loggerFactory;
     private readonly IServiceScopeFactory _scopeFactory;
     private readonly ITerminalSessionFactory _sessionFactory;
+    private readonly IAcpSessionFactory? _acpSessionFactory;
     private readonly IOptions<TerminalSessionOptions> _terminalOptions;
     private readonly TimeProvider _timeProvider;
     private readonly ScmStartCheckTrigger? _startCheckTrigger;
@@ -46,6 +52,7 @@ public sealed class AiExecutionService : IRunningAutomationStatusSource, ICliExe
     /// <param name="startCheckTrigger">Optionaler Auslöser der SCM-Startprüfung: Erreicht eine
     /// SCM-Promptsitzung den verifizierten Eingabeprompt, kann ihr Ausführungsplatz für ein
     /// wartendes Ereignis frei werden — die angeforderte Prüfung füllt ihn ohne Poll-Wartezeit.</param>
+    /// <param name="acpSessionFactory">Optionale Factory für ACP-Sitzungen; ohne Registrierung fällt der ACP-Modus auf Konsole zurück.</param>
     public AiExecutionService(
         ILogger<AiExecutionService> logger,
         ILoggerFactory loggerFactory,
@@ -53,7 +60,8 @@ public sealed class AiExecutionService : IRunningAutomationStatusSource, ICliExe
         ITerminalSessionFactory sessionFactory,
         IOptions<TerminalSessionOptions> terminalOptions,
         TimeProvider timeProvider,
-        ScmStartCheckTrigger? startCheckTrigger = null)
+        ScmStartCheckTrigger? startCheckTrigger = null,
+        IAcpSessionFactory? acpSessionFactory = null)
     {
         _logger = logger;
         _loggerFactory = loggerFactory;
@@ -62,6 +70,7 @@ public sealed class AiExecutionService : IRunningAutomationStatusSource, ICliExe
         _terminalOptions = terminalOptions;
         _timeProvider = timeProvider;
         _startCheckTrigger = startCheckTrigger;
+        _acpSessionFactory = acpSessionFactory;
     }
 
     /// <summary>Wird ausgelöst, wenn ein CLI-Prozess gestartet, gestoppt oder ein Fehler aufgetreten ist.</summary>
@@ -159,7 +168,7 @@ public sealed class AiExecutionService : IRunningAutomationStatusSource, ICliExe
         // Abweichung bewusst explizit: Der Live-Substatus kennt kein "null bei Inaktiv/keiner Session"
         // — ein nachweislich laufender Prozess ohne Wartet-Meldung ist fachlich "Läuft" (Issue 342:
         // Live-Zweig des Klassifikators darf nie auf Bereit zurückfallen, solange ein Handle lebt).
-        return GetTerminalSession(workItemId)?.RuntimeStatus.ToWorkItemRunStatus()
+        return GetCliSession(workItemId)?.RuntimeStatus.ToWorkItemRunStatus()
             ?? WorkItemRunStatus.Running;
     }
 
@@ -310,6 +319,11 @@ public sealed class AiExecutionService : IRunningAutomationStatusSource, ICliExe
 
             var effectiveWorkdir = await WorkingDirectoryResolver.DetermineEffectiveWorkingDirectoryAsync(localRepoPath, startConfig, gitPlugin, ct).ConfigureAwait(false);
 
+            if (await TryStartAcpSessionCoreAsync(workItemId, aiPlugin, effectiveWorkdir, optionalParameters, gitPlugin, repositoryUrl, ct).ConfigureAwait(false) is { } acpHandle)
+            {
+                return acpHandle;
+            }
+
             var spec = await aiPlugin.GetTerminalStartSpecAsync(effectiveWorkdir, optionalParameters, ct).ConfigureAwait(false);
             spec = await WithScmAgentEnvironmentAsync(spec, gitPlugin, repositoryUrl, ct).ConfigureAwait(false);
             try { ScmCliWorkspaceTrust.EnsureTrusted(aiPlugin.PluginPrefix, spec); }
@@ -369,6 +383,11 @@ public sealed class AiExecutionService : IRunningAutomationStatusSource, ICliExe
                 OutputSink = outputSink
             };
 
+            // Ein erfolgreich gestarteter Konsolenlauf ist der neue aktuelle Mitschnitt-Modus der
+            // Aufgabe. Ein historischer ACP-Mitschnitt aus derselben laufenden App-Instanz darf die
+            // jetzt wieder zutreffenden Roh-/Replay-Exporte nicht mehr als stale Modusrest ausblenden.
+            RemoveAcpTranscript(workItemId);
+
             // Der Recorder-Eintrag überlebt das Session-Ende (der CliProcessHandle wird bei Exited
             // entfernt) und wird beim nächsten Start derselben Aufgabe ersetzt.
             if (recorder is not null)
@@ -380,9 +399,10 @@ public sealed class AiExecutionService : IRunningAutomationStatusSource, ICliExe
             // Handle vorfindet (sonst würde HandleExitedCoreAsync es stillschweigend verwerfen).
             _handles[workItemId] = handle;
 
-            handle.ScmPromptSession = new ScmPromptSessionAdapter(workItemId, handle.CliRunId, aiPlugin.PluginPrefix,
+            var promptAdapter = new ScmPromptSessionAdapter(workItemId, handle.CliRunId, aiPlugin.PluginPrefix,
                 spec, session, scmConfiguration, () => _handles.TryGetValue(workItemId, out var active) && ReferenceEquals(active, handle), _timeProvider);
-            session.InputStarted = handle.ScmPromptSession.MarkInputStarted;
+            handle.ScmPromptSession = promptAdapter;
+            session.InputStarted = promptAdapter.MarkInputStarted;
             // Erreicht die Sitzung ihren verifizierten Eingabeprompt, kann die Aufgabe ihren
             // Ausführungsplatz freigeben — die angeforderte Startprüfung füllt ihn ereignisgesteuert.
             handle.ScmPromptSession.ReadyStatusChanged += status =>
@@ -441,6 +461,215 @@ public sealed class AiExecutionService : IRunningAutomationStatusSource, ICliExe
         }
     }
 
+    /// <summary>Ermittelt den für ein KI-Plugin gespeicherten Session-Modus. Fehlerhafte oder
+    /// fehlende Einstellungen führen bewusst auf den konservativen Konsolen-Modus zurück.</summary>
+    private CliSessionMode ResolveCliSessionMode(IAiPlugin aiPlugin)
+    {
+        if (!aiPlugin.TerminalCapabilities.HasFlag(TerminalProviderCapabilities.SupportsAcp))
+            return CliSessionMode.Konsole;
+
+        try
+        {
+            var field = aiPlugin.GetSettingGroups()
+                .SelectMany(group => group.Fields)
+                .FirstOrDefault(field => string.Equals(field.Key, "SessionMode", StringComparison.OrdinalIgnoreCase));
+            if (field is null)
+                return CliSessionMode.Konsole;
+
+            using var scope = _scopeFactory.CreateScope();
+            var settings = scope.ServiceProvider.GetRequiredService<PluginSettingsService>();
+            var value = settings.GetValue(aiPlugin, field) ?? field.DefaultValue;
+            return string.Equals(value, "ACP", StringComparison.OrdinalIgnoreCase)
+                ? CliSessionMode.Acp
+                : CliSessionMode.Konsole;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogWarning(ex, "Session-Modus für Plugin {Plugin} konnte nicht gelesen werden; Konsolen-Modus wird verwendet.", aiPlugin.PluginName);
+            return CliSessionMode.Konsole;
+        }
+    }
+
+    /// <summary>Startet bei gewähltem ACP-Modus eine strukturierte Sitzung. Liefert <c>null</c>,
+    /// wenn der Konsolenpfad verwendet werden soll; ein konkreter ACP-Startfehler wird dagegen
+    /// nicht kaschiert, sondern mit Diagnose weitergeworfen.</summary>
+    private async Task<CliProcessHandle?> TryStartAcpSessionCoreAsync(
+        Guid workItemId,
+        IAiPlugin aiPlugin,
+        string effectiveWorkdir,
+        string? optionalParameters,
+        IGitPlugin? gitPlugin,
+        string? repositoryUrl,
+        CancellationToken ct)
+    {
+        if (ResolveCliSessionMode(aiPlugin) != CliSessionMode.Acp)
+            return null;
+
+        if (_acpSessionFactory is null)
+        {
+            _logger.LogWarning("ACP-Modus für Plugin {Plugin} ist gewählt, aber keine ACP-Session-Factory registriert; Konsolen-Modus wird verwendet.", aiPlugin.PluginName);
+            return null;
+        }
+
+        var acpSpec = await aiPlugin.GetAcpSessionSpecAsync(effectiveWorkdir, optionalParameters, ct).ConfigureAwait(false);
+        if (acpSpec is null)
+        {
+            _logger.LogWarning("Plugin {Plugin} liefert keine ACP-Startspec; Konsolen-Modus wird verwendet.", aiPlugin.PluginName);
+            return null;
+        }
+
+        acpSpec = await WithScmAgentEnvironmentAsync(acpSpec, gitPlugin, repositoryUrl, ct).ConfigureAwait(false);
+        var terminalSpec = ToTerminalSpec(acpSpec);
+        try { ScmCliWorkspaceTrust.EnsureTrusted(aiPlugin.PluginPrefix, terminalSpec); }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Vertrauensstatus des CLI-Arbeitsverzeichnisses konnte nicht vorbereitet werden.");
+        }
+
+        IReadOnlyList<ScmCliConfigurationFile> scmConfiguration;
+        try { scmConfiguration = ScmCliAccessEvaluator.Capture(aiPlugin.PluginPrefix, terminalSpec); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
+        {
+            scmConfiguration = [new ScmCliConfigurationFile("unavailable-managed-configuration", "unknown")];
+        }
+
+        // Im ACP-Modus entsteht bewusst kein CliOutputLogWriter: Die strukturierte Protokollaufzeichnung
+        // (AcpTranscriptRecorder) ersetzt die Konsolen-Roh-/Replay-Artefakte vollständig. Dadurch bleiben
+        // die terminalspezifischen Exporte auch nach Session-Ende korrekt leer bzw. ausgeblendet.
+        var transcriptRecorder = new AcpTranscriptRecorder(
+            workItemId,
+            acpSpec.PluginName,
+            _terminalOptions.Value.RecordingByteBudget > 0 ? _terminalOptions.Value.RecordingByteBudget : AcpTranscriptRecorder.DefaultByteBudget,
+            _timeProvider,
+            _loggerFactory.CreateLogger<AcpTranscriptRecorder>());
+
+        AcpSessionStartResult startResult;
+        try
+        {
+            _acpSessionIds.TryGetValue(workItemId, out var previousSessionId);
+            startResult = await _acpSessionFactory.StartAsync(
+                workItemId,
+                acpSpec,
+                previousSessionId,
+                transcriptRecorder,
+                aiPlugin.CheckHealthAsync,
+                ct).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            transcriptRecorder.Complete();
+            if (ex is OperationCanceledException && ct.IsCancellationRequested)
+                throw;
+
+            // Ein ACP-Handshake-/Startfehler hat noch kein lebendiges Session-Objekt, das über sein
+            // Failed-Ereignis in die normale Pipeline einmünden könnte. Status und Fehlerursache werden
+            // deshalb hier direkt über denselben sichtbaren CliProcessStatus-/Persistenzpfad gemeldet;
+            // die Ausnahme bleibt für den unmittelbaren Startaufrufer erhalten.
+            _logger.LogError(ex, "ACP-Sitzung für Aufgabe {AufgabeId} konnte nicht gestartet werden.", workItemId);
+            PersistFailureAsync(workItemId, null, ex.Message).SafeFireAndForget(_logger, "AiExecutionService.PersistFailureAsync");
+            CliProcessStatusChanged?.Invoke(workItemId, CliProcessStatus.Error);
+            throw;
+        }
+
+        var process = startResult.Process;
+        var session = startResult.Session;
+        var handle = new CliProcessHandle(workItemId, process)
+        {
+            Session = session
+        };
+        RegisterAcpTranscript(workItemId, transcriptRecorder);
+        _acpSessionIds[workItemId] = session.SessionId;
+        _handles[workItemId] = handle;
+
+        var promptAdapter = new ScmAcpPromptSessionAdapter(workItemId, handle.CliRunId, aiPlugin.PluginPrefix,
+            acpSpec, session, scmConfiguration, () => _handles.TryGetValue(workItemId, out var active) && ReferenceEquals(active, handle), _timeProvider);
+        handle.ScmPromptSession = promptAdapter;
+        handle.ScmPromptSession.ReadyStatusChanged += status =>
+        {
+            if (status == ScmPromptReadyStatus.Ready)
+                _startCheckTrigger?.RequestStartCheck();
+        };
+        if (handle.ScmPromptSession.ReadyStatus == ScmPromptReadyStatus.Ready)
+            _startCheckTrigger?.RequestStartCheck();
+
+        session.Exited += (_, e) => HandleSessionEndedAsync(workItemId, handle, e.ExitCode, "ACP").SafeFireAndForget(_logger, "AiExecutionService.HandleSessionEndedAsync");
+        session.Failed += (_, e) => HandleSessionFailedAsync(workItemId, handle, e).SafeFireAndForget(_logger, "AiExecutionService.HandleSessionFailedAsync");
+
+        if (session.Failure is { } preWiringFailure)
+        {
+            await HandleSessionFailedAsync(workItemId, handle, preWiringFailure).ConfigureAwait(false);
+            return handle;
+        }
+
+        if (process.HasExited)
+        {
+            await HandleSessionEndedAsync(workItemId, handle, session.ExitCode ?? TryGetExitCode(process), "ACP").ConfigureAwait(false);
+            return handle;
+        }
+
+        if (!_handles.TryGetValue(workItemId, out var registered) || !ReferenceEquals(registered, handle))
+        {
+            return handle;
+        }
+
+        _logger.LogInformation("CLI-Prozess (ACP-Session) für Aufgabe {AufgabeId} gestartet (PID: {Pid}, ACP-Session: {AcpSessionId}).", workItemId, process.Id, session.SessionId);
+        PersistAcpTranscriptVolatilityNoticeAsync(workItemId).SafeFireAndForget(_logger, "AiExecutionService.PersistAcpTranscriptVolatilityNoticeAsync");
+        RaiseRunningCountChanged();
+        CliProcessStatusChanged?.Invoke(workItemId, CliProcessStatus.Started);
+        return handle;
+    }
+
+    /// <summary>Schreibt einen dauerhaften, laienverständlichen Protokolleintrag in die Aufgabe:
+    /// Der strukturierte ACP-Mitschnitt wird bewusst nicht persistent gespeichert — ohne diesen
+    /// Hinweis ist nach einem App-Neustart nicht erkennbar, ob es nie ein Transkript gab oder ob
+    /// das Fehlen erwartetes Verhalten ist.</summary>
+    private async Task PersistAcpTranscriptVolatilityNoticeAsync(Guid workItemId)
+    {
+        if (_isDisposed)
+            return;
+
+        try
+        {
+            await using var scope = _scopeFactory.CreateAsyncScope();
+            var logService = scope.ServiceProvider.GetRequiredService<LogService>();
+            await logService.AddEntryAsync(
+                workItemId,
+                LogEntryType.SystemMessage,
+                "Diese Aufgabe nutzt eine ACP-Sitzung. Der strukturierte Sitzungsmitschnitt wird nur flüchtig im Arbeitsspeicher gehalten "
+                + "und steht nach einem Neustart dieser Anwendung nicht mehr zur Verfügung. "
+                + "Exportieren Sie ihn bei Bedarf rechtzeitig über die Schaltfläche „ACP-Transkript“ in der CLI-Gruppe.").ConfigureAwait(false);
+        }
+        catch (ObjectDisposedException)
+        {
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Flüchtigkeitshinweis zum ACP-Mitschnitt für Aufgabe {AufgabeId} konnte nicht protokolliert werden.", workItemId);
+        }
+    }
+
+    private static TerminalSessionStartSpec ToTerminalSpec(AcpSessionSpec spec)
+        => new()
+        {
+            FileName = spec.FileName,
+            Arguments = spec.Arguments,
+            WorkingDirectory = spec.WorkingDirectory,
+            EnvironmentVariables = spec.EnvironmentVariables,
+            PluginName = spec.PluginName,
+            OptionalParameters = spec.OptionalParameters,
+            Capabilities = TerminalProviderCapabilities.SupportsAcp,
+        };
+
+    private async Task<AcpSessionSpec> WithScmAgentEnvironmentAsync(
+        AcpSessionSpec spec, IGitPlugin? gitPlugin, string? repositoryUrl, CancellationToken ct)
+    {
+        var terminalSpec = await WithScmAgentEnvironmentAsync(ToTerminalSpec(spec), gitPlugin, repositoryUrl, ct).ConfigureAwait(false);
+        return ReferenceEquals(terminalSpec.EnvironmentVariables, spec.EnvironmentVariables)
+            ? spec
+            : spec with { EnvironmentVariables = terminalSpec.EnvironmentVariables };
+    }
+
+
     /// <summary>Ergänzt die vom Repository-SCM-Plugin bereitgestellte Agenten-Anbindung (z. B.
     /// <c>GH_TOKEN</c> der <c>gh</c>-CLI) in der Prozessumgebung des CLI-Starts: Erlaubte
     /// Issue-/PR-Aktionen führt der Agent im Arbeitsverzeichnis selbst aus und arbeitet dafür
@@ -483,14 +712,65 @@ public sealed class AiExecutionService : IRunningAutomationStatusSource, ICliExe
         return spec with { EnvironmentVariables = environment };
     }
 
-    /// <summary>Gibt die <see cref="ITerminalSession"/> für eine Aufgabe zurück, oder null wenn keine vorhanden.</summary>
+    /// <summary>Gibt die <see cref="ICliSession"/> für eine Aufgabe zurück — die zentrale
+    /// Session-Nachschlagestelle unabhängig vom Hosting-Modus (Konsole oder ACP).</summary>
     /// <param name="workItemId">ID der Aufgabe.</param>
-    /// <returns>Die <see cref="ITerminalSession"/>, oder null.</returns>
-    public ITerminalSession? GetTerminalSession(Guid workItemId)
+    /// <returns>Die <see cref="ICliSession"/>, oder null wenn keine Session vorhanden ist.</returns>
+    public ICliSession? GetCliSession(Guid workItemId)
     {
         if (!_handles.TryGetValue(workItemId, out var handle))
             return null;
         return handle.Session;
+    }
+
+    /// <summary>Gibt die <see cref="ITerminalSession"/> für eine Aufgabe zurück, oder null wenn keine
+    /// Konsolen-Session vorhanden ist (klassischer Start oder ACP-Modus).</summary>
+    /// <param name="workItemId">ID der Aufgabe.</param>
+    /// <returns>Die <see cref="ITerminalSession"/>, oder null.</returns>
+    public ITerminalSession? GetTerminalSession(Guid workItemId)
+        => GetCliSession(workItemId) as ITerminalSession;
+
+    /// <summary>Gibt die <see cref="IAcpSession"/> für eine Aufgabe zurück, oder null wenn keine
+    /// ACP-Session vorhanden ist.</summary>
+    /// <param name="workItemId">ID der Aufgabe.</param>
+    /// <returns>Die <see cref="IAcpSession"/>, oder null.</returns>
+    public IAcpSession? GetAcpSession(Guid workItemId)
+        => GetCliSession(workItemId) as IAcpSession;
+
+    /// <summary>Gibt das ACP-Sitzungstranskript der letzten ACP-Session einer Aufgabe zurück —
+    /// auch nach dem Session-Ende abrufbar (der Eintrag überlebt das Handle).</summary>
+    /// <param name="workItemId">ID der Aufgabe.</param>
+    /// <returns>Ein Snapshot der <see cref="AcpTranscriptRecording"/>, oder null wenn keine
+    /// Aufzeichnung existiert.</returns>
+    public AcpTranscriptRecording? GetAcpTranscript(Guid workItemId)
+        => _acpTranscripts.TryGetValue(workItemId, out var recorder) ? recorder.GetRecording() : null;
+
+    /// <summary>Entfernt den flüchtigen ACP-Mitschnitt einer Aufgabe, wenn eine neue Konsolen-Session
+    /// den aktuellen Aufzeichnungsmodus ersetzt.</summary>
+    private void RemoveAcpTranscript(Guid workItemId)
+    {
+        lock (_recordingsLock)
+        {
+            _acpTranscripts.TryRemove(workItemId, out _);
+            _acpTranscriptOrder.Remove(workItemId);
+        }
+    }
+
+    /// <summary>Registriert einen ACP-Transkript-Recorder für den Export; analog
+    /// <see cref="RegisterRecording"/> auf <see cref="MaxRecordingCount"/> begrenzt.</summary>
+    private void RegisterAcpTranscript(Guid workItemId, AcpTranscriptRecorder recorder)
+    {
+        lock (_recordingsLock)
+        {
+            _acpTranscripts[workItemId] = recorder;
+            _acpTranscriptOrder.Remove(workItemId);
+            _acpTranscriptOrder.AddLast(workItemId);
+            while (_acpTranscriptOrder.Count > MaxRecordingCount)
+            {
+                _acpTranscripts.TryRemove(_acpTranscriptOrder.First!.Value, out _);
+                _acpTranscriptOrder.RemoveFirst();
+            }
+        }
     }
 
     /// <summary>Gibt den an den tatsächlichen Start gebundenen SCM-Adapter zurück; Alt-/Shellstarts haben keinen sicheren Vertrag.</summary>
@@ -547,6 +827,59 @@ public sealed class AiExecutionService : IRunningAutomationStatusSource, ICliExe
                 return;
             }
 
+            if (handle.Session is IAcpSession acpSession)
+            {
+                // Geordnetes ACP-Ende statt Fenster-/Terminalheuristik: offene Berechtigungen zuerst
+                // mit cancelled schließen, einen laufenden Turn per session/cancel abbrechen, dann stdin
+                // schließen und erst nach einer kurzen Gnadenfrist den Prozessbaum killen.
+                // Der Turn-Zustand wird zu Stop-Beginn erfasst: Das cancelled-Schließen der Berechtigung
+                // kann den Turn bereits regulär beenden, bevor die Cancel-Entscheidung fällt — ein zum
+                // Stop-Zeitpunkt laufender Turn muss trotzdem verlässlich per session/cancel abgebrochen
+                // werden (auf einem bereits beendeten Turn ist die Notification protokollseitig ein No-op).
+                var turnInFlightAtStop = acpSession.RuntimeStatus == CliRuntimeStatus.Running || acpSession.PendingInteraction is not null;
+                var answeredPermissions = new HashSet<string>(StringComparer.Ordinal);
+                while (acpSession.PendingInteraction is { } pending && answeredPermissions.Add(pending.RequestId))
+                {
+                    try
+                    {
+                        await acpSession.RespondToInteractionAsync(pending.RequestId, "cancelled", ct).ConfigureAwait(false);
+                    }
+                    catch (InvalidOperationException ex)
+                    {
+                        _logger.LogDebug(ex, "Offene ACP-Berechtigung {RequestId} war beim Stoppen bereits geschlossen.", pending.RequestId);
+                        break;
+                    }
+                }
+
+                // Running markiert den aktiven Turn direkt. Während einer offenen Permission lautet
+                // der sichtbare Status dagegen WaitingForInput, obwohl ebenfalls noch ein Turn in
+                // flight ist — genau dieser Fall muss beim Stoppen ebenfalls session/cancel senden.
+                if (turnInFlightAtStop || acpSession.RuntimeStatus == CliRuntimeStatus.Running || acpSession.PendingInteraction is not null)
+                {
+                    try
+                    {
+                        await acpSession.CancelTurnAsync(ct).ConfigureAwait(false);
+                    }
+                    catch (Exception ex) when (ex is not OperationCanceledException)
+                    {
+                        _logger.LogDebug(ex, "session/cancel für Aufgabe {AufgabeId} konnte beim Stoppen nicht zugestellt werden.", workItemId);
+                    }
+                }
+
+                try { process.StandardInput.Close(); }
+                catch (InvalidOperationException) { }
+                catch (IOException) { }
+
+                var acpExited = await WaitForExitAsync(process, TimeSpan.FromMilliseconds(1500), ct).ConfigureAwait(false);
+                if (!acpExited)
+                {
+                    _logger.LogWarning("ACP-Agentenprozess für Aufgabe {AufgabeId} antwortet nach stdin-Schließung nicht – Kill.", workItemId);
+                    process.Kill(entireProcessTree: true);
+                    await WaitForExitAsync(process, TimeSpan.FromSeconds(2), ct).ConfigureAwait(false);
+                }
+                return;
+            }
+
             process.CloseMainWindow();
             var exited = await WaitForExitAsync(process, TimeSpan.FromSeconds(5), ct).ConfigureAwait(false);
             if (!exited)
@@ -556,9 +889,29 @@ public sealed class AiExecutionService : IRunningAutomationStatusSource, ICliExe
                 await WaitForExitAsync(process, TimeSpan.FromSeconds(2), ct).ConfigureAwait(false);
             }
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not OperationCanceledException)
         {
             _logger.LogError(ex, "Fehler beim Beenden des CLI-Prozesses für Aufgabe {AufgabeId}.", workItemId);
+        }
+        finally
+        {
+            // Die Prozessend-Barriere ist bewusst von der Aufrufer-Cancellation ausgenommen: Wird
+            // der Stop mitten in der Gnadenfrist oder der Permission-/Cancel-Phase abgebrochen,
+            // propagiert der Abbruch zwar weiter — ein bereits halb gestoppter Agentenprozess
+            // (stdin geschlossen, aber nicht beendet) darf aber nicht als Waise weiterlaufen.
+            try
+            {
+                if (!process.HasExited)
+                {
+                    _logger.LogWarning("CLI-Prozess für Aufgabe {AufgabeId} läuft nach der Stop-Sequenz noch – finaler Kill.", workItemId);
+                    process.Kill(entireProcessTree: true);
+                    await WaitForExitAsync(process, TimeSpan.FromSeconds(2), CancellationToken.None).ConfigureAwait(false);
+                }
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Finale Prozessbereinigung für Aufgabe {AufgabeId} fehlgeschlagen.", workItemId);
+            }
         }
     }
 
@@ -611,7 +964,7 @@ public sealed class AiExecutionService : IRunningAutomationStatusSource, ICliExe
         _startLock.Dispose();
     }
 
-    private async Task PersistFailureAsync(Guid workItemId, int? exitCode)
+    private async Task PersistFailureAsync(Guid workItemId, int? exitCode, string? failureMessage = null)
     {
         if (_isDisposed)
         {
@@ -634,12 +987,15 @@ public sealed class AiExecutionService : IRunningAutomationStatusSource, ICliExe
             }
 
             var logService = scope.ServiceProvider.GetRequiredService<LogService>();
+            var message = failureMessage is not null
+                ? $"CLI-Sitzung konnte nicht gestartet werden: {failureMessage.TrimEnd('.')}. Aufgabe bleibt im Status Gestartet — CLI-Start kann erneut versucht werden."
+                : exitCode is not null and not 0
+                    ? $"CLI-Prozess mit Fehler beendet (ExitCode: {exitCode.Value}). Aufgabe bleibt im Status Gestartet — CLI-Start kann erneut versucht werden."
+                    : "Terminal-Session mit einem Laufzeitfehler beendet. Aufgabe bleibt im Status Gestartet — CLI-Start kann erneut versucht werden.";
             await logService.AddEntryAsync(
                 workItemId,
                 LogEntryType.SystemMessage,
-                exitCode is not null and not 0
-                    ? $"CLI-Prozess mit Fehler beendet (ExitCode: {exitCode.Value}). Aufgabe bleibt im Status Gestartet — CLI-Start kann erneut versucht werden."
-                    : "Terminal-Session mit einem Laufzeitfehler beendet. Aufgabe bleibt im Status Gestartet — CLI-Start kann erneut versucht werden.").ConfigureAwait(false);
+                message).ConfigureAwait(false);
 
             _logger.LogInformation("Aufgabe {AufgabeId}: CLI-Prozess mit Fehler beendet (ExitCode: {ExitCode}), Status bleibt unverändert.", workItemId, exitCode);
         }
@@ -839,8 +1195,10 @@ public sealed class AiExecutionService : IRunningAutomationStatusSource, ICliExe
             await process.WaitForExitAsync(cts.Token).ConfigureAwait(false);
             return true;
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
         {
+            // Das lokale CancelAfter ist der erwartete Timeout. Eine Cancellation des Aufrufers ist
+            // dagegen kein Timeout und muss propagieren, damit sie nicht denselben Kill-Pfad auslöst.
             return false;
         }
     }
@@ -854,9 +1212,10 @@ public sealed class AiExecutionService : IRunningAutomationStatusSource, ICliExe
     /// <param name="handle">Das Handle, dessen Session-Ressourcen bereinigt werden sollen.</param>
     private async Task DisposeSessionResourcesAsync(CliProcessHandle handle)
     {
-        handle.ScmPromptSession?.Dispose();
-        if (handle.Session is not null)
-            await handle.Session.DrainOutputAsync(ConPtyOutputDrainTimeout).ConfigureAwait(false);
+        if (handle.ScmPromptSession is IDisposable adapter)
+            adapter.Dispose();
+        if (handle.Session is ITerminalSession terminalSession)
+            await terminalSession.DrainOutputAsync(ConPtyOutputDrainTimeout).ConfigureAwait(false);
 
         handle.Session?.Dispose();
 
@@ -873,7 +1232,7 @@ public sealed class CliProcessHandle
     public Guid CliRunId { get; } = Guid.NewGuid();
 
     /// <summary>SCM-Vertrag des tatsächlichen interaktiven Starts.</summary>
-    public ScmPromptSessionAdapter? ScmPromptSession { get; set; }
+    public IScmPromptSessionAdapter? ScmPromptSession { get; set; }
     /// <summary>Aufgaben-ID zu der dieser Prozess gehört.</summary>
     public Guid WorkItemId { get; }
 
@@ -892,8 +1251,8 @@ public sealed class CliProcessHandle
         set => _intentionallyStopped = value;
     }
 
-    /// <summary>Die zugehörige <see cref="ITerminalSession"/>, oder null bei klassischem Start.</summary>
-    public ITerminalSession? Session { get; set; }
+    /// <summary>Die zugehörige <see cref="ICliSession"/> (Konsolen- oder ACP-Modus), oder null bei klassischem Start.</summary>
+    public ICliSession? Session { get; set; }
 
     /// <summary>Optionale Senke fuer Terminal-Ausgabe, die beim Aufraeumen abgeschlossen wird.</summary>
     public ITerminalOutputSink? OutputSink { get; set; }

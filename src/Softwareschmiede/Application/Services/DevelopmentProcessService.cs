@@ -275,7 +275,7 @@ public sealed class DevelopmentProcessService
         // Deckt auch den Plugin-Wechsel-Pfad (SwitchPluginAsync → CliNeustartenAsync) ab.
         if (!allowPaused) ThrowIfPaused(workItem);
 
-        var current = _options.AiExecutionService.GetTerminalSession(workItemId);
+        var current = _options.AiExecutionService.GetCliSession(workItemId);
         if (current is not null)
         {
             try

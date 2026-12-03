@@ -223,6 +223,13 @@ public partial class End2EndTest
         new WindowsCredentialStore().SetCredential("LocalDirectoryPlugin.ConfirmGitInitInSourceDirectory", "true");
         StartAndPluginSelect(mainWindow, "Softwareschmiede.KiSimulator");
 
+        // Die Fehlermeldung entsteht asynchron: Der Plugin-Dialog kehrt sofort zurück, während
+        // Aufgabenstart, Arbeitsverzeichnis-Validierung und die Übertragung des Fehlers ins ViewModel
+        // erst dahinter ablaufen. Ein einmaliges CurrentView() kann die noch nicht sichtbare Fehlermeldung
+        // verpassen (maschinen- und lastabhängig), daher wird ihr Erscheinen hier explizit abgewartet.
+        // Ändert nichts an der Prüfaussage: Bleibt das Banner aus, schlägt das Warten fehl, und die
+        // anschließende Erkennung muss weiterhin die ErrorView vor allen anderen Ansichten liefern.
+        WaitForElement(mainWindow, cf => cf.ByName("ErrorMessage"), Medium);
         var errorView = Assert.IsType<ErrorView>(mainWindow.CurrentView());
         Assert.True(errorView.IsVisible);
         Assert.False(string.IsNullOrWhiteSpace(errorView.GetErrorMessage()));

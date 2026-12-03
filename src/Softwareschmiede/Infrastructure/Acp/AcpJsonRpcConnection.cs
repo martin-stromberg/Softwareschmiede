@@ -1,0 +1,392 @@
+using System.Collections.Concurrent;
+using System.Text;
+using System.Text.Json;
+using Softwareschmiede.Infrastructure.Acp.Protocol;
+
+namespace Softwareschmiede.Infrastructure.Acp;
+
+internal enum AcpFrameDirection
+{
+    Incoming,
+    Outgoing,
+}
+
+internal sealed record AcpFrame(AcpFrameDirection Direction, string MethodOrType, string Payload, DateTimeOffset TimestampUtc);
+
+internal sealed class AcpJsonRpcException : Exception
+{
+    internal AcpJsonRpcException(string message, int? errorCode = null) : base(message) => ErrorCode = errorCode;
+    internal int? ErrorCode { get; }
+}
+
+/// <summary>Schlanke JSON-RPC-Verbindung für ACP über NDJSON (eine kompakte JSON-Nachricht pro Zeile).</summary>
+public sealed class AcpJsonRpcConnection : IDisposable
+{
+    private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
+    private readonly Stream _input;
+    private readonly Stream _output;
+    private readonly bool _leaveOpen;
+    private readonly SemaphoreSlim _writeLock = new(1, 1);
+    private readonly ConcurrentDictionary<string, TaskCompletionSource<JsonElement>> _pendingRequests = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, Task> _incomingRequestTasks = new(StringComparer.Ordinal);
+    private readonly CancellationTokenSource _disposeCts = new();
+    private readonly Task _receiveLoop;
+    private long _nextRequestId;
+    private bool _disposed;
+
+    internal event Action<AcpFrame>? FrameTransmitted;
+    internal event Action<string, JsonElement>? NotificationReceived;
+    internal event Action<string>? ProtocolError;
+
+    /// <summary>Wird ausgelöst, wenn die Empfangsschleife unerwartet endet (Stream-Ende oder E/A-Fehler).</summary>
+    internal event Action<string>? ConnectionClosed;
+
+    internal Func<string, string, JsonElement, CancellationToken, Task<object?>>? IncomingRequestHandler { get; set; }
+
+    /// <summary>Erstellt eine Verbindung über zwei getrennte Streams und startet die Empfangsschleife.</summary>
+    /// <param name="input">Stream, von dem JSON-RPC-Nachrichten gelesen werden.</param>
+    /// <param name="output">Stream, in den JSON-RPC-Nachrichten geschrieben werden.</param>
+    /// <param name="leaveOpen"><c>true</c>, um die Streams beim Dispose offen zu lassen.</param>
+    public AcpJsonRpcConnection(Stream input, Stream output, bool leaveOpen = false)
+    {
+        _input = input;
+        _output = output;
+        _leaveOpen = leaveOpen;
+        _receiveLoop = Task.Run(ReceiveLoopAsync);
+    }
+
+    /// <summary>Sendet einen JSON-RPC-Request und wartet auf die korrelierte Antwort.</summary>
+    /// <param name="method">Methodenname.</param>
+    /// <param name="parameters">Parameterobjekt.</param>
+    /// <param name="ct">Abbruch-Token.</param>
+    /// <returns>Das Result als <see cref="JsonElement"/>.</returns>
+    public async Task<JsonElement> SendRequestAsync(string method, object? parameters, CancellationToken ct = default)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        var id = Interlocked.Increment(ref _nextRequestId);
+        var key = id.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        var completion = new TaskCompletionSource<JsonElement>(TaskCreationOptions.RunContinuationsAsynchronously);
+        _pendingRequests[key] = completion;
+        try
+        {
+            using var registration = ct.Register(() => completion.TrySetCanceled(ct));
+            await WriteMessageAsync(new Dictionary<string, object?>
+            {
+                ["jsonrpc"] = "2.0",
+                ["id"] = id,
+                ["method"] = method,
+                ["params"] = parameters,
+            }, method, ct).ConfigureAwait(false);
+            return await completion.Task.ConfigureAwait(false);
+        }
+        finally
+        {
+            _pendingRequests.TryRemove(key, out _);
+        }
+    }
+
+    /// <summary>Sendet eine JSON-RPC-Notification ohne Antwort.</summary>
+    /// <param name="method">Methodenname.</param>
+    /// <param name="parameters">Parameterobjekt.</param>
+    /// <param name="ct">Abbruch-Token.</param>
+    public Task SendNotificationAsync(string method, object? parameters, CancellationToken ct = default)
+        => WriteMessageAsync(new Dictionary<string, object?>
+        {
+            ["jsonrpc"] = "2.0",
+            ["method"] = method,
+            ["params"] = parameters,
+        }, method, ct);
+
+    private async Task WriteMessageAsync(object message, string methodOrType, CancellationToken ct)
+    {
+        var payload = JsonSerializer.Serialize(message, JsonOptions);
+        await WriteRawMessageAsync(payload, methodOrType, ct).ConfigureAwait(false);
+    }
+
+    private async Task ReceiveLoopAsync()
+    {
+        using var reader = new StreamReader(_input, Encoding.UTF8, detectEncodingFromByteOrderMarks: false, bufferSize: 8192, leaveOpen: true);
+        string? closeReason = null;
+        try
+        {
+            while (!_disposeCts.IsCancellationRequested)
+            {
+                var line = await reader.ReadLineAsync(_disposeCts.Token).ConfigureAwait(false);
+                if (line is null)
+                    break;
+                if (string.IsNullOrWhiteSpace(line))
+                    continue;
+                await DispatchLineAsync(line).ConfigureAwait(false);
+            }
+
+            closeReason = "Die ACP-Verbindung wurde vom Agenten geschlossen.";
+        }
+        catch (OperationCanceledException) when (_disposeCts.IsCancellationRequested)
+        {
+        }
+        catch (Exception ex)
+        {
+            SafeInvoke(ProtocolError, handler => handler($"ACP-Empfangsschleife wurde mit einem Fehler beendet: {ex.Message}"));
+            closeReason = $"Die ACP-Verbindung wurde mit einem Fehler beendet: {ex.Message}";
+        }
+
+        if (!_disposeCts.IsCancellationRequested && closeReason is not null)
+            SafeInvoke(ConnectionClosed, handler => handler(closeReason));
+
+        foreach (var pending in _pendingRequests)
+            pending.Value.TrySetException(new AcpJsonRpcException("Die ACP-Verbindung wurde vor Erhalt der Antwort geschlossen."));
+    }
+
+    private async Task DispatchLineAsync(string line)
+    {
+        JsonDocument? document;
+        try
+        {
+            document = JsonDocument.Parse(line);
+        }
+        catch (JsonException ex)
+        {
+            SafeInvoke(ProtocolError, handler => handler($"Nicht parsebarer ACP-Frame: {ex.Message}"));
+            return;
+        }
+
+        using (document)
+        {
+            var root = document.RootElement;
+            if (root.ValueKind != JsonValueKind.Object)
+            {
+                SafeInvoke(ProtocolError, handler => handler("ACP-Frame ist kein JSON-Objekt."));
+                return;
+            }
+
+            var hasMethod = root.TryGetProperty("method", out var methodElement) && methodElement.ValueKind == JsonValueKind.String;
+            var hasId = root.TryGetProperty("id", out var idElement);
+            if (hasMethod && hasId)
+            {
+                // Eingehende Requests (insbesondere session/request_permission) können erst nach einer
+                // Benutzerinteraktion vollständig beantwortet werden. Sie dürfen die Empfangsschleife
+                // daher nicht blockieren: Responses und Notifications müssen weiterhin gelesen werden.
+                // ID und Parameter werden hier unabhängig vom JsonDocument geklont, das unten disposed wird.
+                var method = methodElement.GetString()!;
+                var idClone = AcpProtocol.Clone(idElement);
+                var requestParams = root.TryGetProperty("params", out var requestParamElement) ? AcpProtocol.Clone(requestParamElement) : default;
+                var payload = root.GetRawText();
+                // Erst registrieren, dann starten: Ein sehr schnell abschließender Handler darf seinen
+                // Eintrag nicht entfernen, bevor er überhaupt eingetragen wurde — sonst bliebe der
+                // bereits abgeschlossene Task dauerhaft im Tracking zurück. Der Tracking-Schlüssel ist
+                // die JSON-RPC-Request-ID, damit Aufrufer den Flush der zugehörigen Antwort abwarten
+                // können (WaitForIncomingResponseFlushAsync).
+                var requestTrackId = IdKey(idElement);
+                var completion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                _incomingRequestTasks[requestTrackId] = completion.Task;
+                _ = Task.Run(async () =>
+                {
+                    try
+                    {
+                        await HandleIncomingRequestAsync(payload, method, idClone, requestParams).ConfigureAwait(false);
+                    }
+                    catch (Exception ex)
+                    {
+                        SafeInvoke(ProtocolError, handler => handler($"Eingehender ACP-Request '{method}' konnte nicht beantwortet werden: {ex.Message}"));
+                    }
+                    finally
+                    {
+                        completion.TrySetResult();
+                        _incomingRequestTasks.TryRemove(requestTrackId, out _);
+                    }
+                }, CancellationToken.None);
+                return;
+            }
+
+            if (hasMethod)
+            {
+                var method = methodElement.GetString()!;
+                var parameters = root.TryGetProperty("params", out var notificationParams) ? AcpProtocol.Clone(notificationParams) : default;
+                SafeInvoke(FrameTransmitted, handler => handler(new AcpFrame(AcpFrameDirection.Incoming, method, line, DateTimeOffset.UtcNow)));
+                SafeInvoke(NotificationReceived, handler => handler(method, parameters));
+                return;
+            }
+
+            if (hasId)
+            {
+                var key = IdKey(idElement);
+                SafeInvoke(FrameTransmitted, handler => handler(new AcpFrame(AcpFrameDirection.Incoming, "response", line, DateTimeOffset.UtcNow)));
+                if (!_pendingRequests.TryGetValue(key, out var completion))
+                    return;
+
+                if (root.TryGetProperty("error", out var error) && error.ValueKind == JsonValueKind.Object)
+                {
+                    var code = error.TryGetProperty("code", out var codeElement) && codeElement.TryGetInt32(out var parsedCode) ? parsedCode : (int?)null;
+                    var message = AcpProtocol.GetString(error, "message") ?? "Unbekannter JSON-RPC-Fehler.";
+                    completion.TrySetException(new AcpJsonRpcException(message, code));
+                }
+                else if (root.TryGetProperty("result", out var result))
+                {
+                    completion.TrySetResult(AcpProtocol.Clone(result));
+                }
+                else
+                {
+                    completion.TrySetResult(default);
+                }
+                return;
+            }
+
+            SafeInvoke(ProtocolError, handler => handler("ACP-Frame ist weder Request, Notification noch Response."));
+        }
+    }
+
+    private async Task HandleIncomingRequestAsync(string payload, string method, JsonElement idElement, JsonElement parameters)
+    {
+        var requestId = IdKey(idElement);
+        SafeInvoke(FrameTransmitted, handler => handler(new AcpFrame(AcpFrameDirection.Incoming, method, payload, DateTimeOffset.UtcNow)));
+
+        object? result;
+        try
+        {
+            if (IncomingRequestHandler is null)
+                throw new AcpJsonRpcException($"Methode '{method}' ist nicht implementiert.", -32601);
+            result = await IncomingRequestHandler(method, requestId, parameters, _disposeCts.Token).ConfigureAwait(false);
+        }
+        catch (AcpJsonRpcException ex)
+        {
+            await WriteErrorResponseAsync(idElement, ex.ErrorCode ?? -32603, ex.Message, CancellationToken.None).ConfigureAwait(false);
+            return;
+        }
+        catch (Exception ex)
+        {
+            await WriteErrorResponseAsync(idElement, -32603, ex.Message, CancellationToken.None).ConfigureAwait(false);
+            return;
+        }
+
+        var responsePayload = JsonSerializer.Serialize(new Dictionary<string, object?>
+        {
+            ["jsonrpc"] = "2.0",
+            ["id"] = AcpProtocol.Clone(idElement),
+            ["result"] = result,
+        }, JsonOptions);
+        await WriteRawMessageAsync(responsePayload, method + ".response", CancellationToken.None).ConfigureAwait(false);
+    }
+
+    private async Task WriteErrorResponseAsync(JsonElement idElement, int code, string message, CancellationToken ct)
+    {
+        var payload = JsonSerializer.Serialize(new Dictionary<string, object?>
+        {
+            ["jsonrpc"] = "2.0",
+            ["id"] = AcpProtocol.Clone(idElement),
+            ["error"] = new Dictionary<string, object?>
+            {
+                ["code"] = code,
+                ["message"] = message,
+            },
+        }, JsonOptions);
+        await WriteRawMessageAsync(payload, "error", ct).ConfigureAwait(false);
+    }
+
+    private async Task WriteRawMessageAsync(string payload, string methodOrType, CancellationToken ct)
+    {
+        var bytes = Encoding.UTF8.GetBytes(payload + "\n");
+        await _writeLock.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            await _output.WriteAsync(bytes, ct).ConfigureAwait(false);
+            await _output.FlushAsync(ct).ConfigureAwait(false);
+            SafeInvoke(FrameTransmitted, handler => handler(new AcpFrame(AcpFrameDirection.Outgoing, methodOrType, payload, DateTimeOffset.UtcNow)));
+        }
+        finally
+        {
+            _writeLock.Release();
+        }
+    }
+
+    /// <summary>Ruft jeden Event-Subscriber isoliert auf. Eine fehlerhafte UI-/Protokollkomponente
+    /// darf weder andere Subscriber noch die JSON-RPC-Empfangsschleife terminieren.</summary>
+    private static void SafeInvoke<TDelegate>(TDelegate? multicast, Action<TDelegate> invoke)
+        where TDelegate : Delegate
+    {
+        if (multicast is null)
+            return;
+        foreach (var handler in multicast.GetInvocationList().Cast<TDelegate>())
+        {
+            try
+            {
+                invoke(handler);
+            }
+            catch (Exception)
+            {
+                // Beobachterfehler sind nicht fatal; die Verbindung gehört der Protokollschicht.
+            }
+        }
+    }
+
+    private static string IdKey(JsonElement id) => id.ValueKind switch
+    {
+        JsonValueKind.String => id.GetString() ?? string.Empty,
+        JsonValueKind.Number => id.GetRawText(),
+        _ => id.GetRawText(),
+    };
+
+    /// <summary>Wartet best-effort, bis die Antwort auf einen eingehenden Request vollständig verarbeitet
+    /// und der Antwortframe geschrieben ist. Ohne diesen Flush kann ein unmittelbar nach der Antwort
+    /// geschlossener Eingabestream (geordnetes Session-Ende) die Antwort unter sich begraben: Der
+    /// Schreibvorgang läuft auf einer Threadpool-Fortsetzung und verliert sonst die Race gegen das
+    /// Prozessende.</summary>
+    /// <param name="requestId">Die JSON-RPC-ID des eingehenden Requests.</param>
+    /// <param name="timeout">Maximale Wartezeit; danach wird ohne Fehler fortgefahren.</param>
+    internal async Task WaitForIncomingResponseFlushAsync(string requestId, TimeSpan timeout)
+    {
+        if (!_incomingRequestTasks.TryGetValue(requestId, out var task))
+            return;
+        try
+        {
+            await Task.WhenAny(task, Task.Delay(timeout)).ConfigureAwait(false);
+        }
+        catch (Exception)
+        {
+            // Flush ist best-effort: Fehler des Handlers wurden bereits als ProtocolError gemeldet.
+        }
+    }
+
+    /// <inheritdoc/>
+    public void Dispose()
+    {
+        if (_disposed)
+            return;
+        _disposed = true;
+        _disposeCts.Cancel();
+        foreach (var pending in _pendingRequests)
+            pending.Value.TrySetCanceled();
+
+        // Der Loop ist durch das Abbruchtoken endlich; das kurze synchrone Warten ist hier bewusst
+        // best-effort, weil IDisposable keine asynchrone Beendigung zulässt. Ein Timeout wird nicht
+        // kaschiert, sondern als Diagnose sichtbar gemacht.
+        try
+        {
+            if (!_receiveLoop.Wait(TimeSpan.FromMilliseconds(250)))
+                SafeInvoke(ProtocolError, handler => handler("Die ACP-Empfangsschleife konnte beim Dispose nicht innerhalb des Zeitlimits beendet werden."));
+        }
+        catch (AggregateException ex)
+        {
+            SafeInvoke(ProtocolError, handler => handler($"Die ACP-Empfangsschleife endete beim Dispose mit einem Fehler: {ex.InnerException?.Message ?? ex.Message}"));
+        }
+
+        // Ausstehende eingehende Requests erhalten ihr Abbruchtoken; normale Berechtigungen werden
+        // zusätzlich von AcpSession.Dispose mit einem cancelled-Outcome abgeschlossen. Auch hier gilt:
+        // best-effort warten, aber niemals den aufrufenden UI-/Shutdown-Pfad dauerhaft blockieren.
+        try
+        {
+            Task.WaitAll(_incomingRequestTasks.Values.ToArray(), TimeSpan.FromMilliseconds(250));
+        }
+        catch (AggregateException)
+        {
+            // Fehler der eingehenden Handler wurden bereits im jeweiligen Task als ProtocolError gemeldet.
+        }
+
+        _disposeCts.Dispose();
+        _writeLock.Dispose();
+        if (!_leaveOpen)
+        {
+            try { _input.Dispose(); } catch (Exception ex) { ProtocolError?.Invoke($"ACP-Eingabestream konnte nicht freigegeben werden: {ex.Message}"); }
+            try { _output.Dispose(); } catch (Exception ex) { ProtocolError?.Invoke($"ACP-Ausgabestream konnte nicht freigegeben werden: {ex.Message}"); }
+        }
+    }
+}

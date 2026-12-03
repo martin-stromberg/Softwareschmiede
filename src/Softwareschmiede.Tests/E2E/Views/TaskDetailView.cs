@@ -355,6 +355,90 @@ public sealed class TaskDetailView : BaseWindowView
         return this;
     }
 
+    /// <summary>Wartet auf die strukturierte ACP-Ansicht und damit indirekt auf den erfolgreichen ACP-Sitzungsstart.</summary>
+    public TaskDetailView WaitForAcpSessionPanel()
+    {
+        WaitForElement(Window, cf => cf.ByName("AcpSessionPanel"), Medium);
+        return this;
+    }
+
+    /// <summary>Geometrische Assertion: Verlaufsliste, Permission-Karte und Eingabezeile müssen
+    /// vollständig innerhalb der Grenzen des ACP-Panels liegen (Layout-Überlauf CI-erzwungen).</summary>
+    public TaskDetailView AssertAcpElementsWithinPanelBounds()
+    {
+        var panel = WaitForElement(Window, cf => cf.ByName("AcpSessionPanel"), Short);
+        var entriesList = WaitForElement(Window, cf => cf.ByName("AcpEntriesList"), Short);
+        var promptInput = WaitForElement(Window, cf => cf.ByName("AcpPromptInput"), Short);
+        var panelBounds = panel.BoundingRectangle;
+
+        foreach (var (name, element) in new[] { ("AcpEntriesList", entriesList), ("AcpPromptInput", promptInput) })
+        {
+            var bounds = element.BoundingRectangle;
+            Assert.True(
+                bounds.Left >= panelBounds.Left - 1
+                && bounds.Top >= panelBounds.Top - 1
+                && bounds.Right <= panelBounds.Right + 1
+                && bounds.Bottom <= panelBounds.Bottom + 1,
+                $"{name} ({bounds}) muss vollständig innerhalb des ACP-Panels ({panelBounds}) liegen.");
+        }
+
+        var card = Window.FindFirstDescendant(cf => cf.ByName("AcpPendingInteractionCard"));
+        if (card is not null)
+        {
+            var cardBounds = card.BoundingRectangle;
+            Assert.True(
+                cardBounds.Left >= panelBounds.Left - 1
+                && cardBounds.Top >= panelBounds.Top - 1
+                && cardBounds.Right <= panelBounds.Right + 1
+                && cardBounds.Bottom <= panelBounds.Bottom + 1,
+                $"Die Permission-Karte ({cardBounds}) muss vollständig innerhalb des ACP-Panels ({panelBounds}) liegen.");
+        }
+
+        return this;
+    }
+
+    /// <summary>Wartet auf einen Text innerhalb der strukturierten ACP-Verlaufsliste.</summary>
+    public TaskDetailView WaitForAcpEntryText(string text)
+    {
+        WaitForElement(Window, cf => cf.ByName(text), Medium);
+        return this;
+    }
+
+    /// <summary>Sendet einen Prompt über die ACP-Eingabezeile.</summary>
+    public TaskDetailView SendAcpPrompt(string prompt)
+    {
+        var input = WaitForElement(Window, cf => cf.ByName("AcpPromptInput"), Short).AsTextBox();
+        ElementWaitHelper.ReplaceTextBoxText(input, prompt);
+        WaitForEnabledElement(Window, "AcpSendPromptButton", Short).AsButton().ClickInForeground();
+        return this;
+    }
+
+    /// <summary>Wartet, bis die ACP-Berechtigungskarte sichtbar ist.</summary>
+    public TaskDetailView WaitForAcpPermissionCard()
+    {
+        WaitForElement(Window, cf => cf.ByName("AcpPendingInteractionCard"), Medium);
+        return this;
+    }
+
+    /// <summary>Beantwortet die sichtbare ACP-Berechtigungsanfrage über den benannten Optionsbutton.</summary>
+    public TaskDetailView AnswerAcpPermission(string optionName)
+    {
+        WaitForElement(Window, cf => cf.ByName("AcpPendingInteractionCard"), Medium);
+        WaitForElement(Window, cf => cf.ByName(optionName), Short).AsButton().ClickInForeground();
+        WaitUntilGone(Window, cf => cf.ByName("AcpPendingInteractionCard"), Medium);
+        return this;
+    }
+
+    /// <summary>Exportiert das ACP-Transkript über den nativen Save-Dialog.</summary>
+    public TaskDetailView ExportAcpTranscript(string targetPath)
+    {
+        WaitForEnabledElement(Window, "AcpTranscriptExport", Medium).AsButton().ClickInForeground();
+        return HandleSaveFileDialog(targetPath);
+    }
+
+    /// <summary>Prüft, ob ein Ribbon-Element aktuell sichtbar ist.</summary>
+    public bool HasRibbonElement(string automationName) => ElementExists(Window, cf => cf.ByName(automationName));
+
     /// <summary>Klickt den CLI-Raw-Export-Button und bedient den nativen Save-Dialog.</summary>
     /// <param name="targetPath">Der Zielpfad der zu speichernden *.raw-Datei oder null/leer für Abbruch.</param>
     /// <returns>Diese Instanz.</returns>
@@ -663,7 +747,8 @@ public sealed class TaskDetailView : BaseWindowView
                 .Or(cf.ByName("Save As"))
                 .Or(cf.ByName("Save"))
                 .Or(cf.ByName("CLI-Rohausgabe exportieren"))
-                .Or(cf.ByName("CLI-Aufzeichnung exportieren")));
+                .Or(cf.ByName("CLI-Aufzeichnung exportieren"))
+                .Or(cf.ByName("ACP-Transkript exportieren")));
 
     private static AutomationElement WaitForEnabledElement(AutomationElement parent, string automationName, TimeSpan timeout)
     {

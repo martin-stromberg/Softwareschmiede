@@ -34,6 +34,8 @@
   <ItemGroup>
     <Using Include="Xunit" />
     <Compile Include="..\Softwareschmiede.Tests\Helpers\ScmDispatchFixture.cs" Link="Infrastructure\ScmDispatchFixture.cs" />
+    <Compile Include="..\Softwareschmiede.Tests\Helpers\AiPluginMockExtensions.cs" Link="Infrastructure\AiPluginMockExtensions.cs" />
+    <Compile Include="..\Softwareschmiede.Tests\Helpers\InMemoryCredentialStore.cs" Link="Infrastructure\InMemoryCredentialStore.cs" />
     <Compile Include="..\Softwareschmiede.Tests\Helpers\TestTimeProvider.cs" Link="Infrastructure\TestTimeProvider.cs" />
     <Compile Include="..\Softwareschmiede.Tests\Helpers\ScmTestServices.cs" Link="Infrastructure\ScmTestServices.cs" />
     <Compile Include="..\Softwareschmiede.Tests\Helpers\TempDirectoryCleanup.cs" Link="Infrastructure\TempDirectoryCleanup.cs" />

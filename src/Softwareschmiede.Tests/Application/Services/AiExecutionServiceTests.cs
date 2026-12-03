@@ -707,7 +707,7 @@ public sealed class AiExecutionServiceTests : IDisposable
                 new[] { CliProcessStatus.Error },
                 "das vor der Verdrahtung ausgelöste Failed muss erkannt und als Fehler gemeldet werden — kein Gestartet");
             sut.GetTerminalSession(workItemId).Should().BeNull("das Handle muss nach dem Session-Fehler entfernt worden sein");
-            AssertSessionDisposed(handle.Session!, "der Fehler-Pfad muss die Session-Ressourcen aufräumen");
+            AssertSessionDisposed((Softwareschmiede.Infrastructure.Terminal.ITerminalSession)handle.Session!, "der Fehler-Pfad muss die Session-Ressourcen aufräumen");
 
             var entries = await WaitForLogEntriesAsync(provider, workItemId, 1, LogEntryType.SystemMessage);
             entries.Should().Contain(

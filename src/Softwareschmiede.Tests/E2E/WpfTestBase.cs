@@ -47,6 +47,8 @@ public abstract class WpfTestBase : IDisposable
         "LocalDirectoryPlugin.WorkspaceMode",
         "LocalDirectoryPlugin.SourceDirectory",
         "Softwareschmiede.Codex.ExecutablePath",
+        "Softwareschmiede.Devin.ExecutablePath",
+        "Softwareschmiede.Devin.SessionMode",
     ];
     private static readonly string[] ProjectsButtonNames = [" Projekte", "Projekte"];
     private static readonly string[] SettingsButtonNames = [" Einstellungen", "Einstellungen"];

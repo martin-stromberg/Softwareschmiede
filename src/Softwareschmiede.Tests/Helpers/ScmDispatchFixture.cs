@@ -9,14 +9,16 @@ using Softwareschmiede.Domain.Enums;
 using Softwareschmiede.Domain.Interfaces;
 using Softwareschmiede.Domain.Terminal;
 using Softwareschmiede.Domain.ValueObjects;
+using Softwareschmiede.Infrastructure.Acp;
 using Softwareschmiede.Infrastructure.Data;
 using Softwareschmiede.Infrastructure.Terminal;
+using Softwareschmiede.Tests.Helpers;
 
 namespace Softwareschmiede.TestSupport;
 
 /// <summary>Terminal-Profil der gemockten KI-CLI: Prefix, Startargumente, Banner und Eingabezeile.</summary>
 internal sealed record ScmAiProfile(string Prefix, string Arguments, string Banner, string Prompt,
-    IReadOnlyDictionary<string, string?> EnvironmentVariables, Func<string, Task>? OnWritePrompt = null)
+    IReadOnlyDictionary<string, string?> EnvironmentVariables, Func<string, Task>? OnWritePrompt = null, bool IsAcp = false)
 {
     /// <summary>Bisheriges Verhalten: deterministischer JSON-Simulator im SCM-Modus.</summary>
     internal static ScmAiProfile Simulator => CreateSimulator();
@@ -29,6 +31,14 @@ internal sealed record ScmAiProfile(string Prefix, string Arguments, string Bann
     internal static ScmAiProfile Devin(string arguments = "--permission-mode accept-edits --respect-workspace-trust false",
         Func<string, Task>? onWritePrompt = null, string banner = "Devin CLI\nv3000.11.92") => new("Softwareschmiede.Devin", arguments,
         banner, "❭", new Dictionary<string, string?>(), onWritePrompt);
+
+    /// <summary>Devin im ACP-Modus: Die Fixture startet keine Terminal-Session, sondern eine gemockte
+    /// ACP-Session über eine gemockte <c>IAcpSessionFactory</c>; Prompts laufen über
+    /// <c>IAcpSession.SendPromptAsync</c> in dieselbe <see cref="ScmDispatchFixture.Prompts"/>-Aufzeichnung.
+    /// Die CLI-Erkennung kommt aus <c>agentInfo</c> (Devin CLI v3000.x, unterstützter Bereich).</summary>
+    internal static ScmAiProfile AcpDevin(Func<string, Task>? onWritePrompt = null) => new("Softwareschmiede.Devin",
+        "acp --permission-mode accept-edits --respect-workspace-trust false",
+        "Devin CLI\nv3000.11.92", "❭", new Dictionary<string, string?>(), onWritePrompt, IsAcp: true);
 }
 
 /// <summary>Echtes SQLite und echte Services mit isoliertem SCM-Transport und deterministischer Terminal-Grenze.</summary>
@@ -133,6 +143,11 @@ internal sealed class ScmDispatchFixture : IAsyncDisposable
                 }));
             aiPlugins.Add(Ki2.Object);
         }
+        if (AiProfile.IsAcp)
+        {
+            Ai.SetupAcpSpec("fixture", AiProfile.Arguments, AiProfile.EnvironmentVariables);
+        }
+
         var plugins = new Mock<IPluginManager>();
         plugins.Setup(x => x.GetSourceCodeManagementPlugins()).Returns([Git.Object]);
         plugins.Setup(x => x.GetDefaultSourceCodeManagementPlugin()).Returns(Git.Object);
@@ -162,6 +177,51 @@ internal sealed class ScmDispatchFixture : IAsyncDisposable
         Time = time ?? new TestTimeProvider();
         services.AddScmTestServices(Path.Combine(Root, "events.db"), plugins.Object, Git.Object,
             directories.Object, factory.Object, Time);
+        if (AiProfile.IsAcp)
+        {
+            // Der ACP-Startpfad benötigt die Modus-Persistenz (PluginSettingsService über einem
+            // Credential Store) und eine IAcpSessionFactory; beides existiert im Konsolen-Profil
+            // bewusst nicht, damit der konservative Fallback weiterhin ungetestet greift.
+            var credentials = new InMemoryCredentialStore();
+            credentials.SetCredential($"{AiProfile.Prefix}.SessionMode", "ACP");
+            services.AddSingleton<ICredentialStore>(credentials);
+            services.AddSingleton(sp => new PluginSettingsService(sp.GetRequiredService<ICredentialStore>(),
+                sp.GetRequiredService<Microsoft.Extensions.Logging.ILogger<PluginSettingsService>>()));
+
+            var acpFactory = new Mock<IAcpSessionFactory>();
+            acpFactory.Setup(x => x.StartAsync(It.IsAny<Guid>(), It.IsAny<AcpSessionSpec>(), It.IsAny<string?>(),
+                    It.IsAny<AcpTranscriptRecorder?>(), It.IsAny<Func<CancellationToken, Task<bool>>?>(), It.IsAny<CancellationToken>()))
+                .Returns((Guid taskId, AcpSessionSpec _, string? _, AcpTranscriptRecorder? _, Func<CancellationToken, Task<bool>>? _, CancellationToken _) =>
+                {
+                    var process = Process.Start(new ProcessStartInfo("cmd.exe", "/c ping -n 300 127.0.0.1 > nul") { UseShellExecute = false, CreateNoWindow = true })!;
+                    _processes.Add(process);
+                    var session = new Mock<IAcpSession>();
+                    session.SetupGet(x => x.Process).Returns(process);
+                    session.SetupGet(x => x.SessionId).Returns("fixture-acp-" + taskId.ToString("N"));
+                    session.SetupGet(x => x.AgentName).Returns("Devin CLI");
+                    session.SetupGet(x => x.AgentVersion).Returns("3000.11.92");
+                    session.SetupGet(x => x.ProtocolVersion).Returns(1);
+                    session.SetupGet(x => x.RuntimeStatus).Returns(CliRuntimeStatus.WaitingForInput);
+                    session.SetupGet(x => x.EventLog).Returns(Array.Empty<AcpSessionEvent>());
+                    session.SetupGet(x => x.PendingInteraction).Returns((AcpPendingInteraction?)null);
+                    // Spiegelt das BufferChanged-Verhalten des Konsolen-Profils: Nach jedem
+                    // abgeschlossenen Prompt meldet die Session wieder Eingabebereitschaft,
+                    // damit der Adapter seinen Busy-Zustand ehrlich verlässt.
+                    async Task RecordPromptAsync(string prompt)
+                    {
+                        if (AiProfile.OnWritePrompt is { } handler) await handler(prompt);
+                        else Prompts.Add(prompt);
+                        session.Raise(x => x.RuntimeStatusChanged += null, session.Object,
+                            new CliRuntimeStatusChangedEventArgs(CliRuntimeStatus.WaitingForInput));
+                    }
+                    session.Setup(x => x.SendPromptAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+                        .Returns(async (string prompt, CancellationToken _) => await RecordPromptAsync(prompt));
+                    session.Setup(x => x.WritePromptAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+                        .Returns(async (string prompt, CancellationToken _) => await RecordPromptAsync(prompt));
+                    return Task.FromResult(new AcpSessionStartResult(process, session.Object));
+                });
+            services.AddSingleton<IAcpSessionFactory>(acpFactory.Object);
+        }
         Services = services.BuildServiceProvider();
     }
 
