@@ -1,0 +1,224 @@
+using FlaUI.Core.AutomationElements;
+using FluentAssertions;
+using Softwareschmiede.Infrastructure.Services;
+using Softwareschmiede.Tests.E2E.Views;
+
+namespace Softwareschmiede.Tests.E2E;
+
+/// <summary>Konsolidierter FlaUI-E2E-Test des ACP-Session-Modus gegen den kontrollierten ACP-Testserver.</summary>
+public partial class End2EndTest
+{
+    private string? _devinOriginalExecutablePath;
+    private string? _devinOriginalSessionMode;
+    private bool _devinOriginalExecutablePathExists;
+    private bool _devinOriginalSessionModeExists;
+    private bool _devinCredentialBackupTaken;
+
+    /// <summary>Der Testserver wird als Devin-Executable registriert; eine Aufgabe startet im ACP-Modus,
+    /// zeigt strukturierte Updates, beantwortet eine Permission, hydratisiert den Verlauf nach UI-Neuanbindung
+    /// und exportiert das Protokolltranskript. Gleichzeitig sind die Konsolen-Exporte im ACP-Modus ausgeblendet.</summary>
+    protected void AcpSessionMode_StructuredUiPermissionReattachAndTranscriptExport_E2E(Window mainWindow)
+    {
+        ConfirmLocalDirectoryGitInitInSourceDirectory();
+        const string projectName = "AcpSessionMode-Projekt";
+        var settings = new SettingsView(mainWindow).ForceShow();
+        settings.SwitchTab("Plugins");
+        settings.SelectPluginEntry("Softwareschmiede.Devin");
+        settings.SetPluginEnumValue("SessionMode", "ACP");
+        settings.GetPluginEnumValue("SessionMode").Should().Be("ACP");
+        settings.SaveSettings();
+        settings.Menu.NavigateToDashboard();
+        SetupProjectWithNewWorkItem(mainWindow, "AcpSessionMode-Repo", projectName);
+        var exportPath = Path.Combine(Path.GetTempPath(), $"acp-transcript-{Guid.NewGuid():N}.acptranscript");
+        TaskDetailView? taskDetail = null;
+
+        try
+        {
+            taskDetail = new TaskDetailView(mainWindow).Start("Softwareschmiede.Devin", forProjectUse: false);
+            taskDetail.WaitForCliRunning();
+            taskDetail.SwitchPanel("CliViewButton");
+            taskDetail.WaitForAcpSessionPanel();
+
+            taskDetail.HasRibbonElement("AcpTranscriptExport").Should().BeTrue();
+            taskDetail.HasRibbonElement("CliRawExport").Should().BeFalse("im ACP-Modus gibt es keine Rohbyte-Ausgabe");
+            taskDetail.HasRibbonElement("CliReplayExport").Should().BeFalse("im ACP-Modus gibt es keine Terminalaufzeichnung");
+
+            const string prompt = "ACP_E2E_PROMPT";
+            taskDetail.SendAcpPrompt(prompt);
+            taskDetail.HasTerminalOutput().Should().BeFalse("im ACP-Modus muss die klassische TerminalConsole verborgen sein");
+            taskDetail.WaitForAcpEntryText("ACP_TEST_THOUGHT");
+            taskDetail.WaitForAcpEntryText("1. ACP_TEST_PLAN_STEP");
+            taskDetail.WaitForAcpEntryText("ACP_TEST_TOOL");
+            // Geometrische Assertion, solange die Permission-Karte sichtbar ist: Karte, Verlaufsliste
+            // und Eingabezeile müssen innerhalb der Panel-Grenzen bleiben (kein Layout-Überlauf).
+            taskDetail.WaitForAcpPermissionCard();
+            taskDetail.AssertAcpElementsWithinPanelBounds();
+
+            // Mehrzeilige Prompt-Eingabe: Die Höhenbegrenzung muss verhindern, dass ein langer
+            // eingefügter Prompt Verlauf und Berechtigungskarte aus der Ansicht verdrängt.
+            var promptInputBox = WaitForElement(mainWindow, cf => cf.ByName("AcpPromptInput"), Medium).AsTextBox();
+            promptInputBox.Text = string.Join(Environment.NewLine, Enumerable.Range(1, 30).Select(line => $"Zeile {line} eines sehr langen mehrzeiligen Prompts"));
+            var heightDeadline = DateTime.UtcNow + Medium;
+            while (promptInputBox.BoundingRectangle.Height <= 32 && DateTime.UtcNow < heightDeadline)
+                Thread.Sleep(100);
+            promptInputBox.BoundingRectangle.Height.Should().BeGreaterThan(32,
+                "der mehrzeilige Text muss die Eingabezeile tatsächlich wachsen lassen (Prüfbedingung)");
+            promptInputBox.BoundingRectangle.Height.Should().BeLessThan(140,
+                "die mehrzeilige Eingabe muss höhenbegrenzt sein und scrollen, statt die Ansicht zu verdrängen");
+            // Die Berechtigungskarte muss trotz maximal gewachsener Eingabezeile vollständig im Panel
+            // sichtbar bleiben. (Die Verlaufsliste selbst ist von dieser Prüfung ausgenommen: Ihr
+            // UIA-Bounds-Rechteck umfasst im gescrollten Zustand auch ausgeblendeten Inhalt oberhalb
+            // des sichtbaren Ausschnitts und ist damit keine verlässliche Panel-Grenzen-Größe.)
+            var panelBounds = WaitForElement(mainWindow, cf => cf.ByName("AcpSessionPanel"), Medium).BoundingRectangle;
+            var cardBounds = WaitForElement(mainWindow, cf => cf.ByName("AcpPendingInteractionCard"), Medium).BoundingRectangle;
+            (cardBounds.Bottom <= panelBounds.Bottom + 1).Should().BeTrue(
+                $"die Berechtigungskarte ({cardBounds}) darf von der gewachsenen Eingabezeile nicht aus dem Panel ({panelBounds}) verdrängt werden");
+            promptInputBox.Text = string.Empty;
+
+            taskDetail.AnswerAcpPermission("Einmal erlauben");
+            taskDetail.WaitForAcpEntryText($"ACP_TEST_DONE: {prompt}");
+            taskDetail.WaitForAcpEntryText("Status: abgeschlossen");
+
+            // UI-Neuanbindung: Das neue AcpSessionViewModel muss den vollständigen Verlauf aus dem
+            // geordneten Session-Eventlog hydratisieren, auch wenn die Live-Events längst gelaufen sind.
+            taskDetail.GoBack();
+            var projectDetail = Assert.IsType<ProjectDetailView>(mainWindow.CurrentView());
+            taskDetail = projectDetail.OpenFirstTask();
+            taskDetail.SwitchPanel("CliViewButton");
+            taskDetail.WaitForAcpSessionPanel();
+            taskDetail.WaitForAcpEntryText("ACP_TEST_THOUGHT");
+            taskDetail.WaitForAcpEntryText($"ACP_TEST_DONE: {prompt}");
+
+            taskDetail.ExportAcpTranscript(exportPath);
+            var deadline = DateTime.UtcNow + Medium;
+            while (DateTime.UtcNow < deadline && !File.Exists(exportPath))
+                Thread.Sleep(150);
+            File.Exists(exportPath).Should().BeTrue("der ACP-Export muss eine ACP-Transkriptdatei erzeugen");
+            var jsonl = File.ReadAllText(exportPath);
+            jsonl.Should().Contain("session/prompt");
+            jsonl.Should().Contain("session/update");
+            new ErrorView(mainWindow).IsVisible.Should().BeFalse();
+        }
+        finally
+        {
+            if (File.Exists(exportPath)) File.Delete(exportPath);
+            try { taskDetail?.ForceClose(recurseToDashboard: false); } catch { }
+            using var db = OpenTestDbContext();
+            var project = db.Projects.SingleOrDefault(p => p.Name == projectName);
+            if (project is not null)
+            {
+                db.Projects.Remove(project);
+                db.SaveChanges();
+            }
+        }
+    }
+
+    /// <summary>ACP-Startfehler sind eindeutig sichtbar, die Aufgabe läuft nicht, und der
+    /// Konsolen-Modus bleibt als Fallback startbar (Handshake-Fehler-Szenario des Testservers).</summary>
+    protected void AcpSessionMode_StartErrorVisibleAndConsoleFallbackUsable_E2E(Window mainWindow)
+    {
+        ConfirmLocalDirectoryGitInitInSourceDirectory();
+        const string projectName = "AcpStartError-Projekt";
+        SetupProjectWithNewWorkItem(mainWindow, "AcpStartError-Repo", projectName);
+        var credentials = new WindowsCredentialStore();
+        var originalParameters = credentials.GetCredential("Softwareschmiede.Devin.CommandLineParameters");
+        var originalMode = credentials.GetCredential("Softwareschmiede.Devin.SessionMode");
+        TaskDetailView? taskDetail = null;
+
+        try
+        {
+            // Der Testserver wählt sein Szenario über das erste Argument nach 'acp'; die
+            // Plugin-Startparameter werden beim Start frisch aus dem Credential Store gelesen.
+            credentials.SetCredential("Softwareschmiede.Devin.CommandLineParameters", "handshake-error");
+            taskDetail = new TaskDetailView(mainWindow).Start("Softwareschmiede.Devin", forProjectUse: false);
+
+            var errorElement = WaitForElement(mainWindow, cf => cf.ByName("ErrorMessage"), Medium);
+            var errorText = errorElement.Properties.HelpText.ValueOrDefault ?? string.Empty;
+            errorText.Should().Contain("Devin konnte im ACP-Modus nicht gestartet werden",
+                "der ACP-Startfehler muss laienverständlich in der Aufgabenansicht sichtbar sein");
+            errorText.Should().Contain("Session-Modus");
+            errorText.Should().Contain("Konsole");
+            errorText.Should().NotContain("[Acp-Diagnose]", "technische Protokolldiagnose gehört ins Log, nicht in die primäre Anwenderfehlermeldung");
+            taskDetail.IsCliRunning().Should().BeFalse("ein gescheiterter ACP-Start darf die Aufgabe nicht als laufend markieren");
+
+            // Layout-Nachweis der Startfehler-Ansicht (Sichtprüfung Issue 525): Ohne je gestartete
+            // ACP-Session darf kein ACP-Panel-Artefakt (leere Fehlerfläche, leere Berechtigungskarte,
+            // Eingabezeile) über der Info-Ansicht überlappen, und das Fehlerbanner muss vollständig
+            // innerhalb der Fenstergrenzen umbrechen statt am rechten Rand abgeschnitten zu werden.
+            taskDetail.HasRibbonElement("AcpSessionPanel").Should().BeFalse(
+                "ohne erfolgreich gestartete ACP-Session muss das ACP-Panel in der Info-Ansicht vollständig verborgen sein");
+            taskDetail.HasRibbonElement("AcpPromptInput").Should().BeFalse(
+                "die ACP-Eingabezeile darf nicht über der Info-Ansicht überlappen");
+            taskDetail.HasRibbonElement("AcpPendingInteractionCard").Should().BeFalse(
+                "eine nie gestartete Session darf keine Berechtigungskarte anzeigen");
+            var windowBounds = mainWindow.BoundingRectangle;
+            var errorBounds = errorElement.BoundingRectangle;
+            (errorBounds.Right <= windowBounds.Right + 1).Should().BeTrue(
+                $"das Fehlerbanner ({errorBounds}) darf nicht über den rechten Fensterrand ({windowBounds}) hinaus abgeschnitten werden");
+            CaptureEvidence(mainWindow, "07c-acp-startfehler-behoben.png");
+
+            // Konsole-Fallback: Modus und harmlose Startparameter — der Start bleibt möglich.
+            // Nachweis über eine zweite, frische Aufgabe desselben Projekts (der Wiederstart
+            // derselben Aufgabe ist modusunabhängig durch den bereits angelegten Aufgabenbranch
+            // begrenzt und nicht Gegenstand dieses Tests).
+            credentials.SetCredential("Softwareschmiede.Devin.SessionMode", "Konsole");
+            credentials.SetCredential("Softwareschmiede.Devin.CommandLineParameters", "permission");
+            taskDetail.GoBack();
+            var projectDetail = Assert.IsType<ProjectDetailView>(mainWindow.CurrentView());
+            taskDetail = projectDetail.CreateTask();
+            taskDetail.Start("Softwareschmiede.Devin", forProjectUse: false);
+            taskDetail.WaitForCliRunning();
+        }
+        finally
+        {
+            if (originalParameters is null) credentials.DeleteCredential("Softwareschmiede.Devin.CommandLineParameters");
+            else credentials.SetCredential("Softwareschmiede.Devin.CommandLineParameters", originalParameters);
+            if (originalMode is null) credentials.DeleteCredential("Softwareschmiede.Devin.SessionMode");
+            else credentials.SetCredential("Softwareschmiede.Devin.SessionMode", originalMode);
+            try { taskDetail?.ForceClose(recurseToDashboard: false); } catch { }
+            using var db = OpenTestDbContext();
+            var project = db.Projects.SingleOrDefault(p => p.Name == projectName);
+            if (project is not null)
+            {
+                db.Projects.Remove(project);
+                db.SaveChanges();
+            }
+        }
+    }
+
+    /// <summary>Registriert den kontrollierten ACP-Testserver als Devin-Executable und wählt den ACP-Modus.
+    /// Muss vor dem App-Start geschehen, damit Plugin-Aktivierung und Healthcheck dieselbe Konfiguration sehen.</summary>
+    protected void ConfigureDevinAcpTestServer()
+    {
+        var serverPath = Path.Combine(AppContext.BaseDirectory, "Softwareschmiede.AcpTestServer.exe");
+        File.Exists(serverPath).Should().BeTrue($"ACP-Testserver fehlt im Testausgabeverzeichnis: {serverPath}");
+        var credentials = new WindowsCredentialStore();
+        BackupDevinCredentials(credentials);
+        credentials.SetCredential("Softwareschmiede.Devin.ExecutablePath", serverPath);
+    }
+
+    private void BackupDevinCredentials(WindowsCredentialStore credentials)
+    {
+        if (_devinCredentialBackupTaken)
+            return;
+
+        _devinOriginalExecutablePath = credentials.GetCredential("Softwareschmiede.Devin.ExecutablePath");
+        _devinOriginalSessionMode = credentials.GetCredential("Softwareschmiede.Devin.SessionMode");
+        _devinOriginalExecutablePathExists = _devinOriginalExecutablePath is not null;
+        _devinOriginalSessionModeExists = _devinOriginalSessionMode is not null;
+        _devinCredentialBackupTaken = true;
+    }
+
+    /// <summary>Stellt die für den ACP-E2E überschriebenen Devin-Credentials nach dem App-Lebenszyklus wieder her.</summary>
+    protected void RestoreDevinAcpTestServerConfiguration()
+    {
+        if (!_devinCredentialBackupTaken)
+            return;
+
+        var credentials = new WindowsCredentialStore();
+        if (_devinOriginalExecutablePathExists) credentials.SetCredential("Softwareschmiede.Devin.ExecutablePath", _devinOriginalExecutablePath!);
+        else credentials.DeleteCredential("Softwareschmiede.Devin.ExecutablePath");
+        if (_devinOriginalSessionModeExists) credentials.SetCredential("Softwareschmiede.Devin.SessionMode", _devinOriginalSessionMode!);
+        else credentials.DeleteCredential("Softwareschmiede.Devin.SessionMode");
+    }
+}

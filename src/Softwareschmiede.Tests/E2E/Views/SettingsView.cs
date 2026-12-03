@@ -140,6 +140,24 @@ public sealed class SettingsView : BaseWindowView
         return this;
     }
 
+    /// <summary>Liest den aktuell ausgewählten Wert eines Enum-Pluginfeldes (z. B. "SessionMode").</summary>
+    /// <param name="fieldKey">Der technische Schlüssel des Plugin-Feldes.</param>
+    /// <returns>Das sichtbar ausgewählte Enum-Label.</returns>
+    public string GetPluginEnumValue(string fieldKey)
+        => WaitForElement(Window, cf => cf.ByName(fieldKey).And(cf.ByControlType(ControlType.ComboBox)), Short).AsComboBox().SelectedItem?.Name ?? string.Empty;
+
+    /// <summary>Wählt einen Wert eines Enum-Pluginfeldes über die sichtbare ComboBox aus und wartet die Übernahme ab.</summary>
+    /// <param name="fieldKey">Der technische Schlüssel des Plugin-Feldes.</param>
+    /// <param name="value">Der auszuwählende sichtbare Wert.</param>
+    /// <returns>Diese Instanz.</returns>
+    public SettingsView SetPluginEnumValue(string fieldKey, string value)
+    {
+        var box = WaitForElement(Window, cf => cf.ByName(fieldKey).And(cf.ByControlType(ControlType.ComboBox)), Short);
+        SelectComboBoxItemByClick(box, value, Short);
+        ElementWaitHelper.WaitForSelectedComboBoxItem(box, value, Short);
+        return this;
+    }
+
     /// <returns>Der aktuelle Wert des "CommandLineParameters"-Felds.</returns>
     public string GetCommandLineParameter() => WaitForElement(Window, cf => cf.ByName("CommandLineParameters"), Short).AsTextBox().Text;
 

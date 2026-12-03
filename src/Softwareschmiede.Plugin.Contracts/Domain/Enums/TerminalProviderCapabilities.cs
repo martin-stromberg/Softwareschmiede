@@ -11,5 +11,8 @@ public enum TerminalProviderCapabilities
     SupportsPty = 1,
 
     /// <summary>Die CLI benötigt eine echte Pseudo Console und verweigert/versagt ohne TTY.</summary>
-    RequiresPty = 2
+    RequiresPty = 2,
+
+    /// <summary>Die CLI kann als ACP-Server (Agent Client Protocol, JSON-RPC über stdio) gehostet werden.</summary>
+    SupportsAcp = 4
 }

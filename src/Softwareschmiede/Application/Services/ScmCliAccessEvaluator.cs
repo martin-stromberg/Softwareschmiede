@@ -211,7 +211,10 @@ public static class ScmCliAccessEvaluator
                     }
                 }
             }
-            for (var index = 0; index < tokens.Count; index++)
+            // Das ACP-Subkommando ist der Hosting-Modus selbst und keine freie sicherheitsrelevante
+            // CLI-Option; die nachfolgenden Parameter werden unverändert konservativ ausgewertet.
+            var firstParameterIndex = prefix == "Softwareschmiede.Devin" && tokens.Count > 0 && tokens[0] == "acp" ? 1 : 0;
+            for (var index = firstParameterIndex; index < tokens.Count; index++)
             {
                 var key = tokens[index];
                 if (key is "--model" or "-m")

@@ -99,6 +99,16 @@ public sealed class ScmEventsE2ETests(ITestOutputHelper output) : WpfTestBase
 
         fixture.AddText(2, 201, "$Softwareschmiede Bleibt wartend");
         await fixture.WaitEventAsync(2, ScmIncomingEventStatus.Wartend);
+        // Quieszenz vor der Basiszählung herstellen: Der Status "Wartend" wird in der Datenbank sichtbar,
+        // BEVOR der zugehörige Warte-Kommentar remote ausgeführt ist (WaitWithCommentAsync speichert zuerst
+        // den Status, erst danach läuft die Outbox-Aktion). Würde die Basis vor diesem legitimen,
+        // nachgezogenen Kommentar gemessen, erschiene er später als vermeintlicher Nebeneffekt der
+        // Filterung (beobachteter Flake: erwartet 7, tatsächlich 8). Der Warte-Kommentar ist der letzte
+        // Remote-Effekt des Warteübergangs; die Augen-Quittung wird bereits zuvor im selben Zustelllauf
+        // ausgeführt und ist damit ebenfalls abgedeckt.
+        await WaitForResponseAsync(fixture,
+            x => x.Endpoint.EndsWith("/issues/2/comments", StringComparison.Ordinal) && x.Body.Contains(":waiting", StringComparison.Ordinal),
+            "Warte-Kommentar für Ereignis 2");
         var promptCount = fixture.Prompts().Count;
         var responseCount = fixture.Responses().Count;
         Filter(window, ScmIncomingEventStatus.Verarbeitet);
@@ -1132,6 +1142,20 @@ public sealed class ScmEventsE2ETests(ITestOutputHelper output) : WpfTestBase
             await Task.Delay(100);
         }
         throw new TimeoutException("SCM-Fehlergrund fehlt: " + reason);
+    }
+
+    /// <summary>Wartet, bis eine bestimmte Remote-Antwort im Fixture-Protokoll vorliegt. Dient der
+    /// Quieszenz vor Basiszählungen: Datenbankzustände werden erkennbar, bevor die zugehörigen
+    /// Outbox-Aktionen remote ausgeführt sind — ohne dieses Warten wären Zählauswertungen racy.</summary>
+    private static async Task WaitForResponseAsync(ScmE2EFixture fixture, Func<ScmE2ERemoteResponse, bool> predicate, string description)
+    {
+        var deadline = DateTime.UtcNow.AddSeconds(30);
+        while (DateTime.UtcNow < deadline)
+        {
+            if (fixture.Responses().Any(predicate)) return;
+            await Task.Delay(100);
+        }
+        throw new TimeoutException("SCM-Fixture: erwartete Remote-Antwort fehlt: " + description + ". Fixture: " + fixture.Configuration.TestRoot);
     }
 
     /// <summary>Schaltet den Laufzeit-Schalter der SCM-Ereignisüberwachung direkt in der

@@ -15,6 +15,7 @@ using Softwareschmiede.Application.Services;
 using Softwareschmiede.Application.Services.Updates;
 using Softwareschmiede.Domain.Interfaces;
 using Softwareschmiede.Domain.Options;
+using Softwareschmiede.Infrastructure.Acp;
 using Softwareschmiede.Infrastructure.Data;
 using Softwareschmiede.Infrastructure.Plugins;
 using Softwareschmiede.Infrastructure.Services;
@@ -313,6 +314,9 @@ public sealed partial class App : System.Windows.Application
             sp.GetRequiredService<SimulatedPseudoConsoleProcessLauncher>(),
             sp.GetRequiredService<ILogger<TerminalSessionService>>()));
         services.AddSingleton<ITerminalSessionFactory>(sp => sp.GetRequiredService<TerminalSessionService>());
+        services.AddSingleton<IAcpSessionFactory>(sp => new AcpSessionService(
+            sp.GetRequiredService<ILogger<AcpSessionService>>(),
+            sp.GetRequiredService<TimeProvider>()));
         services.AddSingleton<AiExecutionService>();
         services.AddSingleton(TimeProvider.System);
         services.AddSingleton<PromptScheduleDispatchService>();
@@ -358,6 +362,7 @@ public sealed partial class App : System.Windows.Application
         services.AddSingleton<ICliRawExportService, CliRawExportService>();
         services.AddSingleton<CliReplayRecordingStore>();
         services.AddSingleton<ICliReplayExportService, CliReplayExportService>();
+        services.AddSingleton<ICliAcpTranscriptExportService, CliAcpTranscriptExportService>();
         services.AddSingleton<IUpdateProgressDialogService, WpfUpdateProgressDialogService>();
         services.AddSingleton<IApplicationShutdownService, WpfApplicationShutdownService>();
         services.AddSingleton<PluginSelectionDialogService>();

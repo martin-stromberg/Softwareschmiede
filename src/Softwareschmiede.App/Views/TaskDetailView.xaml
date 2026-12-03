@@ -81,7 +81,7 @@
 
                 <!-- Gruppe: CLI -->
                 <controls:RibbonGroup GroupName="CLI"
-                                      Visibility="{Binding IsCliViewSelected, Converter={StaticResource BoolToVisibilityConverter}}">
+                                      Visibility="{Binding ShowCliGroup, Converter={StaticResource BoolToVisibilityConverter}}">
                     <controls:RibbonGroup.ItemsContent>
                         <StackPanel Orientation="Horizontal">
                             <controls:RibbonLargeButton ButtonIcon="🔌"
@@ -103,12 +103,20 @@
                                                         ButtonText="Rohausgabe exportieren"
                                                         AutomationName="CliRawExport"
                                                         ButtonCommand="{Binding ExportCliRawCommand}"
+                                                        Visibility="{Binding ExportCanCliRaw, Converter={StaticResource BoolToVisibilityConverter}}"
                                                         ToolTip="Protokollierte CLI-Ausgabe als Textdatei exportieren (.raw)" />
                             <controls:RibbonLargeButton ButtonIcon="⏺"
                                                         ButtonText="Aufzeichnung exportieren"
                                                         AutomationName="CliReplayExport"
                                                         ButtonCommand="{Binding ExportCliReplayCommand}"
+                                                        Visibility="{Binding ExportCanCliReplay, Converter={StaticResource BoolToVisibilityConverter}}"
                                                         ToolTip="CLI-Aufzeichnung für das Konsolentestfenster exportieren (.clireplay)" />
+                            <controls:RibbonLargeButton ButtonIcon="⇄"
+                                                        ButtonText="ACP-Transkript"
+                                                        AutomationName="AcpTranscriptExport"
+                                                        ButtonCommand="{Binding ExportAcpTranscriptCommand}"
+                                                        Visibility="{Binding ShowAcpTranscriptExport, Converter={StaticResource BoolToVisibilityConverter}}"
+                                                        ToolTip="{Binding AcpTranscriptExportToolTip}" />
                             <StackPanel Margin="12,0,0,0"
                                         VerticalAlignment="Center">
                                 <TextBlock Text="Promptvorlage"
@@ -268,7 +276,8 @@
                 Visibility="{Binding ErrorMessage, Converter={StaticResource NullOrEmptyToVisibilityConverter}}">
             <TextBlock AutomationProperties.Name="ErrorMessage"
                        AutomationProperties.HelpText="{Binding ErrorMessage}"
-                       Text="{Binding ErrorMessage}" Foreground="White" />
+                       Text="{Binding ErrorMessage}" Foreground="White"
+                       TextWrapping="Wrap" />
         </Border>
 
         <!-- Hauptinhalt -->
@@ -435,8 +444,8 @@
                                                            Foreground="{DynamicResource SecondaryTextBrush}"
                                                            VerticalAlignment="Top" />
                                                 <TextBlock Grid.Column="1"
-                                                           Text="{Binding Type}"
-                                                           AutomationProperties.Name="{Binding Type, StringFormat={}LogKind-{0}}"
+                                                           Text="{Binding Type, Converter={StaticResource LogEntryTypeToDisplayTextConverter}}"
+                                                           AutomationProperties.Name="{Binding Type, Converter={StaticResource LogEntryTypeToDisplayTextConverter}, StringFormat={}LogKind-{0}}"
                                                            FontSize="11"
                                                            Foreground="{DynamicResource AccentBrush}"
                                                            VerticalAlignment="Top" />
@@ -460,10 +469,18 @@
                               HorizontalScrollBarVisibility="Disabled"
                               CanContentScroll="True"
                               PreviewMouseDown="OnTerminalScrollViewerPreviewMouseDown"
-                              Visibility="{Binding IsCliViewSelected, Converter={StaticResource BoolToVisibilityConverter}}">
+                              Visibility="{Binding IsTerminalCliViewSelected, Converter={StaticResource BoolToVisibilityConverter}}">
                     <controls:TerminalControl x:Name="TerminalConsole"
                                               AutomationProperties.Name="TerminalConsole" />
                 </ScrollViewer>
+
+                <!-- Die Sichtbarkeit muss über den ElementName an das TaskDetailViewModel gebunden
+                     werden: Das Code-Behind ersetzt den DataContext des Panels durch das
+                     AcpSessionViewModel (oder null), wodurch eine direkte IsAcpCliViewSelected-Bindung
+                     ins Leere liefe und das Panel unkontrolliert sichtbar bliebe (überlappende
+                     Berechtigungskarte/Eingabezeile in der Info-Ansicht, Issue-525-Layoutfehler). -->
+                <controls:AcpSessionControl x:Name="AcpSessionPanel"
+                                            Visibility="{Binding DataContext.IsAcpCliViewSelected, ElementName=Root, Converter={StaticResource BoolToVisibilityConverter}}" />
 
                 <ScrollViewer VerticalScrollBarVisibility="Auto"
                               HorizontalScrollBarVisibility="Disabled"

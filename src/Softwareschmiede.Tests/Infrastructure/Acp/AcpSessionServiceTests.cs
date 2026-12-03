@@ -1,0 +1,230 @@
+using FluentAssertions;
+using Softwareschmiede.Domain.ValueObjects;
+using Softwareschmiede.Infrastructure.Acp;
+using Softwareschmiede.Tests.Infrastructure.Testing;
+
+namespace Softwareschmiede.Tests.Infrastructure.Acp;
+
+/// <summary>Integrationstests des ACP-Startpfads gegen den echten, deterministischen ACP-Testserver.</summary>
+public sealed class AcpSessionServiceTests
+{
+    /// <summary>Der Start muss initialize und session/new ausführen und Agenteninformationen übernehmen.</summary>
+    [OsInterfaceFact]
+    public async Task StartAsync_ExecutesInitializeAndSessionNew()
+    {
+        var service = new AcpSessionService();
+        var transcript = new AcpTranscriptRecorder(Guid.NewGuid(), "Test");
+        var result = await service.StartAsync(Guid.NewGuid(), CreateSpec(), transcriptSink: transcript, ct: TestContext.Current.CancellationToken);
+
+        try
+        {
+            result.Session.SessionId.Should().Be("acp-test-session-1");
+            result.Session.AgentName.Should().Be("Devin CLI");
+            result.Session.AgentVersion.Should().Be("3000.11.0");
+            result.Session.ProtocolVersion.Should().Be(1);
+            transcript.GetRecording().Entries.Should().Contain(e => e.MethodOrType == "initialize");
+            transcript.GetRecording().Entries.Should().Contain(e => e.MethodOrType == "session/new");
+        }
+        finally
+        {
+            KillAndDispose(result);
+        }
+    }
+
+    /// <summary>Bei Capability und bekannter Session-ID muss session/load statt session/new verwendet werden.</summary>
+    [OsInterfaceFact]
+    public async Task StartAsync_UsesSessionLoad_WhenCapabilityAndSessionIdPresent()
+    {
+        var service = new AcpSessionService();
+        var transcript = new AcpTranscriptRecorder(Guid.NewGuid(), "Test");
+
+        var result = await service.StartAsync(Guid.NewGuid(), CreateSpec(), "vorige-session", transcript, ct: TestContext.Current.CancellationToken);
+
+        try
+        {
+            result.Session.SessionId.Should().Be("vorige-session");
+            transcript.GetRecording().Entries.Should().Contain(e => e.MethodOrType == "session/load");
+            transcript.GetRecording().Entries.Should().NotContain(e => e.MethodOrType == "session/new");
+            transcript.GetRecording().Entries.Where(e => e.Direction == "in" && e.MethodOrType == "response")
+                .Should().NotContain(e => e.Payload.Contains("sessionId", StringComparison.Ordinal),
+                    "ACP v1 sieht in der LoadSessionResponse keine sessionId vor");
+        }
+        finally
+        {
+            KillAndDispose(result);
+        }
+    }
+
+    /// <summary>Ein Protokoll-/Handshakefehler muss mit dem geforderten ACP-Diagnosemarker scheitern.</summary>
+    [OsInterfaceFact]
+    public async Task StartAsync_HandshakeError_FailsWithAcpDiagnostics()
+    {
+        var service = new AcpSessionService();
+        var act = async () => await service.StartAsync(Guid.NewGuid(), CreateSpec("handshake-error"), ct: TestContext.Current.CancellationToken);
+
+        var assertion = await act.Should().ThrowAsync<InvalidOperationException>();
+        assertion.Which.Message.Should().Contain("[Acp-Diagnose]");
+    }
+
+    /// <summary>Ohne loadSession-Capability muss trotz bekannter Session-ID session/new verwendet werden.</summary>
+    [OsInterfaceFact]
+    public async Task StartAsync_NoLoadCapability_FallsBackToSessionNew()
+    {
+        var service = new AcpSessionService();
+        var transcript = new AcpTranscriptRecorder(Guid.NewGuid(), "Test");
+        var result = await service.StartAsync(Guid.NewGuid(), CreateSpec(extraEnvironment: new Dictionary<string, string?>
+        {
+            ["ACP_TEST_LOAD_CAPABILITY"] = "false",
+        }), "vorige-session", transcript, ct: TestContext.Current.CancellationToken);
+
+        try
+        {
+            transcript.GetRecording().Entries.Should().Contain(e => e.MethodOrType == "session/new");
+            transcript.GetRecording().Entries.Should().NotContain(e => e.MethodOrType == "session/load");
+        }
+        finally
+        {
+            KillAndDispose(result);
+        }
+    }
+
+    /// <summary>Ohne bekannte Session-ID ist session/new auch bei vorhandener loadSession-Capability der einzig gültige Pfad.</summary>
+    [OsInterfaceFact]
+    public async Task StartAsync_NoPreviousSessionId_FallsBackToSessionNew()
+    {
+        var service = new AcpSessionService();
+        var transcript = new AcpTranscriptRecorder(Guid.NewGuid(), "Test");
+        var result = await service.StartAsync(Guid.NewGuid(), CreateSpec(), previousSessionId: null, transcript, ct: TestContext.Current.CancellationToken);
+
+        try
+        {
+            transcript.GetRecording().Entries.Should().Contain(e => e.MethodOrType == "session/new");
+            transcript.GetRecording().Entries.Should().NotContain(e => e.MethodOrType == "session/load");
+        }
+        finally
+        {
+            KillAndDispose(result);
+        }
+    }
+
+    /// <summary>Deklarierte authMethods müssen vor session/new zu einem authenticate-Handshake führen.</summary>
+    [OsInterfaceFact]
+    public async Task StartAsync_AuthMethods_ExecutesAuthenticateBeforeSessionNew()
+    {
+        var service = new AcpSessionService();
+        var transcript = new AcpTranscriptRecorder(Guid.NewGuid(), "Test");
+        var result = await service.StartAsync(Guid.NewGuid(), CreateSpec(extraEnvironment: new Dictionary<string, string?>
+        {
+            ["ACP_TEST_AUTH"] = "1",
+        }), transcriptSink: transcript, ct: TestContext.Current.CancellationToken);
+
+        try
+        {
+            var entries = transcript.GetRecording().Entries;
+            entries.Should().Contain(e => e.MethodOrType == "authenticate");
+            entries.Select(e => e.MethodOrType).Should().ContainInOrder("initialize", "authenticate", "session/new");
+        }
+        finally
+        {
+            KillAndDispose(result);
+        }
+    }
+
+    /// <summary>Eine nicht unterstützte Protokollversion muss den Start diagnostiziert ablehnen.</summary>
+    [OsInterfaceFact]
+    public async Task StartAsync_ProtocolVersionMismatch_FailsWithDiagnostics()
+    {
+        var service = new AcpSessionService();
+        var act = async () => await service.StartAsync(Guid.NewGuid(), CreateSpec(extraEnvironment: new Dictionary<string, string?>
+        {
+            ["ACP_TEST_PROTOCOL_VERSION"] = "999",
+        }), ct: TestContext.Current.CancellationToken);
+
+        var assertion = await act.Should().ThrowAsync<InvalidOperationException>();
+        assertion.Which.Message.Should().Contain("[Acp-Diagnose]");
+        assertion.Which.Message.Should().Contain("Nicht unterstützte ACP-Protokollversion 999");
+    }
+
+    /// <summary>Ein Prozessende während des Handshakes muss als diagnostizierter Startfehler statt als Hänger sichtbar werden.</summary>
+    [OsInterfaceFact]
+    public async Task StartAsync_ProcessExitsDuringHandshake_FailsWithDiagnostics()
+    {
+        var service = new AcpSessionService();
+        var act = async () => await service.StartAsync(Guid.NewGuid(), CreateSpec("exit"), ct: TestContext.Current.CancellationToken);
+
+        var assertion = await act.Should().ThrowAsync<InvalidOperationException>();
+        assertion.Which.Message.Should().Contain("[Acp-Diagnose]");
+        assertion.Which.Message.Should().Contain("Agentenprozess");
+    }
+
+    /// <summary>stderr des Agenten muss in der Startdiagnose enthalten sein.</summary>
+    [OsInterfaceFact]
+    public async Task StartAsync_Stderr_IsIncludedInDiagnostics()
+    {
+        var service = new AcpSessionService();
+        var act = async () => await service.StartAsync(Guid.NewGuid(), CreateSpec("stderr-exit"), ct: TestContext.Current.CancellationToken);
+
+        var assertion = await act.Should().ThrowAsync<InvalidOperationException>();
+        assertion.Which.Message.Should().Contain("[Acp-Diagnose]");
+        assertion.Which.Message.Should().Contain("ACP_TEST_STDERR_DETAIL");
+    }
+
+    /// <summary>Eine fehlende Executable muss vor dem Prozessstart mit ACP-Diagnosemarker scheitern.</summary>
+    [Fact]
+    public async Task ExecutableNotFound_ThrowsWithAcpMarker()
+    {
+        var service = new AcpSessionService();
+        var spec = CreateSpec() with { FileName = Path.Combine(Path.GetTempPath(), "definitely-missing-acp-agent.exe") };
+        var act = async () => await service.StartAsync(Guid.NewGuid(), spec, ct: TestContext.Current.CancellationToken);
+
+        var assertion = await act.Should().ThrowAsync<InvalidOperationException>();
+        assertion.Which.Message.Should().Contain("[Acp-Diagnose]");
+        assertion.Which.Message.Should().Contain("nicht startbar");
+    }
+
+    private static AcpSessionSpec CreateSpec(string scenario = "no-permission", IReadOnlyDictionary<string, string?>? extraEnvironment = null)
+    {
+        var environment = new Dictionary<string, string?> { ["ACP_TEST_SCENARIO"] = scenario };
+        if (extraEnvironment is not null)
+        {
+            foreach (var entry in extraEnvironment)
+                environment[entry.Key] = entry.Value;
+        }
+        return new()
+        {
+            FileName = LocateTestServer(),
+            Arguments = string.Empty,
+            WorkingDirectory = Path.GetTempPath(),
+            PluginName = "ACP-Testserver",
+            EnvironmentVariables = environment,
+        };
+    }
+
+    private static string LocateTestServer()
+    {
+        var directory = new DirectoryInfo(AppContext.BaseDirectory);
+        while (directory is not null && !File.Exists(Path.Combine(directory.FullName, "Softwareschmiede.slnx")))
+            directory = directory.Parent;
+        directory.Should().NotBeNull("der Test muss innerhalb des Repository-Ausgabepfads laufen");
+        var path = Path.Combine(directory!.FullName, "src", "Softwareschmiede.AcpTestServer", "bin", "Debug", "net11.0",
+            OperatingSystem.IsWindows() ? "Softwareschmiede.AcpTestServer.exe" : "Softwareschmiede.AcpTestServer");
+        File.Exists(path).Should().BeTrue("der ACP-Testserver muss vor den Integrationstests gebaut worden sein: {0}", path);
+        return path;
+    }
+
+    private static void KillAndDispose(AcpSessionStartResult result)
+    {
+        try
+        {
+            if (!result.Process.HasExited)
+                result.Process.Kill(entireProcessTree: true);
+        }
+        catch (Exception)
+        {
+        }
+        finally
+        {
+            result.Session.Dispose();
+        }
+    }
+}

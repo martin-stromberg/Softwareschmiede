@@ -6,6 +6,8 @@ Das System unterstützt volle Farb-Rendering (3-bit, 8-bit, 24-bit ANSI-Farben),
 
 Zur Diagnose von Rendering- und Streaming-Fehlern zeichnet das System die rohen Ausgabe-Bytes jeder Terminal-Session automatisch mit Zeitstempel pro Chunk auf (`CliOutputRecorder` über `CompositeTerminalOutputSink`, Budget `Terminal:RecordingByteBudget`). Der Mitschnitt lässt sich aus der Aufgabendetailansicht als `.clireplay`-Datei exportieren und im **Konsolentestfenster** (Einstellungen → Allgemein → Diagnose) zeitgesteuert durch denselben echten Renderpfad wieder abspielen — mit Pausieren/Fortsetzen, Neu starten, Zeitraffer-Schwelle, Einzelschritt-Wiedergabe vorwärts und rückwärts („Schritt vor"/„Schritt zurück") und einer synchronen Quell-Ansicht der Chunks.
 
+Alternativ zur Konsolen-Session können ACP-fähige KI-Plugins (derzeit Devin) im **ACP-Session-Modus** gehostet werden: Die CLI läuft dann als Agent-Client-Protocol-Server, und die Aufgabenansicht zeigt die Sitzung als strukturierten Verlauf mit Nachrichten, Denkspur, Werkzeugaufrufen, Plänen und per Klick beantwortbaren Berechtigungsanfragen statt als Terminal. Der Modus wird pro Plugin über die Einstellung „Session-Modus" gewählt (Konsole ist der voreingestellte, sichere Standard); ein flüchtiger Protokoll-Mitschnitt lässt sich als `.acptranscript`-Datei exportieren.
+
 ## Inhalt
 
 - [Beschreibung](beschreibung.md)
@@ -16,3 +18,4 @@ Zur Diagnose von Rendering- und Streaming-Fehlern zeichnet das System die rohen 
 - [Installation & Konfiguration](installation.md)
 - [Architektur](architektur.md)
 - [Business Rules](business-rules.md)
+- [Fehlerbehebung für Anwender](fehlerbehebung-anwender.md)

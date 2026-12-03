@@ -373,7 +373,7 @@ public sealed class TerminalControl : FrameworkElement, IScrollInfo
 
     /// <summary>Schreibt Tastatur-Bytes über <see cref="ITerminalSession.WriteInputAsync"/> in die
     /// aktuelle Session — derselbe serialisierte Weg (Write-Lock + Chunking) wie
-    /// <see cref="ITerminalSession.WritePromptAsync"/>, damit sich Tastatureingaben und zeitgesteuerte
+    /// <see cref="Softwareschmiede.Infrastructure.ICliSession.WritePromptAsync"/>, damit sich Tastatureingaben und zeitgesteuerte
     /// Prompts nicht byte-genau vermischen. Schreibfehler werden protokolliert statt verschluckt.</summary>
     /// <param name="bytes">Die zu schreibenden Bytes.</param>
     private void WriteToInputStream(byte[] bytes)

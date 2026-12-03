@@ -34,4 +34,14 @@ public interface IAiPlugin : IPlugin
     /// <param name="ct">Cancellation Token.</param>
     /// <returns>Die <see cref="TerminalSessionStartSpec"/> für den Session-Start.</returns>
     Task<TerminalSessionStartSpec> GetTerminalStartSpecAsync(string localRepoPath, string? parameters = null, CancellationToken ct = default);
+
+    /// <summary>Liefert die Startbeschreibung für den ACP-Pfad (Agent Client Protocol über stdio).
+    /// Plugins ohne ACP-Fähigkeit liefern <c>null</c> (Default) und deklarieren
+    /// <see cref="TerminalProviderCapabilities.SupportsAcp"/> nicht.</summary>
+    /// <param name="localRepoPath">Lokaler Pfad des Arbeitsverzeichnisses.</param>
+    /// <param name="parameters">Optionale Parameter (z.B. Session-ID für Fortsetzung).</param>
+    /// <param name="ct">Cancellation Token.</param>
+    /// <returns>Die <see cref="AcpSessionSpec"/> für den Session-Start oder <c>null</c> ohne ACP-Fähigkeit.</returns>
+    Task<AcpSessionSpec?> GetAcpSessionSpecAsync(string localRepoPath, string? parameters = null, CancellationToken ct = default)
+        => Task.FromResult<AcpSessionSpec?>(null);
 }

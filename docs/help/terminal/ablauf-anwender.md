@@ -129,3 +129,46 @@ Zur Analyse von Darstellungsfehlern in der Terminal-Ausgabe zeichnet die Softwar
 ### Ergebnis
 
 Die Terminal-Ausgabe wird exakt so wiedergegeben, wie sie ursprünglich gerendert wurde. Der gerade wiedergegebene Block ist in der rechten Liste markiert, sodass Sie für jede sichtbare Ausgabe den zugehörigen Quelltext nachvollziehen können — etwa um festzustellen, an welcher Stelle Zeichen ausgelassen oder doppelt erscheinen.
+
+## Mit einer KI im ACP-Modus arbeiten (strukturierte Sitzungsansicht)
+
+Wenn für das KI-Plugin der Session-Modus „ACP" eingestellt ist (derzeit möglich bei Devin), erscheint statt des Terminalfensters eine strukturierte Sitzungsansicht.
+
+### 1. Session-Modus wählen
+
+1. Öffnen Sie die **Einstellungen** und wechseln Sie zu **Plugins**.
+2. Wählen Sie das KI-Plugin (z. B. **Devin CLI**).
+3. Stellen Sie das Feld **Session-Modus** auf **ACP** und speichern Sie.
+
+> **Hinweis:** Die Auswahl gilt erst ab dem nächsten Start der KI. Eine bereits laufende Sitzung behält ihren bisherigen Modus. „Konsole" ist die Voreinstellung und jederzeit wieder wählbar.
+
+### 2. Aufgabe starten und Verlauf lesen
+
+1. Starten Sie die Aufgabe wie gewohnt — der Start, die Fortsetzung und der Abschluss funktionieren genauso wie im Konsolen-Modus.
+2. In der Aufgabenansicht sehen Sie den Verlauf als Karten: Antworten der KI, ihre Denkspur (kursiv), Werkzeugaufrufe mit ihrem aktuellen Status sowie Pläne als nummerierte Schrittliste.
+3. Neue Einträge erscheinen automatisch am Ende; solange Sie ganz unten lesen, folgt die Ansicht automatisch. Scrollen Sie nach oben, bleibt Ihre Leseposition erhalten.
+
+### 3. Berechtigungsanfragen beantworten
+
+1. Fragt die KI nach einer Erlaubnis, erscheint unter dem Verlauf die Karte **Berechtigungsanfrage** mit den angebotenen Antwortmöglichkeiten.
+2. Klicken Sie die passende Schaltfläche — die Karte schließt sich und die KI arbeitet weiter.
+3. Geht beim Senden der Antwort etwas schief, bleibt die Karte geöffnet und Sie können es erneut versuchen.
+
+> **Hinweis:** Beantworten Sie Anfragen zeitnah — die KI wartet in dieser Zeit. Endet die Sitzung, werden noch offene Anfragen verworfen.
+
+### 4. Eigene Nachrichten senden
+
+1. Schreiben Sie Ihre Nachricht in das Eingabefeld am unteren Rand.
+2. Klicken Sie auf **Senden**. Ihre Nachricht erscheint als eigene Karte im Verlauf.
+3. Konnte die Nachricht nicht zugestellt werden, bleibt Ihr Text im Eingabefeld erhalten und eine Meldung nennt den Grund.
+
+### 5. Sitzungsverlauf sichern (ACP-Transkript)
+
+1. Klicken Sie in der Ribbon-Gruppe **CLI** auf **ACP-Transkript**.
+2. Wählen Sie einen Zielpfad — die Datei erhält die Endung `.acptranscript`.
+
+> **Hinweis:** Der Mitschnitt liegt nur im Arbeitsspeicher und steht ausschließlich bis zum Ende der laufenden Anwendung zur Verfügung. Sichern Sie wichtige Verläufe daher rechtzeitig — nach einem Neustart der Anwendung ist der Export nicht mehr möglich.
+
+## Ergebnis
+
+Sie verfolgen die Arbeit der KI als übersichtlichen Chat-Verlauf mit klar erkennbaren Werkzeugaufrufen und Plänen, beantworten Rückfragen per Klick und können den vollständigen Sitzungsverlauf als Datei archivieren.

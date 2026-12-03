@@ -66,6 +66,20 @@ public sealed class PluginSettingsServiceIntegrationTests
         _sut.HasValue(plugin, field).Should().BeFalse();
     }
 
+    /// <summary>Der SessionMode-Wert einer ACP-fähigen CLI übersteht den Speicher-/Lesezyklus unverändert.</summary>
+    [Fact]
+    public void SessionMode_Roundtrip()
+    {
+        var plugin = new FakeSettingsPlugin("Devin CLI", "Softwareschmiede.Devin");
+        var field = new PluginSettingField("SessionMode", "Session-Modus", PluginSettingFieldType.Enum,
+            EnumOptions: ["Konsole", "ACP"], DefaultValue: "Konsole");
+
+        _sut.GetValue(plugin, field).Should().BeNull();
+        _sut.SetValue(plugin, field, "ACP");
+
+        _sut.GetValue(plugin, field).Should().Be("ACP");
+    }
+
     /// <summary>GetValue_GibtNull_OhneGespeichertenWert.</summary>
     [Fact]
     public void GetValue_ReturnsNull_WithoutSavedValue()

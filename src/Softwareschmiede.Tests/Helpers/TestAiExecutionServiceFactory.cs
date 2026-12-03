@@ -26,17 +26,21 @@ public static class TestAiExecutionServiceFactory
     /// <param name="terminalOptions">Optionale <see cref="TerminalSessionOptions"/> (z. B. zum
     /// Deaktivieren der Rohbyte-Aufzeichnung via <c>RecordingByteBudget</c>); Default: <c>new()</c>.</param>
     /// <param name="timeProvider">Optionale Zeitquelle für die Aufzeichnungs-Zeitstempel; Default: <see cref="TimeProvider.System"/>.</param>
+    /// <param name="acpSessionFactory">Optionale ACP-Factory-Naht für ACP-Modus-Tests; ohne Angabe
+    /// bleibt der Service im reinen Konsolenverhalten (ACP-Auflösung fällt auf Konsole zurück).</param>
     public static AiExecutionService Create(
         IServiceScopeFactory scopeFactory,
         ILogger<AiExecutionService>? logger = null,
         IPseudoConsoleProcessLauncher? launcher = null,
         TerminalSessionOptions? terminalOptions = null,
-        TimeProvider? timeProvider = null)
+        TimeProvider? timeProvider = null,
+        Softwareschmiede.Infrastructure.Acp.IAcpSessionFactory? acpSessionFactory = null)
         => new(
             logger ?? NullLogger<AiExecutionService>.Instance,
             NullLoggerFactory.Instance,
             scopeFactory,
             new TestTerminalSessionFactory(launcher),
             Options.Create(terminalOptions ?? new TerminalSessionOptions()),
-            timeProvider ?? TimeProvider.System);
+            timeProvider ?? TimeProvider.System,
+            acpSessionFactory: acpSessionFactory);
 }
