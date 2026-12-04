@@ -19,7 +19,26 @@ if (args.Length > 0 && args[0] is "--help" or "-h")
 static bool IsKnownScenario(string? token)
     => token is "exit" or "stderr-exit" or "handshake-error" or "no-permission" or "permission" or "happy";
 
+// Szenario-Datei (%TEMP%\acp-testserver-scenario.txt): Steuerkanal für E2E-Tests, die den Server
+// über die echte Plugin-Kette starten. Positionsargumente und unbekannte Optionen werden seit der
+// ACP-Parameterfilterung des Hosts nicht mehr durchgereicht (reale Agenten wie die Devin CLI
+// lehnen sie mit clap-Fehler ab) — die Datei umgeht die Arg-Übergabe, ohne das Produktivverhalten
+// zu verfälschen. Vorrang hat die explizite Umgebungsvariable der Integrationstests.
+static string? ReadScenarioFile()
+{
+    try
+    {
+        var path = Path.Combine(Path.GetTempPath(), "acp-testserver-scenario.txt");
+        return File.Exists(path) ? File.ReadAllText(path).Trim() : null;
+    }
+    catch (IOException)
+    {
+        return null;
+    }
+}
+
 var scenarioCandidate = Environment.GetEnvironmentVariable("ACP_TEST_SCENARIO")
+    ?? ReadScenarioFile()
     ?? (args.Length > 0 && args[0] == "acp" ? (args.Length > 1 ? args[1] : null) : args.Length > 0 ? args[0] : null);
 var scenario = IsKnownScenario(scenarioCandidate) ? scenarioCandidate! : "permission";
 if (string.Equals(scenario, "exit", StringComparison.OrdinalIgnoreCase))
@@ -38,8 +57,44 @@ var authMethods = string.Equals(Environment.GetEnvironmentVariable("ACP_TEST_AUT
     ? new object[] { new { id = "test-auth", name = "Testanmeldung" } }
     : Array.Empty<object>();
 
-using var input = Console.OpenStandardInput();
+using var rawInput = Console.OpenStandardInput();
 using var output = Console.OpenStandardOutput();
+
+// Strikter BOM-Modus (ACP_TEST_STRICT_BOM=1): Echte ACP-Agenten wie die Devin CLI parsen NDJSON
+// strikt und verwerfen eine führende UTF-8-BOM als Parse-Error. Der StreamReader unten ist dagegen
+// implizit BOM-tolerant, sodass ein BOM-defekter Client sonst unbemerkt bliebe. Im Strict-Modus
+// werden die ersten Bytes roh geprüft und der Server beendet sich bei BOM wie ein strikter Agent.
+Stream input = rawInput;
+if (string.Equals(Environment.GetEnvironmentVariable("ACP_TEST_STRICT_BOM"), "1", StringComparison.Ordinal))
+{
+    var prefix = new List<byte>(3);
+    var first = rawInput.ReadByte();
+    if (first >= 0)
+    {
+        prefix.Add((byte)first);
+        if (first == 0xEF)
+        {
+            var second = rawInput.ReadByte();
+            if (second >= 0)
+            {
+                prefix.Add((byte)second);
+                if (second == 0xBB)
+                {
+                    var third = rawInput.ReadByte();
+                    if (third >= 0)
+                        prefix.Add((byte)third);
+                    if (third == 0xBF)
+                    {
+                        Console.Error.WriteLine("ACP_TEST_BOM_DETECTED");
+                        return 5;
+                    }
+                }
+            }
+        }
+    }
+    input = new PrefixInputStream(prefix.ToArray(), rawInput);
+}
+
 using var reader = new StreamReader(input, Encoding.UTF8, false, 8192, leaveOpen: true);
 await using var writer = new StreamWriter(output, new UTF8Encoding(false), 8192, leaveOpen: true) { AutoFlush = true, NewLine = "\n" };
 
@@ -211,3 +266,53 @@ while (await reader.ReadLineAsync() is { } line)
 }
 
 return 0;
+
+/// <summary>Lesestream, der zuerst bereits vorgelesene Prefix-Bytes und danach den zugrunde
+/// liegenden Stream liefert — für die BOM-Prüfung ohne Datenverlust am Streamanfang.</summary>
+internal sealed class PrefixInputStream : Stream
+{
+    private readonly byte[] _prefix;
+    private readonly Stream _inner;
+    private int _prefixOffset;
+
+    public PrefixInputStream(byte[] prefix, Stream inner)
+    {
+        _prefix = prefix;
+        _inner = inner;
+    }
+
+    public override bool CanRead => true;
+    public override bool CanSeek => false;
+    public override bool CanWrite => false;
+    public override long Length => throw new NotSupportedException();
+    public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+
+    public override int Read(byte[] buffer, int offset, int count)
+    {
+        if (_prefixOffset < _prefix.Length)
+        {
+            var available = Math.Min(count, _prefix.Length - _prefixOffset);
+            Array.Copy(_prefix, _prefixOffset, buffer, offset, available);
+            _prefixOffset += available;
+            return available;
+        }
+        return _inner.Read(buffer, offset, count);
+    }
+
+    public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+    {
+        if (_prefixOffset < _prefix.Length)
+        {
+            var available = Math.Min(buffer.Length, _prefix.Length - _prefixOffset);
+            _prefix.AsMemory(_prefixOffset, available).CopyTo(buffer);
+            _prefixOffset += available;
+            return available;
+        }
+        return await _inner.ReadAsync(buffer, cancellationToken).ConfigureAwait(false);
+    }
+
+    public override void Flush() { }
+    public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+    public override void SetLength(long value) => throw new NotSupportedException();
+    public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+}
