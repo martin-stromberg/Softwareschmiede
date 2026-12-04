@@ -125,11 +125,14 @@ public partial class End2EndTest
         var originalMode = credentials.GetCredential("Softwareschmiede.Devin.SessionMode");
         TaskDetailView? taskDetail = null;
 
+        // Der Testserver wählt sein Szenario im E2E-Pfad über die Szenario-Datei: Die
+        // Plugin-Parameterfilterung im ACP-Modus reicht Positionsargumente und unbekannte
+        // Optionen seit der ACP-Härtung nicht mehr an den Agenten durch (reales Verhalten
+        // der Devin CLI) — die Datei steuert das Szenario am Produktivverhalten vorbei.
+        var scenarioFile = Path.Combine(Path.GetTempPath(), "acp-testserver-scenario.txt");
         try
         {
-            // Der Testserver wählt sein Szenario über das erste Argument nach 'acp'; die
-            // Plugin-Startparameter werden beim Start frisch aus dem Credential Store gelesen.
-            credentials.SetCredential("Softwareschmiede.Devin.CommandLineParameters", "handshake-error");
+            File.WriteAllText(scenarioFile, "handshake-error");
             taskDetail = new TaskDetailView(mainWindow).Start("Softwareschmiede.Devin", forProjectUse: false);
 
             var errorElement = WaitForElement(mainWindow, cf => cf.ByName("ErrorMessage"), Medium);
@@ -163,6 +166,9 @@ public partial class End2EndTest
             // begrenzt und nicht Gegenstand dieses Tests).
             credentials.SetCredential("Softwareschmiede.Devin.SessionMode", "Konsole");
             credentials.SetCredential("Softwareschmiede.Devin.CommandLineParameters", "permission");
+            // Das handshake-error-Szenario würde den Konsolen-Testserver sofort wieder beenden;
+            // ohne Szenario-Datei läuft er im Standardszenario und der Prozess bleibt bestehen.
+            if (File.Exists(scenarioFile)) File.Delete(scenarioFile);
             taskDetail.GoBack();
             var projectDetail = Assert.IsType<ProjectDetailView>(mainWindow.CurrentView());
             taskDetail = projectDetail.CreateTask();
@@ -171,6 +177,7 @@ public partial class End2EndTest
         }
         finally
         {
+            if (File.Exists(scenarioFile)) File.Delete(scenarioFile);
             if (originalParameters is null) credentials.DeleteCredential("Softwareschmiede.Devin.CommandLineParameters");
             else credentials.SetCredential("Softwareschmiede.Devin.CommandLineParameters", originalParameters);
             if (originalMode is null) credentials.DeleteCredential("Softwareschmiede.Devin.SessionMode");
@@ -190,6 +197,10 @@ public partial class End2EndTest
     /// Muss vor dem App-Start geschehen, damit Plugin-Aktivierung und Healthcheck dieselbe Konfiguration sehen.</summary>
     protected void ConfigureDevinAcpTestServer()
     {
+        // Verwaiste Szenario-Dateien abgebrochener Testläufe dürfen nicht in spätere
+        // Testserver-Starts hineinwirken.
+        var scenarioFile = Path.Combine(Path.GetTempPath(), "acp-testserver-scenario.txt");
+        if (File.Exists(scenarioFile)) File.Delete(scenarioFile);
         var serverPath = Path.Combine(AppContext.BaseDirectory, "Softwareschmiede.AcpTestServer.exe");
         File.Exists(serverPath).Should().BeTrue($"ACP-Testserver fehlt im Testausgabeverzeichnis: {serverPath}");
         var credentials = new WindowsCredentialStore();
