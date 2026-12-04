@@ -269,4 +269,44 @@ public sealed class DevinPluginTests
 
         spec!.Arguments.Should().Be("acp --model sonnet");
     }
+
+    /// <summary>Konsolenspezifische Optionen dürfen nicht an den acp-Unterbefehl durchgereicht werden:
+    /// clap beendet den Prozess bei unbekannten Optionen sofort mit ExitCode 2, bevor irgendein
+    /// ACP-Frame gewechselt wurde (produktiv mit --permission-mode und --respect-workspace-trust
+    /// beobachtet). Der zur Option gehörende Wert-Token muss mitverworfen werden, sonst bricht er
+    /// den clap-Parse als verwaistes Positionsargument.</summary>
+    [Fact]
+    public async Task GetAcpSessionSpecAsync_DropsConsoleOnlyCommandLineParameters()
+    {
+        _credentialStoreMock.Setup(store => store.GetCredential("Softwareschmiede.Devin.CommandLineParameters"))
+            .Returns("--permission-mode dangerous --respect-workspace-trust false");
+
+        var spec = await _sut.GetAcpSessionSpecAsync("/repo", ct: TestContext.Current.CancellationToken);
+
+        spec!.Arguments.Should().Be("acp");
+    }
+
+    /// <summary>Acp-kompatible Optionen bleiben im gemischten Fall erhalten, inkompatible werden verworfen.</summary>
+    [Fact]
+    public async Task GetAcpSessionSpecAsync_KeepsAcpCompatibleOptionsAndDropsIncompatible()
+    {
+        _credentialStoreMock.Setup(store => store.GetCredential("Softwareschmiede.Devin.CommandLineParameters"))
+            .Returns("--permission-mode dangerous --model sonnet --continue");
+
+        var spec = await _sut.GetAcpSessionSpecAsync("/repo", ct: TestContext.Current.CancellationToken);
+
+        spec!.Arguments.Should().Be("acp --model sonnet");
+    }
+
+    /// <summary>Die Gleichheitsform (--model=sonnet) und boolsche acp-Optionen bleiben ebenfalls erhalten.</summary>
+    [Fact]
+    public async Task GetAcpSessionSpecAsync_KeepsEqualsFormAndBooleanOptions()
+    {
+        _credentialStoreMock.Setup(store => store.GetCredential("Softwareschmiede.Devin.CommandLineParameters"))
+            .Returns("--model=sonnet --cloud");
+
+        var spec = await _sut.GetAcpSessionSpecAsync("/repo", ct: TestContext.Current.CancellationToken);
+
+        spec!.Arguments.Should().Be("acp --model=sonnet --cloud");
+    }
 }

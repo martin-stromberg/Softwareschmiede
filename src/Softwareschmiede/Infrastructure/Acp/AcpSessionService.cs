@@ -305,7 +305,12 @@ public sealed class AcpSessionService : IAcpSessionFactory
             RedirectStandardInput = true,
             RedirectStandardOutput = true,
             RedirectStandardError = true,
-            StandardInputEncoding = Encoding.UTF8,
+            // Encoding.UTF8 trägt eine BOM-Preamble, die .NET beim Zugriff auf den
+            // StandardInput-StreamWriter in die Pipe schreibt — auch dann, wenn ausschließlich
+            // roh über BaseStream geschrieben wird. Strikte NDJSON-Parser (z. B. die Rust-
+            // Implementierung der Devin CLI) verwerfen den ersten Frame damit als Parse-Error
+            // und der initialize-Handshake läuft ins Timeout. Deshalb BOM-frei bleiben.
+            StandardInputEncoding = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false),
             StandardOutputEncoding = Encoding.UTF8,
             StandardErrorEncoding = Encoding.UTF8,
             CreateNoWindow = true,
