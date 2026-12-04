@@ -16,7 +16,7 @@
 | `GitHubPlugin` | SCM-Provider | Implementiert `IScmEventSource`, `IScmEventResponder`, `IScmAgentAccess`, `IScmNotificationSource`, `IScmAssignmentSource` und `IScmRepositoryAliasNormalizer`; liest GitHub-Inhalte, führt unterstützte Antworten aus, ermittelt den Zuweisenden wirksamer Konto-Zuweisungen und stellt Agenten die SCM-Anbindung als Prozessumgebung bereit. Hält erfolgreiche Repository-Auflösungen TTL-basiert im prozessinternen Cache und sperrt nach einem Rate-Limit den betroffenen (Konto, Host, Budget-Typ)-Transport fail-fast bis zum Reset. |
 | `ScmEventStore` / `SoftwareschmiedeDbContext` | Persistenz | Speichert Ereignisse, Snapshots, Checkpoints, Aktionen und Aufgaben-Leases. |
 | `ScmEventOrchestrator` | Application Service | Prüft Aufgabenstatus und CLI, koordiniert Zustellung sowie Wiederaufnahme; verzweigt `Zweck`-markierte Aufbereitungs-Ereignisse in `DispatchPreparationAsync` (Schalter, Plugin-Fallback, #410-Reservation, Exchange-Reconcile); erzwingt vor `WritePromptAsync` in beiden Pfaden die 10-s-Stabilisierungsfrist über `adapter.ReadySinceUtc`. |
-| `IScmPromptSessionAdapter` / `ScmEventExchangeService` | CLI-Austausch | Prüft den Antwortkanal und korreliert Annahme, Aktionen und Abschluss mit Lauf und Versuch. |
+| `IScmPromptSessionAdapter` / `ScmEventExchangeService` | CLI-Austausch | Prüft den Antwortkanal und korreliert Annahme, Aktionen und Abschluss mit Lauf und Versuch; meldet korrigierbare Parse-/Schemafehler je Antwortdatei über `error.json` im selben Versuch zurück (signaturgedeckelte Korrekturrunden, `ScmEventOrchestrator.ReportResponseErrorsAsync`). |
 | `ScmEventQueueViewModel` / `ScmEventQueueView` | Oberfläche | Zeigt Einträge und ermöglicht kontrollierte Queue-Aktionen. |
 
 ## Abhängigkeiten

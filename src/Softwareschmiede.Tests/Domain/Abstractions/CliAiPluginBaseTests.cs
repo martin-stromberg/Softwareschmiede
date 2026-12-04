@@ -205,6 +205,17 @@ public sealed class CliAiPluginBaseTests
             => new() { FileName = "test-cli", WorkingDirectory = localRepoPath };
     }
 
+    /// <summary>Der Basisklassen-Default deklariert bewusst keine ACP-Startspec; nur ACP-fähige Plugins überschreiben die Methode.</summary>
+    [Fact]
+    public async Task GetAcpSessionSpecAsync_Default_ReturnsNull()
+    {
+        var plugin = new TestCliAiPlugin(true);
+
+        var spec = await plugin.GetAcpSessionSpecAsync(Path.GetTempPath(), ct: TestContext.Current.CancellationToken);
+
+        spec.Should().BeNull();
+    }
+
     private abstract class BaseTestPlugin(string providerPrefix = "test") : CliAiPluginBase
     {
         public override string ProviderFilePrefix => providerPrefix;

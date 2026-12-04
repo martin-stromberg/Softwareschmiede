@@ -361,7 +361,7 @@ public sealed class PseudoConsoleSessionTests
         session.Resize(100, 30); // darf nicht werfen und muss dedupliziert sofort zurückkehren
     }
 
-    /// <summary>Beim normalen Prozessende (Stream-EOF) wird <see cref="ITerminalSession.Exited"/> mit dem
+    /// <summary>Beim normalen Prozessende (Stream-EOF) wird <see cref="Softwareschmiede.Infrastructure.ICliSession.Exited"/> mit dem
     /// Exit-Code gefeuert — für <c>Process.GetCurrentProcess()</c> (läuft weiter) kein Event.</summary>
     [Fact]
     public async Task ReadLoopAsync_EofWithoutProcessend_NoExitedEvent()
@@ -394,8 +394,8 @@ public sealed class PseudoConsoleSessionTests
         session.SupportsResize.Should().BeTrue();
     }
 
-    /// <summary>Ein Leseschleifen-Fehler muss über <see cref="ITerminalSession.Failure"/> sichtbar bleiben —
-    /// auch dann, wenn zum Fehlerzeitpunkt noch kein <see cref="ITerminalSession.Failed"/>-Handler registriert
+    /// <summary>Ein Leseschleifen-Fehler muss über <see cref="Softwareschmiede.Infrastructure.ICliSession.Failure"/> sichtbar bleiben —
+    /// auch dann, wenn zum Fehlerzeitpunkt noch kein <see cref="Softwareschmiede.Infrastructure.ICliSession.Failed"/>-Handler registriert
     /// war. Das ist die Grundlage des Fehler-Rechecks in
     /// <c>KiAusfuehrungsService.StartTerminalSessionAsync</c> (Failed vor der Event-Verdrahtung).</summary>
     [Fact]
@@ -411,7 +411,7 @@ public sealed class PseudoConsoleSessionTests
     }
 
     /// <summary>Ein Schreibfehler in <see cref="PseudoConsoleSession.WriteInputAsync"/> muss
-    /// <see cref="ITerminalSession.Failure"/> setzen und <see cref="ITerminalSession.Failed"/> mit demselben
+    /// <see cref="Softwareschmiede.Infrastructure.ICliSession.Failure"/> setzen und <see cref="Softwareschmiede.Infrastructure.ICliSession.Failed"/> mit demselben
     /// Argument-Objekt auslösen (Konsistenz zwischen beobachtbarem Zustand und Event).</summary>
     [Fact]
     public async Task WriteInputAsync_Writeerror_SetsFailureAndCelebratesFailed()

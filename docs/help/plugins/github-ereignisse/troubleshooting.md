@@ -125,6 +125,18 @@ Bei einer **Zuweisungs-Benachrichtigung** (`reason = assign`) kommen zusätzlich
 
 **Lösung:** Die Übersicht wurde bereits aktualisiert — prüfe den aktuellen Stand des Eintrags (Status, Grund, Versuchskennung) und entscheide dann erneut: **Status erneut prüfen** für eine neue Bewertung, **Neu senden…** nur wenn der Eintrag weiterhin klärbar ist und ein weiterer Versuch gewünscht ist.
 
+## Der Wartegrund meldet eine ungültige Antwortdatei
+
+**Ursache:** Die CLI hat eine ihrer Antwortdateien im privaten Austauschverzeichnis in ungültiger Form abgelegt — entweder mit einem JSON-Fehler (der Hinweis führt dann zur Fundstelle) oder mit einem formal lesbaren, aber fachlich nicht verwertbaren Inhalt (z. B. veränderte Kennungen, unbekannte Aktionsart, abweichende Aktionskennung oder ein belegloser Abschluss ohne Bericht oder Begründung). Die Anwendung hat die benannte Datei der CLI über eine Fehlerdatei (`error.json`) im selben Versuch zurückgemeldet; der Eintrag zeigt den Hinweis „Antwortdatei '{Datei}' ist ungültig und wurde über error.json zurückgemeldet; Korrektur im selben Versuch erwartet (Runde N von M)", bis eine verwertbare Fassung eingeht.
+
+**Lösung:** In der Regel ist kein Eingriff nötig — eine korrekt arbeitende CLI beobachtet die Fehlerdatei, korrigiert die benannte Datei und legt sie im selben Versuch erneut ab; der Hinweis verschwindet dann automatisch und die Verarbeitung läuft weiter, ohne dass ein neuer Versand versucht wird. Bleibt der Eintrag ungewöhnlich lange stehen, prüfe, ob die CLI-Sitzung der Aufgabe noch lebt und arbeitet (Aufgabe öffnen), und wähle gegebenenfalls **Erneut prüfen**. Jede abweichend neue ungültige Ablage zählt eine Korrekturrunde — nach Erreichen des Limits (Standard: drei) wechselt der Eintrag auf „Verarbeitung ungeklärt".
+
+## Ein Eintrag ist nach wiederholt ungültigen Antwortablagen „Verarbeitung ungeklärt"
+
+**Ursache:** Die CLI hat nacheinander mehrere jeweils abweichend ungültige Antwortdateien abgelegt — nach den begrenzten Korrekturrunden (Standard: drei gemeldete Fehlerbilder je Versuch) gilt der Versuch als gescheitert. Der Grund nennt die zuletzt betroffene Datei, die Fehlermeldung und bei einem JSON-Fehler die Fundstelle (z. B. „Antwortdatei 'complete.json' konnte nach 3 Korrekturrunden nicht verwertet werden: … (Zeile 3, Byte 42)"). Eine später korrigierte Ablage im selben Versuch nimmt der Eintrag bewusst nicht mehr an. Kein Rückkanal besteht dagegen bei Verletzungen der Kanal-Integrität (z. B. ein verändertes `request.json` oder fremde Belegung des Austauschverzeichnisses) — diese führen ohne Korrekturangebot sofort zu diesem Status.
+
+**Lösung:** Kläre zuerst, warum die CLI ungültige Dateien schreibt — prüfe die Sitzung der Aufgabe und das Aufgabenprotokoll. Soll die Anfrage danach weiterbearbeitet werden, starte über **Neu senden…** einen neuen Versuch: Er beginnt mit frischer Versuchsumgebung und vollem Korrekturkontingent.
+
 ## Ein erkannter Backmerge-Pull-Request wird nicht gemergt
 
 **Ursache:** Der Provider meldet den Pull Request noch nicht als mergebar (z. B. laufende oder fehlende Statuschecks, fehlende Reviews, Konflikte), der Pull Request ist noch als Entwurf markiert, oder der reguläre Merge scheitert am Branch-Schutz. Auch eine deaktivierte Funktion, ein fehlender Basis-Branch oder fehlendes Schreibrecht des Tokens kommen in Frage.

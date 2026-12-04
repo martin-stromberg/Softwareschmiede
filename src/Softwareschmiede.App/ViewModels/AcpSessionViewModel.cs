@@ -1,0 +1,391 @@
+using System.Collections.ObjectModel;
+using System.Windows.Input;
+using Softwareschmiede.App.Services;
+using Softwareschmiede.Infrastructure.Acp;
+
+namespace Softwareschmiede.App.ViewModels;
+
+/// <summary>Art eines gerenderten ACP-Verlaufseintrags.</summary>
+public enum AcpSessionEntryKind
+{
+    /// <summary>Agentenantwort.</summary>
+    AgentMessage,
+    /// <summary>Denkspur des Agenten.</summary>
+    Thought,
+    /// <summary>Benutzernachricht.</summary>
+    UserMessage,
+    /// <summary>Tool-Aufruf inklusive Status.</summary>
+    ToolCall,
+    /// <summary>Strukturierter Plan.</summary>
+    Plan,
+    /// <summary>Protokollhinweis.</summary>
+    Notice,
+    /// <summary>Fehler- oder Diagnoseeintrag.</summary>
+    Error,
+}
+
+/// <summary>Ein für die ACP-Ansicht aufbereiteter Verlaufseintrag.</summary>
+public sealed record AcpSessionEntry
+{
+    /// <summary>Sequenznummer des zugrunde liegenden Protokollereignisses.</summary>
+    public long Sequence { get; init; }
+
+    /// <summary>Art des Eintrags für die Template-Auswahl.</summary>
+    public AcpSessionEntryKind Kind { get; init; }
+
+    /// <summary>Haupttext des Eintrags.</summary>
+    public string Text { get; init; } = string.Empty;
+
+    /// <summary>Optionaler Titel, insbesondere bei Tool-Aufrufen.</summary>
+    public string? Title { get; init; }
+
+    /// <summary>Optionaler Protokollstatus, insbesondere bei Tool-Aufrufen.</summary>
+    public string? Status { get; init; }
+
+    /// <summary>Korrelations-ID eines Tool-Aufrufs.</summary>
+    public string? ToolCallId { get; init; }
+
+    /// <summary>Endanwender-verständliche Überschrift bzw. Sprecherangabe des Eintrags.</summary>
+    public string Heading { get; init; } = string.Empty;
+
+    /// <summary>Endanwender-verständlich übersetzter Status des Eintrags.</summary>
+    public string? StatusText { get; init; }
+}
+
+/// <summary>ViewModel einer laufenden ACP-Session. Hydratisiert den Verlauf aus dem geordneten
+/// Session-Eventlog und hält ihn anschließend über Live-Events ohne Duplikate aktuell.</summary>
+public sealed class AcpSessionViewModel : ViewModelBase, IDisposable
+{
+    private readonly IAcpSession _session;
+    private readonly Action<Action> _dispatcherInvoke;
+    private readonly Queue<AcpPendingInteraction> _interactionQueue = new();
+    private readonly object _interactionSync = new();
+    private readonly HashSet<long> _seenSequences = [];
+    private bool _disposed;
+    private bool _sessionEnded;
+    private string _promptInput = string.Empty;
+    private AcpPendingInteraction? _pendingInteraction;
+    private string? _errorMessage;
+
+    /// <summary>Erstellt ein ViewModel und bindet es an eine bestehende ACP-Session.</summary>
+    /// <param name="session">Die anzuzeigende ACP-Session.</param>
+    /// <param name="dispatcherInvoke">Optionaler UI-Thread-Marshaller für Tests.</param>
+    public AcpSessionViewModel(IAcpSession session, Action<Action>? dispatcherInvoke = null)
+    {
+        _session = session;
+        _dispatcherInvoke = DispatcherInvokeFactory.CreateNonBlocking(dispatcherInvoke);
+
+        SendPromptCommand = new AsyncRelayCommand(SendPromptAsync, () => CanSendPrompt);
+        RespondToInteractionCommand = new AsyncRelayCommand<string>(RespondToInteractionAsync, optionId => PendingInteraction is not null && !string.IsNullOrWhiteSpace(optionId));
+
+        // Erst abonnieren, dann hydratisieren: Andernfalls können Live-Events zwischen dem Lesen des
+        // EventLogs und dem Abonnement dauerhaft verloren gehen. Die Sequence-Deduplizierung in
+        // AppendEvent entfernt die dadurch mögliche Überlappung automatisch.
+        _session.SessionUpdate += OnSessionUpdate;
+        _session.InteractionRequested += OnInteractionRequested;
+        _session.Exited += OnSessionEnded;
+
+        var snapshot = session.EventLog.OrderBy(e => e.Sequence).ToArray();
+        foreach (var sessionEvent in snapshot)
+            AppendEvent(sessionEvent);
+        foreach (var interaction in session.PendingInteractions)
+            EnqueueInteraction(interaction);
+    }
+
+    /// <summary>Gerenderte Verlaufseinträge in Protokollreihenfolge.</summary>
+    public ObservableCollection<AcpSessionEntry> Entries { get; } = [];
+
+    /// <summary>Aktueller Text der Prompt-Eingabezeile.</summary>
+    public string PromptInput
+    {
+        get => _promptInput;
+        set
+        {
+            if (SetProperty(ref _promptInput, value))
+            {
+                OnPropertyChanged(nameof(CanSendPrompt));
+                CommandManager.InvalidateRequerySuggested();
+            }
+        }
+    }
+
+    /// <summary>Aktuell ausstehende Berechtigungsanfrage, falls vorhanden.</summary>
+    public AcpPendingInteraction? PendingInteraction
+    {
+        get => _pendingInteraction;
+        private set
+        {
+            if (SetProperty(ref _pendingInteraction, value))
+                OnPropertyChanged(nameof(HasPendingInteraction));
+        }
+    }
+
+    /// <summary>Gibt an, ob eine Berechtigungskarte angezeigt werden soll.</summary>
+    public bool HasPendingInteraction => PendingInteraction is not null;
+
+    /// <summary>Fehlermeldung der Eingabe-/Interaktionsaktionen.</summary>
+    public string? ErrorMessage
+    {
+        get => _errorMessage;
+        private set => SetProperty(ref _errorMessage, value);
+    }
+
+    /// <summary>Gibt an, ob die ACP-Sitzung bereits beendet ist.</summary>
+    public bool IsSessionEnded
+    {
+        get => _sessionEnded;
+        private set
+        {
+            if (SetProperty(ref _sessionEnded, value))
+            {
+                OnPropertyChanged(nameof(CanSendPrompt));
+                OnPropertyChanged(nameof(IsInputEnabled));
+                OnPropertyChanged(nameof(SessionStatusMessage));
+                CommandManager.InvalidateRequerySuggested();
+            }
+        }
+    }
+
+    /// <summary>Klartext-Hinweis zum Endzustand der Sitzung, falls beendet.</summary>
+    public string? SessionStatusMessage => IsSessionEnded
+        ? "Die ACP-Sitzung wurde beendet. Neue Eingaben sind nicht mehr möglich. "
+          + "Der Verlauf bleibt hier lesbar; der vollständige Mitschnitt ist nur bis zum Ende dieser Anwendung verfügbar — "
+          + "exportieren Sie ihn bei Bedarf jetzt über „ACP-Transkript“ in der CLI-Gruppe."
+        : null;
+
+    /// <summary>Gibt an, ob die Eingabezeile selbst noch editierbar ist.</summary>
+    public bool IsInputEnabled => !_disposed && !IsSessionEnded;
+
+    /// <summary>Gibt an, ob die Prompt-Eingabe gesendet werden kann.</summary>
+    public bool CanSendPrompt => !string.IsNullOrWhiteSpace(PromptInput) && IsInputEnabled;
+
+    /// <summary>Sendet den eingegebenen Prompt als <c>session/prompt</c>.</summary>
+    public ICommand SendPromptCommand { get; }
+
+    /// <summary>Beantwortet die ausstehende Interaktion mit der als Parameter übergebenen Options-ID.</summary>
+    public ICommand RespondToInteractionCommand { get; }
+
+    private async Task SendPromptAsync(CancellationToken ct)
+    {
+        var prompt = PromptInput.Trim();
+        if (prompt.Length == 0)
+            return;
+
+        try
+        {
+            ErrorMessage = null;
+            await _session.SendPromptAsync(prompt, ct).ConfigureAwait(false);
+            _dispatcherInvoke(() => PromptInput = string.Empty);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            // Der Eingabetext bleibt bewusst erhalten, damit eine fehlgeschlagene Zustellung den
+            // formulierten Prompt nicht zerstört. Die Karte zeigt den Grund und erlaubt ein erneutes Senden.
+            _dispatcherInvoke(() => ErrorMessage = $"Der Prompt konnte nicht gesendet werden: {ex.Message}");
+        }
+    }
+
+    private async Task RespondToInteractionAsync(string? optionId, CancellationToken ct)
+    {
+        var interaction = PendingInteraction;
+        if (interaction is null || string.IsNullOrWhiteSpace(optionId))
+            return;
+
+        try
+        {
+            ErrorMessage = null;
+            await _session.RespondToInteractionAsync(interaction.RequestId, optionId, ct).ConfigureAwait(false);
+            _dispatcherInvoke(ShowNextPendingInteraction);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            // Die Berechtigungskarte bleibt geöffnet, damit die Anwenderin eine andere/erneute Option wählen kann.
+            _dispatcherInvoke(() => ErrorMessage = $"Die Antwort auf die Berechtigungsanfrage konnte nicht gesendet werden: {ex.Message}");
+        }
+    }
+
+    private void OnSessionUpdate(AcpSessionEvent sessionEvent)
+        => _dispatcherInvoke(() => AppendEvent(sessionEvent));
+
+    private void OnInteractionRequested(AcpPendingInteraction interaction)
+        => _dispatcherInvoke(() => EnqueueInteraction(interaction));
+
+    private void OnSessionEnded(object? sender, Softwareschmiede.Infrastructure.Terminal.TerminalSessionExitedEventArgs e)
+        => _dispatcherInvoke(() =>
+        {
+            ClearPendingInteractions();
+            IsSessionEnded = true;
+        });
+
+    /// <summary>Reiht eine neu eingegangene Interaktion ein. Überlappende ACP-Requests dürfen die
+    /// gerade sichtbare Karte nicht überschreiben; andernfalls bliebe ihre Antwort im Agenten aus
+    /// und die Sitzung würde für die Anwenderin unerklärlich warten.</summary>
+    private void EnqueueInteraction(AcpPendingInteraction interaction)
+    {
+        lock (_interactionSync)
+        {
+            if (PendingInteraction?.RequestId == interaction.RequestId
+                || _interactionQueue.Any(queued => queued.RequestId == interaction.RequestId))
+            {
+                return;
+            }
+
+            if (PendingInteraction is null)
+                PendingInteraction = interaction;
+            else
+                _interactionQueue.Enqueue(interaction);
+        }
+    }
+
+    /// <summary>Schließt die beantwortete Karte und blendet unmittelbar die nächste noch offene
+    /// Interaktion ein, damit keine Agentenanfrage unsichtbar und unbeantwortbar zurückbleibt.</summary>
+    private void ShowNextPendingInteraction()
+    {
+        lock (_interactionSync)
+            PendingInteraction = _interactionQueue.Count > 0 ? _interactionQueue.Dequeue() : null;
+    }
+
+    private void ClearPendingInteractions()
+    {
+        lock (_interactionSync)
+        {
+            _interactionQueue.Clear();
+            PendingInteraction = null;
+        }
+    }
+
+    private void AppendEvent(AcpSessionEvent sessionEvent)
+    {
+        // Die Deduplizierung ist bewusst von der gerenderten Liste entkoppelt: Das Chunk-Merging
+        // überschreibt die Sequenznummer einer wachsenden Karte mit der des jeweils letzten Chunks,
+        // wodurch die eingeschmolzenen Zwischensequenzen in Entries nicht mehr existieren. Träfe
+        // eine solche Sequenz über das Hydratisierungs-Überlappungsfenster (erst abonnieren, dann
+        // EventLog-Snapshot) erneut ein, würde sie ohne dieses HashSet als doppelte Teil-Karte erscheinen.
+        // Sequenz 0 ist der Initialwert manuell erzeugter Testereignisse ohne echte Protokollsequenz
+        // und wird deshalb nie als Duplikat gewertet.
+        if (sessionEvent.Sequence > 0 && !_seenSequences.Add(sessionEvent.Sequence))
+            return;
+
+        var entry = Map(sessionEvent);
+        if (entry is null)
+            return;
+
+        if (entry.Kind == AcpSessionEntryKind.ToolCall && !string.IsNullOrWhiteSpace(entry.ToolCallId))
+        {
+            var existingIndex = -1;
+            for (var i = Entries.Count - 1; i >= 0; i--)
+            {
+                if (Entries[i].Kind == AcpSessionEntryKind.ToolCall && Entries[i].ToolCallId == entry.ToolCallId)
+                {
+                    existingIndex = i;
+                    break;
+                }
+            }
+            if (existingIndex >= 0)
+            {
+                // tool_call_update trägt typischerweise nur das Status-Delta und lässt Titel/Text weg.
+                // Ohne Zusammenführung würde der Update-Eintrag den ursprünglichen Aufruf verdrängen
+                // und Titel sowie Inhalt aus der Ansicht löschen.
+                var existing = Entries[existingIndex];
+                Entries[existingIndex] = entry with
+                {
+                    Title = entry.Title ?? existing.Title,
+                    Text = string.IsNullOrWhiteSpace(entry.Text) || string.Equals(entry.Text, entry.ToolCallId, StringComparison.Ordinal)
+                        ? existing.Text
+                        : entry.Text,
+                };
+                return;
+            }
+        }
+
+        if (IsTextEntryKind(entry.Kind) && Entries.Count > 0)
+        {
+            var lastIndex = Entries.Count - 1;
+            var last = Entries[lastIndex];
+            if (last.Kind == entry.Kind && entry.Sequence == last.Sequence + 1)
+            {
+                // agent_*_chunk ist ein Transport-Stück einer Nachricht, keine eigene Chat-Antwort.
+                // Ununterbrochen aufeinanderfolgende Chunks derselben Sprecherart werden daher als
+                // eine wachsende, lesbare Karte gerendert statt als viele kleine Einzelkarten.
+                Entries[lastIndex] = last with
+                {
+                    Sequence = entry.Sequence,
+                    Text = last.Text + entry.Text,
+                };
+                return;
+            }
+        }
+
+        Entries.Add(entry);
+    }
+
+    private static bool IsTextEntryKind(AcpSessionEntryKind kind)
+        => kind is AcpSessionEntryKind.AgentMessage or AcpSessionEntryKind.Thought or AcpSessionEntryKind.UserMessage;
+
+    private AcpSessionEntry? Map(AcpSessionEvent sessionEvent)
+    {
+        var kind = sessionEvent.Kind switch
+        {
+            AcpSessionEventKind.AgentMessage => AcpSessionEntryKind.AgentMessage,
+            AcpSessionEventKind.Thought => AcpSessionEntryKind.Thought,
+            AcpSessionEventKind.UserMessage => AcpSessionEntryKind.UserMessage,
+            AcpSessionEventKind.ToolCall => AcpSessionEntryKind.ToolCall,
+            AcpSessionEventKind.Plan => AcpSessionEntryKind.Plan,
+            AcpSessionEventKind.Error => AcpSessionEntryKind.Error,
+            _ => AcpSessionEntryKind.Notice,
+        };
+
+        var agentDisplayName = string.IsNullOrWhiteSpace(_session.AgentName) ? "KI" : _session.AgentName!;
+        var heading = kind switch
+        {
+            AcpSessionEntryKind.AgentMessage => agentDisplayName,
+            AcpSessionEntryKind.Thought => $"{agentDisplayName} denkt",
+            AcpSessionEntryKind.UserMessage => "Du",
+            AcpSessionEntryKind.ToolCall => "Werkzeug",
+            AcpSessionEntryKind.Plan => "Plan",
+            AcpSessionEntryKind.Error => "Fehler",
+            _ => "Hinweis",
+        };
+
+        var text = sessionEvent.Text ?? string.Empty;
+        if (sessionEvent.Kind == AcpSessionEventKind.Plan && sessionEvent.PlanEntries is not null)
+            text = string.Join(Environment.NewLine, sessionEvent.PlanEntries.Select((entry, index) => $"{index + 1}. {entry.Content}"));
+
+        if (string.IsNullOrWhiteSpace(text) && sessionEvent.Kind == AcpSessionEventKind.ToolCall)
+            text = sessionEvent.Title ?? "Der Agent verwendet ein Werkzeug.";
+
+        return new AcpSessionEntry
+        {
+            Sequence = sessionEvent.Sequence,
+            Kind = kind,
+            Text = text,
+            Title = sessionEvent.Title,
+            Status = sessionEvent.Status,
+            StatusText = TranslateStatus(sessionEvent.Status),
+            ToolCallId = sessionEvent.ToolCallId,
+            Heading = heading,
+        };
+    }
+
+    private static string? TranslateStatus(string? status) => status switch
+    {
+        null or "" => null,
+        "pending" => "wartet",
+        "in_progress" => "läuft",
+        "completed" => "abgeschlossen",
+        "failed" => "fehlgeschlagen",
+        "cancelled" or "canceled" => "abgebrochen",
+        _ => status,
+    };
+
+    /// <inheritdoc/>
+    public void Dispose()
+    {
+        if (_disposed)
+            return;
+        _disposed = true;
+        _session.SessionUpdate -= OnSessionUpdate;
+        _session.InteractionRequested -= OnInteractionRequested;
+        _session.Exited -= OnSessionEnded;
+    }
+}

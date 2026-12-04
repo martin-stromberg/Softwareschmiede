@@ -18,6 +18,7 @@
             <converters:NullOrEmptyToVisibilityConverter x:Key="NullOrEmptyToVisibilityConverter" />
             <converters:GreaterThanZeroToVisibilityConverter x:Key="GreaterThanZeroToVisibilityConverter" />
             <converters:EnumToBoolConverter x:Key="EnumToBoolConverter" />
+            <converters:LogEntryTypeToDisplayTextConverter x:Key="LogEntryTypeToDisplayTextConverter" />
             <converters:UnassignedRepositoriesConverter x:Key="UnassignedRepositoriesConverter" />
             <converters:AiExecutionStatusConverter x:Key="AiExecutionStatusConverter" />
             <converters:AiExecutionStatusSymbolConverter x:Key="AiExecutionStatusSymbolConverter" />

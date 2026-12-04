@@ -308,7 +308,7 @@ public sealed class ScmEventOrchestrator(
                 if (adapter?.IsAlive == true && explicitPluginPrefix is not null &&
                     !string.Equals(adapter.PluginPrefix, explicitPluginPrefix, StringComparison.OrdinalIgnoreCase))
                 { await WaitAsync(item, "Inzwischen läuft eine andere CLI. Bitte die laufende Sitzung bestätigen oder die CLI über die Aufgabe regulär wechseln.", ct); return; }
-                if (adapter is null && cli.GetTerminalSession(task.Id) is not null)
+                if (adapter is null && cli.GetCliSession(task.Id) is not null)
                 { await WaitWithCommentAsync(item, observation, responder, "Antwortkanal für diese CLI nicht verfügbar: Sitzung ohne geprüften Startvertrag.", ct); return; }
                 if (adapter is null || !adapter.IsAlive)
                 {
@@ -424,6 +424,8 @@ public sealed class ScmEventOrchestrator(
                 item.ExchangeRestrictedWriteSidsJson = JsonSerializer.Serialize(access.RestrictedWriteSids);
                 item.DeliveredUtc = time.GetUtcNow().ToUnixTimeMilliseconds();
                 item.Attempts++;
+                item.ExchangeCorrectionCount = 0;
+                item.ExchangeErrorJson = null;
                 item.Reason = null;
                 item.NextAttemptUtc = null;
                 await db.SaveChangesAsync(ct);
@@ -534,6 +536,8 @@ public sealed class ScmEventOrchestrator(
         item.DeliveryAttemptId = null;
         item.ExchangePath = null;
         item.ExchangeRestrictedWriteSidsJson = null;
+        item.ExchangeCorrectionCount = 0;
+        item.ExchangeErrorJson = null;
         item.AcceptedUtc = null;
         item.DeliveredUtc = null;
         item.ReadyConfirmedRunId = null;
@@ -624,11 +628,17 @@ public sealed class ScmEventOrchestrator(
             item.Status = ScmIncomingEventStatus.VerarbeitungUngeklärt;
             item.Reason = messages.Diagnostic;
         }
-        if (messages.Accepted is not null)
+        // Korrigierbare Dateifehler gehen über error.json zurück an die CLI; erst nach
+        // Erschöpfung der Korrekturrunden wird das Ereignis unklar — dann darf die reguläre
+        // Verarbeitung der übrigen Meldungen den terminalen Status nicht zurücknehmen.
+        var responseErrorsExhausted = messages.Diagnostic is null
+            && await ReportResponseErrorsAsync(item, attempt, messages, runId, ct);
+        if (!responseErrorsExhausted && messages.Accepted is not null)
         {
             item.AcceptedUtc ??= time.GetUtcNow().ToUnixTimeMilliseconds();
             item.Status = ScmIncomingEventStatus.InBearbeitung;
-            item.Reason = null;
+            // Ein offener Korrekturhinweis (error.json-Rückmeldung) übersteht die Annahme.
+            if (item.ExchangeErrorJson is null) item.Reason = null;
             foreach (var action in messages.Actions)
             {
                 if (await IsCancelledAsync(item.Id, ct)) return;
@@ -796,7 +806,7 @@ public sealed class ScmEventOrchestrator(
             if (adapter?.IsAlive == true && explicitPluginPrefix is not null &&
                 !string.Equals(adapter.PluginPrefix, explicitPluginPrefix, StringComparison.OrdinalIgnoreCase))
             { await WaitAsync(item, "Inzwischen läuft eine andere CLI. Bitte die laufende Sitzung bestätigen oder die CLI über die Aufgabe regulär wechseln.", ct); return; }
-            if (adapter is null && cli.GetTerminalSession(task.Id) is not null)
+            if (adapter is null && cli.GetCliSession(task.Id) is not null)
             { await WaitAsync(item, "Antwortkanal für diese CLI nicht verfügbar: Sitzung ohne geprüften Startvertrag.", ct); return; }
             if (adapter is null || !adapter.IsAlive)
             {
@@ -911,6 +921,8 @@ public sealed class ScmEventOrchestrator(
             item.ExchangeRestrictedWriteSidsJson = JsonSerializer.Serialize(access.RestrictedWriteSids);
             item.DeliveredUtc = time.GetUtcNow().ToUnixTimeMilliseconds();
             item.Attempts++;
+            item.ExchangeCorrectionCount = 0;
+            item.ExchangeErrorJson = null;
             item.Reason = null;
             item.NextAttemptUtc = null;
             await db.SaveChangesAsync(ct);
@@ -1011,12 +1023,17 @@ public sealed class ScmEventOrchestrator(
             item.Status = ScmIncomingEventStatus.VerarbeitungUngeklärt;
             item.Reason = messages.Diagnostic;
         }
+        // Derselbe Fehler-Rückkanal wie im regulären Abgleichspfad: korrigierbare Dateifehler
+        // über error.json zurückmelden; erst erschöpfte Korrekturrunden machen das Ereignis unklar.
+        var responseErrorsExhausted = messages.Diagnostic is null
+            && await ReportResponseErrorsAsync(item, attempt, messages, runId, ct);
         var commentAllowed = await settings.GetScmIssuePreparationCommentEnabledAsync(ct);
-        if (messages.Accepted is not null)
+        if (!responseErrorsExhausted && messages.Accepted is not null)
         {
             item.AcceptedUtc ??= time.GetUtcNow().ToUnixTimeMilliseconds();
             item.Status = ScmIncomingEventStatus.InBearbeitung;
-            item.Reason = null;
+            // Ein offener Korrekturhinweis (error.json-Rückmeldung) übersteht die Annahme.
+            if (item.ExchangeErrorJson is null) item.Reason = null;
             // Zwischenzeitlich geschlossenes Issue: gelieferte Remote-Aktionen werden
             // nicht mehr angewendet — je Aktion ein ehrliches Misserfolgs-Result, der
             // Auftrag endet sauber ohne Remote-Änderung (Analyse durfte zu Ende laufen).
@@ -1299,4 +1316,84 @@ public sealed class ScmEventOrchestrator(
             ? $"Annahme fehlt oder {sessionProblem}{timeoutNote}. Kein automatischer Neuversand."
             : $"Korrelierter Abschluss fehlt oder {sessionProblem}{timeoutNote}.";
     }
+
+    /// <summary>Rückkanal für korrigierbare Antwortdatei-Fehler (Parse/Schema je Datei), gemeinsam
+    /// von beiden Abgleichspfaden genutzt: Pro <em>unterschiedlichem</em> Fehlerbild zählt die
+    /// persistierte Signatur (<see cref="ScmIncomingEvent.ExchangeErrorJson"/>) eine Korrekturrunde
+    /// und legt <c>error.json</c> im selben Versuch neu ab; ein gleichbleibendes Bild zählt nicht
+    /// erneut — eine von der CLI gelöschte Rückmeldedatei wird nur nachgeschrieben. Nach
+    /// <see cref="ScmEventOptions.MaxResponseCorrectionRounds"/> gemeldeten Runden wird das Ereignis
+    /// mit dem letzten Fehler als <see cref="ScmIncomingEvent.Reason"/> unklar; ein fehlerfreier
+    /// Read räumt Datei, Signatur und Korrekturhinweis ab. Gibt <see langword="true"/> zurück,
+    /// wenn die Korrekturrunden gerade erschöpft wurden oder das Ereignis bereits durch
+    /// erschöpfte Korrekturrunden terminal unklär ist — die verbleibenden Meldungen des Reads
+    /// werden dann nicht mehr verarbeitet, damit der terminale Status nicht zurückgenommen wird.</summary>
+    private async Task<bool> ReportResponseErrorsAsync(ScmIncomingEvent item, ScmExchangeAttempt attempt,
+        ScmExchangeMessages messages, Guid runId, CancellationToken ct)
+    {
+        var maxRounds = Math.Max(1, options.Value.MaxResponseCorrectionRounds);
+        // Durch erschöpfte Korrekturrunden unklär — erkennbar am persistierten Zähler oberhalb
+        // des Limits (die Signatur kann zu diesem Zeitpunkt bereits abgeräumt sein): Die
+        // Klärung erfolgt ausschließlich manuell über ResendAsync — weder eine verbliebene
+        // gültige Annahmedatei noch eine spät korrigierte Neuablage darf den Zustand
+        // zurücknehmen. Unklarheiten aus anderen Ursachen (z. B. Sitzungs-Korrelationsverlust,
+        // auch bei noch offener Fehlerrunde) bleiben dem regulären Abgleich überlassen und
+        // dürfen durch eine gültige Ablage wieder aufleben.
+        if (item.Status == ScmIncomingEventStatus.VerarbeitungUngeklärt
+            && item.ExchangeCorrectionCount > maxRounds)
+            return true;
+        if (messages.FileErrors.Count == 0)
+        {
+            if (item.ExchangeErrorJson is null) return false;
+            // Die korrigierte Neuablage ist verwertet: Rückkanal aufräumen; den Hinweis nur
+            // entfernen, wenn er noch dem regenerierten Text der letzten Meldung entspricht.
+            var previous = JsonSerializer.Deserialize<ScmExchangeErrorReport>(item.ExchangeErrorJson, ScmEventExchangeProtocol.Json);
+            await exchange.ClearResponseErrorAsync(attempt, ct);
+            item.ExchangeErrorJson = null;
+            if (previous is { Errors.Count: > 0 } && string.Equals(item.Reason,
+                ResponseCorrectionReason(previous.Errors[0], previous.Round, maxRounds), StringComparison.Ordinal))
+                item.Reason = null;
+            return false;
+        }
+        // Bereits terminal unklär (z. B. Sitzungs-Korrelationsverlust): keine weiteren
+        // Korrekturrunden und keine erneute Rückmeldung mehr.
+        if (item.Status == ScmIncomingEventStatus.VerarbeitungUngeklärt) return false;
+        var report = new ScmExchangeErrorReport(1, item.Id, attempt.Request.AttemptId, runId,
+            messages.FileErrors, item.ExchangeCorrectionCount, ScmEventExchangeProtocol.ErrorReportInstruction);
+        var signature = JsonSerializer.Serialize(report, ScmEventExchangeProtocol.Json);
+        if (signature == item.ExchangeErrorJson)
+        {
+            // Bereits gemeldetes Fehlerbild: keine neue Runde — die eventuell von der CLI
+            // gelöschte Rückmeldedatei wird aber erneut abgelegt.
+            if (!File.Exists(attempt.ErrorPath))
+                await exchange.WriteResponseErrorAsync(attempt, report, ct);
+            return false;
+        }
+        item.ExchangeCorrectionCount++;
+        if (item.ExchangeCorrectionCount > maxRounds)
+        {
+            // ExchangeErrorJson bleibt für den Reason-Kontext gesetzt; error.json bleibt als
+            // letzte Rückmeldung im Versuch bestehen. Klärung nur manuell (ResendAsync).
+            item.Status = ScmIncomingEventStatus.VerarbeitungUngeklärt;
+            item.Reason = ResponseErrorsExhaustedReason(messages.FileErrors[0], maxRounds);
+            return true;
+        }
+        var round = report with { Round = item.ExchangeCorrectionCount };
+        item.ExchangeErrorJson = JsonSerializer.Serialize(round, ScmEventExchangeProtocol.Json);
+        item.Reason = ResponseCorrectionReason(messages.FileErrors[0], item.ExchangeCorrectionCount, maxRounds);
+        // Zähler, Signatur und Hinweis werden vor der Dateiablege persistiert: Ließe die
+        // Platte dem DB-Stand voraus (Abbruch oder Ausnahme vor dem Speichern am Ende des
+        // Abgleichs), zählte das unveränderte Fehlerbild im nächsten Abgleich als neue
+        // Runde. Eine fehlende error.json heilt der Signaturabgleich dagegen selbst nach.
+        await db.SaveChangesAsync(ct);
+        await exchange.WriteResponseErrorAsync(attempt, round, ct);
+        return false;
+    }
+
+    private static string ResponseCorrectionReason(ScmExchangeFileError error, int round, int maxRounds)
+        => $"Antwortdatei '{error.File}' ist ungültig und wurde über error.json zurückgemeldet; Korrektur im selben Versuch erwartet (Runde {round} von {maxRounds})";
+
+    private static string ResponseErrorsExhaustedReason(ScmExchangeFileError error, int maxRounds)
+        => $"Antwortdatei '{error.File}' konnte nach {maxRounds} Korrekturrunden nicht verwertet werden: {error.Error}"
+            + (error.LineNumber is { } line ? $" (Zeile {line}, Byte {error.BytePositionInLine ?? 0})" : string.Empty);
 }

@@ -6,6 +6,7 @@ using System.Windows.Input;
 using System.Windows.Media;
 using Softwareschmiede.App.Controls;
 using Softwareschmiede.App.ViewModels;
+using Softwareschmiede.Infrastructure.Acp;
 using Softwareschmiede.Infrastructure.Terminal;
 
 namespace Softwareschmiede.App.Views;
@@ -14,6 +15,7 @@ namespace Softwareschmiede.App.Views;
 public sealed partial class TaskDetailView : UserControl
 {
     private TaskDetailViewModel? _subscribedViewModel;
+    private AcpSessionViewModel? _acpSessionViewModel;
 
     /// <inheritdoc cref="TaskDetailView"/>
     public TaskDetailView()
@@ -28,6 +30,10 @@ public sealed partial class TaskDetailView : UserControl
         DataContextChanged += OnDataContextChanged;
         Unloaded += (_, _) =>
         {
+            // Das separat erzeugte ACP-ViewModel hängt an den langlebigen Session-Events. Es muss
+            // beim Verlassen der Ansicht symmetrisch zur Terminalbindung abgemeldet werden, sonst
+            // hält die Session die nicht mehr sichtbare Ansicht samt allen Einträgen weiter aktiv.
+            SetAcpSession(null);
             UnsubscribeAndDispose(_subscribedViewModel);
             _subscribedViewModel = null;
         };
@@ -51,15 +57,18 @@ public sealed partial class TaskDetailView : UserControl
         if (e.NewValue is TaskDetailViewModel vm)
         {
             vm.TerminalSessionStarted += OnTerminalSessionStarted;
+            vm.AcpSessionStarted += OnAcpSessionStarted;
             vm.CliStopped += OnCliStopped;
             vm.PromptTemplateSent += OnPromptTemplateSent;
             _subscribedViewModel = vm;
 
             SetTerminalSession(vm.GetTerminalSession());
+            SetAcpSession(vm.GetAcpSession());
         }
         else
         {
             SetTerminalSession(null);
+            SetAcpSession(null);
         }
     }
 
@@ -69,6 +78,7 @@ public sealed partial class TaskDetailView : UserControl
             return;
 
         vm.TerminalSessionStarted -= OnTerminalSessionStarted;
+        vm.AcpSessionStarted -= OnAcpSessionStarted;
         vm.CliStopped -= OnCliStopped;
         vm.PromptTemplateSent -= OnPromptTemplateSent;
         vm.Dispose();
@@ -81,6 +91,17 @@ public sealed partial class TaskDetailView : UserControl
         // blind übernommen werden, weil sie zu einer anderen Aufgabe gehören kann.
         // Maßgeblich ist ausschließlich die Sitzung des aktuell gebundenen ViewModels.
         SetTerminalSession(_subscribedViewModel?.GetTerminalSession());
+        // Ein erfolgreicher Konsolenstart ersetzt den ACP-Verlauf der vorherigen Sitzung:
+        // die schreibgeschützte Endansicht wird erst durch einen neuen CLI-Start abgeräumt,
+        // nicht bereits durch das bloße Ende der ACP-Sitzung.
+        SetAcpSession(null);
+    }
+
+    private void OnAcpSessionStarted(IAcpSession session)
+    {
+        // Wie beim Terminal darf ein verspätetes Ereignis einer alten Aufgabe die sichtbare
+        // Sitzung nicht ersetzen; maßgeblich ist die Session des aktuell gebundenen ViewModels.
+        SetAcpSession(_subscribedViewModel?.GetAcpSession());
     }
 
     private void OnCliStopped()
@@ -88,6 +109,10 @@ public sealed partial class TaskDetailView : UserControl
         // Analog zum Start-Ereignis darf ein verspätetes Stopp-Ereignis einer alten Aufgabe
         // die sichtbare Sitzung der aktuell gewählten Aufgabe nicht entfernen.
         SetTerminalSession(_subscribedViewModel?.GetTerminalSession());
+        // Die ACP-Ansicht wird hier bewusst nicht abgemeldet: Das bestehende AcpSessionViewModel
+        // hat das Exited-Ereignis der Sitzung bereits verarbeitet und zeigt den Verlauf als
+        // schreibgeschützte Endansicht mit Endhinweis weiter an. Erst ein neuer CLI-Start
+        // (OnAcpSessionStarted/OnTerminalSessionStarted) oder ein Aufgabenwechsel ersetzt ihn.
     }
 
     private void OnPromptTemplateSent()
@@ -155,6 +180,17 @@ public sealed partial class TaskDetailView : UserControl
     {
         TerminalConsole.Session = session;
         AutomationProperties.SetHelpText(TerminalConsole, GetTerminalTaskId(session));
+    }
+
+    /// <summary>Bindet die aktuelle ACP-Session an ein frisches Session-ViewModel. Ein erneutes
+    /// Öffnen der Aufgabe hydratisiert dadurch den bisherigen Verlauf aus dem Eventlog der Session.</summary>
+    /// <param name="session">Die anzuzeigende ACP-Session oder null.</param>
+    private void SetAcpSession(IAcpSession? session)
+    {
+        _acpSessionViewModel?.Dispose();
+        _acpSessionViewModel = session is null ? null : new AcpSessionViewModel(session);
+        AcpSessionPanel.DataContext = _acpSessionViewModel;
+        AutomationProperties.SetHelpText(AcpSessionPanel, session is null || _subscribedViewModel?.WorkItemId is not { } workItemId ? string.Empty : workItemId.ToString("D"));
     }
 
     /// <summary>

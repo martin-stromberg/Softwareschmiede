@@ -13,6 +13,8 @@ using Softwareschmiede.Domain.Entities;
 using Softwareschmiede.Domain.Enums;
 using Softwareschmiede.Domain.Interfaces;
 using Softwareschmiede.Domain.PluginImpl;
+using Softwareschmiede.Infrastructure;
+using Softwareschmiede.Infrastructure.Acp;
 using Softwareschmiede.Infrastructure.Terminal;
 
 namespace Softwareschmiede.App.ViewModels;
@@ -58,6 +60,7 @@ public sealed class TaskDetailViewModel : ViewModelBase, IDisposable
     private readonly TimeProvider _timeProvider;
     private readonly ICliRawExportService _cliRawExportService;
     private readonly ICliReplayExportService _cliReplayExportService;
+    private readonly ICliAcpTranscriptExportService _cliAcpTranscriptExportService;
     private readonly WorkItemRunDataChangedNotifier? _runDataChangedNotifier;
     private readonly Action<Action> _dispatcherInvoke;
 
@@ -76,7 +79,7 @@ public sealed class TaskDetailViewModel : ViewModelBase, IDisposable
     private bool _disposed;
     private string _cliStatusText = "CLI inaktiv";
     private string? _activeCliName;
-    private ITerminalSession? _cliStatusSession;
+    private ICliSession? _cliStatusSession;
     private PromptTemplate? _selectedPromptTemplate;
     private DetailView _selectedView = DetailView.Info;
     private int? _scheduledPromptTargetHours;
@@ -145,6 +148,10 @@ public sealed class TaskDetailViewModel : ViewModelBase, IDisposable
             OnPropertyChanged(nameof(ShowInfoPanel));
             OnPropertyChanged(nameof(IsPullRequestViewSelected));
             OnPropertyChanged(nameof(ExportCanCliRaw));
+            OnPropertyChanged(nameof(ExportCanCliReplay));
+            OnPropertyChanged(nameof(ExportCanAcpTranscript));
+            OnPropertyChanged(nameof(ShowAcpTranscriptExport));
+            OnPropertyChanged(nameof(AcpTranscriptExportToolTip));
             OnPropertyChanged(nameof(PausedUntilUtc));
             OnPropertyChanged(nameof(IsPaused));
             OnPropertyChanged(nameof(PauseDisplayText));
@@ -496,11 +503,35 @@ public sealed class TaskDetailViewModel : ViewModelBase, IDisposable
     /// <summary>Aktuelle Issue-Zuweisung der Aufgabe.</summary>
     public IssueReference? CurrentIssueReference => _workItem?.IssueReference;
 
+    private bool HasAcpTranscriptRecording => _workItemId != Guid.Empty && _cliAcpTranscriptExportService.HasRecording(_workItemId);
+
     /// <summary>Gibt an, ob die CLI-Rohausgabe exportiert werden kann.</summary>
-    public bool ExportCanCliRaw => _workItem is not null && _workItemId != Guid.Empty;
+    public bool ExportCanCliRaw => _workItem is not null && _workItemId != Guid.Empty && CurrentAcpSession is null && !HasAcpTranscriptRecording;
 
     /// <summary>Gibt an, ob die CLI-Aufzeichnung exportiert werden kann.</summary>
-    public bool ExportCanCliReplay => _workItem is not null && _workItemId != Guid.Empty;
+    public bool ExportCanCliReplay => _workItem is not null && _workItemId != Guid.Empty && CurrentAcpSession is null && !HasAcpTranscriptRecording;
+
+    /// <summary>Gibt an, ob das ACP-Sitzungstranskript exportiert werden kann. Der flüchtige Mitschnitt
+    /// überlebt das Session-Ende bewusst, daher hängt die Verfügbarkeit am Mitschnitt und nicht an der laufenden Session.</summary>
+    public bool ExportCanAcpTranscript => _workItem is not null && HasAcpTranscriptRecording;
+
+    /// <summary>Gibt an, ob der ACP-Export in der aktuellen Ansicht prinzipiell zum Modus gehört.
+    /// Bei aktiver ACP-Session bleibt die Schaltfläche auch ohne verfügbaren Mitschnitt sichtbar,
+    /// aber deaktiviert; ihr Hinweistext erklärt den Grund laienverständlich, statt die Aktion
+    /// erklärungslos verschwinden zu lassen.</summary>
+    public bool ShowAcpTranscriptExport => _workItem is not null && (HasAcpTranscriptRecording || CurrentAcpSession is not null);
+
+    /// <summary>Gibt an, ob die CLI-Ribbon-Gruppe angezeigt werden soll. Solange ein flüchtiger
+    /// ACP-Mitschnitt existiert, bleibt die Gruppe auch nach dem Aufgabenabschluss sichtbar,
+    /// damit der Transkript-Export im normalen Abschlussfluss nicht verpasst wird — der Mitschnitt
+    /// überlebt zwar das Session-Ende, aber nicht das Ende dieser Anwendung.</summary>
+    public bool ShowCliGroup => IsCliViewSelected || ShowAcpTranscriptExport;
+
+    /// <summary>Laienverständlicher Hinweis zum ACP-Export inklusive Grund, wenn aktuell kein
+    /// flüchtiger Mitschnitt mehr vorliegt.</summary>
+    public string AcpTranscriptExportToolTip => HasAcpTranscriptRecording
+        ? "ACP-Sitzungstranskript exportieren (.acptranscript)"
+        : "Derzeit liegt kein ACP-Mitschnitt vor. Er entsteht während einer ACP-Ausführung und bleibt nur bis zum Ende dieser Anwendung verfügbar.";
 
     /// <summary>Der persistierte Pause-Endzeitpunkt der Aufgabe (UTC), oder null.</summary>
     public DateTimeOffset? PausedUntilUtc => _workItem?.PausedUntilUtc;
@@ -588,6 +619,9 @@ public sealed class TaskDetailViewModel : ViewModelBase, IDisposable
     /// <summary>Exportiert den Rohbyte-Mitschnitt der CLI-Session in eine *.clireplay-Datei.</summary>
     public ICommand ExportCliReplayCommand { get; }
 
+    /// <summary>Exportiert das ACP-Sitzungstranskript als JSONL.</summary>
+    public ICommand ExportAcpTranscriptCommand { get; }
+
     /// <summary>Öffnet den Pause-Dialog und setzt bzw. hebt die Pause der Aufgabe.</summary>
     public ICommand SetPauseCommand { get; }
 
@@ -614,6 +648,9 @@ public sealed class TaskDetailViewModel : ViewModelBase, IDisposable
     /// Leseschleife der Session bereits vor der UI-Bindung läuft (parallele CLI-Ausführungen, Issue-86).</summary>
     public event Action<ITerminalSession>? TerminalSessionStarted;
 
+    /// <summary>Wird gefeuert, wenn eine neue <see cref="IAcpSession"/> gestartet oder wiederangebunden wurde.</summary>
+    public event Action<IAcpSession>? AcpSessionStarted;
+
     /// <summary>Wird gefeuert, wenn der CLI-Prozess der aktuellen Aufgabe beendet wurde.</summary>
     public event Action? CliStopped;
 
@@ -626,6 +663,22 @@ public sealed class TaskDetailViewModel : ViewModelBase, IDisposable
     /// worden sein und weiterlaufen, nachdem die Seite wieder verlassen wird.</summary>
     /// <returns>Die aktive <see cref="ITerminalSession"/>, oder null wenn keine Session läuft.</returns>
     public ITerminalSession? GetTerminalSession() => _aiService.GetTerminalSession(_workItemId);
+
+    /// <summary>Gibt die aktive ACP-Session der Aufgabe zurück, oder null im Konsolen-Modus/ohne Session.</summary>
+    public IAcpSession? GetAcpSession() => _aiService.GetAcpSession(_workItemId);
+
+    /// <summary>Die aktuell aktive ACP-Session, falls vorhanden.</summary>
+    public IAcpSession? CurrentAcpSession => GetAcpSession();
+
+    /// <summary>Gibt an, ob die CLI-Ansicht die strukturierte ACP-Ansicht zeigen soll. Nach dem
+    /// Session-Ende bleibt die Ansicht über den noch vorhandenen flüchtigen Mitschnitt angebunden:
+    /// Der bereits empfangene Verlauf (inkl. End-/Fehlerhinweis) darf nicht durch die leere
+    /// Terminalfläche ersetzt werden. Erst ein erfolgreicher Konsolenstart entfernt den Mitschnitt
+    /// und damit auch diese Endansicht wieder.</summary>
+    public bool IsAcpCliViewSelected => IsCliViewSelected && (CurrentAcpSession is not null || HasAcpTranscriptRecording);
+
+    /// <summary>Gibt an, ob die CLI-Ansicht das klassische Terminal zeigen soll.</summary>
+    public bool IsTerminalCliViewSelected => IsCliViewSelected && CurrentAcpSession is null && !HasAcpTranscriptRecording;
 
     /// <inheritdoc cref="TaskDetailViewModel"/>
     public TaskDetailViewModel(
@@ -648,6 +701,7 @@ public sealed class TaskDetailViewModel : ViewModelBase, IDisposable
         Action<Action>? dispatcherInvoke = null,
         ICliRawExportService? cliRawExportService = null,
         ICliReplayExportService? cliReplayExportService = null,
+        ICliAcpTranscriptExportService? cliAcpTranscriptExportService = null,
         WorkItemRunDataChangedNotifier? runDataChangedNotifier = null)
     {
         _workItemService = workItemService;
@@ -668,6 +722,7 @@ public sealed class TaskDetailViewModel : ViewModelBase, IDisposable
         _timeProvider = timeProvider;
         _cliRawExportService = cliRawExportService ?? new CliRawExportService(logService, NullLogger<CliRawExportService>.Instance);
         _cliReplayExportService = cliReplayExportService ?? new CliReplayExportService(aiService, new CliReplayRecordingStore(), NullLogger<CliReplayExportService>.Instance);
+        _cliAcpTranscriptExportService = cliAcpTranscriptExportService ?? new CliAcpTranscriptExportService(aiService, NullLogger<CliAcpTranscriptExportService>.Instance);
         _runDataChangedNotifier = runDataChangedNotifier;
         _dispatcherInvoke = DispatcherInvokeFactory.Create(dispatcherInvoke);
 
@@ -708,6 +763,7 @@ public sealed class TaskDetailViewModel : ViewModelBase, IDisposable
             () => CurrentIssueReference?.IssueUrl != null);
         ExportCliRawCommand = new AsyncRelayCommand(ExportCliRawAsync, () => ExportCanCliRaw);
         ExportCliReplayCommand = new AsyncRelayCommand(ExportCliReplayAsync, () => ExportCanCliReplay);
+        ExportAcpTranscriptCommand = new AsyncRelayCommand(ExportAcpTranscriptAsync, () => ExportCanAcpTranscript);
         SetPauseCommand = new AsyncRelayCommand(SetPauseAsync, () => CanPause);
         SelectPromptTemplateCommand = new AsyncRelayCommand<PromptTemplate>(
             SelectPromptTemplateAsync,
@@ -733,16 +789,19 @@ public sealed class TaskDetailViewModel : ViewModelBase, IDisposable
             var mayCliShow = WorkItem?.ExecutionStatus.ShouldShowCli(WorkItem.Status) == true;
             IsCliRunning = mayCliShow && _aiService.IsRunning(_workItemId);
 
-            var session = mayCliShow ? _aiService.GetTerminalSession(_workItemId) : null;
-            AttachCliStatusSession(session);
+            var cliSession = mayCliShow ? _aiService.GetCliSession(_workItemId) : null;
+            AttachCliStatusSession(cliSession);
+            NotifyCliSessionModeChanged();
             // Explizit erneut auslösen (nicht nur AttachCliStatusSession): Wechselt CurrentView in
             // MainWindowViewModel/ProjectDetailViewModel zwischen zwei TaskDetailViewModel-Instanzen
             // desselben Typs, kann TaskDetailView.OnDataContextChanged bereits synchron vor dem Setzen
             // von AufgabeId gefeuert haben und liest dabei eine veraltete/leere Sitzung. Ohne diesen
-            // erneuten Abgleich bliebe TerminalControl.Session dauerhaft auf der vorherigen Aufgabe
+            // erneuten Abgleich bliebe die eingebettete Sitzung dauerhaft auf der vorherigen Aufgabe
             // stehen, wenn eine bereits laufende Sitzung wiederangebunden statt neu gestartet wird.
-            if (session is not null)
-                TerminalSessionStarted?.Invoke(session);
+            if (cliSession is ITerminalSession terminalSession)
+                TerminalSessionStarted?.Invoke(terminalSession);
+            else if (cliSession is IAcpSession acpSession)
+                AcpSessionStarted?.Invoke(acpSession);
             else
                 CliStopped?.Invoke();
 
@@ -892,7 +951,7 @@ public sealed class TaskDetailViewModel : ViewModelBase, IDisposable
         if (_scheduledPromptTargetHours.HasValue || _scheduledPromptTargetMinutes.HasValue)
             return;
 
-        var session = _aiService.GetTerminalSession(_workItemId);
+        var session = _aiService.GetCliSession(_workItemId);
         if (session is null || !_isCliRunning)
             return;
 
@@ -981,7 +1040,9 @@ public sealed class TaskDetailViewModel : ViewModelBase, IDisposable
         catch (Exception ex)
         {
             _logger.LogError(ex, "Fehler beim manuellen CLI-Neustart für Aufgabe {AufgabeId}.", _workItemId);
-            ErrorMessage = $"CLI konnte nicht gestartet werden: {ex.Message}";
+            ErrorMessage = IsAcpStartError(ex)
+                ? FormatAcpStartErrorUserMessage()
+                : $"CLI konnte nicht gestartet werden: {ex.Message}";
         }
     }
 
@@ -1453,6 +1514,19 @@ public sealed class TaskDetailViewModel : ViewModelBase, IDisposable
         SelectView(defaultView);
     }
 
+    private void NotifyCliSessionModeChanged()
+    {
+        OnPropertyChanged(nameof(CurrentAcpSession));
+        OnPropertyChanged(nameof(IsAcpCliViewSelected));
+        OnPropertyChanged(nameof(IsTerminalCliViewSelected));
+        OnPropertyChanged(nameof(ExportCanCliRaw));
+        OnPropertyChanged(nameof(ExportCanCliReplay));
+        OnPropertyChanged(nameof(ExportCanAcpTranscript));
+        OnPropertyChanged(nameof(ShowAcpTranscriptExport));
+        OnPropertyChanged(nameof(ShowCliGroup));
+        OnPropertyChanged(nameof(AcpTranscriptExportToolTip));
+    }
+
     private void SelectView(DetailView view)
     {
         if (view == DetailView.Cli && !ShowCliPanel)
@@ -1471,6 +1545,7 @@ public sealed class TaskDetailViewModel : ViewModelBase, IDisposable
         OnPropertyChanged(nameof(IsInfoViewVisible));
         OnPropertyChanged(nameof(IsInfoViewSelected));
         OnPropertyChanged(nameof(IsCliViewSelected));
+        NotifyCliSessionModeChanged();
         OnPropertyChanged(nameof(IsDiffViewSelected));
         OnPropertyChanged(nameof(IsFileExplorerViewSelected));
         OnPropertyChanged(nameof(IsPullRequestViewSelected));
@@ -1526,6 +1601,7 @@ public sealed class TaskDetailViewModel : ViewModelBase, IDisposable
             {
                 var isRunning = _aiService.IsRunning(_workItemId);
                 IsCliRunning = isRunning;
+                NotifyCliSessionModeChanged();
                 if (_workItem is not null)
                 {
                     _workItem.ExecutionStatus = isRunning
@@ -1540,7 +1616,7 @@ public sealed class TaskDetailViewModel : ViewModelBase, IDisposable
                 if (status == CliProcessStatus.Started)
                 {
                     SetActiveCliName(_workItem?.AiPluginPrefix);
-                    CliStatusText = _aiService.GetTerminalSession(_workItemId) is { IsPseudoTerminal: false }
+                    CliStatusText = _aiService.GetTerminalSession(_workItemId) is ITerminalSession { IsPseudoTerminal: false }
                         ? "Gestartet" + EingeschraenkterModeNotice
                         : "Gestartet";
                 }
@@ -1629,11 +1705,17 @@ public sealed class TaskDetailViewModel : ViewModelBase, IDisposable
             await LoadAsync(ct);
             SetActiveCliName(pluginPrefix);
 
-            var session = _aiService.GetTerminalSession(_workItemId);
-            if (session != null)
+            var cliSession = _aiService.GetCliSession(_workItemId);
+            NotifyCliSessionModeChanged();
+            if (cliSession is ITerminalSession terminalSession)
             {
-                AttachCliStatusSession(session);
-                TerminalSessionStarted?.Invoke(session);
+                AttachCliStatusSession(terminalSession);
+                TerminalSessionStarted?.Invoke(terminalSession);
+            }
+            else if (cliSession is IAcpSession acpSession)
+            {
+                AttachCliStatusSession(acpSession);
+                AcpSessionStarted?.Invoke(acpSession);
             }
         }
         catch (OperationCanceledException)
@@ -1646,9 +1728,29 @@ public sealed class TaskDetailViewModel : ViewModelBase, IDisposable
             ActiveCliName = null;
             AttachCliStatusSession(null);
             _logger.LogError(ex, "Fehler beim Starten der Aufgabe {AufgabeId}.", _workItemId);
-            ErrorMessage = $"Aufgabe konnte nicht gestartet werden: {ex.Message}";
+            ErrorMessage = FormatCliStartErrorMessage(ex);
         }
     }
+
+    private static string FormatCliStartErrorMessage(Exception ex)
+    {
+        if (!IsAcpStartError(ex))
+            return $"Aufgabe konnte nicht gestartet werden: {ex.Message}";
+
+        return FormatAcpStartErrorUserMessage() + " Die Aufgabe wurde nicht als laufend markiert.";
+    }
+
+    /// <summary>Alle ACP-Startpfade (erster Start, manueller CLI-Neustart, Plugin-Wechsel) teilen
+    /// dieselbe laienverständliche Fehleraufbereitung: Die rohe technische Diagnose mit internem
+    /// [Acp-Diagnose]-Marker gehört ins Protokoll, nicht in die primäre Fehlerzeile; die Meldung
+    /// nennt den konkreten nächsten Schritt inklusive Konsolen-Fallback.</summary>
+    private static bool IsAcpStartError(Exception ex)
+        => ex.Message.Contains("[Acp-Diagnose]", StringComparison.Ordinal);
+
+    private static string FormatAcpStartErrorUserMessage()
+        => "Devin konnte im ACP-Modus nicht gestartet werden. Prüfen Sie, ob Devin installiert und aktuell ist, "
+            + "oder stellen Sie den Session-Modus in den Devin-Einstellungen auf „Konsole“ (Einstellungen → Plugins → Devin CLI) "
+            + "und starten Sie die Aufgabe erneut.";
 
     private async Task SwitchPluginAsync(CancellationToken ct)
     {
@@ -1694,7 +1796,9 @@ public sealed class TaskDetailViewModel : ViewModelBase, IDisposable
         {
             ActiveCliName = null;
             _logger.LogError(ex, "Fehler beim Neustarten des CLI für Aufgabe {AufgabeId} nach Plugin-Wechsel.", _workItemId);
-            ErrorMessage = $"CLI konnte nicht neu gestartet werden: {ex.Message}";
+            ErrorMessage = IsAcpStartError(ex)
+                ? FormatAcpStartErrorUserMessage()
+                : $"CLI konnte nicht neu gestartet werden: {ex.Message}";
         }
     }
 
@@ -1729,16 +1833,22 @@ public sealed class TaskDetailViewModel : ViewModelBase, IDisposable
             // geschriebene Substatus ist der frischeste Session-Stand (TOCTOU-/Stale-Write-Fix).
             await _workItemService.EnsureActiveRunAsync(
                 _workItemId,
-                runStatusProvider: () => _aiService.GetTerminalSession(_workItemId)?.RuntimeStatus.ToWorkItemRunStatus(),
+                runStatusProvider: () => _aiService.GetCliSession(_workItemId)?.RuntimeStatus.ToWorkItemRunStatus(),
                 ct,
                 runningGuard: () => _aiService.IsRunning(_workItemId));
             _runDataChangedNotifier?.NotifyRunDataChanged(_workItemId);
 
-            var session = _aiService.GetTerminalSession(_workItemId);
-            if (session != null)
+            var session = _aiService.GetCliSession(_workItemId);
+            NotifyCliSessionModeChanged();
+            if (session is ITerminalSession terminalSession)
             {
-                AttachCliStatusSession(session);
-                TerminalSessionStarted?.Invoke(session);
+                AttachCliStatusSession(terminalSession);
+                TerminalSessionStarted?.Invoke(terminalSession);
+            }
+            else if (session is IAcpSession acpSession)
+            {
+                AttachCliStatusSession(acpSession);
+                AcpSessionStarted?.Invoke(acpSession);
             }
         }
         catch
@@ -1784,7 +1894,7 @@ public sealed class TaskDetailViewModel : ViewModelBase, IDisposable
         return dialogResult.SelectedPluginPrefix;
     }
 
-    private void AttachCliStatusSession(ITerminalSession? session)
+    private void AttachCliStatusSession(ICliSession? session)
     {
         if (ReferenceEquals(_cliStatusSession, session))
         {
@@ -1823,7 +1933,7 @@ public sealed class TaskDetailViewModel : ViewModelBase, IDisposable
             _ => "CLI-Status: unbekannt"
         };
 
-        CliStatusText = _cliStatusSession is { IsPseudoTerminal: false }
+        CliStatusText = _cliStatusSession is ITerminalSession { IsPseudoTerminal: false }
             ? statusText + EingeschraenkterModeNotice
             : statusText;
     }
@@ -2259,6 +2369,50 @@ public sealed class TaskDetailViewModel : ViewModelBase, IDisposable
         {
             _logger.LogError(ex, "CLI-Aufzeichnung für Aufgabe {AufgabeId} konnte nicht exportiert werden.", _workItemId);
             ErrorMessage = $"CLI-Aufzeichnung konnte nicht exportiert werden: {ex.Message}";
+        }
+    }
+
+    private async Task ExportAcpTranscriptAsync(CancellationToken ct)
+    {
+        if (!ExportCanAcpTranscript)
+            return;
+
+        if (!_cliAcpTranscriptExportService.HasRecording(_workItemId))
+        {
+            ErrorMessage = "Für diese Aufgabe liegt kein ACP-Transkript vor — der Mitschnitt wird während einer ACP-Ausführung automatisch erstellt, aber nur flüchtig im Arbeitsspeicher gehalten.";
+            return;
+        }
+
+        var defaultFilename = $"acp-transcript-{_workItemId:N}.acptranscript";
+        var targetPath = await _dialogService.ShowSaveFileDialogAsync(
+            "ACP-Transkript exportieren",
+            "ACP-Transkripte (*.acptranscript)|*.acptranscript",
+            defaultFilename,
+            null,
+            ct);
+
+        if (string.IsNullOrWhiteSpace(targetPath))
+            return;
+
+        if (!targetPath.EndsWith(".acptranscript", StringComparison.OrdinalIgnoreCase))
+        {
+            ErrorMessage = "Export-Zielpfad muss auf .acptranscript enden.";
+            return;
+        }
+
+        ErrorMessage = null;
+        try
+        {
+            await _cliAcpTranscriptExportService.ExportAcpTranscriptAsync(_workItemId, targetPath, ct);
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "ACP-Transkript für Aufgabe {AufgabeId} konnte nicht exportiert werden.", _workItemId);
+            ErrorMessage = $"ACP-Transkript konnte nicht exportiert werden: {ex.Message}";
         }
     }
 

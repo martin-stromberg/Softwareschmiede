@@ -35,6 +35,8 @@ public sealed class TaskDetailViewModelTests : IDisposable
     private readonly Mock<IPluginManager> _pluginManagerMockForPluginSelection;
     private readonly Guid _projectId = Guid.NewGuid();
     private readonly TestTempDirectoryFixture _tempDirectoryFixture = new();
+    private readonly InMemoryCredentialStore _acpCredentialStore;
+    private readonly Mock<Softwareschmiede.Infrastructure.Acp.IAcpSessionFactory> _acpSessionFactoryMock;
 
     /// <summary>TaskDetailViewModelTests.</summary>
     public TaskDetailViewModelTests()
@@ -44,7 +46,18 @@ public sealed class TaskDetailViewModelTests : IDisposable
         _logService = new LogService(_db, NullLogger<LogService>.Instance);
         _todoService = new TodoService(_db, NullLogger<TodoService>.Instance);
 
-        _aiService = TestAiExecutionServiceFactory.Create();
+        // ACP-Naht: Echte Modus-Persistenz (PluginSettingsService über In-Memory-Credentials)
+        // und eine pro Test konfigurierbare IAcpSessionFactory. Solange ein Plugin-Mock kein
+        // SupportsAcp/SessionMode-Feld trägt, löst die Modusauflösung weiter auf Konsole auf —
+        // das Konsolenverhalten aller bestehenden Tests bleibt unverändert.
+        _acpCredentialStore = new InMemoryCredentialStore();
+        _acpSessionFactoryMock = new Mock<Softwareschmiede.Infrastructure.Acp.IAcpSessionFactory>();
+        var acpServices = new ServiceCollection();
+        acpServices.AddSingleton<ICredentialStore>(_acpCredentialStore);
+        acpServices.AddSingleton(sp => new PluginSettingsService(sp.GetRequiredService<ICredentialStore>(),
+            NullLogger<PluginSettingsService>.Instance));
+        var acpScopeFactory = acpServices.BuildServiceProvider().GetRequiredService<IServiceScopeFactory>();
+        _aiService = TestAiExecutionServiceFactory.Create(acpScopeFactory, acpSessionFactory: _acpSessionFactoryMock.Object);
 
         _aiPluginMock = new Mock<IAiPlugin>();
         _aiPluginMock.SetupGet(p => p.PluginName).Returns("Test KI");
@@ -2707,5 +2720,106 @@ public sealed class TaskDetailViewModelTests : IDisposable
         pluginManagerMock.Setup(p => p.GetDevelopmentAutomationPlugins()).Returns([_aiPluginMock.Object]);
         pluginManagerMock.Setup(p => p.GetDefaultDevelopmentAutomationPlugin()).Returns(_aiPluginMock.Object);
         return pluginManagerMock;
+    }
+
+    // --- ACP-Modus (Issue #525) ---
+
+    /// <summary>Rüstet das Test-KI-Plugin und die Factory-Naht für den ACP-Modus: Das Plugin trägt
+    /// SupportsAcp/SessionMode-Feld, die persistierte Moduswahl steht auf "ACP" und die Factory
+    /// liefert eine gemockte Protokoll-Session (kein echter Agenten-Prozess).</summary>
+    private Mock<Softwareschmiede.Infrastructure.Acp.IAcpSession> ConfigureAcpMode()
+    {
+        _aiPluginMock.SetupAcpSpec();
+        _acpCredentialStore.SetCredential("Softwareschmiede.TestKi.SessionMode", "ACP");
+        var session = new Mock<Softwareschmiede.Infrastructure.Acp.IAcpSession>();
+        session.SetupGet(x => x.Process).Returns(System.Diagnostics.Process.GetCurrentProcess());
+        session.SetupGet(x => x.SessionId).Returns("acp-test-session");
+        session.SetupGet(x => x.AgentName).Returns("Devin CLI");
+        session.SetupGet(x => x.AgentVersion).Returns("3000.11.92");
+        session.SetupGet(x => x.RuntimeStatus).Returns(Softwareschmiede.Infrastructure.Terminal.CliRuntimeStatus.WaitingForInput);
+        session.SetupGet(x => x.EventLog).Returns(Array.Empty<Softwareschmiede.Infrastructure.Acp.AcpSessionEvent>());
+        var process = System.Diagnostics.Process.GetCurrentProcess();
+        _acpSessionFactoryMock
+            .Setup(x => x.StartAsync(It.IsAny<Guid>(), It.IsAny<Softwareschmiede.Domain.ValueObjects.AcpSessionSpec>(),
+                It.IsAny<string?>(), It.IsAny<Softwareschmiede.Infrastructure.Acp.AcpTranscriptRecorder?>(),
+                It.IsAny<Func<CancellationToken, Task<bool>>?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new Softwareschmiede.Infrastructure.Acp.AcpSessionStartResult(process, session.Object));
+        return session;
+    }
+
+    private async Task<TaskDetailViewModel> StartAcpWorkItemAsync()
+    {
+        var workItem = await CreateWorkItem(WorkItemStatus.New);
+        var sut = CreateSut();
+        sut.WorkItemId = workItem.Id;
+        await ((AsyncRelayCommand)sut.LoadCommand).ExecuteAsync();
+        _dialogServiceMock
+            .Setup(d => d.ShowPluginSelectionDialogAsync(It.IsAny<IEnumerable<string>>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new PluginSelectionResult("Softwareschmiede.TestKi", false));
+        await ((AsyncRelayCommand)sut.StartCommand).ExecuteAsync();
+        return sut;
+    }
+
+    /// <summary>Im ACP-Modus feuert der Start das AcpSessionStarted-Ereignis mit der Protokollsession,
+    /// der Konsolenpfad bleibt leer und der CliStatusText kommt aus dem Protokollzustand — ohne
+    /// PTY-Fallback-Hinweis, der nur dem Pipe-Fallback der Konsole vorbehalten ist.</summary>
+    [Fact]
+    public async Task StartAsync_AcpMode_FiresAcpSessionStarted_AndStatusTextFollowsProtocol()
+    {
+        var session = ConfigureAcpMode();
+        var sut = default(TaskDetailViewModel);
+        var started = new List<Softwareschmiede.Infrastructure.Acp.IAcpSession>();
+        var terminalStarted = 0;
+
+        sut = await StartAcpWorkItemAsync();
+        // Die Ereignisabonnements müssen vor dem Start bestehen — daher erneut mit verdrahtetem VM:
+        // (Der Start oben dient der Vorprüfung; die eigentliche Prüfung läuft über ein frisches VM.)
+        var workItem = await _workItemService.GetByIdAsync(sut.WorkItemId, TestContext.Current.CancellationToken);
+        var fresh = CreateSut();
+        fresh.AcpSessionStarted += s => started.Add(s);
+        fresh.TerminalSessionStarted += _ => terminalStarted++;
+        fresh.WorkItemId = workItem!.Id;
+        await ((AsyncRelayCommand)fresh.LoadCommand).ExecuteAsync();
+
+        started.Should().NotBeEmpty("die wiederangebundene ACP-Sitzung muss über AcpSessionStarted an den View gemeldet werden");
+        started.Should().OnlyContain(s => ReferenceEquals(s, session.Object));
+        terminalStarted.Should().Be(0, "im ACP-Modus darf kein Terminal-Startpfad gemeldet werden");
+        fresh.CurrentAcpSession.Should().BeSameAs(session.Object);
+        fresh.GetTerminalSession().Should().BeNull("GetTerminalSession ist dem Konsolen-Modus vorbehalten");
+        fresh.CliStatusText.Should().Be("CLI-Status: Wartet auf Eingabe");
+        fresh.CliStatusText.Should().NotContain("eingeschränkter Modus",
+            "der PTY-Fallback-Hinweis gilt ausschließlich für Konsolen-Sessions ohne Pseudo-Terminal");
+
+        session.Raise(x => x.RuntimeStatusChanged += null, session.Object,
+            new Softwareschmiede.Infrastructure.Terminal.CliRuntimeStatusChangedEventArgs(Softwareschmiede.Infrastructure.Terminal.CliRuntimeStatus.Running));
+
+        fresh.CliStatusText.Should().Be("CLI-Status: Ausführung läuft",
+            "Statusübergänge der Protokollsession müssen live in der Fußzeile abgebildet werden");
+    }
+
+    /// <summary>Beim erstmaligen Start im ACP-Modus feuert AcpSessionStarted unmittelbar aus dem
+    /// Startpfad (nicht erst bei der Wiederanbindung) und CurrentAcpSession ist gesetzt.</summary>
+    [Fact]
+    public async Task StartAsync_AcpMode_InitialStart_FiresAcpSessionStarted()
+    {
+        var session = ConfigureAcpMode();
+        var workItem = await CreateWorkItem(WorkItemStatus.New);
+        var sut = CreateSut();
+        var started = new List<Softwareschmiede.Infrastructure.Acp.IAcpSession>();
+        sut.AcpSessionStarted += s => started.Add(s);
+        sut.WorkItemId = workItem.Id;
+        await ((AsyncRelayCommand)sut.LoadCommand).ExecuteAsync();
+        _dialogServiceMock
+            .Setup(d => d.ShowPluginSelectionDialogAsync(It.IsAny<IEnumerable<string>>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new PluginSelectionResult("Softwareschmiede.TestKi", false));
+
+        await ((AsyncRelayCommand)sut.StartCommand).ExecuteAsync();
+
+        // Der Startpfad meldet ueber LoadAsync-Wiederanbindung und Startabschluss — beide Male
+        // dieselbe Session (das View-Rebinding ist wie im Konsolenpfad idempotent).
+        started.Should().NotBeEmpty();
+        started.Should().OnlyContain(s => ReferenceEquals(s, session.Object));
+        sut.CurrentAcpSession.Should().BeSameAs(session.Object);
+        sut.CliStatusText.Should().Be("CLI-Status: Wartet auf Eingabe");
     }
 }

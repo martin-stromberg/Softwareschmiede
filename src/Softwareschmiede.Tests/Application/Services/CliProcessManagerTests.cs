@@ -6,6 +6,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
 using Softwareschmiede.Application.Services;
 using Softwareschmiede.Domain.Enums;
+using Softwareschmiede.Infrastructure;
 using Softwareschmiede.Infrastructure.Terminal;
 
 using Softwareschmiede.Tests.Helpers;
@@ -171,7 +172,7 @@ public sealed class CliProcessManagerTests : IDisposable
         heartbeatTimers.Should().BeEmpty("nach Dispose darf kein neuer Heartbeat-Timer angelegt werden");
 
         var subscriptionsField = typeof(CliProcessManager).GetField("_runtimeStatusSubscriptions", BindingFlags.NonPublic | BindingFlags.Instance)!;
-        var subscriptions = (ConcurrentDictionary<Guid, (ITerminalSession, EventHandler<CliRuntimeStatusChangedEventArgs>)>)subscriptionsField.GetValue(_sut)!;
+        var subscriptions = (ConcurrentDictionary<Guid, (ICliSession, EventHandler<CliRuntimeStatusChangedEventArgs>)>)subscriptionsField.GetValue(_sut)!;
         subscriptions.Should().BeEmpty("nach Dispose darf keine neue RuntimeStatus-Subscription angelegt werden");
 
         sessionMock.VerifyAdd(

@@ -204,3 +204,19 @@ public sealed class AiExecutionStatusSymbolConverter : IValueConverter
     public object ConvertBack(object value, Type targetType, object parameter, CultureInfo culture)
         => throw new NotSupportedException();
 }
+
+/// <summary>Konvertiert einen <see cref="LogEntryType"/> in den deutschen Anzeigetext
+/// (historische Bezeichner wie „GitAktion“, siehe <see cref="LogEntryTypeExtensions.ToDisplayText"/>).
+/// Wird sowohl für den sichtbaren Typ-Text als auch für den Automation-Namen („LogKind-{Typ}“)
+/// der Protokollzeilen verwendet.</summary>
+[ValueConversion(typeof(LogEntryType), typeof(string))]
+public sealed class LogEntryTypeToDisplayTextConverter : IValueConverter
+{
+    /// <inheritdoc/>
+    public object Convert(object value, Type targetType, object parameter, CultureInfo culture)
+        => value is LogEntryType type ? type.ToDisplayText() : string.Empty;
+
+    /// <inheritdoc/>
+    public object ConvertBack(object value, Type targetType, object parameter, CultureInfo culture)
+        => throw new NotSupportedException();
+}

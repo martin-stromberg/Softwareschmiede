@@ -72,7 +72,7 @@ public sealed class SimulatedPseudoConsoleProcessLauncherTests
         }
     }
 
-    /// <summary>Ein über <see cref="Softwareschmiede.Infrastructure.Terminal.ITerminalSession.WritePromptAsync"/>
+    /// <summary>Ein über <see cref="Softwareschmiede.Infrastructure.ICliSession.WritePromptAsync"/>
     /// gesendeter Prompt (abschließendes nacktes <c>\r</c> als Submit — Semantik eines echten ConPTY-Enter) muss
     /// ebenfalls vom interaktiven <c>cmd.exe</c> ausgeführt werden: Die Pipe-Übertragung braucht <c>\r\n</c> als
     /// Zeilenende, weshalb der Launcher den Input-Stream entsprechend übersetzt.</summary>

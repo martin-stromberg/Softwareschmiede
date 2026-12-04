@@ -93,6 +93,26 @@ Zur Diagnose von Rendering- und Streaming-Fehlern wurde das Terminal-System um e
 
 6. **Behobene Defekte:** Mit dem Werkzeug nachgestellte Fehler wurden direkt behoben — eine Race-Bedingung zwischen Live-Ausgabe und Buffer-Neuaufbau (mögliche Doppelausgabe), fehlerhafte Behandlung von Escape-Zeichen mitten in unvollständigen Steuersequenzen sowie das Fehlen der String-Sequenzen DCS/SOS/PM/APC, deren Inhalte zuvor irrtümlich als Text ausgegeben wurden.
 
+### Neuerung: ACP-Session-Modus (strukturierte Sitzungsansicht statt Terminal)
+
+Für KI-Plugins, die das Agent-Client-Protokoll (ACP) beherrschen — derzeit die Devin CLI —, gibt es neben der Konsolen-Ansicht einen zweiten Darstellungsmodus. Statt des Terminalfensters zeigt die Aufgabenansicht die Arbeit der KI dann als strukturierten Verlauf, ähnlich einem Chat:
+
+- **Agentenantworten** erscheinen als Karten mit dem Namen der KI; die Denkspur der KI ist als eigene, abgesetzte Kartenart („<Name> denkt") sichtbar.
+- **Eigene Nachrichten** erscheinen rechtsbündig mit der Sprecherangabe „Du".
+- **Werkzeugaufrufe** sind als eigene Karten mit Titel und übersetztem Status („wartet", „läuft", „abgeschlossen", „fehlgeschlagen", „abgebrochen") erkennbar.
+- **Pläne** der KI werden als nummerierte Schrittliste dargestellt.
+- **Berechtigungsanfragen:** Fragt die KI nach einer Erlaubnis (z. B. ob sie einen Befehl ausführen darf), erscheint unter dem Verlauf eine Karte „Berechtigungsanfrage" mit den angebotenen Antwortmöglichkeiten als Schaltflächen — ein Klick genügt, es muss nichts in ein Terminal getippt werden. Kommen mehrere Anfragen kurz hintereinander, werden sie der Reihe nach angezeigt; keine geht verloren.
+- **Eingabezeile:** Über das Textfeld unten und die Schaltfläche **Senden** schicken Sie eigene Nachrichten an die KI. Bleibt eine Zustellung erfolglos, bleibt Ihr Text erhalten und die Meldung nennt den Grund.
+- **Auto-Scroll:** Solange Sie am Ende des Verlaufs lesen, folgt die Ansicht neuen Einträgen automatisch; scrollen Sie nach oben, bleibt die Leseposition stabil.
+
+Der Modus wird pro KI-Plugin in den Einstellungen gewählt (bei Devin: **Einstellungen → Plugins → Devin CLI → Session-Modus**, Auswahl „Konsole" oder „ACP"). Die Auswahl wird gespeichert und gilt ab dem nächsten Start der KI — eine bereits laufende Sitzung wechselt ihren Modus nicht. „Konsole" ist der voreingestellte, bewährte Modus und bleibt jederzeit als Rückfall verfügbar.
+
+**Startfehler im ACP-Modus:** Lässt sich die KI im ACP-Modus nicht starten — etwa weil Devin fehlt oder eine veraltete Version installiert ist —, erscheint eine verständliche Fehlermeldung in der Aufgabenansicht, die empfiehlt, die Devin-Installation zu prüfen oder den Session-Modus auf „Konsole" zurückzustellen. Die Aufgabe wird nicht als laufend markiert; nichts geht verloren.
+
+**Transkript-Export:** Während einer ACP-Ausführung wird automatisch ein vollständiger Mitschnitt des Sitzungsverlaufs erstellt. Über die Schaltfläche **ACP-Transkript** in der Ribbon-Gruppe **CLI** der Aufgabendetailansicht exportieren Sie ihn als `.acptranscript`-Datei (zeilenbasiertes JSON-Format). Der Mitschnitt liegt nur im Arbeitsspeicher und ist daher nur bis zum Ende der laufenden Anwendung verfügbar — exportieren Sie ihn bei Bedarf rechtzeitig. Die ansonsten üblichen Konsolen-Mitschnitte (`.raw`/`.clireplay`) entstehen im ACP-Modus nicht, weil es keine Terminalausgabe gibt.
+
+**SCM-Ereignisse** (z. B. neue Kommentare an Pull Requests) werden im ACP-Modus genauso verarbeitet wie im Konsolen-Modus — die Zustellung an die KI läuft dabei über das Protokoll statt über simulierte Tastatureingaben.
+
 ## Einschränkungen
 
 - `CreatePseudoConsole` ist erst ab Windows 10 Build 17763 verfügbar. Das Projekt zielt auf `net11.0-windows10.0.17763.0`, daher ist das kein praktisches Risiko; auf älteren Builds läuft der diagnostizierte Pipe-Fallback (eingeschränkter Modus), `RequiresPty`-CLIs schlagen mit Fehlermeldung fehl.
@@ -107,3 +127,6 @@ Zur Diagnose von Rendering- und Streaming-Fehlern wurde das Terminal-System um e
 - Bei gleichzeitigem Abschluss der Output-Senke und starker Backpressure gibt es eine bekannte Nacharbeit: Ein bereits dekodierter, aber noch nicht vollständig in die bounded Queue geschriebener Chunk kann im Race-Fall teilweise verloren gehen. Der drainbare Abschluss schützt bereits angenommene Queue-Einträge.
 - Die Rohbyte-Aufzeichnung ist speicherbasiert und budgetbegrenzt (`Terminal:RecordingByteBudget`, Standard 8 MB): Bei Überschreitung stoppt der Mitschnitt — die exportierte `.clireplay`-Datei enthält dann nur den Anfang der Session und wird als unvollständig gekennzeichnet. Es werden nur die Aufzeichnungen der letzten 8 gestarteten Aufgaben vorgehalten; ältere Mitschnitte sowie alle Aufzeichnungen beim Anwendungsende gehen verloren.
 - Die Aufzeichnung enthält ausschließlich echte CLI-Ausgabe-Bytes — interne `[Terminal-Diagnose]`-Markerzeilen sind nicht Teil des Mitschnitts. Terminal-Größenänderungen während einer Session werden nicht aufgezeichnet; die Wiedergabe nutzt die im Aufzeichnungs-Header gespeicherte Geometrie (`Cols`/`Rows`) — überschüssige Breite ist im Konsolentestfenster horizontal scrollbar.
+- Der ACP-Session-Modus steht nur für KI-Plugins zur Verfügung, die das Agent-Client-Protokoll deklarieren — derzeit ausschließlich das Devin-Plugin; alle anderen Plugins nutzen weiterhin ausschließlich den Konsolen-Modus.
+- Das ACP-Sitzungstranskript wird ausschließlich flüchtig im Arbeitsspeicher gehalten (budgetbegrenzt, bei Überschreitung bleibt das intakte Anfangsstück erhalten): Es überlebt weder einen Neustart der Anwendung noch einen Moduswechsel hinweg und steht nur für die laufende Anwendung zum Export bereit. Nach dem Ende der Sitzung bleibt der Verlauf in der Ansicht lesbar, die Eingabezeile ist dann gesperrt.
+- Die Auswahl des Session-Modus wirkt erst beim nächsten Start der KI — laufende Sitzungen werden nicht umgeschaltet.

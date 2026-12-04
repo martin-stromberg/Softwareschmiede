@@ -420,7 +420,7 @@ public sealed class PromptScheduleDispatchService : IDisposable
     /// <returns><c>true</c>, wenn der Prompt zugestellt wurde; <c>false</c>, wenn der Plan auf eine Session wartet.</returns>
     private async Task<bool> SendPromptAsync(Guid workItemId, string promptText, bool redelivery, ScheduledPromptInfo recordReference)
     {
-        var session = _aiService.GetTerminalSession(workItemId);
+        var session = _aiService.GetCliSession(workItemId);
         if (session is null)
         {
             _logger.LogWarning(
