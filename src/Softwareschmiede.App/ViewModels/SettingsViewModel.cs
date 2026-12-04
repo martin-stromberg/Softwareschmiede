@@ -11,6 +11,7 @@ using Softwareschmiede.Domain.Entities;
 using Softwareschmiede.Domain.Enums;
 using Softwareschmiede.Domain.Interfaces;
 using Softwareschmiede.Domain.ValueObjects;
+using Softwareschmiede.Infrastructure.Data;
 using System.Windows.Input;
 
 namespace Softwareschmiede.App.ViewModels;
@@ -27,9 +28,12 @@ public sealed class SettingsViewModel : ViewModelBase, IDisposable
     // Windows-Umgebungsvariablen haben die Form %NAME%. Nach der Expansion verbleibende Vorkommen
     // sind nicht auflösbar; sie werden als Fehler statt als literaler Verzeichnisname interpretiert,
     // weil beides Zeichen-für-Zeichen ununterscheidbar ist und ein Tippfehler sonst still ein reales
-    // "%NAME%"-Verzeichnis erzeugen würde.
+    // "%NAME%"-Verzeichnis erzeugen würde. Der Variablenname ist nicht auf Wortzeichen beschränkt —
+    // bereits die Standardvariable %ProgramFiles(x86)% enthält Klammern; erkannt wird daher jedes
+    // vollständige Prozent-Paar. Einzelne Prozentzeichen ohne schließendes Paar (z. B. „100%" oder
+    // „C:\50% Rabatt\daten.db") erzeugen keinen Treffer und bleiben zulässig.
     private static readonly Regex UnexpandedEnvironmentVariablePattern = new(
-        @"%\w+%",
+        @"%[^%]+%",
         RegexOptions.Compiled | RegexOptions.CultureInvariant);
 
     /// <summary>Host-seitig deklariertes Limit-Feld für KI-Plugins; persistiert über
@@ -1054,16 +1058,35 @@ public sealed class SettingsViewModel : ViewModelBase, IDisposable
             return false;
         }
 
-        if (path.IndexOfAny(Path.GetInvalidPathChars()) >= 0)
+        var invalidPathCharIndex = path.IndexOfAny(Path.GetInvalidPathChars());
+        if (invalidPathCharIndex >= 0)
         {
-            ErrorMessage = "Der Datenbankpfad enthält ungültige Zeichen.";
+            ErrorMessage = $"Der Datenbankpfad enthält das Zeichen „{path[invalidPathCharIndex]}“, das in Windows-Pfaden nicht erlaubt ist. Bitte entfernen oder ersetzen Sie es.";
             return false;
         }
 
         var fileName = Path.GetFileName(path);
-        if (string.IsNullOrEmpty(fileName) || fileName.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
+        if (string.IsNullOrEmpty(fileName))
         {
-            ErrorMessage = "Der Dateiname des Datenbankpfads enthält ungültige Zeichen.";
+            ErrorMessage = "Der Datenbankpfad enthält keinen Dateinamen. Bitte geben Sie eine Datei mit der Endung „.db“ an.";
+            return false;
+        }
+
+        if (DatabaseFileNameValidator.FindInvalidFileNameCharacter(fileName) is { } invalidFileNameChar)
+        {
+            ErrorMessage = DatabaseFileNameValidator.BuildInvalidCharacterMessage(invalidFileNameChar);
+            return false;
+        }
+
+        if (DatabaseFileNameValidator.IsReservedDeviceFileName(fileName))
+        {
+            ErrorMessage = DatabaseFileNameValidator.BuildReservedDeviceNameMessage(fileName);
+            return false;
+        }
+
+        if (Directory.Exists(path))
+        {
+            ErrorMessage = $"Am Zielpfad „{path}“ existiert bereits ein Verzeichnis. Bitte wählen Sie einen anderen Speicherort oder Dateinamen.";
             return false;
         }
 

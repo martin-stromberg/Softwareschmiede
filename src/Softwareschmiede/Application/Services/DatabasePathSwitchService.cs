@@ -10,6 +10,7 @@ public sealed class DatabasePathSwitchService : IDatabasePathSwitchService
     // Testbare Seams (intern, ausschließlich für Tests — niemals im Produktivcode setzen).
     internal string? BaseDirectoryOverride;
     internal string? ConfigurationFilePathOverride;
+    internal string? ActivePathOverride;
 
     /// <inheritdoc/>
     public async Task<DatabasePathSwitchResult> PrepareSwitchAsync(
@@ -31,10 +32,25 @@ public sealed class DatabasePathSwitchService : IDatabasePathSwitchService
         var newEffectivePath = DatabasePathResolver.ResolvePath(
             baseDirectory, testDbPathOverride, candidateConfiguration);
 
+        // Prozessrealität als Kopierquelle: Solange ein gespeicherter Wechsel noch nicht durch
+        // einen Neustart wirksam ist, arbeitet die laufende Instanz mit dem bisherigen Pfad —
+        // die persistierte Zielkonfiguration wäre als Quelle dann eine Lüge (Daten lägen leer).
+        var activeProcessPath = ActivePathOverride ?? ActiveDatabasePath.Current ?? currentEffectivePath;
+
         // Normalisierter Gleichheitsvergleich (Selbstkopie-Schutz): Gleichheit auch bei abweichender
         // Schreibweise desselben physikalischen Pfads = "bereits am Ziel" — kein Wechsel, keine Kopie.
         if (ArePathsEqual(currentEffectivePath, newEffectivePath))
         {
+            // Ein ausstehender Kopierauftrag für dasselbe Ziel darf durch ein fachlich unverändertes
+            // erneutes Speichern nicht verworfen werden: Der Anwender kann den Neustart abgelehnt
+            // haben, dann ist der Wechsel noch nicht wirksam und der Auftrag weiterhin nötig.
+            // Ein Auftrag mit abweichendem Ziel ist dagegen zwangsläufig veraltet und entfällt.
+            if (currentConfiguration.PendingCopy?.TargetPath is not null
+                && ArePathsEqual(currentConfiguration.PendingCopy.TargetPath, newEffectivePath))
+            {
+                candidateConfiguration.PendingCopy = currentConfiguration.PendingCopy;
+            }
+
             return TrySaveConfiguration(candidateConfiguration, configurationFilePath, out var noChangeError, out var noChangeTechnicalDetails)
                 ? new DatabasePathSwitchResult { Status = DatabasePathSwitchStatus.NoChange }
                 : new DatabasePathSwitchResult
@@ -59,7 +75,7 @@ public sealed class DatabasePathSwitchService : IDatabasePathSwitchService
         }
 
         var targetDatabaseExists = File.Exists(newEffectivePath);
-        var sourceDatabaseExists = File.Exists(currentEffectivePath);
+        var sourceDatabaseExists = File.Exists(activeProcessPath);
 
         PendingDatabaseCopy? pendingCopy = null;
         if (!targetDatabaseExists && sourceDatabaseExists)
@@ -78,11 +94,20 @@ public sealed class DatabasePathSwitchService : IDatabasePathSwitchService
             {
                 pendingCopy = new PendingDatabaseCopy
                 {
-                    SourcePath = currentEffectivePath,
+                    SourcePath = activeProcessPath,
                     TargetPath = newEffectivePath,
                     TempCopyPath = newEffectivePath + ".copying-" + Guid.NewGuid().ToString("N"),
-                    PreviousMode = currentConfiguration.Mode,
-                    PreviousCustomPath = currentConfiguration.CustomPath
+                    // Rollback-Snapshot verkettet führen: Liegt bereits ein nicht abgearbeiteter
+                    // Kopierauftrag vor, beschreibt dessen Snapshot den Zustand, mit dem dieser
+                    // Prozess tatsächlich läuft — der Zwischenstand (persistierte, noch nicht
+                    // wirksame Zielkonfiguration) wäre als Rollback-Ziel ein Datenverlust-Verhalten.
+                    PreviousMode = currentConfiguration.PendingCopy?.PreviousMode ?? currentConfiguration.Mode,
+                    // Bewusst kein ??-Operator: Ein null-CustomPath ist im verketteten Snapshot ein
+                    // legitimer Wert (Automatic-Modus) und darf nicht als „fehlend" durch die
+                    // Zwischenkonfiguration ersetzt werden.
+                    PreviousCustomPath = currentConfiguration.PendingCopy is not null
+                        ? currentConfiguration.PendingCopy.PreviousCustomPath
+                        : currentConfiguration.CustomPath
                 };
             }
         }
@@ -146,10 +171,35 @@ public sealed class DatabasePathSwitchService : IDatabasePathSwitchService
         // GetInvalidPathChars enthält unter .NET auf Windows keine dateinamen-spezifischen
         // Zeichen wie '*' und '?'. Ohne diese Prüfung ließe sich ein unerzeugbarer Dateiname
         // persistieren; der nächste Start würde dann vor Erreichbarkeit der Einstellungs-UI scheitern.
+        // Alle reinen Namens-/Konfliktprüfungen laufen vor der Verzeichnisprobe, damit eine
+        // Ablehnung garantiert nichts im Dateisystem erzeugt.
         var targetFileName = Path.GetFileName(targetPath);
-        if (string.IsNullOrEmpty(targetFileName) || targetFileName.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
+        if (string.IsNullOrEmpty(targetFileName))
         {
-            errorMessage = "Der Dateiname des Datenbankpfads enthält ungültige Zeichen. Bitte prüfen Sie die Eingabe.";
+            errorMessage = "Der Datenbankpfad enthält keinen Dateinamen. Bitte geben Sie eine Datei mit der Endung „.db“ an.";
+            return false;
+        }
+
+        if (DatabaseFileNameValidator.FindInvalidFileNameCharacter(targetFileName) is { } invalidCharacter)
+        {
+            errorMessage = DatabaseFileNameValidator.BuildInvalidCharacterMessage(invalidCharacter);
+            return false;
+        }
+
+        // Windows-reservierte Gerätenamen (CON, NUL, COM1 …): GetInvalidFileNameChars deckt sie
+        // nicht ab, aber Windows wertet den Basisnamen vor der Endung aus — „CON.db" ist als
+        // reguläre Datei ebenso unerzeugbar wie „CON" und wäre eine unstartbare Konfiguration.
+        if (DatabaseFileNameValidator.IsReservedDeviceFileName(targetFileName))
+        {
+            errorMessage = DatabaseFileNameValidator.BuildReservedDeviceNameMessage(targetFileName);
+            return false;
+        }
+
+        // Ein Verzeichnis am Zielpfad passiert File.Exists unentdeckt, kann aber niemals als
+        // Datenbankdatei geöffnet/erzeugt werden — ebenfalls eine unstartbare Konfiguration.
+        if (Directory.Exists(targetPath))
+        {
+            errorMessage = $"Am Zielpfad „{targetPath}“ existiert bereits ein Verzeichnis. Bitte wählen Sie einen anderen Speicherort oder Dateinamen.";
             return false;
         }
 

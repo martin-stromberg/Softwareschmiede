@@ -237,6 +237,11 @@ public sealed partial class App : System.Windows.Application
             bootstrapConfiguration.Mode,
             dbPath);
 
+        // Prozessrealität festhalten: Dieser Pfad ist für die gesamte Prozesslaufzeit an den
+        // DbContext gebunden — auch dann, wenn die persistierte Konfiguration bereits einen
+        // noch nicht wirksamen neuen Zielpfad enthält (Wechsel gespeichert, Neustart abgelehnt).
+        ActiveDatabasePath.Set(dbPath);
+
         // Die kontrollierte Update-E2E-Umgebung aktiviert sich ausschließlich, wenn beide
         // Test-Umgebungsvariablen gesetzt sind und die referenzierte Konfiguration valide ist.
         // Bei gesetzter, aber ungültiger Konfiguration schlägt der Start mit klarer Diagnose fehl;

@@ -141,6 +141,9 @@ public partial class End2EndTest
             // Negativprüfung einer leeren Liste: Es gibt kein Projektelement, auf das positiv gewartet
             // werden könnte. Daher wird zuerst der Projektlisten-Container und dann das Verschwinden
             // des Ladeindikators abgewartet; erst danach ist die Liste als gerendert/aktualisiert lesbar.
+            // Der Indikator „Wird geladen..." hängt am Projektlisten-Ladezustand (IsLoading), der initial
+            // true ist und erst nach dem vollständigen ersten Befüllen von Projects false wird — sein
+            // Verschwinden beweist daher den abgeschlossenen Endzustand der Projektliste.
             var projectTiles = WaitForElement(mainWindow, cf => cf.ByAutomationId("ProjectTilesList"), Medium);
             WaitUntilGone(mainWindow, cf => cf.ByName("Wird geladen..."), Medium);
             Assert.Null(projectTiles.FindFirstDescendant(cf => cf.ByName(projectName)));

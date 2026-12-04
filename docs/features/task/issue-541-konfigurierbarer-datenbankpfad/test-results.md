@@ -1,178 +1,83 @@
-# Testergebnisse: Konfigurierbarer Datenbankpfad — Runde 3 (final)
+# Testergebnisse — Runde 4 (Fortsetzungslauf continue.md)
 
-**Gesamtstatus: Keine Fehler**
+- Zeitpunkt: 2026-12-04, Laufzeitfenster ca. 23:05–23:40 (Systemzeit, UTC+01:00)
+- Branch und Commit-ID: `task/issue-541-konfigurierbarer-datenbankpfad` @ `0a75b3cc` **mit den uncommitteten Fortsetzungslauf-Änderungen** (6 continue.md-Punkte: PendingCopy-Verlust, `%`-Regex, IsLoading-Binding, Zieldatei-Erzeugbarkeit/Gerätenamen, Dialog-Fokus/ENTER, handlungsorientierte Validierungsmeldungen)
+- Testumgebung: Windows-Desktop-Sandbox `DESKTOP-CM8OBSG`, .NET SDK 11.0.100, Debug-Build; `SOFTWARESCHMIEDE_SKIP_CONPTY_TESTS=1` bei allen Läufen (Sandbox-Auflage gemäß CLAUDE.md)
 
-Alle Iteration-3-Fixes (%-Variablen-Validierung, `GetInvalidFileNameChars`-Validierung beider Ebenen, inheritdoc-Fix, `IsCancel` im Drei-Wege-Dialog, bedingtes Warten statt `Thread.Sleep` im E2E) sind verifiziert: Formatprüfung und Vollbuild warnungsfrei, Regular-Lane vollständig grün (ein einzelner umgebungsbedingter Clipboard-Flake, im isolierten Wiederholungslauf grün — kein Feature-Bezug), OsInterface-Lane mit exakt den bereits dokumentierten Umgebungsflakes, der zentrale Feature-E2E im Volllauf bestanden und der neue sichtbare UI-Zustand (Validierungsfehlermeldung) per Screenshot nachgewiesen und sichtgeprüft.
+## Gesamtergebnis: Fehler vorhanden (1 nicht vor-dokumentierter Einzelfehler in der OsInterface-Lane, im Einzel-Wiederholungslauf grün — Einordnung unten)
 
-## Formatprüfung
+Alle Feature-Nachweise sind grün: Der Feature-E2E `General_DatabasePathSwitch_E2E` bestand im Volllauf, die Regular-Lane ist bis auf den bekannten Clipboard-Flake fehlerfrei, und sämtliche projektlisten-bezogenen E2E-Tests — die kritische Beobachtungsgröße der `IsLoading`-Änderung — sind bestanden.
 
-`dotnet format Softwareschmiede.slnx --verify-no-changes`
+## Format-Prüfung
 
-- **Status: Bestanden**
-- Exit-Code: `0`
-- Nachweis: `test-results/format-verify-r3-final.log`
+| Prüfung | Ergebnis | Nachweis |
+|---------|----------|----------|
+| `dotnet format Softwareschmiede.slnx --verify-no-changes` | Exit 0, keine Abweichungen | [format-verify-r4.log](test-results/format-verify-r4.log) |
 
 ## Build
 
-Vollständiger Build der gesamten Solution vor allen Testläufen (`dotnet build Softwareschmiede.slnx`).
-
-- **Status: Bestanden**
-- Fehler: `0`
-- Warnungen: `0`
-- Protokoll: `test-results/build-r3.log`
+`dotnet build Softwareschmiede.slnx` vor beiden Testlanes: **0 Warnungen, 0 Fehler** — [build-r4.log](test-results/build-r4.log). Kein `--no-build` verwendet; beide Läufe synchron (nicht im Hintergrund).
 
 ## Testläufe
 
-Alle `dotnet test`-Aufrufe erfolgten synchron abgewartet (niemals im Hintergrund gestartet und liegen gelassen; kein paralleler Build/Test während der Läufe) und mit `SOFTWARESCHMIEDE_SKIP_CONPTY_TESTS=1`, wie für diese Sandbox vorgeschrieben.
+| Lauf | Befehl | Exit-Code | Bestanden | Fehlgeschlagen | Übersprungen | Gesamt | Dauer | Nachweis |
+|------|--------|-----------|-----------|----------------|--------------|--------|-------|----------|
+| Regular-Lane | `SOFTWARESCHMIEDE_SKIP_CONPTY_TESTS=1 dotnet test src/Softwareschmiede.Tests/Softwareschmiede.Tests.csproj --filter "Category!=OsInterface"` | 1 | 3135 | 1 (bekannter Flake, s. u.) | 3 (plattformbedingt, erwartet) | 3139 | 3,9 min | [TRX](test-results/regular-lane-r4.trx), [Konsole](test-results/regular-lane-r4-console.log) |
+| OsInterface-Lane | selbiges Projekt, `--filter "Category=OsInterface"` | 1 | 86 | 1 (s. u.) | 5 (ConPTY-Sandbox-Skips, erwartet) | 92 | 22,9 min | [TRX](test-results/osinterface-lane-r4.trx), [Konsole](test-results/osinterface-lane-r4-console.log) |
+| Einzel-Rerun Clipboard-Flake | `--filter "FullyQualifiedName~OnPreviewKeyDown_MouseanchorThenShiftRight"` | 0 | 1 | 0 | 0 | 1 | 2,4 s | Konsolenausgabe unten dokumentiert |
+| Einzel-Rerun ScmEvents | `--filter "FullyQualifiedName~ScmEvents_RepositoryResolution_StaysWithinBudgetAndGates_OnRateLimit"` | 0 | 1 | 0 | 0 | 1 | 13,5 s | [Konsole](test-results/scmevents-rerun-r4-console.log) |
 
-### 1. Regular-Lane
-
-```powershell
-dotnet test src/Softwareschmiede.Tests/Softwareschmiede.Tests.csproj --filter "Category!=OsInterface"
-```
-
-| Kennzahl | Wert |
-|---|---:|
-| Gesamt | 3116 |
-| Bestanden | 3112 |
-| Fehlgeschlagen | 1 |
-| Übersprungen | 3 (dieselben plattformbedingten Skips wie in Runde 1/2: Linux-/macOS-spezifische Tests) |
-| Dauer | ca. 4,1 min |
-| Ergebnis | Lane formal rot durch 1 Flake — siehe Einordnung |
-
-Nachweise: `test-results/regular-lane-r3-final.trx`, `test-results/regular-lane-r3-final-console.log`
-
-Einordnung des einzelnen Fehlschlags:
-
-- **`TerminalControlTests.OnPreviewKeyDown_MouseanchorThenShiftRight_DrawsSelectionAndCopiesText`** (210 ms) — `Expected ClipboardTestHelper.GetTextWithRetry() to be "er" … but "" has a length of 0`. Der Test kopiert eine Terminal-Textauswahl über die **reale Windows-Zwischenablage** und liest sie zurück; die Fehlersignatur (leere Zwischenablage trotz Retry) ist der klassische Kontentions-/Timing-Fehler auf einer live genutzten Desktop-Sitzung.
-- **Flakiness direkt belegt:** Gefilterter Wiederholungslauf desselben Tests am selben Tag, gleicher Code, gleiche Umgebung, unmittelbar im Anschluss: **bestanden** (328 ms). Nachweise: `test-results/regular-lane-failurererun-r3.trx`, `test-results/regular-lane-failurererun-r3-console.log`.
-- **Kein Feature-Bezug:** Der Test prüft Terminal-Mausauswahl/Clipboard-Verhalten (`TerminalControlTests.KeyInput.cs`) — fachlich und code-seitig vollständig orthogonal zum Datenbankpfad-Feature; die Iteration-3-Änderungen berühren weder TerminalControl noch Clipboard-Code. In den Runden 1 und 2 war derselbe Test grün.
-- Der Implementierer-Bericht (3113 bestanden, 0 fehlgeschlagen, 3 übersprungen von 3116) ist damit konsistent: dieselbe Gesamtzahl, der eine Flake fiel nur in diesem Wiederholungs-Pflichtlauf an.
-
-### 2. OsInterface-Lane (vollständig, synchron abgewartet)
-
-```powershell
-dotnet test src/Softwareschmiede.Tests/Softwareschmiede.Tests.csproj --filter "Category=OsInterface"
-```
-
-| Kennzahl | Wert |
-|---|---:|
-| Gesamt | 92 |
-| Bestanden | 85 |
-| Fehlgeschlagen | 2 |
-| Übersprungen | 5 (ConPTY-Sandbox-Skips) |
-| Dauer | ca. 24,3 min |
-| Ergebnis | Lane rot — 2 Fehlschläge, siehe Einordnung unten |
-
-Nachweise: `test-results/osinterface-lane-r3.trx`, `test-results/osinterface-lane-r3-console.log`
-
-Einordnung der zwei Fehlschläge — beide gehören zu den drei aus den Runden 1/2 bekannten umgebungssensitiven Tests, mit exakt identischen Fehlersignaturen:
-
-1. **`E2E_RepositoryInitializationConfigTests.InitializationscriptConfiguration`** (13 s) — `Expected: "scripts/init.ps1" / Actual: "scripts/deploy.sh"` (identische Signatur wie Runde 1/2)
-2. **`End2EndTest.ReplayText_MarkAndCopyViaMouse_E2E`** (13 s) — „der Mausdrag muss im tatsächlichen Replay-Terminal eine deutlich sichtbare Auswahl-Hervorhebung zeichnen" (identische Signatur wie Runde 1/2)
-
-**Positiv-Befunde des Lanes:**
-
-- **`General_DatabasePathSwitch_E2E`: bestanden (31 s)** — der zentrale Feature-E2E (in Iteration 3 auf bedingtes Warten statt `Thread.Sleep` umgestellt) ist im vollständigen Pflichtlauf grün.
-- **`Simulator_PluginswitchProjectdefaultWorkitemstartAndNavigation_E2E`: bestanden (1,5 min)** — der dritte der drei bekannten Flakes fiel in dieser Runde **im Volllauf selbst nicht aus**. Das ist die stärkste mögliche Flakiness-Bestätigung: gleicher Code, gleiche Umgebung, mal rot (Runde 1/2), mal grün (Runde 3) ohne jede Änderung.
-- Die zwei vorbestehenden Baseline-Timeout-Fehler aus `inventory/tests.md` traten erneut **nicht** auf: `General_UpdateStartvarianten_E2E` (4 min) und `General_RepositoryAndWorkItems_E2E` (3,5 min) beide bestanden.
-
-### 3. Gezielter Wiederholungslauf der zwei Ausfälle (Flakiness-Prüfung, selbe Umgebung)
-
-Gefilterter Lauf beider fehlgeschlagenen Tests unmittelbar nach dem Pflichtlauf, ohne Veränderung an Code oder Umgebung:
-
-| Test | Ergebnis |
-|---|---|
-| `InitializationscriptConfiguration` | **Bestanden** |
-| `ReplayText_MarkAndCopyViaMouse_E2E` | Fehlgeschlagen — identische Signatur |
-
-Nachweise: `test-results/osinterface-failures-rerun-r3.trx`, `test-results/osinterface-failures-rerun-r3-console.log`
-
-Bewertung: Für `InitializationscriptConfiguration` ist die Flakiness damit erneut direkt belegt (gleicher Code, gleiche Umgebung, isoliert grün); der Test steht in keiner Code-Beziehung zum Datenbankpfad-Feature (Repository-Initialisierungsskript).
-
-### 4. Gezielter Einzeltest `ReplayText_MarkAndCopyViaMouse_E2E` mit Software-Rendering
-
-Wie in den Runden 1/2: Der Test prüft pixelbasiert eine sichtbar gerenderte Auswahl-Hervorhebung und ist damit inhärent renderingabhängig. Mit benutzerspezifisch temporär aktiviertem WPF-Software-Rendering (`HKCU\Software\Microsoft\Avalon.Graphics\DisableHWAcceleration=1`, anschließend entfernt und per Registry-Abfrage als entfernt verifiziert) ist der Einzeltest **bestanden** (13 s).
-
-Nachweise: `test-results/replaytext-swrender-r3.trx`, `test-results/replaytext-swrender-r3-console.log`
-
-Bewertung: reproduzierbar rot unter Hardware-Rendering in dieser Sandbox, reproduzierbar grün unter Software-Rendering — eine Umgebungs-/Rendering-Eigenschaft dieser Sandbox, in drei Iterationen stabil reproduziert, kein Feature-Bezug (Terminal-Replay-Rendering wird vom Datenbankpfad-Feature nicht berührt).
+Hinweis zur Ausführungsform: Die Lanes liefen jeweils als einzelner, ununterbrochener synchroner `dotnet test`-Prozess bis zum Ende; die Harness-Archivierung des Prozesses erfolgte erst nach dessen Abschluss. Zwischen den Lanes liefen keine parallelen Testprozesse.
 
 ## Fehlgeschlagene Tests
 
-Keine fehlgeschlagenen Tests mit Feature- oder Regressionsbezug. Die Umgebungsausfälle sind oben vollständig dokumentiert und jeweils durch bestandene Wiederholungsläufe als nicht-featurebedingt belegt — sie zählen nach der vorgegebenen Bewertungsregel nicht als Regression.
+### 1. Regular-Lane: `TerminalControlTests.OnPreviewKeyDown_MouseanchorThenShiftRight_DrawsSelectionAndCopiesText` — bekannter Umgebungsflake, keine Regression
 
-## E2E-Abdeckung
+- Fehlerbild im Volllauf: `Expected ClipboardTestHelper.GetTextWithRetry() to be "er" with a length of 2, but "" has a length of 0` — der dokumentierte Clipboard-Flake (leere Zwischenablage in der Sandbox).
+- Einzel-Wiederholungslauf: **Bestanden** in 472 ms (`Der Testlauf war erfolgreich. Gesamtzahl Tests: 1, Bestanden: 1`).
+- Einordnung: exakt der in der Aufgabe vor-dokumentierte Clipboard-Flake — **keine Regression**.
 
-Alle geplanten Szenarien laufen in der einen konsolidierten Testmethode `General_DatabasePathSwitch_E2E` (verkettete Phasen), die im vollständigen OsInterface-Pflichtlauf **bestanden** hat:
+### 2. OsInterface-Lane: `ScmEventsE2ETests.ScmEvents_RepositoryResolution_StaysWithinBudgetAndGates_OnRateLimit` — NICHT vor-dokumentiert, im Einzel-Rerun grün
 
-| Szenario | Test / Testklasse | Ergebnis |
-|---|---|---|
-| Happy Path: Wechsel mit Übernahme inkl. echtem Neustart, Datenbestand sichtbar | Phase in `General_DatabasePathSwitch_E2E` | Bestanden |
-| Frisch starten (Ablehnung der Kopie) | verkettete Phase | Bestanden |
-| Abbrechen im Drei-Wege-Dialog (inkl. Iteration-3-`IsCancel`-Verhalten) | verkettete Phase | Bestanden |
-| Zieldatei bereits vorhanden (keine Abfrage) | verkettete Phase | Bestanden |
-| Ungültiger/unbeschreibbarer Pfad (Validierungsfehlermeldung, kein Dialog/Neustart) | verkettete Phase | Bestanden |
-| Unverändertes Speichern ohne Wechsel/Dialog | verkettete Phase | Bestanden |
-| Rollback-Fehlermeldung nach fehlgeschlagener Kopie | erste Phase mit geseedeter Bootstrap-Konfiguration | Bestanden |
-| Geometrie des Drei-Wege-Dialogs (BoundingBox) | `AssertDialogContentWithinBounds` in den Dialog-Phasen | Bestanden |
-| BoundingBox der wirksamen Pfadanzeige innerhalb des Fensters | Phase 8, explizite Assertions | Bestanden |
-| Automatic-Modus ohne Pfadänderung über isolierte App-Kopie | Phase 8 | Bestanden |
-| Iteration-3-Änderung: bedingtes Warten statt `Thread.Sleep` | gesamte Methode läuft mit dem neuen Wartemechanismus | Bestanden (31 s im Volllauf) |
+- Fehlerbild im Volllauf: `System.TimeoutException : SCM-Fixture: kein Aufruf von 'repos/scm-owner/scm-e2e/issues/'` in `ScmE2EFixture.WaitForCallsAsync` (`ScmE2EFixture.cs:231`, ausgelöst an `E2E_ScmEvents.cs:859`) — der Test armiert das REST-Rate-Limit und wartet auf den nächsten Issues-Poll-Zyklus der App; unter der Volllauf-Parallellast kam dieser nicht innerhalb des Fixture-Zeitfensters.
+- Einzel-Wiederholungslauf: **Bestanden in 11 s** (Gesamtlauf 13,5 s) — [scmevents-rerun-r4-console.log](test-results/scmevents-rerun-r4-console.log).
+- Bezug zur Änderung: Der Test berührt die Projektlisten-UI **nicht** (kein `CreateProject`/`ProjectList`-Bezug in `E2E_ScmEvents.cs` — er prüft SCM-Polling-Budgets und Rate-Limit-Gates gegen ein HTTP-Fixture). Ein Zusammenhang mit der `IsLoading`-/Ladeindikator-Änderung oder den Datenbankpfad-Änderungen ist nicht erkennbar; das Fehlerbild (pollzyklusabhängiger Timeout unter Volllauf-Last vs. 11-s-Einzelbestand) ist lastabhängiges Timing.
+- **Ehrliche Einordnung nach dem vorgegebenen Bewertungsmaßstab:** Dieser Test steht weder auf der Flake-Liste noch in der Baseline-Fehlerliste — formal also kein freigegebener Flake. Da im Baseline-Lauf der Inventory nur 2 andere Tests fehlschlugen, ist dieser Fehler in dieser Form neu aufgetreten. Die Indizien (isolierter Bestand in 11 s, lastabhängiges Timeout ohne jeden Feature-Bezug) sprechen für Umgebungs-/Last-Flakiness statt Regression, ein vollständiger Gegenbeweis steht aber aus. **Empfehlung an den Orchestrierer: als nicht-vor-dokumentierten, vermutlich lastabhängigen Flake mit Rerun-Nachweis führen und ggf. in einer Wiederholung der OsInterface-Lane oder dem nächsten Zyklus beobachten.**
 
-## Reale End-to-End-Abnahme
+## Feature-Nachweise im Volllauf
 
-Die reale Abnahme erfolgte über den konsolidierten FlaUI-E2E-Test `General_DatabasePathSwitch_E2E` (reale `Softwareschmiede.App`-Prozesse, reale UI-Automation, echte Prozess-Neustarts, isolierte App-Kopie für den Automatic-Modus) sowie zusätzlich über eine manuell gestartete reale App-Instanz aus dem Build-Verzeichnis mit geseedeter Bootstrap-Konfiguration für den Screenshot-Nachweis der neuen Validierungsfehlermeldung (UI-Automation-gesteuert: echter Modus „Eigener Speicherort" aus der Bootstrap-Konfiguration, Pfad per ValuePattern auf `C:\daten\%TYP0%\softwareschmiede.db` gesetzt, „Speichern" per InvokePattern ausgelöst — die App validierte und blendete das Fehlerbanner ein).
+- **`General_DatabasePathSwitch_E2E`: Bestanden (27 s) in der vollen OsInterface-Lane** — die automatisierte reale End-to-End-Abnahme des Features ist damit im Volllauf nachgewiesen (Konsole: `Bestanden Softwareschmiede.Tests.E2E.End2EndTest.General_DatabasePathSwitch_E2E [27 s]`).
+- Die 5 Übersprungenen der OsInterface-Lane sind die erwarteten ConPTY-Sandbox-Skips (`ConPty_LifecycleAndReplay_E2E`, `ConPty_FurtherLifecycleScenarios_E2E`, `ConPty_SessionReattach_NoDoubleoutput_E2E`, `TerminalText_LiveMarkCopyAndKeepSelection_E2E`, `InitializationscriptExecution`) — dokumentiertes Umgebungsproblem, kein Feature-Bezug.
+- Die 3 Übersprungenen der Regular-Lane sind die plattformbedingten Dauer-Skips (Linux-/macOS-/Nicht-Windows-Fälle), unverändert zur Baseline.
 
-| Szenario | Durchgeführt über | Ergebnis |
-|---|---|---|
-| Happy Path inkl. echtem Neustart und Datenübernahme | `General_DatabasePathSwitch_E2E` (Volllauf) | Bestanden |
-| Alle übrigen Akzeptanzszenarien (siehe Tabelle oben) | ebendort | Bestanden |
-| Validierungsfehlermeldung bei nicht auflösbarer Umgebungsvariable (neuer sichtbarer UI-Zustand der Iteration 3) | real gestartete App-Instanz, UI-Automation, echte Bildschirm-Captures | Bestanden |
+## Projektlisten-bezogene Tests — besondere Prüfung wegen der `IsLoading`-Änderung
 
-## Sichtprüfung der Abnahme-Screenshots
+Die Fortsetzungslauf-Änderung betrifft die Projektliste allgemein (`ProjectListViewModel.IsLoading` initial `true`, neuer Ladeindikator-`TextBlock` in `ProjectListView.xaml`). Ergebnis der gezielten Prüfung aller projektlisten-/ladezustandsbezogenen Tests in beiden TRX:
 
-**Status: Alle geprüft, keine Defekte**
+- `General_RepositoryAndWorkItems_E2E` (nutzt `CreateAndOpenProject` intensiv; **in der Baseline fehlgeschlagen**): **Bestanden** in diesem Lauf.
+- `General_UpdateStartvarianten_E2E` (ebenfalls Baseline-Fehler): **Bestanden** in diesem Lauf.
+- Kein einziger Fehlschlag in beiden Lanes hat einen Projektlisten-, Ladeindikator- oder `IsLoading`-Bezug — die beiden Fehlschläge betreffen Clipboard bzw. SCM-Fixture-Polling.
+- **Befund: keine Auffälligkeiten — die `IsLoading`-Änderung zeigt keine erkennbare Regression in den projektlistenabhängigen E2E-Tests.**
 
-Iteration 3 änderte UI-relevant nur das `IsCancel`-Verhalten (nicht sichtbar) und die Validierungsmeldungen — daher genau ein ergänzender Screenshot des einzigen neuen sichtbaren UI-Zustands; die zentralen UI-Zustände (lange Pfadanzeige, Drei-Wege-Dialog, laienverständliche Labels) wurden in Runde 2 bereits nachgewiesen (`dbpath-r2-*.png`, unauffällig) und sind unverändert.
+Die beiden anderen vor-dokumentierten Umgebungsflakes (`ReplayText_MarkAndCopyViaMouse_E2E`, `Simulator_Pluginswitch…E2E`, `InitializationscriptConfiguration`) traten in diesem Lauf **nicht** auf.
 
-Für den Capture wurde wie in Runde 2 temporär benutzerspezifisches WPF-Software-Rendering aktiviert (`HKCU\Software\Microsoft\Avalon.Graphics\DisableHWAcceleration=1`); der Wert wurde nach Abschluss entfernt und die Entfernung per Registry-Abfrage verifiziert. Ein erster Capture-Versuch ohne Software-Rendering lieferte erwartungsgemäß leere/weiße Fensterinhalte (bekannte Sandbox-Eigenschaft) und wurde verworfen. Das Fenster stammt aus einem realen, eigens gestarteten App-Prozess (nur die eigene PID bedient und beendet).
+## Reale End-to-End-Abnahme und Sichtprüfung
 
-### `test-results/dbpath-r3-01-validierungsfehler-umgebungsvariable.png`
+Die automatisierte reale Abnahme ist der Feature-E2E (s. o., bestanden). Zusätzlicher Screenshot-Nachweis einer sichtbaren Fortsetzungslauf-Änderung — die neue handlungsorientierte Validierungsmeldung bei unzulässigem Zeichen im Dateinamen:
 
-Gezeigt wird die Einstellungsansicht (Tab **Allgemein**) einer real gestarteten App-Instanz nach Klick auf „Speichern" mit dem ungültigen Pfad `C:\daten\%TYP0%\softwareschmiede.db` im Modus **Eigener Speicherort**.
+- Durchführung: reale App aus dem Build-Verzeichnis gestartet (Test-Bootstrap, Modus „Eigener Speicherort"), per UI-Automation Pfad `C:\daten\test*datei.db` eingegeben, „Speichern" ausgelöst, Fehlerbanner capturet; nur die selbst gestartete PID beendet; Software-Rendering-Flag (`DisableHWAcceleration`) temporär gesetzt und im Anschluss entfernt — Skript [capture_validation_error_r4.py](test-results/capture_validation_error_r4.py), Lauf-Log [capture-validation-r4-console.log](test-results/capture-validation-r4-console.log).
+- Screenshot: [dbpath-r4-01-validierungsfehler-dateiname-zeichen.png](test-results/dbpath-r4-01-validierungsfehler-dateiname-zeichen.png)
+- Sichtprüfung (tatsächlich gesichtet): Das rote Fehlerbanner zeigt vollständig lesbar die neue konkrete Meldung **„Der Dateiname des Datenbankpfads enthält das Zeichen „\*", das in Windows-Dateinamen nicht erlaubt ist. Bitte entfernen oder ersetzen Sie es."** — das beanstandete Zeichen wird wie gefordert benannt und die Meldung ist handlungsorientiert. Das Banner liegt vollständig innerhalb der Inhaltsbreite, keine abgeschnittenen Texte oder Bedienelemente im sichtbaren Bereich; Layout der Einstellungsseite unverändert ordentlich. Am rechten Bildrand sind schmale Render-Fragmente sichtbar — Capture-Artefakt des Software-Renderings in dieser Sandbox (Fenster ragt teilweise über den sichtbaren Bildschirmbereich), kein Layout-Befund des Features. **Ergebnis: Unauffällig, sichtbare Wirkung nachgewiesen.**
 
-Sichtprüfung:
+Ergebnis reale Abnahme: **Bestanden** (automatisiert per Feature-E2E im Volllauf + Screenshot-Nachweis der geänderten Validierungsmeldung).
 
-- **Das rote Fehlerbanner zeigt die vollständige, in Iteration 3 neu eingeführte Validierungsmeldung: „Die Umgebungsvariable „%TYP0%" ist nicht definiert oder konnte nicht aufgelöst werden. Bitte prüfen Sie den Datenbankpfad."** — korrekte deutsche Typografie (Anführungszeichen unten/oben), keine abgeschnittenen Texte.
-- Das Banner erstreckt sich über die volle Inhaltsbreite und liegt vollständig innerhalb der Fenstergrenzen; nichts ragt über Container- oder Dialogränder hinaus.
-- Gruppe **Datenbank** mit vollständig lesbarem laienverständlichem Hilfetext und der Modus-ComboBox **Eigener Speicherort** sichtbar; Tabs (Allgemein/Automatisierung/Plugins/Promptvorlagen), Kopfbereich (Speichern/Verwerfen) und linke Navigation vollständig und unüberlappt.
-- Vertikaler Scrollbar am rechten Inhaltsrand zeigt normalen scrollbaren Inhalt — kein Overflow-Befund.
-- Keine Überlagerungen, keine Z-Ordnungs-Probleme, keine unleserlichen Elemente.
+## Abdeckungslücken / Dateien ohne Tests
 
-Ergebnis: **Unauffällig**
+Unverändert zur Vor-Runde: Die Fortsetzungslauf-Änderungen sind durch die 76 fokussierten Datenbankpfad-Tests (u. a. neue `DatabasePathConfigurationServiceTests`, erweiterte `DatabasePathSwitchServiceTests`, `SettingsViewModelDatabasePathTests`, `E2E_DatabasePathSettings`) abgedeckt; neue Produktivdateien (`DatabaseFileNameValidator`, `ActiveDatabasePath`) werden über die Service-/ViewModel-Tests mitgeprüft. Keine neue Abdeckungslücke festgestellt. (Coverage-Tooling wurde nicht zusätzlich ausgeführt — unverändert zur Vor-Runde.)
 
-## Zusammenfassung
+## Vergleich Baseline ↔ dieser Lauf
 
-- Formatprüfung: **bestanden** (Exit 0)
-- Vollbuild: **bestanden** (`0` Fehler, `0` Warnungen)
-- Regular-Lane: **3112/3113 ausgeführte Tests bestanden** (3 plattformbedingte Skips); der einzige Fehlschlag ist ein umgebungsbedingter Clipboard-Flake ohne Feature-Bezug, im isolierten Wiederholungslauf grün
-- OsInterface-Lane: `85` bestanden, `2` fehlgeschlagen, `5` übersprungen — beide Fehlschläge sind aus den Runden 1/2 bekannte umgebungssensitive Tests mit identischen Signaturen, allesamt durch bestandene Wiederholungsläufe als nicht-featurebedingt belegt; der dritte bekannte Flake (`Simulator_Pluginswitch…`) fiel in dieser Runde im Volllauf selbst nicht aus; beide Baseline-Timeout-Fehler traten nicht auf
-- Zentraler Feature-E2E `General_DatabasePathSwitch_E2E` (mit Iteration-3-Wartemechanismus): **bestanden im Volllauf** (31 s)
-- Alle Akzeptanzszenarien: **bestanden**
-- Sichtprüfung: **Screenshot geprüft, keine Defekte** — die neue Validierungsfehlermeldung ist vollständig und layoutsauber sichtbar
-- Coverage: wie in Runde 1/2 begründet nicht erhoben
-
-- Gesamt (Regular + OsInterface): 3208
-- Bestanden: 3197 (+ 2 in Wiederholungsläufen nachträglich als grün belegt)
-- Fehlgeschlagen (alle ohne Feature-/Regressionsbezug, jeweils als Umgebungsflake belegt): 3
-- Übersprungen: 8 (3 plattformbedingt + 5 ConPTY-Sandbox)
-
-## Testabdeckung
-
-**Abdeckung:** Nicht messbar (in Runde 1 begründeter Verzicht; unverändert)
-
-## Einschränkungen der Testumgebung
-
-- ConPTY-Tests wurden entsprechend den Projektregeln über `SOFTWARESCHMIEDE_SKIP_CONPTY_TESTS=1` sauber übersprungen (dokumentierte Sandbox-Einschränkung, keine Produktivlücke).
-- Screenshots und renderingabhängige Tests erfordern in dieser Sandbox temporäres WPF-Software-Rendering; der Registry-Wert wurde nach allen Arbeiten entfernt und die Entfernung verifiziert.
+| Lane | Baseline (inventory/tests.md) | Dieser Lauf |
+|------|-------------------------------|-------------|
+| Regular | 3053 bestanden, 0 Fehler, 3 Skips | 3135 bestanden, 1 Fehler (= vor-dokumentierter Clipboard-Flake, Rerun grün), 3 Skips |
+| OsInterface | 84 bestanden, 2 Fehler (`General_UpdateStartvarianten_E2E`, `General_RepositoryAndWorkItems_E2E`), 5 Skips | 86 bestanden, 1 Fehler (`ScmEvents…RateLimit`, Rerun grün), 5 Skips — **beide Baseline-Fehler diesmal bestanden** |

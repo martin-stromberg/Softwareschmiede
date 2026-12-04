@@ -2,37 +2,73 @@
 
 ## Ergebnis
 
-**Status:** Befunde vorhanden
+**Status:** Keine Befunde
 
 ## Befunde
 
-### DatabaseCopyDecisionDialog.xaml (Drei-Wege-Dialog „Datenbankübernahme")
+Keine. Dies ist ein Fortsetzungslauf (Runde 4): Beide Befunde aus Runde 3 (`review-usability.3.md`) sind behoben, und die vier im Fortsetzungsauftrag benannten neuen/geänderten Aspekte sind aus Anwendersicht unauffällig. Die Nachweise im Einzelnen:
 
-- **Erreichbarkeit** — Die im XAML-Kommentar (`DatabaseCopyDecisionDialog.xaml:45-47`) dokumentierte Schutzabsicht „kein IsDefault, damit keine der drei Alternativen versehentlich allein durch ENTER ausgelöst wird" wird durch das tatsächliche WPF-Tastaturverhalten nicht erreicht: Nach Microsoft-Dokumentation zu `ButtonBase` löst ENTER den Click aus, **sobald eine Schaltfläche den Fokus hat** — unabhängig von `IsDefault`. Da „Übernehmen" als erste Schaltfläche in der Tab-Reihenfolge (`DatabaseCopyDecisionDialog.xaml:35`) den initialen Fokus erhält, genügt ein einziges, unbedachtes ENTER unmittelbar nach dem Öffnen des Dialogs, um die Datenbankkopie inklusive anschließendem Neustart auszulösen. Muskelgedächtnis-ENTER („Dialog mit ENTER bestätigen") ist bei Laien ein realistisches Verhalten, und der Fokusrahmen ist für Mausanwender gar nicht sichtbar. Die Konsequenz ist glücklicherweise die mildeste der drei Optionen (Kopie statt Verschieben, Quelle bleibt erhalten, Wechsel ist über die Einstellungen umkehrbar) — trotzdem ist die ENTER-Wirkung derzeit ein nicht beabsichtigtes, undokumentiertes Verhalten statt einer bewussten Designentscheidung. Positiv: ESC = Abbrechen über `IsCancel=True` ist konsistent zum Fenster-Schließen (X-Schaltfläche, deren Initialwert ebenfalls `Cancel` ist, `WpfDialogService.cs:40`) und damit die sichere, eindeutige Tastatur-Abbruchmöglichkeit.
+### Nachprüfung der Altbefunde aus Runde 3
 
-  Empfehlung: Die ENTER-Wirkung zu einer bewussten Entscheidung machen — entweder (a) initialen Fokus explizit auf „Abbrechen" setzen oder ENTER im Dialog explizit ignorieren, damit die dokumentierte Schutzabsicht tatsächlich gilt, oder (b) den Ist-Zustand als gewollt akzeptieren und den Kommentar korrigieren: ENTER auf der ersten/fokussierten Schaltfläche „Übernehmen" ist fachlich vertretbar, weil die Kopie nicht-destruktiv ist. Variante (a) ist aus Usability-Sicht vorzuziehen, weil der Dialog bewusst drei unterschiedliche Datenkonsequenzen anbietet und eine versehentliche Auslösung auch eines reversiblen Wechsels den Anwender verwirrt (unerwarteter Neustart-Dialog).
+**1. Drei-Wege-Dialog: ENTER-Verhalten (Altbefund „Erreichbarkeit") — behoben.**
 
-### SettingsViewModel.cs / DatabasePathSwitchService.cs (Validierung ungültiger Zeichen)
+Der initiale Fokus liegt jetzt explizit auf „Abbrechen" (`DatabaseCopyDecisionDialog.xaml.cs:21`: `Loaded += (_, _) => CancelButton.Focus();`). Damit ist das Tastaturverhalten jetzt konsistent und sicher:
 
-- **Unerklärte Blockade** — Die Meldungen „Der Datenbankpfad enthält ungültige Zeichen." (`SettingsViewModel.cs:1059`) und „Der Dateiname des Datenbankpfads enthält ungültige Zeichen." (`SettingsViewModel.cs:1066`, in der Service-Variante mit „Bitte prüfen Sie die Eingabe.", `DatabasePathSwitchService.cs:152`) nennen weder das beanstandete Zeichen noch welche Zeichen in Windows-Dateinamen überhaupt verboten sind (`*`, `?`, `"`, `<`, `>`, `|`). Eine nicht-technische Anwenderin kennt die Windows-Dateinamen-Regeln typischerweise nicht und kann aus der Meldung nicht ableiten, *was* sie an ihrer Eingabe ändern muss — sie muss raten. Das ist inkonsistent zur direkt benachbarten Umgebungsvariablen-Meldung (`SettingsViewModel.cs:1047`), die vorbildlich den konkreten beanstandeten Wert nennt („Die Umgebungsvariable „%XYZ%" …"), und zur sonstigen Validierung, die jeweils die konkrete Korrektur benennt („muss ein absoluter Pfad sein", „Endung „.db"").
+- **ENTER unmittelbar nach dem Öffnen** löst die folgenloseste Option „Abbrechen" aus — kein unbeabsichtigter Kopiervorgang, kein unerwarteter Neustart. Muskelgedächtnis-ENTER ist damit entschärft.
+- **ESC** wirkt über `IsCancel=True` (`DatabaseCopyDecisionDialog.xaml:55`) identisch — dieselbe Option wie ENTER und wie das Fenster-Schließen (X). Alle drei „schnellen" Tastatur-/Fensterwege konvergieren jetzt auf ein und dieselbe sichere Konsequenz: nichts passiert, die Felder werden auf den gespeicherten Stand zurückgesetzt, die ehrliche Meldung „Settings gespeichert. Der Datenbankpfad wurde nicht geändert." (`SettingsViewModel.cs:1172`) erklärt den Zustand.
+- Wer bewusst per Tab zu „Übernehmen" oder „Frisch starten" navigiert und dann ENTER drückt, handelt deliberat — das ist Standard-Tastaturverhalten und kein Risiko.
+- Der XAML-Kommentar (`DatabaseCopyDecisionDialog.xaml:45-50`) beschreibt das tatsächliche Verhalten jetzt korrekt (kein `IsDefault`, weil ENTER in WPF den fokussierten Button unabhängig davon auslöst; initialer Fokus daher im Code-behind auf „Abbrechen").
 
-  Empfehlung: Das konkrete ungültige Zeichen in der Meldung benennen, z. B. „Der Dateiname enthält das Zeichen „?", das in Windows-Dateinamen nicht erlaubt ist. Bitte entfernen oder ersetzen Sie es." — damit ist die Meldung ohne technisches Vorwissen handlungsorientiert.
+**2. Validierungsmeldungen ohne konkrete Korrekturhilfe (Altbefund „Unerklärte Blockade") — behoben.**
+
+Die Meldungen benennen jetzt durchgehend das konkrete beanstandete Element und die Korrektur:
+
+- Ungültiges Zeichen im Pfadanteil: „Der Datenbankpfad enthält das Zeichen „X", das in Windows-Pfaden nicht erlaubt ist. Bitte entfernen oder ersetzen Sie es." (`SettingsViewModel.cs:1064`)
+- Ungültiges Zeichen im Dateinamen: „Der Dateiname des Datenbankpfads enthält das Zeichen „X", das in Windows-Dateinamen nicht erlaubt ist. Bitte entfernen oder ersetzen Sie es." (`DatabaseFileNameValidator.cs:39`) — identisch in UI-Validierung (`SettingsViewModel.cs:1077`) und Service-Prüfung (`DatabasePathSwitchService.cs:185`), keine divergierenden Texte mehr.
+- Die Meldung ist ohne technisches Vorwissen handlungsorientiert: Die Anwenderin muss die Windows-Dateinamen-Regeln nicht kennen, sie sieht das konkrete Zeichen in ihrer eigenen Eingabe und weiß, was zu tun ist. Das ist jetzt konsistent zur vorbildlichen Umgebungsvariablen-Meldung.
+
+### Nachprüfung der neuen Aspekte dieses Laufs
+
+**3. Neue Meldung zu Gerätenamen (CON.db etc.) — unauffällig.**
+
+„Der Dateiname „CON.db" ist in Windows nicht als Datei verwendbar, weil „CON" ein reservierter Gerätename ist. Bitte wählen Sie einen anderen Dateinamen." (`DatabaseFileNameValidator.cs:43`). Der Begriff „reservierter Gerätename" ist technisch, aber die Meldung erfordert kein Verständnis des Begriffs: Sie nennt den konkreten eigenen Dateinamen, benennt den beanstandeten Namensbestandteil und gibt eine eindeutige, sofort ausführbare Handlungsanweisung (anderen Dateinamen wählen). Betroffen ist ohnehin nur ein Anwender, der seine Datei bewusst „CON" o. ä. nennt — ein seltener, klar abgegrenzter Fall.
+
+**4. Neue Meldung „Verzeichnis am Zielort" — unauffällig.**
+
+„Am Zielpfad „…" existiert bereits ein Verzeichnis. Bitte wählen Sie einen anderen Speicherort oder Dateinamen." (`SettingsViewModel.cs:1089`, konsistent `DatabasePathSwitchService.cs:202`). Laienverständlich (jeder Windows-Anwender kennt den Unterschied Datei/Ordner), nennt den konkreten eigenen Pfad und die Korrektur. Der angezeigte Pfad ist hier die für die Korrektur nötige Information, keine interne Kennung.
+
+**5. „Wirksamer Pfad"-Semantik (Prozessrealität vs. Zielkonfiguration) — unauffällig.**
+
+Die Anzeige „Wirksamer Pfad" zeigt den Pfad, mit dem die laufende Instanz tatsächlich arbeitet (`DatabasePathConfigurationService.cs:19-26`: `ActiveDatabasePath.Current` vor der persistierten Konfiguration), das Eingabefeld die geplante Zielkonfiguration. Diese Differenz ist aus Anwendersicht verständlich und ehrlich, weil drei unabhängige Texte sie erklären und verstärken:
+
+- Der Erklärtext direkt über der Einstellungsgruppe: „Eine Änderung wird erst nach einem Neustart wirksam; Sie können direkt neu starten oder später selbst neu starten." (`SettingsView.xaml:335`)
+- Das Label selbst: „Wirksamer Pfad" (`SettingsView.xaml:371`) ist wörtlich korrekt — es ist eben gerade nicht „konfigurierter Pfad".
+- Nach dem Speichern ohne Neustart die Erfolgsmeldung: „Settings gespeichert. Der neue Datenbankpfad wird beim nächsten Start der Anwendung wirksam." (`SettingsViewModel.cs:1183`), ergänzt durch den Neustart-Dialog „Dieses Fenster arbeitet bis dahin mit dem bisherigen Datenbestand." (`SettingsViewModel.cs:1179`)
+
+Der Anwender, der die Einstellungen vor dem Neustart erneut öffnet, sieht im Feld seinen gewählten Zielpfad (die gespeicherte, wirksam werdende Konfiguration — korrekt) und darunter den noch wirksamen alten Pfad (die Prozessrealität — korrekt). Beide Angaben sind wahr; die Differenz ist durch die genannten Texte erklärt. Die Alternative (die Anzeige auf den Zielpfad umstellen) wäre die schlechtere Lösung, weil sie über den tatsächlichen Datenbestand täuschen würde — gerade im Dialog „Soll die bisherige Datenbank „{alter Pfad}" übernommen werden?" (`SettingsViewModel.cs:1142`) ist der reale alte Pfad die entscheidungsrelevante Information.
+
+**6. Neuer Ladeindikator in der Projektliste — unauffällig, keine problematische Doppelanzeige.**
+
+Beim initialen Laden können zeitgleich zwei Texte „Wird geladen…" sichtbar sein (`ProjectListView.xaml:42` an `IsLoading` für die Projektkacheln, `ProjectListView.xaml:136` an `IsLoadingRepositories` im Panel „Unzugeordnete Repositories"; beide Ladevorgänge laufen parallel per `Task.WhenAll`, `ProjectListViewModel.cs:158-160`). Das ist aus Anwendersicht vertretbar: Die beiden Indikatoren sind räumlich getrennt und jeweils genau dort positioniert, wo anschließend der zugehörige Inhalt erscheint — der untere steht zudem innerhalb des beschrifteten Panels „Unzugeordnete Repositories" und ist damit eindeutig zugeordnet. Der obere Indikator steht an der Stelle der noch leeren Kachelliste; was dort lädt, ergibt sich aus dem anschließend erscheinenden Inhalt. Keine der beiden Anzeigen ist ein Endlosspinner: Beide werden in `finally`-Blöcken zurückgesetzt (`ProjectListViewModel.cs:178,203`), auch im Fehlerfall verschwindet der Indikator also garantiert, und ein Ladefehler der Projektliste erzeugt zusätzlich eine sichtbare Fehlermeldung. Der identische Wortlaut ist ein kosmetischer Gleichklang, keine Sackgasse und keine Fehlinformation — unterhalb der Befundschwelle.
 
 ## Geprüfte Interaktionen
 
 Liste der aus der Anforderung geprüften Benutzerinteraktionen:
 
-- Datenbankpfad-Konfiguration in den Einstellungen finden und den Modus auswählen → unauffällig (unverändert zu Runde 2: laienverständliche Labels „Automatisch getrennt"/„Eigener Speicherort", ausführlicher Erklärtext in `SettingsView.xaml:335`)
-- Spezifischen Datenbankpfad angeben bzw. ändern → unauffällig (kopierfertiges Beispiel `%LocalAppData%\Softwareschmiede\softwareschmiede.db` direkt unter dem Eingabefeld, `SettingsView.xaml:361-365`)
-- Pfad mit nicht definierter Umgebungsvariable eingeben (neu in Iteration 3) → unauffällig: Die Meldung „Die Umgebungsvariable „%XYZ%" ist nicht definiert oder konnte nicht aufgelöst werden. Bitte prüfen Sie den Datenbankpfad." (`SettingsViewModel.cs:1044-1049`) nennt die konkrete nicht auflösbare Variable — verständlich und ausreichend handlungsorientiert, zumal der Begriff „Umgebungsvariablen" bereits im Hilfetext unter dem Eingabefeld eingeführt wird und nur Anwender betroffen sind, die selbst %-Syntax eingegeben haben. Einzelne %-Zeichen bleiben zulässig: Das Muster `%\w+%` (`SettingsViewModel.cs:31-33`) erfordert Wortzeichen *und* ein schließendes Prozentzeichen, sodass Pfade wie `C:\50% Rabatt\daten.db` unverändert passieren; der legitime Restfall eines Verzeichnisses, das zufällig exakt `%name%` heißt, ist ein bewusst dokumentierter, seltener Kompromiss.
-- Pfad mit ungültigen Zeichen eingeben (neu in Iteration 3) → **Befund vorhanden** (siehe oben: Zeichen wird nicht benannt, keine Korrekturhilfe)
-- Änderung über „Speichern" bestätigen → unauffällig (Datenbankpfad-Wechsel wird zuletzt abgearbeitet, sodass alle übrigen Einstellungen bereits persistiert sind, `SettingsViewModel.cs:1006-1008`)
-- Wechseldialog „bisherige Datenbank übernehmen?" beantworten → unauffällig: Die drei Optionen „Übernehmen"/„Frisch starten"/„Abbrechen" werden im Nachrichtentext jeweils mit ihrer Konsequenz in einem Satz erklärt (`SettingsViewModel.cs:1118-1123`); der genannte Quellpfad ist hier keine interne Kennung, sondern die für die Entscheidung nötige Information
-- Wechseldialog per Tastatur bedienen (neu in Iteration 3: IsCancel/kein IsDefault) → **Befund vorhanden** (siehe oben: ENTER wirkt entgegen der dokumentierten Schutzabsicht; ESC-Abbrechen selbst ist korrekt und konsistent)
-- Wechsel im Drei-Wege-Dialog abbrechen → unauffällig (Felder werden auf gespeicherten Stand zurückgesetzt, ehrliche Meldung „Settings gespeichert. Der Datenbankpfad wurde nicht geändert.", `SettingsViewModel.cs:1144-1149`)
-- Neustart-Entscheidung treffen → unauffällig (echte Ja/Nein-Frage, beide Zweige erklärt und wirksam; Fehlermeldung bei fehlgeschlagenem Neustart nennt manuelle Alternative, `SettingsViewModel.cs:1155-1166`)
-- Fehlschlag der Datenbankübernahme nach dem Neustart verstehen → unauffällig (verständliche Handlungsanleitungen je Ursache, Systemzustand „bisherige Konfiguration beibehalten" erklärt, technische Details nur im Protokoll, `App.xaml.cs:166-183`)
-- Zielpfad nicht beschreibbar → unauffällig (handlungsorientiert: „Bitte wählen Sie einen anderen Speicherort oder prüfen Sie die Berechtigungen.", `DatabasePathSwitchService.cs:164`; der konkrete Verzeichnispfad ist hier sinnvolle Information, keine interne Kennung)
+- Datenbankpfad-Konfiguration in den Einstellungen finden und den Modus auswählen → unauffällig (unverändert: laienverständliche Labels, ausführlicher Erklärtext in `SettingsView.xaml:335`, inklusive des neuen Hinweises zu parallel geöffneten Fenstern)
+- Spezifischen Datenbankpfad angeben bzw. ändern → unauffällig (kopierfertiges Beispiel direkt unter dem Eingabefeld, `SettingsView.xaml:361`)
+- Pfad mit nicht definierter Umgebungsvariable eingeben → unauffällig (unverändert zu Runde 3: konkrete Variable wird benannt, `SettingsViewModel.cs:1051`)
+- Pfad mit ungültigen Zeichen eingeben → unauffällig (**Altbefund behoben**: Zeichen wird jetzt benannt, handlungsorientierte Korrekturanweisung, `SettingsViewModel.cs:1064`, `DatabaseFileNameValidator.cs:39`)
+- Dateiname mit reserviertem Gerätenamen eingeben (neu) → unauffällig (`DatabaseFileNameValidator.cs:43`, verwendet in `SettingsViewModel.cs:1083` und `DatabasePathSwitchService.cs:194`)
+- Pfad angeben, an dem bereits ein Verzeichnis existiert (neu) → unauffällig (`SettingsViewModel.cs:1089`, `DatabasePathSwitchService.cs:202`)
+- „Wirksamer Pfad"-Anzeige vor dem Neustart interpretieren (neu) → unauffällig (Label wörtlich korrekt, Differenz durch drei Texte erklärt — siehe oben)
+- Änderung über „Speichern" bestätigen → unauffällig (unverändert: Datenbankpfad-Wechsel wird zuletzt abgearbeitet, `SettingsViewModel.cs:1010-1012`)
+- Wechseldialog „bisherige Datenbank übernehmen?" beantworten → unauffällig (unverändert: drei Optionen mit je einem erklärenden Satz zur Konsequenz, `SettingsViewModel.cs:1142-1145`)
+- Wechseldialog per Tastatur bedienen → unauffällig (**Altbefund behoben**: initialer Fokus auf „Abbrechen", ENTER/ESC/X konvergieren auf die folgenloseste Option, `DatabaseCopyDecisionDialog.xaml.cs:21`)
+- Wechsel im Drei-Wege-Dialog abbrechen → unauffällig (unverändert: Felder werden auf gespeicherten Stand zurückgesetzt, ehrliche Erfolgsmeldung, `SettingsViewModel.cs:1167-1172`)
+- Neustart-Entscheidung treffen → unauffällig (unverändert: echte Ja/Nein-Frage, beide Zweige erklärt; Fehlermeldung nennt manuelle Alternative, `SettingsViewModel.cs:1178-1189`)
+- Projektliste beim Start beobachten (neu: Ladeindikator) → unauffällig (positionsgebundene Indikatoren, garantiertes Verschwinden über `finally`, siehe oben)
+- Zielpfad nicht beschreibbar → unauffällig (unverändert: handlungsorientiert, `DatabasePathSwitchService.cs:214`)
 
 ## Geprüfte Dateien
 
@@ -41,8 +77,9 @@ Liste aller geprüften UI- und unmittelbar aktionswirksamen Dateien:
 - `src/Softwareschmiede.App/Views/SettingsView.xaml`
 - `src/Softwareschmiede.App/Views/DatabaseCopyDecisionDialog.xaml`
 - `src/Softwareschmiede.App/Views/DatabaseCopyDecisionDialog.xaml.cs`
+- `src/Softwareschmiede.App/Views/ProjectListView.xaml`
 - `src/Softwareschmiede.App/ViewModels/SettingsViewModel.cs`
-- `src/Softwareschmiede.App/ViewModels/DatabaseCopyDecisionDialogViewModel.cs`
-- `src/Softwareschmiede.App/Services/WpfDialogService.cs`
-- `src/Softwareschmiede.App/App.xaml.cs`
+- `src/Softwareschmiede.App/ViewModels/ProjectListViewModel.cs`
+- `src/Softwareschmiede/Infrastructure/Data/DatabaseFileNameValidator.cs`
 - `src/Softwareschmiede/Application/Services/DatabasePathSwitchService.cs`
+- `src/Softwareschmiede/Application/Services/DatabasePathConfigurationService.cs`

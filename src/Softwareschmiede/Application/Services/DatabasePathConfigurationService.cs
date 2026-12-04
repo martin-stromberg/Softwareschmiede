@@ -17,7 +17,10 @@ public sealed class DatabasePathConfigurationService : IDatabasePathConfiguratio
 
     /// <inheritdoc/>
     public string GetEffectiveDatabasePath()
-        => DatabasePathResolver.ResolvePath(
+        // Prozessrealität vor Konfigurationszustand: Solange ein gespeicherter Wechsel noch nicht
+        // durch einen Neustart wirksam ist, nutzt die laufende Instanz weiterhin den bisherigen
+        // Pfad — die Anzeige des „wirksamen Pfads" muss diese Realität abbilden, nicht das Ziel.
+        => ActiveDatabasePath.Current ?? DatabasePathResolver.ResolvePath(
             AppContext.BaseDirectory,
             Environment.GetEnvironmentVariable(TerminalSessionService.TestDatabasePathVariable),
             DatabasePathConfigurationStore.Load());

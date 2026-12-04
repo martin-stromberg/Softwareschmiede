@@ -105,9 +105,10 @@ public sealed class SettingsViewModelDatabasePathTests : IDisposable
     [InlineData("", "Pflichtfeld")]
     [InlineData("   ", "Pflichtfeld")]
     [InlineData("relativ\\daten.db", "absoluter Pfad")]
-    [InlineData("C:\\daten\\invalid|.db", "ungültige Zeichen")]
+    [InlineData("C:\\daten\\invalid|.db", "nicht erlaubt")]
     [InlineData("C:\\daten\\neu*.db", "Dateiname")]
     [InlineData("C:\\daten\\neu?.db", "Dateiname")]
+    [InlineData("C:\\daten\\CON.db", "reserviert")]
     [InlineData("C:\\daten\\database.sqlite", "Endung")]
     public async Task SaveAsync_ShouldRejectSyntacticallyInvalidCustomDatabasePath(string? path, string expectedMessagePart)
     {
@@ -341,5 +342,112 @@ public sealed class SettingsViewModelDatabasePathTests : IDisposable
 
         sut.ErrorMessage.Should().Contain("manuell neu");
         sut.SuccessMessage.Should().BeNull();
+    }
+
+    /// <summary>Umgebungsvariablen mit Nicht-Wort-Zeichen (z. B. Klammern wie in %ProgramFiles(x86)%)
+    /// werden nach der Expansion ebenso als unauflösbar erkannt wie einfache Namen — ein Tippfehler
+    /// darf nicht still als literales Verzeichnis enden.</summary>
+    [Fact]
+    public async Task SaveAsync_ShouldRejectUnexpandedEnvironmentVariable_WithParenthesesInName()
+    {
+        const string variableName = "SWS-DB-PATH-UNITTEST-UNDEF(x86)";
+        var previousValue = Environment.GetEnvironmentVariable(variableName);
+        Environment.SetEnvironmentVariable(variableName, null);
+        try
+        {
+            var configurationServiceMock = CreateConfigurationServiceMock();
+            var switchServiceMock = CreateSwitchServiceMock(new DatabasePathSwitchResult { Status = DatabasePathSwitchStatus.NoChange });
+            var dialogServiceMock = new Mock<IDialogService>();
+            var restartServiceMock = new Mock<IApplicationRestartService>();
+            var sut = CreateSut(configurationServiceMock, switchServiceMock, dialogServiceMock, restartServiceMock);
+            sut.SelectedDatabasePathMode = DatabasePathModeOption.ForMode(DatabasePathMode.Custom);
+            sut.CustomDatabasePath = $@"C:\%{variableName}%\daten\softwareschmiede.db";
+
+            await ExecuteSaveAsync(sut);
+
+            sut.ErrorMessage.Should().Contain("Umgebungsvariable").And.Contain($"%{variableName}%");
+            switchServiceMock.Verify(
+                s => s.PrepareSwitchAsync(
+                    It.IsAny<DatabasePathMode>(),
+                    It.IsAny<string?>(),
+                    It.IsAny<Func<Task<DatabaseCopyDecision>>>(),
+                    It.IsAny<CancellationToken>()),
+                Times.Never);
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(variableName, previousValue);
+        }
+    }
+
+    /// <summary>Mehrere unauflösbare Variablenmuster in einem Pfad werden erkannt; die Meldung nennt den ersten Treffer.</summary>
+    [Fact]
+    public async Task SaveAsync_ShouldRejectMultipleUnexpandedEnvironmentVariables()
+    {
+        var configurationServiceMock = CreateConfigurationServiceMock();
+        var switchServiceMock = CreateSwitchServiceMock(new DatabasePathSwitchResult { Status = DatabasePathSwitchStatus.NoChange });
+        var dialogServiceMock = new Mock<IDialogService>();
+        var restartServiceMock = new Mock<IApplicationRestartService>();
+        var sut = CreateSut(configurationServiceMock, switchServiceMock, dialogServiceMock, restartServiceMock);
+        sut.SelectedDatabasePathMode = DatabasePathModeOption.ForMode(DatabasePathMode.Custom);
+        sut.CustomDatabasePath = @"C:\%SWS_UNDEF_AA%\%SWS_UNDEF_BB%\softwareschmiede.db";
+
+        await ExecuteSaveAsync(sut);
+
+        sut.ErrorMessage.Should().Contain("Umgebungsvariable").And.Contain("%SWS_UNDEF_AA%");
+        switchServiceMock.Verify(
+            s => s.PrepareSwitchAsync(
+                It.IsAny<DatabasePathMode>(),
+                It.IsAny<string?>(),
+                It.IsAny<Func<Task<DatabaseCopyDecision>>>(),
+                It.IsAny<CancellationToken>()),
+            Times.Never);
+    }
+
+    /// <summary>Die Validierungsmeldung ungültiger Dateinamen-Zeichen nennt das beanstandete Zeichen
+    /// und eine konkrete Korrekturanweisung, damit Laien ohne Raten handeln können.</summary>
+    [Fact]
+    public async Task SaveAsync_ShouldNameInvalidCharacterInErrorMessage()
+    {
+        var configurationServiceMock = CreateConfigurationServiceMock();
+        var switchServiceMock = CreateSwitchServiceMock(new DatabasePathSwitchResult { Status = DatabasePathSwitchStatus.NoChange });
+        var dialogServiceMock = new Mock<IDialogService>();
+        var restartServiceMock = new Mock<IApplicationRestartService>();
+        var sut = CreateSut(configurationServiceMock, switchServiceMock, dialogServiceMock, restartServiceMock);
+        sut.SelectedDatabasePathMode = DatabasePathModeOption.ForMode(DatabasePathMode.Custom);
+        sut.CustomDatabasePath = @"C:\daten\neu?.db";
+
+        await ExecuteSaveAsync(sut);
+
+        sut.ErrorMessage.Should().Contain("„?“").And.Contain("nicht erlaubt");
+    }
+
+    /// <summary>Ein existierendes Verzeichnis am Zielpfad wird bereits in der UI-Validierung abgelehnt —
+    /// dort kann niemals eine Datenbankdatei entstehen.</summary>
+    [Fact]
+    public async Task SaveAsync_ShouldRejectCustomDatabasePath_WhenTargetIsExistingDirectory()
+    {
+        using var temp = new TempDirectory();
+        var directoryAsTarget = Path.Combine(temp.Path, "ziel.db");
+        Directory.CreateDirectory(directoryAsTarget);
+
+        var configurationServiceMock = CreateConfigurationServiceMock();
+        var switchServiceMock = CreateSwitchServiceMock(new DatabasePathSwitchResult { Status = DatabasePathSwitchStatus.NoChange });
+        var dialogServiceMock = new Mock<IDialogService>();
+        var restartServiceMock = new Mock<IApplicationRestartService>();
+        var sut = CreateSut(configurationServiceMock, switchServiceMock, dialogServiceMock, restartServiceMock);
+        sut.SelectedDatabasePathMode = DatabasePathModeOption.ForMode(DatabasePathMode.Custom);
+        sut.CustomDatabasePath = directoryAsTarget;
+
+        await ExecuteSaveAsync(sut);
+
+        sut.ErrorMessage.Should().Contain("Verzeichnis");
+        switchServiceMock.Verify(
+            s => s.PrepareSwitchAsync(
+                It.IsAny<DatabasePathMode>(),
+                It.IsAny<string?>(),
+                It.IsAny<Func<Task<DatabaseCopyDecision>>>(),
+                It.IsAny<CancellationToken>()),
+            Times.Never);
     }
 }

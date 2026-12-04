@@ -15,6 +15,10 @@ public partial class DatabaseCopyDecisionDialog : Window
         InitializeComponent();
         _viewModel = viewModel;
         DataContext = viewModel;
+        // ENTER löst in WPF den fokussierten Button aus (unabhängig von IsDefault). Damit ein
+        // unbedachtes ENTER unmittelbar nach dem Öffnen nicht eine der datenwirksamen Optionen
+        // auslöst, liegt der initiale Fokus auf der folgenlosen Abbruch-Option.
+        Loaded += (_, _) => CancelButton.Focus();
     }
 
     private void OnCopyClick(object sender, RoutedEventArgs e)

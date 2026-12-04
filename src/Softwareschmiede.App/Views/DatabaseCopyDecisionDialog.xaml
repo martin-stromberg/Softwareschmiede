@@ -44,8 +44,12 @@
                     Click="OnStartFreshClick" />
             <!-- IsCancel bildet ESC konsistent zum Fenster-Schließen als Abbruch ab. Bewusst kein
                  IsDefault: Die drei Alternativen haben unterschiedliche Datenkonsequenzen und sollen
-                 nicht versehentlich allein durch ENTER ausgelöst werden. -->
-            <Button Content="Abbrechen"
+                 nicht versehentlich allein durch ENTER ausgelöst werden. Da ENTER in WPF den
+                 fokussierten Button unabhängig von IsDefault auslöst, setzt das Code-behind den
+                 initialen Fokus auf „Abbrechen“ — die folgenloseste Option — statt auf dem ersten
+                 Button in der Tab-Reihenfolge. -->
+            <Button x:Name="CancelButton"
+                    Content="Abbrechen"
                     AutomationProperties.Name="DatabaseCopyDecisionCancel"
                     Width="110"
                     IsCancel="True"

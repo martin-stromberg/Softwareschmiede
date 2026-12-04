@@ -263,6 +263,170 @@ public sealed class DatabasePathSwitchServiceTests
         result.Status.Should().Be(DatabasePathSwitchStatus.InvalidTarget);
     }
 
+    /// <summary>Regression: Nach „Übernehmen" + abgelehntem Neustart darf ein erneutes fachlich
+    /// unverändertes Speichern (NoChange-Zweig) den ausstehenden Kopierauftrag nicht verwerfen —
+    /// sonst startet die nächste Instanz mit einer leeren Datenbank trotz „Übernehmen"-Wahl.</summary>
+    [Fact]
+    public async Task PrepareSwitch_ShouldPreservePendingCopy_WhenReSavingUnchangedTarget()
+    {
+        using var temp = new TempDirectory();
+        var (service, configPath) = CreateService(temp);
+        var sourcePath = CreateSourceDatabase(temp);
+        var targetPath = Path.Combine(temp.Path, "ziel", "neu.db");
+
+        // Ausgangslage herstellen: Wechsel mit „Übernehmen" ist gespeichert, der Neustart wurde
+        // abgelehnt — die Konfiguration enthält den Kopierauftrag, der Prozess läuft aber noch.
+        var firstResult = await service.PrepareSwitchAsync(DatabasePathMode.Custom, targetPath, () => Task.FromResult(DatabaseCopyDecision.CopyDatabase), TestContext.Current.CancellationToken);
+        firstResult.Status.Should().Be(DatabasePathSwitchStatus.RestartRequired);
+        var pendingBefore = DatabasePathConfigurationStore.Load(configPath).PendingCopy;
+        pendingBefore.Should().NotBeNull();
+
+        // Erneutes unverändertes Speichern — beispielsweise weil eine beliebige andere Einstellung
+        // gespeichert wird, ohne den Datenbankpfad anzufassen.
+        var callbackInvoked = false;
+        var secondResult = await service.PrepareSwitchAsync(DatabasePathMode.Custom, targetPath, () =>
+            {
+                callbackInvoked = true;
+                return Task.FromResult(DatabaseCopyDecision.CopyDatabase);
+            }, TestContext.Current.CancellationToken);
+
+        secondResult.Status.Should().Be(DatabasePathSwitchStatus.NoChange);
+        callbackInvoked.Should().BeFalse();
+        var reloaded = DatabasePathConfigurationStore.Load(configPath).PendingCopy;
+        reloaded.Should().NotBeNull("der ausstehende Kopierauftrag darf nicht verworfen werden");
+        reloaded!.SourcePath.Should().Be(sourcePath);
+        reloaded.TargetPath.Should().Be(targetPath);
+        reloaded.TempCopyPath.Should().Be(pendingBefore!.TempCopyPath);
+    }
+
+    /// <summary>Prozessrealität als Kopierquelle: Solange ein gespeicherter Wechsel noch nicht neu
+    /// gestartet ist, läuft der Prozess mit dem bisherigen Pfad — ein weiterer Wechsel muss diese
+    /// Quelle verwenden und den Rollback-Snapshot des ursprünglichen Auftrags verketten.</summary>
+    [Fact]
+    public async Task PrepareSwitch_ShouldUseActiveProcessPathAsCopySource_WhenSwitchStillPending()
+    {
+        using var temp = new TempDirectory();
+        var (service, configPath) = CreateService(temp);
+        var sourcePath = CreateSourceDatabase(temp);
+        var intermediateTarget = Path.Combine(temp.Path, "ziel-b", "neu.db");
+        var finalTarget = Path.Combine(temp.Path, "ziel-c", "neu.db");
+
+        // Erster Wechsel A→B mit Kopie (Rollback-Snapshot: Automatic/kein Custom-Pfad).
+        var firstResult = await service.PrepareSwitchAsync(DatabasePathMode.Custom, intermediateTarget, () => Task.FromResult(DatabaseCopyDecision.CopyDatabase), TestContext.Current.CancellationToken);
+        firstResult.Status.Should().Be(DatabasePathSwitchStatus.RestartRequired);
+
+        // Der Prozess läuft weiterhin auf A — das wird über die Active-Path-Seam abgebildet.
+        service.ActivePathOverride = sourcePath;
+
+        var reloadedBefore = DatabasePathConfigurationStore.Load(configPath);
+        reloadedBefore.PendingCopy.Should().NotBeNull();
+
+        // Zweiter Wechsel B→C vor dem Neustart: Quelle muss A (Prozessrealität) sein, nicht B
+        // (persistierte, noch nicht wirksame Zielkonfiguration — dort liegt keine Datenbank).
+        var result = await service.PrepareSwitchAsync(DatabasePathMode.Custom, finalTarget, () => Task.FromResult(DatabaseCopyDecision.CopyDatabase), TestContext.Current.CancellationToken);
+
+        result.Status.Should().Be(DatabasePathSwitchStatus.RestartRequired);
+        var reloaded = DatabasePathConfigurationStore.Load(configPath).PendingCopy;
+        reloaded.Should().NotBeNull();
+        reloaded!.SourcePath.Should().Be(sourcePath, "die Kopierquelle ist die Prozessrealität, nicht die Zielkonfiguration");
+        reloaded.TargetPath.Should().Be(finalTarget);
+        reloaded.PreviousMode.Should().Be(DatabasePathMode.Automatic, "der Rollback-Snapshot wird vom ursprünglichen Auftrag verkettet");
+        reloaded.PreviousCustomPath.Should().BeNull();
+    }
+
+    /// <summary>Ohne gesetzte Prozessrealität (Fallback) bleibt die aufgelöste Konfiguration die Quelle.</summary>
+    [Fact]
+    public async Task PrepareSwitch_ShouldFallBackToConfiguredPath_WhenNoActivePathKnown()
+    {
+        using var temp = new TempDirectory();
+        var (service, configPath) = CreateService(temp);
+        var sourcePath = CreateSourceDatabase(temp);
+        var targetPath = Path.Combine(temp.Path, "ziel", "neu.db");
+
+        var result = await service.PrepareSwitchAsync(DatabasePathMode.Custom, targetPath, () => Task.FromResult(DatabaseCopyDecision.CopyDatabase), TestContext.Current.CancellationToken);
+
+        result.Status.Should().Be(DatabasePathSwitchStatus.RestartRequired);
+        DatabasePathConfigurationStore.Load(configPath).PendingCopy!.SourcePath.Should().Be(sourcePath);
+    }
+
+    /// <summary>Ein existierendes Verzeichnis am Zielpfad passiert File.Exists unentdeckt, kann aber
+    /// niemals eine Datenbankdatei werden — die Validierung lehnt ab, bevor irgendetwas erzeugt wird.</summary>
+    [Fact]
+    public async Task PrepareSwitch_ShouldReportInvalidTarget_WhenTargetPathIsExistingDirectory()
+    {
+        using var temp = new TempDirectory();
+        var (service, configPath) = CreateService(temp);
+        CreateSourceDatabase(temp);
+        var targetPath = Path.Combine(temp.Path, "ziel", "neu.db");
+        Directory.CreateDirectory(targetPath);
+
+        var result = await service.PrepareSwitchAsync(DatabasePathMode.Custom, targetPath, () => Task.FromResult(DatabaseCopyDecision.CopyDatabase), TestContext.Current.CancellationToken);
+
+        result.Status.Should().Be(DatabasePathSwitchStatus.InvalidTarget);
+        result.ErrorMessage.Should().Contain("Verzeichnis");
+        Directory.GetFiles(temp.Path, ".write-probe-*", SearchOption.AllDirectories).Should().BeEmpty("die Ablehnung muss vor der Verzeichnisprobe erfolgen");
+        DatabasePathConfigurationStore.Load(configPath).Mode.Should().Be(DatabasePathMode.Automatic);
+    }
+
+    /// <summary>Windows-reservierte Gerätenamen sind auch mit Endung als reguläre Datei unerzeugbar
+    /// (Windows wertet den Basisnamen aus) und werden vor jeder Dateisystem-Erzeugung abgelehnt.</summary>
+    /// <param name="fileName">Der reservierte Dateiname.</param>
+    [Theory]
+    [InlineData("CON.db")]
+    [InlineData("nul.db")]
+    [InlineData("Com1.db")]
+    [InlineData("LPT9.db")]
+    [InlineData("AUX.db")]
+    [InlineData("prn.db")]
+    public async Task PrepareSwitch_ShouldReportInvalidTarget_WhenFileNameIsReservedDeviceName(string fileName)
+    {
+        using var temp = new TempDirectory();
+        var (service, configPath) = CreateService(temp);
+        CreateSourceDatabase(temp);
+        var targetPath = Path.Combine(temp.Path, "ziel", fileName);
+
+        var result = await service.PrepareSwitchAsync(DatabasePathMode.Custom, targetPath, () => Task.FromResult(DatabaseCopyDecision.CopyDatabase), TestContext.Current.CancellationToken);
+
+        result.Status.Should().Be(DatabasePathSwitchStatus.InvalidTarget);
+        result.ErrorMessage.Should().Contain("reserviert");
+        Directory.Exists(Path.Combine(temp.Path, "ziel")).Should().BeFalse("die Validierung muss vor der Verzeichnisprobe ablehnen");
+        DatabasePathConfigurationStore.Load(configPath).Mode.Should().Be(DatabasePathMode.Automatic);
+    }
+
+    /// <summary>Nicht reservierte ähnliche Namen bleiben zulässig (nur exakte Basisnamen sind Gerätenamen).</summary>
+    /// <param name="fileName">Ein zulässiger, ähnlich klingender Dateiname.</param>
+    [Theory]
+    [InlineData("conny.db")]
+    [InlineData("null.db")]
+    [InlineData("com10.db")]
+    [InlineData("softwareschmiede.db")]
+    public async Task PrepareSwitch_ShouldAcceptNonReservedSimilarFileNames(string fileName)
+    {
+        using var temp = new TempDirectory();
+        var (service, _) = CreateService(temp);
+        CreateSourceDatabase(temp);
+        var targetPath = Path.Combine(temp.Path, "ziel", fileName);
+
+        var result = await service.PrepareSwitchAsync(DatabasePathMode.Custom, targetPath, () => Task.FromResult(DatabaseCopyDecision.StartFresh), TestContext.Current.CancellationToken);
+
+        result.Status.Should().Be(DatabasePathSwitchStatus.RestartRequired);
+    }
+
+    /// <summary>Die Ablehnungsmeldung ungültiger Dateinamen-Zeichen nennt das beanstandete Zeichen.</summary>
+    [Fact]
+    public async Task PrepareSwitch_ShouldNameInvalidCharacterInErrorMessage()
+    {
+        using var temp = new TempDirectory();
+        var (service, _) = CreateService(temp);
+        CreateSourceDatabase(temp);
+        var targetPath = Path.Combine(temp.Path, "ziel", "neu?.db");
+
+        var result = await service.PrepareSwitchAsync(DatabasePathMode.Custom, targetPath, () => Task.FromResult(DatabaseCopyDecision.CopyDatabase), TestContext.Current.CancellationToken);
+
+        result.Status.Should().Be(DatabasePathSwitchStatus.InvalidTarget);
+        result.ErrorMessage.Should().Contain("„?“", "die Meldung muss das beanstandete Zeichen benennen");
+    }
+
     private static (DatabasePathSwitchService Service, string ConfigurationFilePath) CreateService(
         TempDirectory temp,
         bool seedConfigurationFile = false)

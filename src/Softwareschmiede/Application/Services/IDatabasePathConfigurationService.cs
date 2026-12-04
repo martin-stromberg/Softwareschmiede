@@ -14,6 +14,8 @@ public interface IDatabasePathConfigurationService
     /// <summary>Speichert die Bootstrap-Konfiguration atomar.</summary>
     void Save(DatabasePathConfiguration configuration);
 
-    /// <summary>Ermittelt den aktuell wirksamen Datenbankpfad mit denselben Eingaben wie beim Start.</summary>
+    /// <summary>Ermittelt den aktuell wirksamen Datenbankpfad. Das ist die Prozessrealität — der beim
+    /// Start dieses Prozesses tatsächlich gebundene Pfad — und nicht die persistierte Zielkonfiguration:
+    /// Ein gespeicherter, noch nicht neu gestarteter Wechsel ist noch nicht wirksam.</summary>
     string GetEffectiveDatabasePath();
 }
