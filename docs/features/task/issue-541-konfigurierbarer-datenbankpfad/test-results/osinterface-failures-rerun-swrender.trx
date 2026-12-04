@@ -1,0 +1,46 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<TestRun id="f9c8cf0d-19dc-4c46-9cb6-113a26b4b467" name="Martin@DESKTOP-CM8OBSG 2026-12-04 15:04:40" runUser="DESKTOP-CM8OBSG\Martin" xmlns="http://microsoft.com/schemas/VisualStudio/TeamTest/2010">
+  <Times creation="2026-12-04T15:04:40.6470978+01:00" queuing="2026-12-04T15:04:40.6470979+01:00" start="2026-12-04T15:04:23.1921301+01:00" finish="2026-12-04T15:06:20.5341441+01:00" />
+  <TestSettings name="default" id="68d7c7bd-6350-49e0-9e5f-dbeaac392109">
+    <Deployment runDeploymentRoot="Martin_DESKTOP-CM8OBSG_2026-12-04_15_04_40" />
+  </TestSettings>
+  <Results>
+    <UnitTestResult executionId="e158368d-93f6-49dc-84f1-e03e0901bac9" testId="30a93ab8-821c-8ff6-ee73-bfe841d50fc7" testName="Softwareschmiede.Tests.E2E.End2EndTest.ReplayText_MarkAndCopyViaMouse_E2E" computerName="DESKTOP-CM8OBSG" duration="00:00:13.1610000" startTime="2026-12-04T15:06:07.2857028+01:00" endTime="2026-12-04T15:06:20.4486140+01:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="e158368d-93f6-49dc-84f1-e03e0901bac9" />
+    <UnitTestResult executionId="16d6f9b4-7b55-46cd-bbdc-15fb9f4f1e58" testId="56d6b9b3-6592-685e-2686-a52667336e45" testName="Softwareschmiede.Tests.E2E.End2EndTest.Simulator_PluginswitchProjectdefaultWorkitemstartAndNavigation_E2E" computerName="DESKTOP-CM8OBSG" duration="00:01:26.6500000" startTime="2026-12-04T15:04:40.6344532+01:00" endTime="2026-12-04T15:06:07.2844155+01:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="16d6f9b4-7b55-46cd-bbdc-15fb9f4f1e58" />
+    <UnitTestResult executionId="fa385a81-9586-4d15-8745-e3dfe91ec532" testId="0ec65e8f-e0d4-893e-a4fb-eb3533f58f21" testName="Softwareschmiede.Tests.E2E.E2E_RepositoryInitializationConfigTests.InitializationscriptConfiguration" computerName="DESKTOP-CM8OBSG" duration="00:00:15.8400000" startTime="2026-12-04T15:04:24.7746672+01:00" endTime="2026-12-04T15:04:40.6237595+01:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="fa385a81-9586-4d15-8745-e3dfe91ec532" />
+  </Results>
+  <TestDefinitions>
+    <UnitTest name="Softwareschmiede.Tests.E2E.End2EndTest.Simulator_PluginswitchProjectdefaultWorkitemstartAndNavigation_E2E" storage="d:\repositories\softwareschmiede\cb07db64-f351-4ade-b264-9e71d18e7e2e\src\softwareschmiede.tests\bin\debug\net11.0-windows10.0.17763.0\softwareschmiede.tests.dll" id="56d6b9b3-6592-685e-2686-a52667336e45">
+      <Execution id="16d6f9b4-7b55-46cd-bbdc-15fb9f4f1e58" />
+      <TestMethod codeBase="D:\Repositories\softwareschmiede\cb07db64-f351-4ade-b264-9e71d18e7e2e\src\Softwareschmiede.Tests\bin\Debug\net11.0-windows10.0.17763.0\Softwareschmiede.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner3/netcore/" className="Softwareschmiede.Tests.E2E.End2EndTest" name="Simulator_PluginswitchProjectdefaultWorkitemstartAndNavigation_E2E" />
+    </UnitTest>
+    <UnitTest name="Softwareschmiede.Tests.E2E.End2EndTest.ReplayText_MarkAndCopyViaMouse_E2E" storage="d:\repositories\softwareschmiede\cb07db64-f351-4ade-b264-9e71d18e7e2e\src\softwareschmiede.tests\bin\debug\net11.0-windows10.0.17763.0\softwareschmiede.tests.dll" id="30a93ab8-821c-8ff6-ee73-bfe841d50fc7">
+      <Execution id="e158368d-93f6-49dc-84f1-e03e0901bac9" />
+      <TestMethod codeBase="D:\Repositories\softwareschmiede\cb07db64-f351-4ade-b264-9e71d18e7e2e\src\Softwareschmiede.Tests\bin\Debug\net11.0-windows10.0.17763.0\Softwareschmiede.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner3/netcore/" className="Softwareschmiede.Tests.E2E.End2EndTest" name="ReplayText_MarkAndCopyViaMouse_E2E" />
+    </UnitTest>
+    <UnitTest name="Softwareschmiede.Tests.E2E.E2E_RepositoryInitializationConfigTests.InitializationscriptConfiguration" storage="d:\repositories\softwareschmiede\cb07db64-f351-4ade-b264-9e71d18e7e2e\src\softwareschmiede.tests\bin\debug\net11.0-windows10.0.17763.0\softwareschmiede.tests.dll" id="0ec65e8f-e0d4-893e-a4fb-eb3533f58f21">
+      <Execution id="fa385a81-9586-4d15-8745-e3dfe91ec532" />
+      <TestMethod codeBase="D:\Repositories\softwareschmiede\cb07db64-f351-4ade-b264-9e71d18e7e2e\src\Softwareschmiede.Tests\bin\Debug\net11.0-windows10.0.17763.0\Softwareschmiede.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner3/netcore/" className="Softwareschmiede.Tests.E2E.E2E_RepositoryInitializationConfigTests" name="InitializationscriptConfiguration" />
+    </UnitTest>
+  </TestDefinitions>
+  <TestEntries>
+    <TestEntry testId="30a93ab8-821c-8ff6-ee73-bfe841d50fc7" executionId="e158368d-93f6-49dc-84f1-e03e0901bac9" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="56d6b9b3-6592-685e-2686-a52667336e45" executionId="16d6f9b4-7b55-46cd-bbdc-15fb9f4f1e58" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="0ec65e8f-e0d4-893e-a4fb-eb3533f58f21" executionId="fa385a81-9586-4d15-8745-e3dfe91ec532" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+  </TestEntries>
+  <TestLists>
+    <TestList name="Ergebnisse nicht in einer Liste" id="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestList name="Alle geladenen Ergebnisse" id="19431567-8539-422a-85d7-44ee4e166bda" />
+  </TestLists>
+  <ResultSummary outcome="Completed">
+    <Counters total="3" executed="3" passed="3" failed="0" error="0" timeout="0" aborted="0" inconclusive="0" passedButRunAborted="0" notRunnable="0" notExecuted="0" disconnected="0" warning="0" completed="0" inProgress="0" pending="0" />
+    <Output>
+      <StdOut>[xUnit.net 00:00:00.00] xUnit.net VSTest Adapter v4.0.1+0f7d528729 (64-bit .NET 11.0.0)&#xD;
+[xUnit.net 00:00:00.27]   Discovering: Softwareschmiede.Tests&#xD;
+[xUnit.net 00:00:01.10]   Discovered:  Softwareschmiede.Tests&#xD;
+[xUnit.net 00:00:01.25]   Starting:    Softwareschmiede.Tests&#xD;
+[xUnit.net 00:01:57.03]   Finished:    Softwareschmiede.Tests (ID = '11f79762d5c1998e1ad344a77bb4b3003241eca616ad902e93fec67f3d02caa9')&#xD;
+</StdOut>
+    </Output>
+  </ResultSummary>
+</TestRun>

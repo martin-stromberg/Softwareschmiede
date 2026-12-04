@@ -77,6 +77,28 @@ Die drei zyklischen Automatisierungsfunktionen werden auf der Registerkarte „A
 
 Bei der Zustellung wird zuerst der allgemeine, dann der zur Ereignisart passende Anhang mit einer Leerzeile getrennt angehängt (als eigenes `promptSuffix`-Feld im JSON-Prompt). Die Anhänge verändern weder den gespeicherten Ereignistext noch die Trigger-Prüfung; ein leerer spezifischer Anhang ersetzt den allgemeinen nicht.
 
+## Datenbankpfad konfigurieren (Bootstrap-Konfiguration)
+
+Die Datenbankpfad-Einstellung liegt ausnahmsweise **nicht** in der SQLite-Datenbank (`AppSetting`-Tabelle), sondern in einer dateibasierten Bootstrap-Konfiguration — die Pfadauflösung muss synchron vor dem Host-/DI-Aufbau und damit vor jeder Datenbankverbindung lesbar sein (Henne-Ei-Problem).
+
+**Ablageort:** `%LocalAppData%\Softwareschmiede\database-path-<installationshash>.json` — der Hash wird aus dem Installationsverzeichnis abgeleitet, sodass die Datei Update-Installationen überlebt und verschiedene Installationen (z. B. produktiv vs. Testversion) je eigene Konfiguration besitzen.
+
+| Einstellung (UI, Registerkarte „Allgemein", Abschnitt „Datenbank") | JSON-Feld | Standardwert | Wirkung |
+|-------------|-----------|--------------|---------|
+| Auswahlbox Modus „Automatisch getrennt (Standard)" / „Eigener Speicherort" | `mode` (`DatabasePathMode`: `0` = `Automatic`, `1` = `Custom`) | `Automatic` | Wirkt erst nach Neustart; `Automatic` = Trennung nach Release-Art (produktiv: `%LocalAppData%\Softwareschmiede\softwareschmiede.db`, RC/versionslos: Datenbank im Anwendungsverzeichnis) |
+| Textfeld „Datenbankdatei am eigenen Speicherort" | `customPath` | leer | Nur wirksam bei `mode = Custom`; absoluter Pfad auf `.db`-Datei, Umgebungsvariablen werden beim Speichern expandiert |
+| (intern, nicht editierbar) | `pendingCopy` | `null` | Ausstehende Kopie für den nächsten Start (`sourcePath`, `targetPath`, `tempCopyPath`, `previousMode`, `previousCustomPath` für den Rollback); wird nach erfolgreicher Abarbeitung entfernt |
+
+**Umgebungsvariablen:**
+
+| Variable | Pflicht | Beispielwert | Beschreibung |
+|----------|---------|--------------|--------------|
+| `SOFTWARESCHMIEDE_TEST_DB_PATH` | Nein | `C:\Temp\test.db` | Testinfrastruktur-Override mit höchster Priorität — verdrängt jede Konfiguration |
+| `SOFTWARESCHMIEDE_TEST_BOOTSTRAP_CONFIG_PATH` | Nein | `C:\Temp\bootstrap.json` | Test-Override für den Ablageort der Bootstrap-Konfiguration selbst |
+| `SOFTWARESCHMIEDE_RESTART_WAIT_PID` | Nein (intern) | `12345` | Vom Selbst-Neustart gesetzte PID der Altinstanz, auf deren Prozessende die Kopie bounded (60 s) wartet |
+
+**Hinweise:** Die Datei wird bei jedem Speichern atomar ersetzt (temporäre Schwesterdatei + Ersetzungs-Move); fehlende oder kaputte Dateien fallen auf `Automatic` zurück. Manuelle Eingriffe sind nicht vorgesehen — die Konfiguration wird über die Einstellungsseite gepflegt.
+
 ## Überprüfung
 
-Nach dem Speichern des Arbeitsverzeichnisses zeigt die Einstellungsseite den aufgelösten Pfad an. Ist ein Fallback aktiv, erscheint ein Hinweis mit dem Reason-Code.
+Nach dem Speichern des Arbeitsverzeichnisses zeigt die Einstellungsseite den aufgelösten Pfad an. Ist ein Fallback aktiv, erscheint ein Hinweis mit dem Reason-Code. Die Datenbankpfad-Einstellung lässt sich über die schreibgeschützte Zeile „Wirksamer Pfad:" im Abschnitt „Datenbank" der Registerkarte „Allgemein" prüfen — sie zeigt den tatsächlich wirksamen Pfad auch im automatischen Modus.

@@ -1,5 +1,7 @@
 using System.Collections.ObjectModel;
 using System.ComponentModel;
+using System.IO;
+using System.Text.RegularExpressions;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Softwareschmiede.App.Services;
@@ -21,6 +23,14 @@ public sealed class SettingsViewModel : ViewModelBase, IDisposable
     private const string GitHubAgentTokenFieldKey = "AgentToken";
     private const string CommandLineParameterKey = "CommandLineParameters";
     private const string ParallelLimitGroupName = "Ausführungsbegrenzung";
+
+    // Windows-Umgebungsvariablen haben die Form %NAME%. Nach der Expansion verbleibende Vorkommen
+    // sind nicht auflösbar; sie werden als Fehler statt als literaler Verzeichnisname interpretiert,
+    // weil beides Zeichen-für-Zeichen ununterscheidbar ist und ein Tippfehler sonst still ein reales
+    // "%NAME%"-Verzeichnis erzeugen würde.
+    private static readonly Regex UnexpandedEnvironmentVariablePattern = new(
+        @"%\w+%",
+        RegexOptions.Compiled | RegexOptions.CultureInvariant);
 
     /// <summary>Host-seitig deklariertes Limit-Feld für KI-Plugins; persistiert über
     /// <see cref="ScmEventExecutionLimitService.PluginLimitKey(string)"/> in <see cref="AppSettingService"/>,
@@ -45,6 +55,9 @@ public sealed class SettingsViewModel : ViewModelBase, IDisposable
     private readonly IServiceProvider _serviceProvider;
     private readonly RemoteStatusConnectionInfo _remoteStatusInfo;
     private readonly ICredentialStore _credentialStore;
+    private readonly IDatabasePathConfigurationService _databasePathConfigurationService;
+    private readonly IDatabasePathSwitchService _databasePathSwitchService;
+    private readonly IApplicationRestartService _applicationRestartService;
     private readonly List<Guid> _deletedPromptTemplatesIds = [];
 
     private string? _workingDirectory;
@@ -90,6 +103,9 @@ public sealed class SettingsViewModel : ViewModelBase, IDisposable
     private string _remoteStatusInstanceId = string.Empty;
     private string _remoteStatusToken = string.Empty;
     private string _remoteStatusConnectionText = "deaktiviert";
+    private DatabasePathModeOption? _selectedDatabasePathMode = DatabasePathModeOption.ForMode(DatabasePathMode.Automatic);
+    private string? _customDatabasePath;
+    private string? _effectiveDatabasePath;
 
     /// <summary>Wird direkt nach erfolgreichem Speichern der Update--Einstellungen mit dem gespeicherten Snapshot ausgelöst.</summary>
     public event EventHandler<UpdateSettings>? UpdateSettingsSaved;
@@ -123,6 +139,37 @@ public sealed class SettingsViewModel : ViewModelBase, IDisposable
         => UpdatePathChannelResolver.ResolveChannel(SelectedUpdatePath?.Path) == UpdateChannel.ReleaseCandidate
             ? UpdatePathText.ChannelReleaseCandidate
             : UpdatePathText.ChannelStable;
+
+    /// <summary>Feste Auswahlliste der Datenbankpfad-Modi (Steuerwert + Anzeige-Label).</summary>
+    public IReadOnlyList<DatabasePathModeOption> DatabasePathModeOptions => DatabasePathModeOption.All;
+
+    /// <summary>Aktuell ausgewählte Datenbankpfad-Modus-Option aus <see cref="DatabasePathModeOptions"/>.</summary>
+    public DatabasePathModeOption? SelectedDatabasePathMode
+    {
+        get => _selectedDatabasePathMode;
+        set
+        {
+            if (SetProperty(ref _selectedDatabasePathMode, value))
+                OnPropertyChanged(nameof(IsCustomDatabasePathEnabled));
+        }
+    }
+
+    /// <summary>Konfigurierter spezifischer Datenbankpfad (nur wirksam im Modus <see cref="DatabasePathMode.Custom"/>).</summary>
+    public string? CustomDatabasePath
+    {
+        get => _customDatabasePath;
+        set => SetProperty(ref _customDatabasePath, value);
+    }
+
+    /// <summary>Aktuell wirksamer Datenbankpfad (schreibgeschützte Anzeige — auch im automatischen Modus).</summary>
+    public string? EffectiveDatabasePath
+    {
+        get => _effectiveDatabasePath;
+        private set => SetProperty(ref _effectiveDatabasePath, value);
+    }
+
+    /// <summary>Steuert die Enabled-Eigenschaft der Pfad-TextBox je nach gewähltem Modus.</summary>
+    public bool IsCustomDatabasePathEnabled => SelectedDatabasePathMode?.Mode == DatabasePathMode.Custom;
 
     /// <summary>Feste Auswahlliste der Backmerge-Modi (Steuerwert + Anzeige-Label).</summary>
     public IReadOnlyList<ScmBackmergeModeOption> BackmergeModeOptions => ScmBackmergeModeOption.All;
@@ -590,7 +637,10 @@ public sealed class SettingsViewModel : ViewModelBase, IDisposable
         IDialogService dialogService,
         IServiceProvider serviceProvider,
         RemoteStatusConnectionInfo remoteStatusInfo,
-        ICredentialStore credentialStore)
+        ICredentialStore credentialStore,
+        IDatabasePathConfigurationService databasePathConfigurationService,
+        IDatabasePathSwitchService databasePathSwitchService,
+        IApplicationRestartService applicationRestartService)
     {
         _settingService = settingService;
         _workingDirectoryService = workingDirectoryService;
@@ -605,6 +655,9 @@ public sealed class SettingsViewModel : ViewModelBase, IDisposable
         _serviceProvider = serviceProvider;
         _remoteStatusInfo = remoteStatusInfo;
         _credentialStore = credentialStore;
+        _databasePathConfigurationService = databasePathConfigurationService;
+        _databasePathSwitchService = databasePathSwitchService;
+        _applicationRestartService = applicationRestartService;
 
         _designMode = darkModeService.Current;
         _darkModeService.ModeChanged += OnDarkModeChanged;
@@ -755,6 +808,13 @@ public sealed class SettingsViewModel : ViewModelBase, IDisposable
             _selectedUpdateMode = UpdateModeOption.ForMode(updateSettings.Mode);
             OnPropertyChanged(nameof(SelectedUpdateMode));
             SelectedUpdatePath = UpdatePathOption.ForPath(updateSettings.UpdatePath);
+
+            // Datenbankpfad: Modus und konfigurierten Pfad aus der Bootstrap-Konfiguration lesen,
+            // den wirksamen Pfad mit denselben Eingaben wie beim Start auflösen.
+            var databasePathConfiguration = _databasePathConfigurationService.Load();
+            SelectedDatabasePathMode = DatabasePathModeOption.ForMode(databasePathConfiguration.Mode);
+            CustomDatabasePath = databasePathConfiguration.CustomPath;
+            EffectiveDatabasePath = _databasePathConfigurationService.GetEffectiveDatabasePath();
         }
         catch (OperationCanceledException)
         {
@@ -810,6 +870,15 @@ public sealed class SettingsViewModel : ViewModelBase, IDisposable
                 ErrorMessage = "Der ausgewählte Prüfmodus ist ungültig.";
                 return;
             }
+
+            if (SelectedDatabasePathMode is not { Mode: var databasePathMode })
+            {
+                ErrorMessage = "Der ausgewählte Datenbankpfad-Modus ist ungültig.";
+                return;
+            }
+
+            if (!ValidateCustomDatabasePath(databasePathMode))
+                return;
 
             var updateSettings = new UpdateSettings(updateMode, updatePath);
             await _settingService.SetUpdateSettingsAsync(updateSettings, ct);
@@ -934,7 +1003,13 @@ public sealed class SettingsViewModel : ViewModelBase, IDisposable
                 _logger.LogWarning(ex, "Design-Modus konnte nicht angewendet werden.");
             }
 
-            SuccessMessage = "Settings gespeichert.";
+            // Datenbankpfad-Wechsel zuletzt: Ein etwaiger Neustart beendet die Anwendung —
+            // alle übrigen Einstellungen sind dann bereits persistiert.
+            var databasePathSave = await ApplyDatabasePathSwitchAsync(databasePathMode, ct);
+            if (!databasePathSave.CanContinue)
+                return;
+
+            SuccessMessage = databasePathSave.SuccessMessageOverride ?? "Settings gespeichert.";
         }
         catch (OperationCanceledException)
         {
@@ -950,6 +1025,163 @@ public sealed class SettingsViewModel : ViewModelBase, IDisposable
     private async Task DiscardAsync(CancellationToken ct)
     {
         await LoadAsync(ct);
+    }
+
+    /// <summary>Syntaktische Validierung des spezifischen Datenbankpfads (Pflichtfeld bei Modus
+    /// Custom, absoluter Pfad, keine ungültigen Zeichen, Endung .db).</summary>
+    private bool ValidateCustomDatabasePath(DatabasePathMode mode)
+    {
+        if (mode != DatabasePathMode.Custom)
+            return true;
+
+        var path = ExpandCustomDatabasePath(CustomDatabasePath);
+        if (string.IsNullOrEmpty(path))
+        {
+            ErrorMessage = "Der Datenbankpfad ist bei Modus „Eigener Speicherort“ ein Pflichtfeld.";
+            return false;
+        }
+
+        var unexpandedVariableMatch = UnexpandedEnvironmentVariablePattern.Match(path);
+        if (unexpandedVariableMatch.Success)
+        {
+            ErrorMessage = $"Die Umgebungsvariable „{unexpandedVariableMatch.Value}“ ist nicht definiert oder konnte nicht aufgelöst werden. Bitte prüfen Sie den Datenbankpfad.";
+            return false;
+        }
+
+        if (!Path.IsPathRooted(path))
+        {
+            ErrorMessage = "Der Datenbankpfad muss ein absoluter Pfad sein.";
+            return false;
+        }
+
+        if (path.IndexOfAny(Path.GetInvalidPathChars()) >= 0)
+        {
+            ErrorMessage = "Der Datenbankpfad enthält ungültige Zeichen.";
+            return false;
+        }
+
+        var fileName = Path.GetFileName(path);
+        if (string.IsNullOrEmpty(fileName) || fileName.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
+        {
+            ErrorMessage = "Der Dateiname des Datenbankpfads enthält ungültige Zeichen.";
+            return false;
+        }
+
+        try
+        {
+            Path.GetFullPath(path);
+        }
+        catch (Exception)
+        {
+            ErrorMessage = "Der Datenbankpfad ist ungültig.";
+            return false;
+        }
+
+        if (!path.EndsWith(".db", StringComparison.OrdinalIgnoreCase))
+        {
+            ErrorMessage = "Der Datenbankpfad muss auf eine Datei mit der Endung „.db“ zeigen.";
+            return false;
+        }
+
+        return true;
+    }
+
+    /// <summary>Expandiert Umgebungsvariablen im eingegebenen Datenbankpfad (z. B. %LocalAppData%).</summary>
+    private static string? ExpandCustomDatabasePath(string? path)
+    {
+        var trimmedPath = path?.Trim();
+        return string.IsNullOrEmpty(trimmedPath)
+            ? trimmedPath
+            : Environment.ExpandEnvironmentVariables(trimmedPath);
+    }
+
+    /// <summary>Führt den Datenbankpfad-Wechsel inkl. Dialog-Orchestrierung und optionalem Neustart aus.</summary>
+    /// <returns>Ob der Speichern-Fluss fortgesetzt werden kann und eine ggf. spezifischere Erfolgsmeldung.</returns>
+    private async Task<(bool CanContinue, string? SuccessMessageOverride)> ApplyDatabasePathSwitchAsync(DatabasePathMode mode, CancellationToken ct)
+    {
+        var customPath = ExpandCustomDatabasePath(CustomDatabasePath);
+        if (mode == DatabasePathMode.Custom && !string.Equals(CustomDatabasePath, customPath, StringComparison.Ordinal))
+        {
+            // Der aufgelöste Pfad ist der tatsächlich persistierte und später wirksame Wert —
+            // die Anzeige soll nicht dauerhaft von der gespeicherten Konfiguration abweichen.
+            CustomDatabasePath = customPath;
+        }
+
+        DatabasePathSwitchResult switchResult;
+        try
+        {
+            switchResult = await _databasePathSwitchService.PrepareSwitchAsync(
+                mode,
+                customPath,
+                copyDecisionCallback: () =>
+                {
+                    var decision = _dialogService.ShowDatabaseCopyDecisionDialog(
+                        $"Am Zielpfad liegt noch keine Datenbank vor.\n\nSoll die bisherige Datenbank \"{EffectiveDatabasePath}\" in den neuen Pfad übernommen (kopiert) werden?\n\n" +
+                        "• Übernehmen: Der bisherige Datenbestand wird beim Neustart kopiert.\n" +
+                        "• Frisch starten: Es entsteht eine neue, leere Datenbank.\n" +
+                        "• Abbrechen: Der Wechsel wird nicht durchgeführt.",
+                        "Datenbankübernahme");
+                    return Task.FromResult(decision);
+                },
+                ct);
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Der Datenbankpfad-Wechsel konnte nicht vorbereitet werden.");
+            ErrorMessage = "Der Datenbankpfad konnte nicht gewechselt werden. Bitte prüfen Sie die Eingabe und versuchen Sie es erneut; technische Details wurden in das Protokoll geschrieben.";
+            return (false, null);
+        }
+
+        switch (switchResult.Status)
+        {
+            case DatabasePathSwitchStatus.NoChange:
+                return (true, null);
+
+            case DatabasePathSwitchStatus.Cancelled:
+                // Konfiguration unverändert: Einstellungsfelder auf den gespeicherten Stand zurücksetzen.
+                var savedConfiguration = _databasePathConfigurationService.Load();
+                SelectedDatabasePathMode = DatabasePathModeOption.ForMode(savedConfiguration.Mode);
+                CustomDatabasePath = savedConfiguration.CustomPath;
+                return (true, "Settings gespeichert. Der Datenbankpfad wurde nicht geändert.");
+
+            case DatabasePathSwitchStatus.RestartRequired:
+                // Die Konfiguration ist bereits atomar gespeichert: „Nein“ ist fachlich korrekt
+                // und bedeutet kein Verwerfen, sondern Wirksamwerden beim nächsten regulären Start
+                // (eine ausstehende Kopie wird dann ebenfalls abgearbeitet).
+                var restartNow = _dialogService.ConfirmDialog(
+                    "Die Änderung des Datenbankpfads ist gespeichert und wird erst nach einem Neustart wirksam. Dieses Fenster arbeitet bis dahin mit dem bisherigen Datenbestand.\n\nJetzt neu starten?",
+                    "Neustart erforderlich");
+                if (!restartNow)
+                {
+                    return (true, "Settings gespeichert. Der neue Datenbankpfad wird beim nächsten Start der Anwendung wirksam.");
+                }
+
+                if (!_applicationRestartService.Restart())
+                {
+                    ErrorMessage = "Der automatische Neustart ist fehlgeschlagen. Bitte starten Sie die Anwendung manuell neu — die gespeicherte Datenbankpfad-Konfiguration wird dann wirksam.";
+                    return (false, null);
+                }
+
+                return (true, null);
+
+            default:
+                // InvalidTarget und SaveFailed: Die Konfiguration ist garantiert unverändert,
+                // es findet kein Neustart statt — der Anwender kann es erneut versuchen.
+                if (!string.IsNullOrWhiteSpace(switchResult.TechnicalDetails))
+                {
+                    _logger.LogWarning(
+                        "Datenbankpfad-Wechsel abgelehnt ({Status}): {TechnicalDetails}",
+                        switchResult.Status,
+                        switchResult.TechnicalDetails);
+                }
+
+                ErrorMessage = switchResult.ErrorMessage;
+                return (false, null);
+        }
     }
 
     private void LoadSelectedPluginSettings(PluginActivationEntry entry)

@@ -41,6 +41,23 @@
 
 > **Hinweis:** Werden die Update-Einstellungen geändert, während ein Update angeboten wird oder ein Update-Vorgang läuft, wird das Angebot zurückgenommen bzw. der Vorgang abgebrochen. Details zum Update-Ablauf finden Sie in der [Programmupdate-Dokumentation](../programmupdate/index.md).
 
+### Datenbank-Speicherort ändern
+
+1. Öffnen Sie die Registerkarte **Allgemein**
+2. Wählen Sie im Abschnitt **Datenbank** in der Auswahlbox einen Modus:
+   - **Automatisch getrennt (Standard)** — normale Version und Testversion verwenden jeweils einen eigenen Datenbestand
+   - **Eigener Speicherort** — die Installation verwendet die von Ihnen angegebene Datenbankdatei
+3. Bei **Eigener Speicherort** geben Sie im Feld **„Datenbankdatei am eigenen Speicherort"** den Pfad zur Datenbankdatei ein, z. B. `%LocalAppData%\Softwareschmiede\softwareschmiede.db` — Umgebungsvariablen werden beim Speichern aufgelöst. Der Pfad muss absolut sein und auf eine `.db`-Datei zeigen
+4. Prüfen Sie bei Bedarf die schreibgeschützte Zeile **„Wirksamer Pfad:"** — sie zeigt, mit welcher Datenbankdatei die Anwendung aktuell arbeitet
+5. Klicken Sie **Speichern**
+6. Liegt am Zielpfad noch keine Datenbank vor, erscheint der Dialog **„Datenbankübernahme"**:
+   - **Übernehmen** — der bisherige Datenbestand wird beim Neustart in den neuen Pfad kopiert
+   - **Frisch starten** — es entsteht eine neue, leere Datenbank
+   - **Abbrechen** — der Wechsel wird nicht durchgeführt; die bisherige Einstellung bleibt erhalten
+7. Bestätigen Sie im Dialog **„Neustart erforderlich"** mit **Ja** für einen sofortigen Neustart oder mit **Nein**, um später selbst neu zu starten — in beiden Fällen ist die Änderung gespeichert und wird erst nach einem Neustart wirksam
+
+> **Hinweis:** Liegt am Zielpfad bereits eine Datenbank vor, wird diese ohne Abfrage verwendet — es erfolgt keine Kopie und keine Zusammenführung der Datenbestände. Die bisherige Datenbankdatei am alten Speicherort wird nie gelöscht oder verschoben. Schließen Sie andere geöffnete Softwareschmiede-Fenster vor dem Wechsel — sie arbeiten bis zu ihrem eigenen Neustart mit ihrem bisherigen Datenbestand.
+
 ### Konsolentestfenster öffnen (Diagnose)
 
 1. Öffnen Sie die Registerkarte **Allgemein**
@@ -220,6 +237,26 @@ Der Auto-Shutdown wird nicht über die Einstellungsseite, sondern direkt in der 
 2. Solange der Hinweis angezeigt wird, gilt der zuletzt gültige Wert weiter
 
 ## Fehlerbehebung
+
+### Datenbankübernahme fehlgeschlagen
+
+**Symptom:** Beim Programmstart erscheint der Dialog **„Datenbankübernahme fehlgeschlagen"** mit dem Hinweis, dass die Übernahme der bisherigen Datenbank in den neuen Speicherort nicht ausgeführt werden konnte.
+
+**Ursache:** Die Anwendung konnte die Kopie beim Neustart nicht abschließen — etwa weil ein vorheriges Fenster nicht rechtzeitig beendet werden konnte oder am Zielspeicherort inzwischen bereits eine Datenbank vorhanden ist. Ihre Daten gehen dabei nicht verloren: Die Anwendung arbeitet sicher mit dem bisherigen Datenbestand weiter.
+
+**Lösung:**
+1. Schließen Sie alle Softwareschmiede-Fenster und starten Sie die Anwendung erneut
+2. Bleibt der Fehler bestehen, öffnen Sie die Einstellungen und prüfen Sie im Abschnitt **Datenbank** den gewählten Speicherort — wählen Sie bei Bedarf einen anderen Speicherort
+3. Technische Details zur Ursache finden sich im Protokoll der Anwendung
+
+### Datenbankpfad wird beim Speichern abgelehnt
+
+**Symptom:** Beim Speichern erscheint eine Fehlermeldung wie „Der Datenbankpfad muss ein absoluter Pfad sein", „Der Datenbankpfad muss auf eine Datei mit der Endung „.db" zeigen" oder „Das Zielverzeichnis … kann nicht erzeugt oder beschrieben werden".
+
+**Lösung:**
+1. Geben Sie einen vollständigen, absoluten Pfad zu einer Datei mit der Endung `.db` ein, z. B. `%LocalAppData%\Softwareschmiede\softwareschmiede.db` — Umgebungsvariablen sind erlaubt und müssen auf dem System definiert sein
+2. Prüfen Sie, ob das Zielverzeichnis erzeugt und beschrieben werden kann (Schreibberechtigung, erreichbarer Netzpfad)
+3. Korrigieren Sie die Eingabe und speichern Sie erneut — die bisherige Datenbankpfad-Einstellung bleibt bis zum erfolgreichen Speichern unverändert
 
 ### Validierungsfehler beim Speichern
 

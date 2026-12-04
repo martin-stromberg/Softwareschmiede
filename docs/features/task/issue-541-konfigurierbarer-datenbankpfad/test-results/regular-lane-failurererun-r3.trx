@@ -1,0 +1,34 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<TestRun id="7fee0441-e941-4325-a7de-ad9da881c270" name="Martin@DESKTOP-CM8OBSG 2026-12-04 17:31:32" runUser="DESKTOP-CM8OBSG\Martin" xmlns="http://microsoft.com/schemas/VisualStudio/TeamTest/2010">
+  <Times creation="2026-12-04T17:31:32.4588308+01:00" queuing="2026-12-04T17:31:32.4588309+01:00" start="2026-12-04T17:31:30.1997172+01:00" finish="2026-12-04T17:31:32.4618436+01:00" />
+  <TestSettings name="default" id="0b3b56a4-8eda-40d8-963c-9cc0df390244">
+    <Deployment runDeploymentRoot="Martin_DESKTOP-CM8OBSG_2026-12-04_17_31_32" />
+  </TestSettings>
+  <Results>
+    <UnitTestResult executionId="c818cf0f-0339-4518-8805-7e5fe5ae54ac" testId="9f29c725-629f-d36c-fbe8-9a14a69be8e6" testName="Softwareschmiede.Tests.App.Controls.TerminalControlTests.OnPreviewKeyDown_MouseanchorThenShiftRight_DrawsSelectionAndCopiesText" computerName="DESKTOP-CM8OBSG" duration="00:00:00.3180000" startTime="2026-12-04T17:31:31.7411805+01:00" endTime="2026-12-04T17:31:32.0693711+01:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="c818cf0f-0339-4518-8805-7e5fe5ae54ac" />
+  </Results>
+  <TestDefinitions>
+    <UnitTest name="Softwareschmiede.Tests.App.Controls.TerminalControlTests.OnPreviewKeyDown_MouseanchorThenShiftRight_DrawsSelectionAndCopiesText" storage="d:\repositories\softwareschmiede\cb07db64-f351-4ade-b264-9e71d18e7e2e\src\softwareschmiede.tests\bin\debug\net11.0-windows10.0.17763.0\softwareschmiede.tests.dll" id="9f29c725-629f-d36c-fbe8-9a14a69be8e6">
+      <Execution id="c818cf0f-0339-4518-8805-7e5fe5ae54ac" />
+      <TestMethod codeBase="D:\Repositories\softwareschmiede\cb07db64-f351-4ade-b264-9e71d18e7e2e\src\Softwareschmiede.Tests\bin\Debug\net11.0-windows10.0.17763.0\Softwareschmiede.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner3/netcore/" className="Softwareschmiede.Tests.App.Controls.TerminalControlTests" name="OnPreviewKeyDown_MouseanchorThenShiftRight_DrawsSelectionAndCopiesText" />
+    </UnitTest>
+  </TestDefinitions>
+  <TestEntries>
+    <TestEntry testId="9f29c725-629f-d36c-fbe8-9a14a69be8e6" executionId="c818cf0f-0339-4518-8805-7e5fe5ae54ac" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+  </TestEntries>
+  <TestLists>
+    <TestList name="Ergebnisse nicht in einer Liste" id="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestList name="Alle geladenen Ergebnisse" id="19431567-8539-422a-85d7-44ee4e166bda" />
+  </TestLists>
+  <ResultSummary outcome="Completed">
+    <Counters total="1" executed="1" passed="1" failed="0" error="0" timeout="0" aborted="0" inconclusive="0" passedButRunAborted="0" notRunnable="0" notExecuted="0" disconnected="0" warning="0" completed="0" inProgress="0" pending="0" />
+    <Output>
+      <StdOut>[xUnit.net 00:00:00.00] xUnit.net VSTest Adapter v4.0.1+0f7d528729 (64-bit .NET 11.0.0)&#xD;
+[xUnit.net 00:00:00.25]   Discovering: Softwareschmiede.Tests&#xD;
+[xUnit.net 00:00:01.06]   Discovered:  Softwareschmiede.Tests&#xD;
+[xUnit.net 00:00:01.21]   Starting:    Softwareschmiede.Tests&#xD;
+[xUnit.net 00:00:01.95]   Finished:    Softwareschmiede.Tests (ID = '11f79762d5c1998e1ad344a77bb4b3003241eca616ad902e93fec67f3d02caa9')&#xD;
+</StdOut>
+    </Output>
+  </ResultSummary>
+</TestRun>

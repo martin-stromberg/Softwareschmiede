@@ -323,6 +323,42 @@ public sealed class SettingsView : BaseWindowView
         return this;
     }
 
+    /// <summary>Liest den in der Gruppe „Datenbank" angezeigten wirksamen Datenbankpfad
+    /// (HelpText des DatabaseEffectivePath-Elements — sein Name ist der AutomationName).</summary>
+    /// <returns>Der angezeigte wirksame Pfad.</returns>
+    public string GetEffectiveDatabasePath()
+        => GetHelpTextOrName(WaitForElement(Window, cf => cf.ByName("DatabaseEffectivePath"), Short));
+
+    /// <summary>Wählt einen Modus in der „DatabasePathMode"-ComboBox der Gruppe „Datenbank" aus.</summary>
+    /// <param name="label">Das sichtbare Label der Option (z. B. „Eigener Speicherort").</param>
+    /// <returns>Diese Instanz.</returns>
+    public SettingsView SetDatabasePathMode(string label)
+    {
+        var box = WaitForElement(Window, cf => cf.ByName("DatabasePathMode"), Short);
+        SelectComboBoxItemByClick(box, label, Short);
+        ElementWaitHelper.WaitForSelectedComboBoxItem(box, label, Short);
+        return this;
+    }
+
+    /// <summary>Setzt den Text der „DatabaseCustomPath"-TextBox der Gruppe „Datenbank".</summary>
+    /// <param name="value">Der zu setzende Pfad.</param>
+    /// <returns>Diese Instanz.</returns>
+    public SettingsView SetCustomDatabasePath(string value)
+    {
+        WaitForElement(Window, cf => cf.ByName("DatabaseCustomPath"), Short).AsTextBox().Text = value;
+        return this;
+    }
+
+    /// <summary>Klickt den „Speichern"-Button ohne auf eine Erfolgsmeldung zu warten —
+    /// für Speicherflüsse, in denen zunächst ein Dialog (Datenbankübernahme, Neustart-Hinweis)
+    /// oder eine Fehlermeldung erscheint.</summary>
+    /// <returns>Diese Instanz.</returns>
+    public SettingsView ClickSaveWithoutWaiting()
+    {
+        WaitForElement(Window, cf => cf.ByName("Save"), Short).AsButton().ClickInForeground();
+        return this;
+    }
+
     /// <summary>Setzt den Text des ersten TextBox-Feldes auf der Einstellungsseite (z. B. das Arbeitsverzeichnis-Feld auf der Standard-Ansicht).</summary>
     /// <param name="value">Der zu setzende Text.</param>
     /// <returns>Diese Instanz.</returns>

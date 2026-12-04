@@ -70,7 +70,10 @@ public sealed class SettingsViewModelTests : IDisposable
             new Mock<IDialogService>().Object,
             new Mock<IServiceProvider>().Object,
             new RemoteStatusConnectionInfo(),
-            _credentialStore);
+            _credentialStore,
+            DatabasePathSettingsTestMocks.CreateConfigurationService(),
+            DatabasePathSettingsTestMocks.CreateSwitchService(),
+            Mock.Of<IApplicationRestartService>());
 
     private static Mock<IGitPlugin> CreateScmPluginMock(string pluginName, IReadOnlyList<PluginSettingGroup>? groups = null)
     {

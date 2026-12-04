@@ -65,7 +65,10 @@ public sealed class SettingsViewModelTests_IdePlugin : IDisposable
             new Mock<IDialogService>().Object,
             new Mock<IServiceProvider>().Object,
             new RemoteStatusConnectionInfo(),
-            new InMemoryCredentialStoreForSettings());
+            new InMemoryCredentialStoreForSettings(),
+            DatabasePathSettingsTestMocks.CreateConfigurationService(),
+            DatabasePathSettingsTestMocks.CreateSwitchService(),
+            Mock.Of<IApplicationRestartService>());
 
     private static IIdePlugin CreateIdePlugin(string pluginName, string pluginPrefix)
     {

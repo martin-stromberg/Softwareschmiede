@@ -6,6 +6,10 @@
 
 ## What's New
 
+- Configurable database location (issue #541): the settings now offer a choice between the automatic separation by release channel (default, unchanged behavior) and a custom storage location for the database.
+- When switching the database location, an existing database in the target path is used directly; otherwise a three-way prompt asks whether the previous database should be copied over (copy / start fresh / cancel).
+- Changing the database location takes effect on restart — either immediately or at the next regular start; the currently effective path is shown in the settings.
+- If copying the database fails, the application falls back to the previous data instead of losing it.
 - The Devin plugin now offers a session-mode setting (`Konsole`/`ACP`); the proven console mode remains the default and fallback, and other AI plugins are unchanged.
 - ACP mode renders the session as a structured chat history with answers, thoughts, tool calls including status, and plans, plus automatic scrolling and a prompt input box.
 - Permission requests appear as answerable inline cards; overlapping requests are queued so that none is lost.
@@ -20,6 +24,10 @@
 
 ## Neuerungen
 
+- Konfigurierbarer Datenbankpfad (Issue #541): In den Einstellungen ist jetzt wählbar zwischen der automatischen Trennung nach Release-Art (Standard, bisheriges Verhalten) und einem eigenen Speicherort für die Datenbank.
+- Beim Wechsel des Speicherorts wird eine im Zielpfad vorhandene Datenbank direkt verwendet; andernfalls fragt eine Drei-Wege-Abfrage, ob die bisherige Datenbank übernommen werden soll (Übernehmen / Frisch starten / Abbrechen).
+- Der Wechsel des Datenbankpfads wird per Neustart wirksam — wahlweise sofort oder beim nächsten regulären Start; der aktuell wirksame Pfad wird in den Einstellungen angezeigt.
+- Scheitert die Übernahme der Datenbank, startet die Anwendung mit dem bisherigen Datenbestand, statt Daten zu verlieren.
 - Das Devin-Plugin bietet jetzt eine Session-Modus-Einstellung (`Konsole`/`ACP`); der bewährte Konsolenmodus bleibt Standard und Fallback, andere KI-Plugins bleiben unverändert.
 - Der ACP-Modus zeigt die Sitzung als strukturierten Chatverlauf mit Antworten, Gedanken, Werkzeugaufrufen inklusive Status und Plänen sowie automatischem Scrollen und einer Prompt-Eingabezeile.
 - Berechtigungsanfragen erscheinen als beantwortbare Inline-Karten; überlappende Anfragen werden in eine Warteschlange gestellt, damit keine verloren geht.

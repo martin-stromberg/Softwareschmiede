@@ -1,0 +1,55 @@
+<Window x:Class="Softwareschmiede.App.Views.DatabaseCopyDecisionDialog"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Datenbankübernahme"
+        Background="{DynamicResource SurfaceBrush}"
+        Width="520"
+        SizeToContent="Height"
+        WindowStartupLocation="CenterOwner"
+        ResizeMode="NoResize">
+    <Grid Margin="24">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <TextBlock Grid.Row="0"
+                   Text="Datenbankübernahme"
+                   FontSize="20"
+                   FontWeight="SemiBold"
+                   Foreground="{DynamicResource PrimaryTextBrush}"
+                   Margin="0,0,0,16" />
+
+        <TextBlock Grid.Row="1"
+                   Text="{Binding Message}"
+                   AutomationProperties.Name="DatabaseCopyDecisionMessage"
+                   TextWrapping="Wrap"
+                   FontSize="13"
+                   Foreground="{DynamicResource PrimaryTextBrush}"
+                   Margin="0,0,0,20" />
+
+        <StackPanel Grid.Row="2"
+                    Orientation="Horizontal"
+                    HorizontalAlignment="Right">
+            <Button Content="Übernehmen"
+                    AutomationProperties.Name="DatabaseCopyDecisionCopy"
+                    Width="110"
+                    Margin="0,0,8,0"
+                    Click="OnCopyClick" />
+            <Button Content="Frisch starten"
+                    AutomationProperties.Name="DatabaseCopyDecisionFresh"
+                    Width="110"
+                    Margin="0,0,8,0"
+                    Click="OnStartFreshClick" />
+            <!-- IsCancel bildet ESC konsistent zum Fenster-Schließen als Abbruch ab. Bewusst kein
+                 IsDefault: Die drei Alternativen haben unterschiedliche Datenkonsequenzen und sollen
+                 nicht versehentlich allein durch ENTER ausgelöst werden. -->
+            <Button Content="Abbrechen"
+                    AutomationProperties.Name="DatabaseCopyDecisionCancel"
+                    Width="110"
+                    IsCancel="True"
+                    Click="OnCancelClick" />
+        </StackPanel>
+    </Grid>
+</Window>
