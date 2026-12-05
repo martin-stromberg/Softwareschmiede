@@ -119,8 +119,17 @@ abzufragen, einen Auftrag atomar mit befristeter Lease zu reservieren, diese
 Lease zu verlängern oder wieder freizugeben und nach der Verarbeitung
 `Completed` oder `Failed` samt Diagnose zurückzumelden. Übertragen werden
 ausschließlich versionierte geteilte Verträge mit dem generischen SCM-
-Ereignismodell — keine GitHub-Rohpayloads. Der konkrete Client in der
-Softwareschmiede ist ein späterer Ausbauschritt.
+Ereignismodell — keine GitHub-Rohpayloads.
+
+Die Softwareschmiede enthält diesen Client inzwischen als ergänzenden
+Hintergrunddienst: Bei aktivierter SCM-Ereignisüberwachung und konfigurierter
+Remote-Übersicht ruft sie offene Aufträge im vorhandenen 60-Sekunden-Pollintervall
+ab, reserviert sie atomar mit ihrer persistenten Instanz-ID und überführt die
+generische Beobachtung in denselben lokalen Ereigniskern wie Pull-/Inbox-Ereignisse.
+Aufgabenzuordnung, Trigger-Validierung, Verzögerungsdirektiven, Deduplizierung,
+Zustellung und Outbox bleiben dadurch unverändert die einzige Verarbeitungspipeline.
+Nicht zu einem lokalen aktiven Repository gehörende Aufträge gibt die Instanz wieder
+frei; bei einem Absturz übernimmt der Lease-Ablauf des Servers.
 
 ### Automatische Updates (Stufe Administration)
 

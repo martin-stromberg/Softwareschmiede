@@ -1,0 +1,150 @@
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
+using Softwareschmiede.Domain.Entities;
+using Softwareschmiede.Domain.Interfaces;
+using Softwareschmiede.Domain.ValueObjects;
+using Softwareschmiede.Infrastructure.Data;
+using Softwareschmiede.StatusContracts;
+
+namespace Softwareschmiede.Application.Services;
+
+/// <summary>Ergebnisart der lokalen Aufnahme eines serverseitigen SCM-Arbeitsauftrags.</summary>
+public enum ScmWorkOrderIngestionKind
+{
+    /// <summary>Die Beobachtung wurde dem lokalen Ereigniskern angeboten.</summary>
+    Offered,
+
+    /// <summary>Der Auftrag gehört nicht zu einem lokal aktiven Repository dieser Instanz.</summary>
+    NotApplicable,
+}
+
+/// <summary>Ergebnis der Aufnahme eines Arbeitsauftrags in den generischen Ereigniskern.</summary>
+/// <param name="Kind">Die Ergebnisart.</param>
+/// <param name="EventId">Die Id des vorhandenen oder neu aufgenommenen Kernereignisses; <c>null</c>, wenn die Beobachtung validierungsseitig ohne Ereignis endete.</param>
+/// <param name="ProcessingError">Providerneutrale Diagnose eines fehlgeschlagenen Aufnahme-/Zuordnungsversuchs;
+/// <c>null</c> bei erfolgreicher Aufnahme oder deterministischer Trigger-Verwerfung.</param>
+public sealed record ScmWorkOrderIngestionResult(ScmWorkOrderIngestionKind Kind, Guid? EventId, string? ProcessingError = null)
+{
+    /// <summary>Der Auftrag ist für diese Instanz nicht zuständig und sollte wieder freigegeben werden.</summary>
+    public static readonly ScmWorkOrderIngestionResult NotApplicable = new(ScmWorkOrderIngestionKind.NotApplicable, null);
+}
+
+/// <summary>Überführt serverseitig gepufferte SCM-Arbeitsaufträge in den vorhandenen generischen
+/// Ereigniskern. Der Dienst besitzt keine eigene Verarbeitungspipeline: Er löst nur lokale
+/// Zuständigkeit und Aufgabenzuordnung auf und übergibt die generische Beobachtung an
+/// <see cref="ScmEventStore.AcceptPushedObservationAsync"/>.</summary>
+public sealed class ScmWorkOrderEventIngestionService(
+    SoftwareschmiedeDbContext db,
+    IPluginManager pluginManager,
+    AppSettingService settings,
+    ScmEventTaskResolver taskResolver,
+    ScmEventStore eventStore,
+    ILogger<ScmWorkOrderEventIngestionService> logger)
+{
+    /// <summary>Prüft die lokale Zuständigkeit und nimmt die generische Beobachtung des Auftrags in den Kern auf.</summary>
+    /// <param name="order">Der reservierte Arbeitsauftrag im geteilten Pull-Vertrag.</param>
+    /// <param name="ct">Abbruchtoken.</param>
+    public async Task<ScmWorkOrderIngestionResult> IngestAsync(ScmWorkOrderDto order, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(order);
+        var observation = order.Event ?? throw new InvalidOperationException("Der Arbeitsauftrag enthält keine generische SCM-Beobachtung.");
+        var eventRepository = observation.Reference.Repository;
+        var plugin = pluginManager.GetSourceCodeManagementPlugins()
+            .FirstOrDefault(x => string.Equals(x.PluginPrefix, eventRepository.ProviderPrefix, StringComparison.OrdinalIgnoreCase));
+        if (plugin is not IScmEventSource source)
+        {
+            logger.LogDebug("SCM-Arbeitsauftrag {OrderId} gehört zu unbekanntem Provider {Provider} und wird freigegeben.", order.OrderId, eventRepository.ProviderPrefix);
+            return ScmWorkOrderIngestionResult.NotApplicable;
+        }
+
+        var repositories = await db.GitRepositories.AsNoTracking()
+            .Where(x => x.Active)
+            .ToListAsync(ct);
+        var expectedAlias = ScmRepositoryAliasKey.CanonicalOrRaw(source,
+            $"{eventRepository.Owner}/{eventRepository.Name}", logger);
+        var candidates = repositories
+            .Where(x => ScmPluginMatcher.MatchesPlugin(plugin, x) && !string.IsNullOrWhiteSpace(x.RepositoryUrl))
+            .Where(x => string.Equals(
+                ScmRepositoryAliasKey.CanonicalOrRaw(source, x.RepositoryUrl, logger),
+                expectedAlias,
+                StringComparison.OrdinalIgnoreCase))
+            .ToList();
+        if (candidates.Count == 0)
+        {
+            logger.LogDebug("SCM-Arbeitsauftrag {OrderId} gehört zum lokal nicht registrierten Repository {Owner}/{Name} und wird freigegeben.",
+                order.OrderId, eventRepository.Owner, eventRepository.Name);
+            return ScmWorkOrderIngestionResult.NotApplicable;
+        }
+
+        // Bereits im Kern bekannte EventKeys sind eine vollständige Dedup-Entscheidung. Sie dürfen
+        // nicht erneut von der Verfügbarkeit der Repository-/Referenzauflösung abhängen: Sonst könnte
+        // ein vorübergehender Providerfehler einen bereits verarbeiteten Auftrag falsch als Failed melden.
+        var existingEventId = await db.ScmIncomingEvents.AsNoTracking()
+            .Where(x => x.EventKey == observation.EventKey)
+            .Select(x => (Guid?)x.Id)
+            .FirstOrDefaultAsync(ct);
+        if (existingEventId is not null)
+            return new ScmWorkOrderIngestionResult(ScmWorkOrderIngestionKind.Offered, existingEventId);
+
+        var accountMode = await settings.GetScmAccountModeAsync(ct);
+        var triggerKeyword = await settings.GetScmTriggerKeywordAsync(ct);
+        var delayKeyword = await settings.GetScmDelayKeywordAsync(ct);
+        var localRepository = candidates[0];
+        var resolvedRepository = await source.GetEventRepositoryAsync(
+            new ScmRepositoryContext(localRepository.Id, plugin.PluginPrefix, localRepository.RepositoryUrl, accountMode), ct);
+        if (!string.Equals(resolvedRepository.Host, eventRepository.Host, StringComparison.OrdinalIgnoreCase)
+            || !string.Equals(resolvedRepository.RepositoryId, eventRepository.RepositoryId, StringComparison.Ordinal)
+            || !string.Equals(
+                ScmRepositoryAliasKey.CanonicalOrRaw(source, $"{resolvedRepository.Owner}/{resolvedRepository.Name}", logger),
+                expectedAlias,
+                StringComparison.OrdinalIgnoreCase))
+        {
+            logger.LogWarning("Die lokale Repository-Auflösung für SCM-Arbeitsauftrag {OrderId} widerspricht der Auftragsidentität; der Auftrag wird freigegeben.", order.OrderId);
+            return ScmWorkOrderIngestionResult.NotApplicable;
+        }
+
+        // Viewer-, Konto- und Owner-Identität sind lokale Sicht auf dasselbe fachliche Repository.
+        // Die EventKey-tragenden Felder ProviderPrefix/Host/RepositoryId/Kind/Nummer/Content/Revision
+        // bleiben unverändert, damit Push- und Pull-Beobachtung denselben Kernschlüssel besitzen.
+        var rebasedRepository = eventRepository with
+        {
+            OwnerId = resolvedRepository.OwnerId ?? eventRepository.OwnerId,
+            ViewerId = resolvedRepository.ViewerId,
+            ViewerLogin = resolvedRepository.ViewerLogin,
+            CanWrite = resolvedRepository.CanWrite,
+            Account = resolvedRepository.Account,
+        };
+        var rebased = observation with
+        {
+            Reference = observation.Reference with { Repository = rebasedRepository }
+        };
+        if (!string.Equals(rebased.EventKey, observation.EventKey, StringComparison.Ordinal))
+            throw new InvalidOperationException("Die lokale Repository-Rebasierung hat die SCM-Ereignisidentität verändert.");
+
+        Guid? workItemId = null;
+        var unassigned = true;
+        string? processingError = null;
+        if (ScmEventValidationService.GetRejection(rebased, triggerKeyword) is null)
+        {
+            var resolution = await taskResolver.ResolveAsync(rebased.Reference, source, rebased, candidates, ct);
+            workItemId = resolution.WorkItemId;
+            // Wie im Pull-Eingang bleibt Mehrdeutigkeit von „keine Aufgabe“ unterscheidbar:
+            // unassigned=false ohne workItemId bildet im Store die AmbiguousAssignmentDiagnostic.
+            unassigned = resolution.Kind == ScmTaskResolutionKind.Unassigned;
+            // Eine triggerlose Beobachtung ist eine erfolgreiche Filterentscheidung. Ein
+            // auslösender Auftrag ohne zuordenbare Aufgabe ist dagegen kein abgeschlossener
+            // Transport: Der Pull-Weg würde die unaufgelöste Identität später erneut prüfen;
+            // der Serverauftrag muss daher als fehlgeschlagen gemeldet werden statt verloren zu gehen.
+            processingError = resolution.Kind switch
+            {
+                ScmTaskResolutionKind.Assigned => null,
+                ScmTaskResolutionKind.Ambiguous => ScmEventStore.AmbiguousAssignmentDiagnostic,
+                _ => ScmEventStore.UnassignedDiagnostic,
+            };
+        }
+
+        var eventId = await eventStore.AcceptPushedObservationAsync(
+            workItemId, rebased, unassigned, triggerKeyword, delayKeyword, ct);
+        return new ScmWorkOrderIngestionResult(ScmWorkOrderIngestionKind.Offered, eventId, processingError);
+    }
+}

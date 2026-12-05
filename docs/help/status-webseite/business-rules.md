@@ -199,6 +199,32 @@ App-Instanzen genau einen Gewinner. Der Verlierer erhält 409 ohne Auftragsdaten
 `ReleaseAsync`, `MarkCompletedAsync`, `RecordFailureAsync`,
 `src/Softwareschmiede.StatusContracts/ScmWorkOrderPullContracts.cs`.
 
+## Clientseitige Auftragsverarbeitung ohne Schattenpipeline
+
+**Beschreibung:** Die Softwareschmiede nutzt die Pull-API als zusätzlichen
+Eingang in denselben generischen SCM-Ereigniskern wie die bisherige lokale
+Ereignisüberwachung. Die Server-Lease entscheidet über den Verarbeitungsbesitzer;
+der Client führt kein zweites persistentes Auftragsmodell.
+
+**Bedingungen:**
+- Die Abholung ist nur bei aktivierter SCM-Ereignisüberwachung und vollständig
+  konfigurierter Remote-Übersicht aktiv; Server-URL, Relay-Token und Instanz-ID
+  werden aus genau dieser vorhandenen Konfiguration verwendet.
+- Lokale Zuständigkeit verlangt ein aktives Projekt-Repository desselben Providers
+  mit derselben stabilen Repository-Identität. Owner-/Name-Ähnlichkeit allein
+  genügt bei abweichender Repository-Node-ID nicht.
+- Trigger-Prüfung, Aufgabenzuordnung, Deduplizierung, Direktiven, Zustellung,
+  Outbox und Abschlussüberwachung bleiben die bestehenden Kernmechanismen.
+- Ein Auftrag ohne lokalen Trigger gilt nach vollständiger Filterprüfung als
+  erfolgreich abgeschlossen; ein auslösender Auftrag ohne eindeutig zuordenbare
+  lokale Aufgabe wird als `Failed` gemeldet, damit er nicht verloren geht.
+- Fremde oder unbekannte Repositories werden released; Absturz oder Verbindungsverlust
+  überlässt die Wiederholung dem Lease-Ablauf des Servers.
+
+**Umsetzung:** `ScmWorkOrderPullService`, `ScmWorkOrderPullClient`,
+`ScmWorkOrderEventIngestionService`, `ScmEventStore.AcceptPushedObservationAsync`,
+`ScmEventOrchestrator.DispatchDueEventsAsync`.
+
 ## Relay-Token: Klartext einmal, Hash immer
 
 **Beschreibung:** Ein Relay-Token berechtigt bis zum Widerruf zum

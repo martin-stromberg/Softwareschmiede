@@ -7,6 +7,10 @@ diese App-Instanz an einen externen Status-Server an. Sobald der Schalter aktiv 
 die Konfiguration vollständig ist, sendet die App regelmäßig einen Status-Snapshot
 (laufende Aufgaben, wartende Anwenderaktionen, letzte SCM-Ereignisse) an den Server,
 der daraus eine öffentlich abrufbare, rein lesende Status-Webseite rendert.
+Dieselbe Server-URL, dasselbe Relay-Token und dieselbe Instanz-ID nutzt die App auch,
+um serverseitig gepufferte SCM-Arbeitsaufträge abzuholen und in ihre lokale
+SCM-Ereignisverarbeitung aufzunehmen. Ein eigener zusätzlicher Zugang ist dafür nicht
+erforderlich; die Abholung folgt dem vorhandenen Schalter der SCM-Ereignisüberwachung.
 
 ## Felder
 
@@ -31,6 +35,11 @@ der daraus eine öffentlich abrufbare, rein lesende Status-Webseite rendert.
 4. Aktivieren Sie den **Funktionsschalter** und klicken Sie **Speichern**.
 5. Der Verbindungsstatus meldet wenige Sekunden später „Verbunden"; auf der
    Status-Seite erscheint die Instanz mit ihrem Anzeigenamen.
+6. Sobald zusätzlich die SCM-Ereignisüberwachung aktiv ist, holt die Instanz
+   Arbeitsaufträge von signaturvalidierten GitHub-App-Webhooks im 60-Sekunden-
+   Rhythmus ab. Aufträge für Repositories dieser Instanz erscheinen anschließend in
+   der normalen SCM-Ereignisübersicht und werden dort wie andere SCM-Ereignisse
+   verarbeitet; Aufträge anderer Instanzen oder Repositories gibt sie wieder frei.
 
 ## GitHub-App einrichten
 

@@ -255,8 +255,51 @@ verändert wird.
 
 Die geteilten Verträge liegen in `src/Softwareschmiede.StatusContracts` und
 referenzieren ausschließlich das ebenfalls geteilte generische SCM-Modell aus
-`Softwareschmiede.Plugin.Contracts`; eine Serverabhängigkeit ist für den späteren
+`Softwareschmiede.Plugin.Contracts`; eine Serverabhängigkeit ist für den
 App-Client nicht erforderlich.
+
+### 4f. Clientseitige Abholung und Verarbeitung in der Softwareschmiede
+
+Die Softwareschmiede registriert den ergänzenden `ScmWorkOrderPullService` als
+eigenen Hintergrunddienst im vorhandenen `ScmEventOptions.PollInterval`
+(60 Sekunden). Er ist keine Ersatz-Pipeline und besitzt keine persistente
+Schattenwarteschlange: Der Dienst ist nur aktiv, wenn sowohl die SCM-
+Ereignisüberwachung als auch die Remote-Übersicht eingeschaltet sind und Server-URL,
+gespeichertes Relay-Token sowie Instanz-ID vorliegen.
+
+Ein Durchlauf behandelt zuerst die wenigen flüchtig nachgeführten eigenen Claims:
+Liegt noch kein terminaler lokaler Ausgang vor, verlängert der Client seine Lease
+über denselben Claim-Endpunkt. Endet das zugehörige `ScmIncomingEvent` im Kern als
+`Verarbeitet`, meldet der Client `Completed`; endet es abgebrochen, dauerhaft
+blockiert oder terminal ungeklärt, meldet er `Failed` mit einer kurzen, tokenfreien
+Diagnose. Ein verlorener Lease- oder Owner-Konflikt löscht nur den flüchtigen
+Client-Zustand — erzeugt niemals eine zweite Verarbeitung und unterdrückt keine
+fremden Meldungen.
+
+Danach ruft der Dienst höchstens zehn fällige Aufträge ab und versucht jeden
+einzelnen sofort atomar zu reservieren. Nur der Gewinner liest die vollständige
+generische `ScmEventObservation`; der Multi-Instanz-Verliererfall ist ein regulärer
+409-Vertragsfall ohne Auftrag und ohne lokale Nebenwirkung. Die Ingestion ordnet
+die Beobachtung über Provider-Präfix, normalisierte Repository-Aliase und —
+zusätzlich zur owner/name-Form — die stabile Repository-Node-ID genau einem
+aktiven lokalen Repository zu. Dabei werden Viewer, Konto, Owner-ID und
+Schreibberechtigung aus der lokalen Provider-Auflösung auf dieselbe Repository-
+Identität rebasiert; die EventKey-tragenden Felder bleiben unverändert, wodurch
+Push- und Pull-Eingang denselben Kernschlüssel besitzen. Bereits im Kern bekannte
+EventKeys werden vor einer erneuten Provider-/Referenzauflösung dedupliziert.
+
+Die zulässige Beobachtung durchläuft anschließend ausschließlich die vorhandene
+`ScmEventValidationService`/`ScmEventTaskResolver`/`ScmEventStore`-Pipeline. Eine
+Beobachtung ohne Trigger ist eine erfolgreiche Filterentscheidung und wird nach
+vollständiger Prüfung als `Completed` gemeldet. Ein auslösender Auftrag ohne
+zuordenbare oder mit mehrdeutig zuordenbarer lokaler Aufgabe gilt dagegen nicht
+als abgeschlossener Transport und wird als `Failed` mit providerneutraler Diagnose
+gemeldet; der Server kann ihn nach seiner Retry-Staffel erneut anbieten. Aufträge
+für fremde oder lokal nicht registrierte Repositories werden ohne Versuchszähler
+wieder freigegeben. Scheitert auch diese Freigabe wegen eines Kommunikationsfehlers,
+übernimmt die kurze Server-Lease nach Ablauf; bei einem Client-Absturz ist derselbe
+Lease-Ablauf der führende Wiederherstellungsmechanismus. Nach der Aufnahme ruft der
+Dienst unmittelbar die bestehende fällige Zustellung des `ScmEventOrchestrator` auf.
 
 ### 5. Admin-Verwaltung
 
