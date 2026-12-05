@@ -90,7 +90,12 @@
    atomar, `POST …/claims/release` gibt die eigene Lease frei und
    `POST …/completion` meldet `Completed`/`Failed` owner-gebunden zurück.
    Übertragen wird das geteilte, versionierte DTO mit typisierter generischer
-   `ScmEventObservation`, niemals eine GitHub-Rohpayload.
+   `ScmEventObservation`, niemals eine GitHub-Rohpayload. Clientseitig gewinnt
+   der `ScmWorkOrderPullService` der Softwareschmiede genau eine Instanz je
+   Auftrag, reicht nur die generische Beobachtung in den bestehenden
+   SCM-Ereigniskern und meldet erst den terminalen Kernausgang zurück;
+   Kommunikationsfehler und Abstürze bleiben durch die befristete Server-Lease
+   ohne dauerhaften lokalen Schattenzustand.
 7. **Update:** Admin-POST → `StatusServerUpdateService` →
    `IAutoUpdateOrchestrator` → `IAutoUpdateSource` (GitHub Releases bzw.
    LocalFolder) → Download+Verifikation in `updates/` → detached
@@ -137,9 +142,13 @@ graph TD
     GWIS --> DB
     SWOS --> DB
     RET[ScmWorkOrderRetentionBackgroundService] --> SWOS
-    SWInstanz[Softwareschmiede-Instanz] -->|HTTP-Pull + Bearer Relay-Token| SWOE[ScmWorkOrderEndpoints]
+    SWPS[ScmWorkOrderPullService] -->|HTTP-Pull + Bearer Relay-Token| SWOE[ScmWorkOrderEndpoints]
     SWOE --> RTV
     SWOE --> SWOS
+    SWPS --> SWIS[ScmWorkOrderEventIngestionService]
+    SWIS --> CORE[(lokaler SCM-Ereigniskern)]
+    CORE -->|terminaler Ausgang| SWPS
+    SWPS -->|Completed/Failed/Release| SWOE
 ```
 
 ## Skalierung und Zuverlässigkeit

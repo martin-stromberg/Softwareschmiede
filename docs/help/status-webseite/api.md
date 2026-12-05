@@ -180,8 +180,9 @@ Antiforgery ist für diese JSON-Maschinenschnittstelle nicht vorgesehen.
 
 **Claim-Request:** `{ "instanceId": "instanz-id", "leaseDurationSeconds": 60 }`.
 `instanceId` ist die eindeutige Instanzkennung der Softwareschmiede (1–200
-Zeichen); die Lease-Dauer muss zwischen 1 und 86400 Sekunden liegen. Das empfohlene
-spätere Client-Abrufintervall von 30–60 Sekunden wird serverseitig nicht erzwungen.
+Zeichen); die Lease-Dauer muss zwischen 1 und 86400 Sekunden liegen. Das clientseitige
+Abrufintervall liegt im bestätigten Bereich von 30–60 Sekunden (die Softwareschmiede
+verwendet ihr vorhandenes 60-Sekunden-Pollintervall) und wird serverseitig nicht erzwungen.
 
 **Completion-Request:** `{ "instanceId": "instanz-id", "status": "Completed", "error": null }`
 bzw. `{ "instanceId": "instanz-id", "status": "Failed", "error": "Diagnose" }`.

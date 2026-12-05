@@ -298,6 +298,7 @@ public sealed partial class App : System.Windows.Application
         services.AddSingleton<ScmStartSlotReservationPool>();
         services.AddScoped<ScmEventExecutionLimitService>();
         services.AddScoped<ScmEventTaskResolver>();
+        services.AddScoped<ScmWorkOrderEventIngestionService>();
         services.AddScoped<ScmIssuePreparationService>();
         services.AddScoped<ScmBackmergeService>();
         services.AddSingleton<ScmEventMonitoringService>();
@@ -396,6 +397,11 @@ public sealed partial class App : System.Windows.Application
         // gespeicherte Remote-Status-Verbindung inklusive Relay-Token auflöst.
         services.AddSingleton<GitHubAppAdminClient>();
         services.AddScoped<IGitHubAppAdminService, GitHubAppAdminService>();
+        // SCM-Arbeitsaufträge: relay-token-authentifizierter Pull-Client und ergänzender
+        // Hintergrunddienst in denselben generischen Ereigniskern (keine Parallelpipeline).
+        services.AddSingleton<ScmWorkOrderPullClient>();
+        services.AddSingleton<ScmWorkOrderPullService>();
+        services.AddHostedService(sp => sp.GetRequiredService<ScmWorkOrderPullService>());
         // Ereignisgesteuerter Auslöser der SCM-Startprüfung (freiwerdende Plätze, Pausen).
         services.AddSingleton<ScmStartCheckTrigger>();
         services.AddSingleton<ScmStartCheckService>();

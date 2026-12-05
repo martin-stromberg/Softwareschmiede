@@ -80,4 +80,17 @@ public sealed class RemoteStatusUrlParserTests
         apiBaseUrl.Should().BeNull();
         error.Should().NotBeNullOrEmpty();
     }
+
+    /// <summary>Die Work-Order-Pull-API nutzt denselben Host und Reverse-Proxy-Unterpfad wie die Relay-Verbindung.</summary>
+    [Theory]
+    [InlineData("http://localhost:5055", "http://localhost:5055/api/scm/work-orders/v1/")]
+    [InlineData("https://status.example.org/status", "https://status.example.org/status/api/scm/work-orders/v1/")]
+    [InlineData("wss://status.example.org/status/relay", "https://status.example.org/status/api/scm/work-orders/v1/")]
+    public void TryCreateScmWorkOrderApiBaseUrl_PreservesReverseProxyPath(string input, string expected)
+    {
+        RemoteStatusUrlParser.TryCreateScmWorkOrderApiBaseUrl(input, out var apiBaseUrl, out var error)
+            .Should().BeTrue();
+        error.Should().BeNull();
+        apiBaseUrl.Should().Be(new Uri(expected));
+    }
 }
