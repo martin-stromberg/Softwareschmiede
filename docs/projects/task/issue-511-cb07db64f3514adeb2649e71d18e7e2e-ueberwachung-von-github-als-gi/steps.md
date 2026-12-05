@@ -5,7 +5,7 @@ Branch: `task/issue-511-cb07db64f3514adeb2649e71d18e7e2e-ueberwachung-von-github
 | # | Titel | Abhängigkeiten | Branch | Status |
 |---|-------|----------------|--------|--------|
 | 1 | Serverseitige Verwaltung der GitHub-App-Anbindungen — Admin-API, SecretStorage und App-Authentifizierung | Keine | `task/issue-511-cb07db64f3514adeb2649e71d18e7e2e-ueberwachung-von-github-als-gi-schritt-1-app-anbindungen-admin-api` | Fertig |
-| 2 | Wizard zur GitHub-App-Einrichtung in den Einstellungen der WPF-Anwendung | 1 | `task/issue-511-cb07db64f3514adeb2649e71d18e7e2e-ueberwachung-von-github-als-gi-schritt-2-einrichtungs-wizard` | Offen |
+| 2 | Wizard zur GitHub-App-Einrichtung in den Einstellungen der WPF-Anwendung | 1 | `task/issue-511-cb07db64f3514adeb2649e71d18e7e2e-ueberwachung-von-github-als-gi-schritt-2-einrichtungs-wizard` | In Arbeit |
 | 3 | Öffentlich erreichbarer Webhook-Endpunkt mit HMAC-Signaturvalidierung | 1 | `task/issue-511-cb07db64f3514adeb2649e71d18e7e2e-ueberwachung-von-github-als-gi-schritt-3-webhook-endpunkt` | Offen |
 | 4 | Installationserkennung und Speicherung der Repository-Zuordnung | 1 | `task/issue-511-cb07db64f3514adeb2649e71d18e7e2e-ueberwachung-von-github-als-gi-schritt-4-installationserkennung` | Offen |
 | 5 | Transformation in das generische SCM-Ereignismodell und persistenter SCM-Arbeitsauftrags-Puffer | 3, 4 | `task/issue-511-cb07db64f3514adeb2649e71d18e7e2e-ueberwachung-von-github-als-gi-schritt-5-ereignis-auftragspuffer` | Offen |
