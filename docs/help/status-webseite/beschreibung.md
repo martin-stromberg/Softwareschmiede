@@ -86,6 +86,27 @@ legt die Administration an.
   (5–43200, voreingestellt 480) sowie die Sektion **Updates** für die
   automatische Aktualisierung des Servers.
 
+### GitHub-App-Anbindungen (maschinelle Admin-API)
+
+Zusätzlich zur Status-Anzeige kann der Server die Zugangsdaten extern in GitHub
+registrierter GitHub Apps zentral aufbewahren. Pro Anbindung werden Name,
+App-ID, Private Key und Webhook Secret entgegengenommen; die GitHub App selbst
+wird weiterhin ausschließlich in GitHub registriert und installiert — der Server
+legt oder verändert dort keine Objekte. Es gibt bewusst keine Server-Webseite
+für diese Konfiguration: Die schlanke JSON-Admin-API unter
+`/api/admin/github-apps` ist für den späteren Einrichtungs-Wizard der
+Softwareschmiede gedacht und wird mit einem Relay-Token als Bearer-Token
+aufgerufen.
+
+Private Key und Webhook Secret werden nicht in der normalen Server-Datenbank
+gespeichert und nicht wieder ausgegeben. Sie liegen AES-256-GCM-verschlüsselt in
+einem separaten, zugriffsgeschützten SecretStorage. Die API zeigt lediglich an,
+ob die Daten vollständig und mit dem aktuellen Master-Schlüssel lesbar vorliegen.
+Mehrere Anbindungen — auch mehrfach mit derselben GitHub-App-ID — bleiben über
+eine serverseitig vergebene eindeutige Id unterscheidbar. Serverintern kann der
+Status-Server aus diesen Daten ein GitHub-App-JWT erzeugen und damit
+Installations-Zugriffstoken bei GitHub beziehen.
+
 ### Automatische Updates (Stufe Administration)
 
 Der Status-Server kann sich selbst aus den GitHub-Releases des
@@ -142,6 +163,11 @@ werden vorher gesichert und danach restauriert.
   herabgestuft werden.
 - Der Klartext eines Relay-Tokens wird nur einmal angezeigt — geht er verloren,
   muss ein neues Token angelegt und das alte widerrufen werden.
+- Private Keys und Webhook Secrets von GitHub-App-Anbindungen können aus
+  Sicherheitsgründen nicht wieder angezeigt werden. Für eine vollständige
+  Aktualisierung müssen sie erneut eingegeben werden; bei Verlust des
+  SecretStorage-Master-Schlüssels sind gespeicherte Geheimnisse nicht
+  wiederherstellbar und müssen neu erfasst werden.
 - Das Farbschema lässt sich nur mit Benutzerkonto wählen; nicht angemeldete
   Besucher sehen die Seiten im Schema ihrer Systemeinstellung. Ein Wechsel
   wirkt erst beim nächsten Seitenaufruf — die Seite schaltet nicht im

@@ -24,7 +24,12 @@ legt das Verzeichnis an und registriert `StatusServerDbContext` (SQLite),
 Anwendungs-Cookie (`LoginPath=/login`, `AccessDeniedPath=/access-denied`,
 `SecurePolicy=SameAsRequest`, `SameSite=Lax`, `SlidingExpiration`,
 `EventsType=StatusServerCookieEvents`) und `ForwardedHeadersOptions`
-(`ForwardedHeaders.All`, Known-Proxies/-Networks geleert).
+(`ForwardedHeaders.All`, Known-Proxies/-Networks geleert). Zusätzlich registriert
+sie den `ProtectedSecretStorage` (Default-Verzeichnis `<db-verzeichnis>/secrets`,
+Master-Schlüssel produktiv zwingend aus `SecretStorage:MasterKey` — ohne
+Konfiguration scheitert der Start außerhalb der Development-Umgebung sofort;
+nur dort wird sonst eine `master.key` erzeugt/gelesen),
+`GitHubAppConnectionService` und den typed HttpClient `GitHubAppAuthService`.
 
 Vor `app.Run` ruft ein Scope `StatusServerDatabaseInitializer.InitializeAsync`
 auf: `db.Database.MigrateAsync()` plus idempotentes Seeding der Rollen
@@ -185,6 +190,37 @@ direkt mit Fehlermeldung.
   (setzt `RevokedUtc`, Datensatz bleibt).
 - `GET`/`POST /admin/settings/session-duration` — `ServerSettingsService`
   (Bereich 5–43200, Default 480).
+
+### 5a. GitHub-App-Anbindungen verwalten und für GitHub authentifizieren
+
+1. `GitHubAppAdminEndpoints` hängt an alle Routen unter
+   `/api/admin/github-apps` einen Endpoint-Filter, der den Bearer-Token aus
+   `Authorization` liest und mit `RelayTokenValidator.IsValidAsync` gegen den
+   SHA-256-Hash in `RelayTokens` prüft. Fehlende/widerrufene Tokens erhalten
+   `401`; Query-Tokens werden hier im Gegensatz zum SignalR-Relay nicht
+   akzeptiert.
+2. `GitHubAppConnectionService.CreateAsync`/`UpdateAsync` validiert Name,
+   positive App-ID, PEM-RSA-Private-Key (`RSA.ImportFromPem` inklusive
+   privatem Schlüsselanteil) und Webhook Secret. Die Metadaten schreibt der
+   Service in `GitHubAppConnections`; Private Key und Webhook Secret schreibt
+   `ProtectedSecretStorage.SetSecretsAsync` in einer SQLite-Transaktion als
+   AES-256-GCM-Nonce/Ciphertext/Tag in `data/secrets/secrets.db`.
+3. Beim Anlegen kompensiert der Service einen Secret-Schreibfehler durch
+   Entfernen der Metadaten; bei Aktualisieren/Löschen stellt er den vorherigen
+   Secret-Zustand nach einem Metadatenfehler best effort wieder her, weil die
+   beiden bewusst getrennten Speicher keine verteilte Transaktion bilden können.
+4. `GET …/status` ruft `GetStatusAsync`/`ToSummaryAsync`: Ein Secret gilt nur
+   dann als vorhanden, wenn `CanDecryptSecretAsync` es mit dem aktuellen
+   Master-Schlüssel integritätsgesichert entschlüsseln kann. Die API gibt nur
+   Flags und Metadaten zurück, niemals die Geheimnisinhalte.
+5. Für GitHub-Zugriffe lädt `GetAuthenticationMaterialAsync` serverintern
+   App-ID und Private Key. `GitHubAppAuthService.CreateAppJwt` erzeugt die
+   GitHub-konformen RS256-Claims `iat` (60 s Rückdatierung), `exp` (maximal
+   9 min) und `iss` und signiert sie mit dem RSA-Key.
+   `CreateInstallationAccessTokenAsync` sendet das JWT als Bearer-Token an
+   `POST /app/installations/{installationId}/access_tokens` und liefert Token
+   plus `expires_at` als flüchtiges Ergebnis — ohne Persistenz und ohne
+   Admin-API-Endpunkt.
 
 ### 6. Relay-Verbindungsaufbau
 

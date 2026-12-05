@@ -6,6 +6,7 @@
 
 ## What's New
 
+- The status server now provides a relay-token-protected JSON admin API for managing GitHub App connections; private keys and webhook secrets are stored AES-256-GCM-encrypted in a separate secret store and are never returned by the API.
 - Configurable database location (issue #541): the settings now offer a choice between the automatic separation by release channel (default, unchanged behavior) and a custom storage location for the database.
 - When switching the database location, an existing database in the target path is used directly; otherwise a three-way prompt asks whether the previous database should be copied over (copy / start fresh / cancel).
 - Changing the database location takes effect on restart — either immediately or at the next regular start; the currently effective path is shown in the settings.
@@ -20,10 +21,11 @@
 
 ## Wichtige Hinweise vor dem Update
 
-- Es gibt keine besonderen Hinweise.
+- Der StatusServer benötigt für den verschlüsselten SecretStorage der GitHub-App-Anbindungen produktiv zwingend den Master-Schlüssel über die Konfiguration `SecretStorage:MasterKey` (bzw. Umgebungsvariable `SecretStorage__MasterKey`, Base64-kodierter 32-Byte-Wert); ohne ihn scheitert der Serverstart außerhalb der Development-Umgebung. Der bisherige lokale `master.key`-Fallback gilt nur noch im Entwicklungsmodus — ein vorhandener Base64-Wert aus `master.key` kann unverändert in die Konfiguration übernommen werden.
 
 ## Neuerungen
 
+- Der StatusServer bietet jetzt eine relay-token-geschützte JSON-Admin-API zur Verwaltung von GitHub-App-Anbindungen; Private Keys und Webhook Secrets werden AES-256-GCM-verschlüsselt in einem separaten SecretStorage abgelegt und niemals über die API zurückgegeben.
 - Konfigurierbarer Datenbankpfad (Issue #541): In den Einstellungen ist jetzt wählbar zwischen der automatischen Trennung nach Release-Art (Standard, bisheriges Verhalten) und einem eigenen Speicherort für die Datenbank.
 - Beim Wechsel des Speicherorts wird eine im Zielpfad vorhandene Datenbank direkt verwendet; andernfalls fragt eine Drei-Wege-Abfrage, ob die bisherige Datenbank übernommen werden soll (Übernehmen / Frisch starten / Abbrechen).
 - Der Wechsel des Datenbankpfads wird per Neustart wirksam — wahlweise sofort oder beim nächsten regulären Start; der aktuell wirksame Pfad wird in den Einstellungen angezeigt.

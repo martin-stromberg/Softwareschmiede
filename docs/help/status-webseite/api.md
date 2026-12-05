@@ -5,9 +5,10 @@
 ## Übersicht
 
 Der Status-Server exponiert die HTML-Status-Seite, eine JSON-Sicht, den
-SignalR-Relay-Hub für App-Instanzen sowie die serverseitig gerenderten
-Authentifizierungs- und Verwaltungs-Endpunkte. Es gibt keine separates
-REST-API für die Benutzerverwaltung — Verwaltungsaktionen laufen über
+SignalR-Relay-Hub für App-Instanzen, die serverseitig gerenderten
+Authentifizierungs- und Verwaltungs-Endpunkte sowie eine schlanke maschinelle
+JSON-Admin-API für GitHub-App-Anbindungen. Für die Benutzerverwaltung gibt es
+weiterhin keine separate REST-API — diese Verwaltungsaktionen laufen über
 HTML-Formulare.
 
 ## Authentifizierung
@@ -16,6 +17,7 @@ HTML-Formulare.
 |---------|-------------|
 | `/`, `/status.json`, `/profile`, `/logout`, `/admin/*` | Identity-Anwendungs-Cookie (Policy `PageAccess` = Rollen `Administration` oder `Ueberwacher`; `/admin/*` zusätzlich Policy `AdminOnly`) |
 | `/relay` (SignalR-Hub) | Relay-Token im Query-Parameter `access_token`, bei Nicht-WebSocket-Transporten als `Authorization: Bearer <token>` — geprüft gegen die Datenbank (SHA-256-Hash, nicht widerrufen) |
+| `/api/admin/github-apps` | Relay-Token ausschließlich als `Authorization: Bearer <token>` — gleiche Hash-/Widerrufsprüfung; Query-Tokens werden hier nicht akzeptiert |
 | `/register`, `/login`, `/access-denied` | anonym |
 
 Nicht authentifizierte Aufrufe geschützter Seiten werden auf `/login`
@@ -71,6 +73,48 @@ Validierung durch `RelayTokenValidator.IsValidAsync` gegen `RelayTokens`
 
 **Fehler:** Ungültiges/widerrufenes Token → Verbindung wird im
 `OnConnectedAsync` abgebrochen (`Context.Abort()`), Warn-Log.
+
+### GitHub-App-Admin-API (`/api/admin/github-apps`)
+
+**Beschreibung:** Maschinelle Verwaltung extern in GitHub registrierter
+GitHub-App-Anbindungen. Gespeichert werden Name, numerische App-ID, Private Key
+und Webhook Secret; die API legt oder verändert keine GitHub-App-Objekte bei
+GitHub. Jede Anbindung erhält eine serverseitige GUID, sodass auch mehrere
+Anbindungen mit derselben App-ID eindeutig unterscheidbar bleiben. Antworten
+enthalten niemals `privateKey` oder `webhookSecret`.
+
+**Authentifizierung:** `Authorization: Bearer <relay-token>`. Fehlende,
+unbekannte oder widerrufene Tokens erhalten `401 Unauthorized` mit
+`WWW-Authenticate: Bearer`.
+
+| Methode/Pfad | Zweck | Erfolg |
+|--------------|-------|--------|
+| `GET /api/admin/github-apps` | Alle Anbindungen mit Metadaten und Vollständigkeitsflags listen | 200 JSON-Array |
+| `POST /api/admin/github-apps` | Anbindung anlegen | 201 JSON der Anbindung |
+| `GET /api/admin/github-apps/{id}` | Eine Anbindung lesen | 200 JSON oder 404 |
+| `PUT /api/admin/github-apps/{id}` | Anbindung vollständig ersetzen; beide Geheimnisse müssen erneut übergeben werden | 200 JSON oder 404 |
+| `DELETE /api/admin/github-apps/{id}` | Anbindung und ihre Geheimnisse entfernen | 204 oder 404 |
+| `GET /api/admin/github-apps/status` | Gesamtstatus samt Einzelstatus lesen | 200 JSON |
+| `GET /api/admin/github-apps/{id}/status` | Einzelstatus lesen | 200 JSON oder 404 |
+
+**JSON-Eingabe (`POST`/`PUT`):**
+
+| Name | Typ | Pflicht | Beschreibung |
+|------|-----|---------|--------------|
+| `name` | string | Ja | 1–200 Zeichen |
+| `appId` | number | Ja | positive numerische GitHub-App-ID |
+| `privateKey` | string | Ja | PEM-kodierter RSA-Private-Key, maximal 20000 Zeichen |
+| `webhookSecret` | string | Ja | 1–500 Zeichen |
+
+**Rückgabe je Anbindung:** `id`, `name`, `appId`, `createdUtc`, `updatedUtc`,
+`hasPrivateKey`, `hasWebhookSecret`, `isComplete`. Der Gesamtstatus enthält
+zusätzlich `totalCount`, `completeCount`, `incompleteCount` und `isComplete`.
+`hasPrivateKey`/`hasWebhookSecret` werden nur dann `true`, wenn der Eintrag im
+SecretStorage vorhanden und mit dem aktuellen Master-Schlüssel integritätsgesichert
+lesbar ist.
+
+**Fehler:** Validierungsfehler (leere Felder, ungültige App-ID, nicht parsebarer
+RSA-PEM-Key) → 400 mit ProblemDetails; unbekannte `id` → 404.
 
 ### `GET`/`POST /register`
 

@@ -72,6 +72,27 @@ if (!string.IsNullOrEmpty(databaseDirectory))
 builder.Services.AddDbContext<StatusServerDbContext>(options =>
     options.UseSqlite($"Data Source={databasePath}"));
 
+// Geschützte Secret-Ablage außerhalb der regulären Datenbank: Die GitHub-App-
+// Geheimnisse liegen AES-256-GCM-verschlüsselt in einer separaten SQLite-Datei.
+// Produktiv ist der Master-Schlüssel zwingend über SecretStorage:MasterKey aus der
+// Konfiguration (außerhalb der Datenablage) zu beziehen — ohne ihn scheitert der
+// Serverstart hier sofort mit einer klaren Fehlermeldung (fail-fast). Nur in der
+// Development-Umgebung darf der Speicher eine lokale master.key-Datei erzeugen/lesen.
+var secretsDirectory = builder.Configuration["Data:SecretsDirectory"]
+    ?? Path.Combine(databaseDirectory ?? Path.Combine(builder.Environment.ContentRootPath, "data"), "secrets");
+builder.Services.AddSingleton(new ProtectedSecretStorage(
+    secretsDirectory,
+    builder.Configuration["SecretStorage:MasterKey"],
+    allowMasterKeyFileFallback: builder.Environment.IsDevelopment()));
+builder.Services.AddScoped<GitHubAppConnectionService>();
+builder.Services.AddHttpClient<GitHubAppAuthService>(client =>
+{
+    client.BaseAddress = new Uri("https://api.github.com/");
+    client.DefaultRequestHeaders.UserAgent.ParseAdd("softwareschmiede-status-server/1.0");
+    client.DefaultRequestHeaders.Accept.ParseAdd("application/vnd.github+json");
+    client.Timeout = TimeSpan.FromSeconds(20);
+});
+
 builder.Services
     .AddIdentity<ApplicationUser, IdentityRole>(options =>
     {
@@ -149,6 +170,7 @@ app.UseAntiforgery();
 app.MapHub<StatusRelayHub>("/relay");
 app.MapAuthEndpoints();
 app.MapAdminEndpoints();
+app.MapGitHubAppAdminEndpoints();
 
 app.MapGet("/", async (
     HttpContext httpContext,
