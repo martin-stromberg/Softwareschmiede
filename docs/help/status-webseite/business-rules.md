@@ -104,6 +104,37 @@ der Anmeldung. Das Verhalten ist bewusst nicht an das
 **Umsetzung:** `StatusServerCookieEvents.ValidatePrincipal`,
 `UserAdminService.SetDeactivatedAsync`.
 
+## GitHub-Webhooks: Signatur ist die einzige Authentifizierung
+
+**Beschreibung:** Der öffentliche Webhook-Eingang hängt weder an der Cookie-
+Anmeldung noch am Relay-Token. Eine Zustellung ist genau dann authentisch, wenn
+`X-Hub-Signature-256` dem HMAC-SHA256 des exakten rohen Bodys mit dem Webhook
+Secret der adressierten Anbindung entspricht.
+
+**Verhalten:** Ungültige, fehlende oder malformed Signaturen werden mit 401
+verworfen und erzeugen keine Speicherung oder sonstige Verarbeitungswirkung.
+Die Zuordnung des Secrets erfolgt über die serverseitige Anbindungs-GUID in der
+Webhook-URL; dadurch bleiben mehrere Apps mit unterschiedlichen Secrets eindeutig
+getrennt.
+
+**Umsetzung:** `GitHubWebhookEndpoints`,
+`GitHubWebhookSignatureValidator`, `GitHubAppConnectionService.GetWebhookSecretAsync`.
+
+## GitHub-Webhooks: Erst dauerhaft speichern, dann 2xx
+
+**Beschreibung:** Eine validierte Zustellung wird erst mit 202 quittiert, nachdem
+ihr Eingangsbeleg dauerhaft gespeichert ist. Kann keine durable Speicherung
+erfolgen, antwortet der Server mit 5xx, damit GitHub die Zustellung erneut
+versucht.
+
+**Bedingungen:** `X-GitHub-Delivery` und `X-GitHub-Event` sind Pflichtheader.
+Dieselbe Delivery-Kennung wird über einen eindeutigen Datenbankindex dedupliziert;
+die Wiederholung erhält zwar ebenfalls 202 (`duplicate`), aber keine zweite Zeile
+und keine zweite Verarbeitungswirkung.
+
+**Umsetzung:** `GitHubWebhookIngestionService`, Unique-Index
+`IX_GitHubWebhookDeliveries_DeliveryId`.
+
 ## Relay-Token: Klartext einmal, Hash immer
 
 **Beschreibung:** Ein Relay-Token berechtigt bis zum Widerruf zum

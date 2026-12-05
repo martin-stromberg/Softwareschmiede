@@ -21,6 +21,7 @@ Identity + SQLite).
 | `GET /access-denied` | Hinweisseite bei fehlender Berechtigung (z. B. `Ueberwacher` auf Admin-URLs) | anonym |
 | `/admin/users`, `/admin/tokens`, `/admin/settings` | Verwaltungs-UI (Benutzer, Relay-Tokens, Sitzungsdauer, Updates) | Stufe `Administration` |
 | `/api/admin/github-apps` | Maschinelle Verwaltung der GitHub-App-Anbindungen (CRUD + Status, JSON; keine Server-UI) | Relay-Token (`Authorization: Bearer …`) |
+| `POST /api/github-apps/{id}/webhook` | Öffentlicher Empfang von GitHub-Webhooks einer konkreten Anbindung | anonym, ausschließlich HMAC-Signatur `X-Hub-Signature-256` |
 
 ## Erststart (Setup)
 
@@ -179,6 +180,46 @@ per `POST /app/installations/{installationId}/access_tokens` ein Installations-
 Zugriffstoken beziehen. Diese Tokens werden nicht persistiert und sind kein Bestandteil
 der Admin-API-Antworten. Die bisherige read-only PAT-Statusaggregation unter
 `GitHub:Token` bleibt davon unberührt.
+
+### GitHub-Webhook-Empfang
+
+Jede Anbindung besitzt einen eigenen öffentlichen Webhook-Endpunkt:
+
+```text
+POST /api/github-apps/{anbindungs-id}/webhook
+```
+
+Die `anbindungs-id` ist die serverseitige GUID aus der Admin-API bzw. der
+Wizard-Anlage. Bei Betrieb unter `PathBase` lautet die extern in der GitHub App
+einzutragende Adresse entsprechend
+`https://<server-host><pathbase>/api/github-apps/{anbindungs-id}/webhook`.
+Der Endpunkt ist bewusst anonym erreichbar und hängt nicht an der Cookie-
+Anmeldung oder einem Relay-Token; Authentizität entsteht ausschließlich durch
+GitHubs HMAC-SHA256-Signatur im Header `X-Hub-Signature-256` über den exakten
+rohen Request-Body mit dem Webhook Secret dieser einen Anbindung.
+
+Verhalten im Überblick:
+
+- `202 Accepted`: Die Signatur ist gültig und die Zustellung wurde vor der
+  Antwort dauerhaft in `GitHubWebhookDeliveries` gespeichert. Der JSON-Status
+  ist `accepted` oder bei bereits bekannter `X-GitHub-Delivery`-Kennung
+  `duplicate`; Duplikate erzeugen keine zweite Zeile oder Verarbeitungswirkung.
+- `401 Unauthorized`: Signatur fehlt, ist malformed oder passt nicht zum
+  anbindungsspezifischen Secret; es entsteht keinerlei Speicherung.
+- `400 Bad Request`: `X-GitHub-Delivery` oder `X-GitHub-Event` fehlt bzw. ist
+  ungültig; `404 Not Found` bei unbekannter Anbindungs-ID; `413` bei mehr als
+  32 MiB Payload.
+- `503 Service Unavailable`: Das gespeicherte Webhook Secret ist nicht lesbar.
+- `500 Internal Server Error`: Die validierte Zustellung konnte nicht dauerhaft
+  gespeichert werden. GitHub kann sie deshalb erneut zustellen.
+
+Die Tabelle `GitHubWebhookDeliveries` ist bewusst nur der authentisch validierte
+Eingangsbeleg (Anbindung, Delivery-Kennung, Eventtyp, rohe Payload, SHA-256 der
+Payload, Empfangszeitpunkt). Sie bereitet den späteren Transformationsschritt vor;
+ein SCM-Arbeitsauftrag oder eine inhaltliche Ereignisverarbeitung entsteht in
+diesem Schritt noch nicht. Der Server protokolliert Annahme, Duplikate und
+Verwerfungen nur mit technischen Kennungen und Payload-Größe — niemals mit
+Secret oder Payload-Inhalt.
 
 ### Token-Einrichtung und -Rotation
 

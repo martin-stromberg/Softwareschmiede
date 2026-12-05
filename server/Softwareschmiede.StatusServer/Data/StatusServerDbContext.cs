@@ -31,6 +31,9 @@ public sealed class StatusServerDbContext : IdentityDbContext<ApplicationUser, I
     /// <summary>Nicht geheime Metadaten der verwalteten GitHub-App-Anbindungen.</summary>
     public DbSet<GitHubAppConnection> GitHubAppConnections => Set<GitHubAppConnection>();
 
+    /// <summary>Dauerhaft und dedupliziert entgegengenommene GitHub-Webhook-Zustellungen.</summary>
+    public DbSet<GitHubWebhookDelivery> GitHubWebhookDeliveries => Set<GitHubWebhookDelivery>();
+
     /// <inheritdoc/>
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -66,6 +69,21 @@ public sealed class StatusServerDbContext : IdentityDbContext<ApplicationUser, I
             e.HasIndex(c => c.AppId);
             e.Property(c => c.CreatedUtc).HasConversion(UnixMillisConverter);
             e.Property(c => c.UpdatedUtc).HasConversion(UnixMillisConverter);
+        });
+
+        modelBuilder.Entity<GitHubWebhookDelivery>(e =>
+        {
+            e.HasKey(d => d.Id);
+            e.Property(d => d.DeliveryId).HasMaxLength(100);
+            e.Property(d => d.EventType).HasMaxLength(100);
+            e.Property(d => d.PayloadSha256).HasMaxLength(64);
+            e.HasIndex(d => d.DeliveryId).IsUnique();
+            e.HasIndex(d => d.ConnectionId);
+            e.Property(d => d.ReceivedUtc).HasConversion(UnixMillisConverter);
+            e.HasOne<GitHubAppConnection>()
+                .WithMany()
+                .HasForeignKey(d => d.ConnectionId)
+                .OnDelete(DeleteBehavior.Cascade);
         });
     }
 }

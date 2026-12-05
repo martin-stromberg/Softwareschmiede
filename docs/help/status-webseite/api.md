@@ -18,6 +18,7 @@ HTML-Formulare.
 | `/`, `/status.json`, `/profile`, `/logout`, `/admin/*` | Identity-Anwendungs-Cookie (Policy `PageAccess` = Rollen `Administration` oder `Ueberwacher`; `/admin/*` zusätzlich Policy `AdminOnly`) |
 | `/relay` (SignalR-Hub) | Relay-Token im Query-Parameter `access_token`, bei Nicht-WebSocket-Transporten als `Authorization: Bearer <token>` — geprüft gegen die Datenbank (SHA-256-Hash, nicht widerrufen) |
 | `/api/admin/github-apps` | Relay-Token ausschließlich als `Authorization: Bearer <token>` — gleiche Hash-/Widerrufsprüfung; Query-Tokens werden hier nicht akzeptiert |
+| `POST /api/github-apps/{id}/webhook` | anonym, ausschließlich GitHub-HMAC-SHA256-Signatur `X-Hub-Signature-256` mit dem Webhook Secret dieser Anbindung |
 | `/register`, `/login`, `/access-denied` | anonym |
 
 Nicht authentifizierte Aufrufe geschützter Seiten werden auf `/login`
@@ -115,6 +116,39 @@ lesbar ist.
 
 **Fehler:** Validierungsfehler (leere Felder, ungültige App-ID, nicht parsebarer
 RSA-PEM-Key) → 400 mit ProblemDetails; unbekannte `id` → 404.
+
+### `POST /api/github-apps/{id}/webhook`
+
+**Beschreibung:** Öffentlicher GitHub-Webhook-Eingang einer konkreten
+GitHub-App-Anbindung. Die GUID `{id}` ist die serverseitige Anbindungs-ID aus
+der Admin-API; dadurch wird bei mehreren Apps eindeutig das zugehörige Webhook
+Secret ausgewählt. Der Endpunkt ist auch im `PathBase`-Betrieb unter dem
+konfigurierten URL-Unterpfad erreichbar und hängt nicht an der menschlichen
+Cookie-Anmeldung.
+
+**Pflichtheader:**
+
+| Header | Bedeutung |
+|--------|-----------|
+| `X-Hub-Signature-256` | `sha256=`-Hexdigest des HMAC-SHA256 über den exakten rohen Request-Body |
+| `X-GitHub-Delivery` | eindeutige GitHub-Zustellkennung für Idempotenz |
+| `X-GitHub-Event` | GitHub-Ereignistyp (z. B. `issues`) |
+
+**Erfolg:** `202 Accepted` mit JSON `{ "status": "accepted" }`, wenn die
+Signatur gültig ist und die Zustellung dauerhaft gespeichert wurde. Bereits
+bekannte Delivery-Kennungen erhalten `{ "status": "duplicate" }` ebenfalls mit
+202, werden aber nicht erneut gespeichert und erzeugen keine zweite Wirkung.
+
+**Fehler:** fehlende/malformed/falsche Signatur → 401 ohne Speicherung;
+fehlende Pflichtheader → 400; unbekannte Anbindung → 404; Payload über 32 MiB
+→ 413; unlesbares Webhook Secret → 503; Fehler bei der dauerhaften Speicherung
+→ 500, damit GitHub erneut zustellen kann.
+
+**Persistenz/Wirkung:** Erfolgreich validierte Eingänge werden vor der Antwort
+als roher Eingangsbeleg in `GitHubWebhookDeliveries` gespeichert (Anbindung,
+Delivery-Kennung, Eventtyp, Raw-Payload, SHA-256, Empfangszeit). Eine inhaltliche
+Transformation oder SCM-Arbeitsauftragsanlage ist bewusst noch nicht Teil dieses
+Endpunkts.
 
 ### `GET`/`POST /register`
 

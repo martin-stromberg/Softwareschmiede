@@ -117,7 +117,8 @@ Automatisierungsmodus und die Installationsuhrzeit (`ServerSettings`-Schlüssel
 ## Datenablage und Recovery
 
 - Alle regulären Zustände (Benutzer, Rollen, Sperren, Deaktivierungen,
-  Token-Hashes, Einstellungen, nicht geheime GitHub-App-Metadaten) liegen in
+  Token-Hashes, Einstellungen, nicht geheime GitHub-App-Metadaten und durable
+  GitHub-Webhook-Eingangsbelege) liegen in
   `data/statusserver.db`. Private Keys und Webhook Secrets der GitHub-App-
   Anbindungen liegen dagegen AES-256-GCM-verschlüsselt in
   `data/secrets/secrets.db`; der Master-Schlüssel liegt produktiv zwingend
@@ -140,6 +141,9 @@ Automatisierungsmodus und die Installationsuhrzeit (`ServerSettings`-Schlüssel
 ## Überprüfung
 
 - `GET /` ohne Session → Redirect auf `/register` (Setup) bzw. `/login`.
+- Für GitHub-App-Webhooks lautet die externe Zieladresse je Anbindung
+  `/api/github-apps/{anbindungs-id}/webhook` (unter `PathBase` mit diesem
+  Präfix). Der Server beantwortet nur gültig HMAC-signierte Zustellungen mit 2xx.
 - Nach dem Setup: Anmeldung, Status-Seite sichtbar; Admin-Links nur bei Stufe
   `Administration`.
 - `data/statusserver.db` existiert und wächst mit angelegten Benutzern/Tokens.
