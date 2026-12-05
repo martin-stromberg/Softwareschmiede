@@ -13,6 +13,6 @@ Issue: #511
 - [x] Planprüfung (Projektplan vollständig)
 - [x] Planungscommit
 - [x] Entwicklungsschritte-Tracking (steps.md + status.html)
-- [ ] Entwicklungsschleife
-- [ ] Aufräumen
-- [ ] Abschlusscommit
+- [x] Entwicklungsschleife
+- [x] Aufräumen
+- [x] Abschlusscommit
