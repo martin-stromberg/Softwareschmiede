@@ -11,8 +11,8 @@ Issue: #511
 - [x] Projektplan (project-plan.md)
 - [x] Offene Punkte geklärt
 - [x] Planprüfung (Projektplan vollständig)
-- [ ] Planungscommit
-- [ ] Entwicklungsschritte-Tracking (steps.md + status.html)
+- [x] Planungscommit
+- [x] Entwicklungsschritte-Tracking (steps.md + status.html)
 - [ ] Entwicklungsschleife
 - [ ] Aufräumen
 - [ ] Abschlusscommit
