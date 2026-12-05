@@ -34,6 +34,12 @@ public sealed class StatusServerDbContext : IdentityDbContext<ApplicationUser, I
     /// <summary>Dauerhaft und dedupliziert entgegengenommene GitHub-Webhook-Zustellungen.</summary>
     public DbSet<GitHubWebhookDelivery> GitHubWebhookDeliveries => Set<GitHubWebhookDelivery>();
 
+    /// <summary>Erkannte Installationen der verwalteten GitHub Apps.</summary>
+    public DbSet<GitHubAppInstallation> GitHubAppInstallations => Set<GitHubAppInstallation>();
+
+    /// <summary>Zuordnung von Repositories zu GitHub-App-Installationen.</summary>
+    public DbSet<GitHubAppInstallationRepository> GitHubAppInstallationRepositories => Set<GitHubAppInstallationRepository>();
+
     /// <inheritdoc/>
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -83,6 +89,34 @@ public sealed class StatusServerDbContext : IdentityDbContext<ApplicationUser, I
             e.HasOne<GitHubAppConnection>()
                 .WithMany()
                 .HasForeignKey(d => d.ConnectionId)
+                .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        modelBuilder.Entity<GitHubAppInstallation>(e =>
+        {
+            e.HasKey(i => i.Id);
+            e.Property(i => i.AccountLogin).HasMaxLength(200);
+            e.Property(i => i.AccountType).HasMaxLength(100);
+            e.HasIndex(i => new { i.ConnectionId, i.InstallationId }).IsUnique();
+            e.Property(i => i.CreatedUtc).HasConversion(UnixMillisConverter);
+            e.Property(i => i.UpdatedUtc).HasConversion(UnixMillisConverter);
+            e.HasOne<GitHubAppConnection>()
+                .WithMany()
+                .HasForeignKey(i => i.ConnectionId)
+                .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        modelBuilder.Entity<GitHubAppInstallationRepository>(e =>
+        {
+            e.HasKey(r => r.Id);
+            e.Property(r => r.FullName).HasMaxLength(300);
+            e.HasIndex(r => new { r.InstallationRowId, r.RepositoryId }).IsUnique();
+            e.HasIndex(r => r.RepositoryId);
+            e.HasIndex(r => r.FullName);
+            e.Property(r => r.CreatedUtc).HasConversion(UnixMillisConverter);
+            e.HasOne<GitHubAppInstallation>()
+                .WithMany(i => i.Repositories)
+                .HasForeignKey(r => r.InstallationRowId)
                 .OnDelete(DeleteBehavior.Cascade);
         });
     }

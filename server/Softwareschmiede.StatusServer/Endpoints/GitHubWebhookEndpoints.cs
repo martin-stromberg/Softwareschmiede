@@ -25,6 +25,7 @@ internal static class GitHubWebhookEndpoints
         HttpRequest request,
         GitHubAppConnectionService connectionService,
         IGitHubWebhookIngestionService ingestionService,
+        GitHubInstallationWebhookProcessor installationProcessor,
         ILoggerFactory loggerFactory,
         CancellationToken cancellationToken)
     {
@@ -111,6 +112,39 @@ internal static class GitHubWebhookEndpoints
                     eventType,
                     rawPayload.Length,
                     result.DeliveryRowId);
+
+                // Reaktiver Primärweg der Installationserkennung: best-effort — die
+                // durable Entgegennahme ist bereits erfolgt, ein Verarbeitungsfehler
+                // darf die Zustellquittierung nicht beeinflussen (der periodische
+                // API-Abgleich zieht jeden verpassten Zustand nach).
+                if (GitHubInstallationWebhookProcessor.HandlesEventType(eventType))
+                {
+                    try
+                    {
+                        var processing = await installationProcessor.ProcessAsync(
+                                connectionId, eventType, rawPayload, cancellationToken)
+                            .ConfigureAwait(false);
+                        logger.LogInformation(
+                            "Installations-Webhook verarbeitet: Anbindung {ConnectionId}, Delivery {DeliveryId}, Event {EventType}, Ausgang {Outcome} — {Detail}.",
+                            connectionId,
+                            deliveryId,
+                            eventType,
+                            processing.Outcome,
+                            processing.Detail);
+                    }
+                    catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                    {
+                        throw;
+                    }
+                    catch (Exception processingException)
+                    {
+                        logger.LogError(
+                            processingException,
+                            "Installations-Webhook der Anbindung {ConnectionId}, Delivery {DeliveryId} konnte nicht verarbeitet werden — der periodische Abgleich korrigiert den Bestand.",
+                            connectionId,
+                            deliveryId);
+                    }
+                }
             }
 
             return Results.Json(
