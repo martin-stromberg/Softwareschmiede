@@ -169,6 +169,31 @@ public sealed class AcpSessionServiceTests
         assertion.Which.Message.Should().Contain("ACP_TEST_STDERR_DETAIL");
     }
 
+    /// <summary>Regression: Der erste Frame auf dem stdin-Wire des Agenten darf keine UTF-8-BOM tragen.
+    /// Encoding.UTF8 als StandardInputEncoding schreibt seine Preamble in die Pipe, sobald der
+    /// StandardInput-StreamWriter angefasst wird — strikte NDJSON-Parser (Devin CLI, Rust) verwerfen
+    /// den initialize-Frame dann als Parse-Error und der Handshake läuft ins Timeout. Der Testserver
+    /// prüft im Strict-Modus die ersten Bytes roh und beendet sich bei einer BOM mit Exitcode 5,
+    /// sodass der Start hier fehlschlagen müsste.</summary>
+    [OsInterfaceFact]
+    public async Task StartAsync_WritesNoUtf8BomToAgentStdin()
+    {
+        var service = new AcpSessionService();
+        var result = await service.StartAsync(Guid.NewGuid(), CreateSpec(extraEnvironment: new Dictionary<string, string?>
+        {
+            ["ACP_TEST_STRICT_BOM"] = "1",
+        }), ct: TestContext.Current.CancellationToken);
+
+        try
+        {
+            result.Session.SessionId.Should().Be("acp-test-session-1");
+        }
+        finally
+        {
+            KillAndDispose(result);
+        }
+    }
+
     /// <summary>Eine fehlende Executable muss vor dem Prozessstart mit ACP-Diagnosemarker scheitern.</summary>
     [Fact]
     public async Task ExecutableNotFound_ThrowsWithAcpMarker()
