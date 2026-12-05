@@ -11,6 +11,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\Softwareschmiede.StatusContracts\Softwareschmiede.StatusContracts.csproj" />
+    <ProjectReference Include="..\..\src\Softwareschmiede.Plugin.Contracts\Softwareschmiede.Plugin.Contracts.csproj" />
   </ItemGroup>
 
   <ItemGroup>

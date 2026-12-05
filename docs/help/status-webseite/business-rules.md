@@ -135,6 +135,41 @@ und keine zweite Verarbeitungswirkung.
 **Umsetzung:** `GitHubWebhookIngestionService`, Unique-Index
 `IX_GitHubWebhookDeliveries_DeliveryId`.
 
+## SCM-Arbeitsaufträge: Installation ist Teil der Identität
+
+**Beschreibung:** Unterstützte GitHub-Webhooks werden in das generische
+SCM-Ereignismodell transformiert und als SCM-neutraler Transport-Arbeitsauftrag
+gepuffert. Die fachliche Auftragsidentität enthält neben dem inhalts- und
+versionsbewussten `EventKey` immer die opaque Provider-Installation
+(`ProviderInstallationKey`). Überlappende Repositories mehrerer Apps oder
+Installationen werden deshalb niemals zu einem Auftrag zusammengefasst.
+
+**Bedingungen:** Nur `issues.opened`, `issue_comment.created` und
+`pull_request.opened` erzeugen Aufträge. Der serverseitige Weg lädt keine
+GitHub-Ressourcen nach; ohne bekannte Installation↔Repository-Zuordnung schlägt
+die Annahme vor der durable Speicherung fehl. Rohbeleg und Auftrag entstehen
+atomar. Fachlich identische Inhaltsversionen erzeugen über den eindeutigen
+`DeduplicationKey` keinen zweiten Auftrag.
+
+**Umsetzung:** `GitHubWebhookEventTransformer`, `ScmWorkOrderStore`,
+Unique-Index `IX_ScmWorkOrders_DeduplicationKey`.
+
+## SCM-Arbeitsaufträge: grober Transportstatus statt App-Fachzustand
+
+**Beschreibung:** Der StatusServer puffert SCM-Ereignisse ohne verbundene
+Softwareschmiede-Instanz und kennt nur die Transportzustände `Pending`,
+`Running`, `Completed` und `Failed`. Feinere app-interne Verarbeitungszustände
+werden bewusst nicht abgebildet.
+
+**Bedingungen:** Reservierungen sind owner- und lease-gebunden und werden als
+atomares SQL-UPDATE vorbereitet. Fehlgeschlagene Verarbeitungen werden nach
+30 s/2 min/10 min/30 min plus begrenztem Jitter erneut fällig; nach acht
+Fehlversuchen ist der Auftrag dauerhaft `Failed` und behält eine gekürzte
+Diagnose. Aufträge in einem Endstatus werden 30 Tage nach ihrem Endzeitpunkt
+entfernt.
+
+**Umsetzung:** `ScmWorkOrderStore`, `ScmWorkOrderRetentionBackgroundService`.
+
 ## Relay-Token: Klartext einmal, Hash immer
 
 **Beschreibung:** Ein Relay-Token berechtigt bis zum Widerruf zum

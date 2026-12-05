@@ -15,7 +15,7 @@ partial class StatusServerDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261205105730_GitHubAppInstallations";
+    public override string LastMigrationId => "20261205120735_ScmWorkOrders";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -400,6 +400,141 @@ partial class StatusServerDbContextModelSnapshot : ModelSnapshot
                 b.HasKey("Key");
 
                 b.ToTable("ServerSettings");
+            });
+
+        modelBuilder.Entity("Softwareschmiede.StatusServer.Scm.ScmWorkOrder", b =>
+            {
+                b.Property<Guid>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("TEXT");
+
+                b.Property<int>("AttemptCount")
+                    .HasColumnType("INTEGER");
+
+                b.Property<long?>("CompletedUtc")
+                    .HasColumnType("INTEGER");
+
+                b.Property<long>("CreatedUtc")
+                    .HasColumnType("INTEGER");
+
+                b.Property<string>("DeduplicationKey")
+                    .IsRequired()
+                    .HasMaxLength(800)
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("EventJson")
+                    .IsRequired()
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("EventKey")
+                    .IsRequired()
+                    .HasMaxLength(500)
+                    .HasColumnType("TEXT");
+
+                b.Property<long>("EventTimestampUtc")
+                    .HasColumnType("INTEGER");
+
+                b.Property<string>("EventType")
+                    .IsRequired()
+                    .HasMaxLength(100)
+                    .HasColumnType("TEXT");
+
+                b.Property<long?>("FailedUtc")
+                    .HasColumnType("INTEGER");
+
+                b.Property<string>("Host")
+                    .IsRequired()
+                    .HasMaxLength(200)
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("LastError")
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("LeaseOwner")
+                    .HasMaxLength(200)
+                    .HasColumnType("TEXT");
+
+                b.Property<long?>("LeaseUntilUtc")
+                    .HasColumnType("INTEGER");
+
+                b.Property<long?>("NextAttemptUtc")
+                    .HasColumnType("INTEGER");
+
+                b.Property<string>("NumericRepositoryId")
+                    .HasMaxLength(100)
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("ProviderInstallationKey")
+                    .IsRequired()
+                    .HasMaxLength(200)
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("ReferenceKind")
+                    .IsRequired()
+                    .HasMaxLength(50)
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("ReferenceNodeId")
+                    .IsRequired()
+                    .HasMaxLength(300)
+                    .HasColumnType("TEXT");
+
+                b.Property<int>("ReferenceNumber")
+                    .HasColumnType("INTEGER");
+
+                b.Property<string>("ReferenceUrl")
+                    .IsRequired()
+                    .HasMaxLength(1000)
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("RepositoryId")
+                    .IsRequired()
+                    .HasMaxLength(300)
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("RepositoryName")
+                    .IsRequired()
+                    .HasMaxLength(200)
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("RepositoryOwner")
+                    .IsRequired()
+                    .HasMaxLength(200)
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("ScmType")
+                    .IsRequired()
+                    .HasMaxLength(50)
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("SourceDeliveryKey")
+                    .HasMaxLength(200)
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("Status")
+                    .IsRequired()
+                    .HasMaxLength(20)
+                    .HasColumnType("TEXT");
+
+                b.Property<long>("UpdatedUtc")
+                    .HasColumnType("INTEGER");
+
+                b.HasKey("Id");
+
+                b.HasIndex("CompletedUtc");
+
+                b.HasIndex("DeduplicationKey")
+                    .IsUnique();
+
+                b.HasIndex("FailedUtc");
+
+                b.HasIndex("LeaseUntilUtc");
+
+                b.HasIndex("ProviderInstallationKey");
+
+                b.HasIndex("Status", "NextAttemptUtc");
+
+                b.ToTable("ScmWorkOrders");
             });
 
         modelBuilder.Entity("Microsoft.AspNetCore.Identity.IdentityRoleClaim<string>", b =>

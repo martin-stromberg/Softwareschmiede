@@ -107,6 +107,13 @@ eine serverseitig vergebene eindeutige Id unterscheidbar. Serverintern kann der
 Status-Server aus diesen Daten ein GitHub-App-JWT erzeugen und damit
 Installations-Zugriffstoken bei GitHub beziehen.
 
+Signaturvalidierte Webhooks der freigegebenen Ereignisse `issues.opened`,
+`issue_comment.created` und `pull_request.opened` transformiert der Server in
+das generische SCM-Ereignismodell und puffert sie als persistente SCM-
+Arbeitsaufträge. Die Pufferung ist installationsbezogen dedupliziert und
+funktioniert auch ohne verbundene Softwareschmiede-Instanz; eine Abhol- oder
+Rückmeldeschnittstelle für App-Instanzen ist noch nicht Teil dieses Stands.
+
 ### Automatische Updates (Stufe Administration)
 
 Der Status-Server kann sich selbst aus den GitHub-Releases des

@@ -7,7 +7,7 @@
 | Komponente | Typ | Rolle |
 |------------|-----|-------|
 | `Program` | Composition Root | DI-Registrierung (EF Core, Identity, Cookie-Auth, Antiforgery, Forwarded Headers) und Middleware-Pipeline |
-| `StatusServerDbContext` | EF-Core-Kontext (`IdentityDbContext`) | Persistenz von Benutzern/Rollen (Identity-Schema), `RelayTokens`, `ServerSettings`, nicht geheimen `GitHubAppConnections`-Metadaten und durable `GitHubWebhookDeliveries` in `data/statusserver.db` |
+| `StatusServerDbContext` | EF-Core-Kontext (`IdentityDbContext`) | Persistenz von Benutzern/Rollen (Identity-Schema), `RelayTokens`, `ServerSettings`, nicht geheimen `GitHubAppConnections`-Metadaten, durable `GitHubWebhookDeliveries`, Installation↔Repository-Zuordnungen und SCM-neutrale `ScmWorkOrders` in `data/statusserver.db` |
 | `StatusServerDatabaseInitializer` | interner Initializer | Migrationen + Rollen-Seeding beim Start |
 | `AuthEndpoints` / `AdminEndpoints` / `GitHubAppAdminEndpoints` / `GitHubWebhookEndpoints` | Minimal-API-Endpunkte | Registrierung, Login/Logout, Profil; HTML-Admin-Verwaltung Benutzer/Tokens/Einstellungen; JSON-Admin-API für GitHub-App-Anbindungen; öffentlicher HMAC-validierter Webhook-Eingang |
 | `EndpointSecurityExtensions` | interne Helfer | `RequireAntiforgery`-Filter (CSRF aller POST-Routen), `BuildUserContextAsync` |
@@ -20,7 +20,10 @@
 | `GitHubAppConnectionService` | Scoped-Service | CRUD und Vollständigkeitsstatus der GitHub-App-Anbindungen; trennt Metadaten (SQLite) und Geheimnisse (SecretStorage), serverinterne Secret-Bereitstellung |
 | `GitHubAppAuthService` | Typed HttpClient-Service | Erzeugt RS256-App-JWTs und bezieht GitHub-Installations-Zugriffstoken über `POST /app/installations/{id}/access_tokens` |
 | `GitHubWebhookSignatureValidator` | interner Security-Helfer | HMAC-SHA256 über den rohen Webhook-Body und zeitkonstanter Digest-Vergleich über `SecretComparer` |
-| `GitHubWebhookIngestionService` | Scoped-Service | Durable und über `X-GitHub-Delivery` deduplizierte Entgegennahme validierter Webhooks in `GitHubWebhookDeliveries` |
+| `GitHubWebhookIngestionService` | Scoped-Service | Orchestriert Transformation sowie durable, über `X-GitHub-Delivery` deduplizierte Entgegennahme validierter Webhooks; Rohbeleg und unterstützter SCM-Auftrag entstehen in einer Transaktion |
+| `GitHubWebhookEventTransformer` | Scoped-Service | GitHub-spezifische Transformation der drei freigegebenen Ereignisse in eine `ScmEventObservation`, ohne Nachladen von GitHub-Ressourcen |
+| `ScmWorkOrderStore` | Scoped-Service im SCM-neutralen Namespace | Auftragsfabrik, installationsbezogene fachliche Deduplizierung, atomare Reservierung, Completion, Retry/Failure und Retention-Cleanup |
+| `ScmWorkOrderRetentionBackgroundService` | `BackgroundService` | Entfernt Endstatus-Aufträge nach 30 Tagen periodisch; Fehler werden geloggt und später erneut versucht |
 | `AuthPagesComposer` / `AdminPagesComposer` / `PageShell` | statische Renderer | Serverseitig gerenderte, JS-freie HTML-Seiten (inkl. Update-Sektion und Neustart-Ergebnisseite) |
 | `StatusRelayHub` | SignalR-Hub | Annahme der Snapshots; Token-Prüfung im `OnConnectedAsync` |
 | `StatusServerUpdateService` | Scoped-Service (Adapter `Update/`) | Admin-Aktionen über `IAutoUpdateOrchestrator`: Status, Einstellungen anwenden, manueller Check/Download/Install (Enabled-Override), Lock-Reset |
@@ -74,9 +77,12 @@
 5. **GitHub-Webhooks:** öffentlicher `POST` auf die anbindungsspezifische URL →
    Secret dieser Anbindung aus dem `ProtectedSecretStorage` → HMAC-Prüfung des
    rohen Bodys → bei Erfolg `GitHubWebhookIngestionService` →
-   `GitHubWebhookDeliveries`; Duplikate werden über den eindeutigen
-   `DeliveryId`-Index ohne zweite Wirkung quittiert. Fehler vor dauerhafter
-   Speicherung bleiben 5xx, damit GitHub erneut zustellt.
+   `GitHubWebhookEventTransformer`/`ScmWorkOrderStore` → atomar
+   `GitHubWebhookDeliveries` plus, bei den drei freigegebenen Ereignissen,
+   `ScmWorkOrders`. Delivery-Duplikate werden über den eindeutigen
+   `DeliveryId`-Index quittiert; fachlich identische Inhaltsversionen über den
+   installationsbezogenen `DeduplicationKey` nicht erneut als Auftrag angelegt.
+   Fehler vor dauerhafter Speicherung bleiben 5xx, damit GitHub erneut zustellt.
 6. **Update:** Admin-POST → `StatusServerUpdateService` →
    `IAutoUpdateOrchestrator` → `IAutoUpdateSource` (GitHub Releases bzw.
    LocalFolder) → Download+Verifikation in `updates/` → detached
@@ -116,6 +122,13 @@ graph TD
     GACS --> SEC[( verschluesselte SQLite data/secrets/secrets.db )]
     GAA[GitHubAppAuthService] --> GACS
     GAA --> GHAPI[(GitHub API)]
+    GHAPI -->|signierte Webhooks| GWE[GitHubWebhookEndpoints]
+    GWE --> GWIS[GitHubWebhookIngestionService]
+    GWIS --> GWT[GitHubWebhookEventTransformer]
+    GWT --> SWOS[ScmWorkOrderStore]
+    GWIS --> DB
+    SWOS --> DB
+    RET[ScmWorkOrderRetentionBackgroundService] --> SWOS
 ```
 
 ## Skalierung und Zuverlässigkeit

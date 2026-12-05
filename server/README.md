@@ -213,13 +213,49 @@ Verhalten im Überblick:
 - `500 Internal Server Error`: Die validierte Zustellung konnte nicht dauerhaft
   gespeichert werden. GitHub kann sie deshalb erneut zustellen.
 
-Die Tabelle `GitHubWebhookDeliveries` ist bewusst nur der authentisch validierte
-Eingangsbeleg (Anbindung, Delivery-Kennung, Eventtyp, rohe Payload, SHA-256 der
-Payload, Empfangszeitpunkt). Sie bereitet den späteren Transformationsschritt vor;
-ein SCM-Arbeitsauftrag oder eine inhaltliche Ereignisverarbeitung entsteht in
-diesem Schritt noch nicht. Der Server protokolliert Annahme, Duplikate und
-Verwerfungen nur mit technischen Kennungen und Payload-Größe — niemals mit
-Secret oder Payload-Inhalt.
+Die Tabelle `GitHubWebhookDeliveries` ist der authentisch validierte Eingangsbeleg
+(Anbindung, Delivery-Kennung, Eventtyp, rohe Payload, SHA-256 der Payload,
+Empfangszeitpunkt). Bei den drei freigegebenen Ereignissen `issues.opened`,
+`issue_comment.created` und `pull_request.opened` entsteht atomar derselben
+Transaktion zusätzlich ein SCM-neutraler Arbeitsauftrag in `ScmWorkOrders`; alle
+übrigen Aktionen werden nach durable Rohablage ohne Auftrag verworfen. Der Server
+protokolliert Annahme, Duplikate und Verwerfungen nur mit technischen Kennungen
+und Payload-Größe — niemals mit Secret oder Payload-Inhalt.
+
+### SCM-Ereignis-Transformation und Arbeitsauftrags-Puffer
+
+Der `GitHubWebhookEventTransformer` bildet die freigegebenen Payloads auf das
+bestehende generische SCM-Ereignismodell `ScmEventObservation` aus
+`Softwareschmiede.Plugin.Contracts` ab. Er lädt keine GitHub-Ressourcen nach:
+Voraussetzung ist die bereits erkannte Installation↔Repository-Zuordnung des
+Payloads. Fehlt sie oder ein Pflichtfeld, wird die Zustellung nicht durable
+angenommen (500/Neuzustellung). Die Transformation verwendet dieselben
+Schlüsselfelder wie der Pull-Weg — Provider-Präfix `Softwareschmiede.GitHub`,
+Host `github.com`, Repository-Node-ID, kanonischer Owner/Name, Referenzart und
+Nummer, `Description` bzw. `IssueComment`, Node-ID des Textes,
+`Revision = LastEditedAt ?? CreatedAt` sowie SHA-256 des exakten UTF-8-Bodys.
+Viewer-/Berechtigungsfelder enthalten konservative Platzhalter der Installation
+(`github-app`, `CanWrite=false`); sie sind nicht Teil des `EventKey` und werden
+später in der App erneut aufgelöst.
+
+`ScmWorkOrders` ist ein SCM-neutraler Transport-Puffer und kein App-WorkItem.
+Jeder Auftrag trägt die serialisierte generische Beobachtung, Repository- und
+Referenzdaten, `EventKey`, `DeduplicationKey = ProviderInstallationKey + "/" +
+EventKey`, den groben Status (`Pending`/`Running`/`Completed`/`Failed`), Lease-,
+Retry- und Diagnosefelder. Der `ProviderInstallationKey` hat die Form
+`github-app/{anbindungs-id}/installation/{installation-id}`; überlappende
+Repositories mehrerer Apps/Installationen werden daher niemals zu einem Auftrag
+zusammengefasst. Eine neue Delivery desselben fachlichen Inhaltsstands erzeugt
+einen Rohbeleg, aber keinen zweiten Auftrag.
+
+Der `ScmWorkOrderStore` ist bewusst frei von GitHub-Typen. Er bereitet die spätere
+Abholschnittstelle vor, ohne sie bereits als HTTP-API anzubieten:
+`TryReserveAsync` reserviert fällige Aufträge über ein einzelnes atomares
+SQL-UPDATE owner- und lease-gebunden. Fehler werden mit 30 s/2 min/10 min/30 min
+plus 0–3 s Jitter erneut fällig; nach acht Fehlversuchen ist der Auftrag dauerhaft
+`Failed` samt gekürzter Diagnose. Ein Hintergrunddienst entfernt Aufträge in einem
+Endstatus 30 Tage nach dem Endzeitpunkt. Der Puffer benötigt zu keinem Zeitpunkt
+eine verbundene Softwareschmiede-Instanz.
 
 ### Installationserkennung und Repository-Zuordnung
 

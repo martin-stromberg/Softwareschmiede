@@ -2,6 +2,7 @@ using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Identity.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
+using Softwareschmiede.StatusServer.Scm;
 
 namespace Softwareschmiede.StatusServer.Data;
 
@@ -39,6 +40,9 @@ public sealed class StatusServerDbContext : IdentityDbContext<ApplicationUser, I
 
     /// <summary>Zuordnung von Repositories zu GitHub-App-Installationen.</summary>
     public DbSet<GitHubAppInstallationRepository> GitHubAppInstallationRepositories => Set<GitHubAppInstallationRepository>();
+
+    /// <summary>Persistente SCM-neutrale Transport-Arbeitsaufträge.</summary>
+    public DbSet<ScmWorkOrder> ScmWorkOrders => Set<ScmWorkOrder>();
 
     /// <inheritdoc/>
     protected override void OnModelCreating(ModelBuilder modelBuilder)
@@ -104,6 +108,40 @@ public sealed class StatusServerDbContext : IdentityDbContext<ApplicationUser, I
                 .WithMany()
                 .HasForeignKey(i => i.ConnectionId)
                 .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        modelBuilder.Entity<ScmWorkOrder>(e =>
+        {
+            e.HasKey(o => o.Id);
+            e.Property(o => o.ScmType).HasMaxLength(50);
+            e.Property(o => o.ProviderInstallationKey).HasMaxLength(200);
+            e.Property(o => o.Host).HasMaxLength(200);
+            e.Property(o => o.RepositoryId).HasMaxLength(300);
+            e.Property(o => o.NumericRepositoryId).HasMaxLength(100);
+            e.Property(o => o.RepositoryOwner).HasMaxLength(200);
+            e.Property(o => o.RepositoryName).HasMaxLength(200);
+            e.Property(o => o.EventType).HasMaxLength(100);
+            e.Property(o => o.ReferenceKind).HasMaxLength(50);
+            e.Property(o => o.ReferenceNodeId).HasMaxLength(300);
+            e.Property(o => o.ReferenceUrl).HasMaxLength(1000);
+            e.Property(o => o.EventKey).HasMaxLength(500);
+            e.Property(o => o.DeduplicationKey).HasMaxLength(800);
+            e.Property(o => o.SourceDeliveryKey).HasMaxLength(200);
+            e.Property(o => o.LeaseOwner).HasMaxLength(200);
+            e.Property(o => o.Status).HasConversion<string>().HasMaxLength(20);
+            e.HasIndex(o => o.DeduplicationKey).IsUnique();
+            e.HasIndex(o => o.ProviderInstallationKey);
+            e.HasIndex(o => new { o.Status, o.NextAttemptUtc });
+            e.HasIndex(o => o.LeaseUntilUtc);
+            e.HasIndex(o => o.CompletedUtc);
+            e.HasIndex(o => o.FailedUtc);
+            e.Property(o => o.EventTimestampUtc).HasConversion(UnixMillisConverter);
+            e.Property(o => o.NextAttemptUtc).HasConversion(NullableUnixMillisConverter);
+            e.Property(o => o.LeaseUntilUtc).HasConversion(NullableUnixMillisConverter);
+            e.Property(o => o.CreatedUtc).HasConversion(UnixMillisConverter);
+            e.Property(o => o.UpdatedUtc).HasConversion(UnixMillisConverter);
+            e.Property(o => o.CompletedUtc).HasConversion(NullableUnixMillisConverter);
+            e.Property(o => o.FailedUtc).HasConversion(NullableUnixMillisConverter);
         });
 
         modelBuilder.Entity<GitHubAppInstallationRepository>(e =>
