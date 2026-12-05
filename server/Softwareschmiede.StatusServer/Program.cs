@@ -10,6 +10,7 @@ using Softwareschmiede.StatusServer.GitHub;
 using Softwareschmiede.StatusServer.Options;
 using Softwareschmiede.StatusServer.Pages;
 using Softwareschmiede.StatusServer.Relay;
+using Softwareschmiede.StatusServer.Scm;
 using Softwareschmiede.StatusServer.Security;
 using Softwareschmiede.StatusServer.Status;
 using Softwareschmiede.StatusServer.Update;
@@ -86,6 +87,9 @@ builder.Services.AddSingleton(new ProtectedSecretStorage(
     allowMasterKeyFileFallback: builder.Environment.IsDevelopment()));
 builder.Services.AddScoped<GitHubAppConnectionService>();
 builder.Services.AddScoped<IGitHubWebhookIngestionService, GitHubWebhookIngestionService>();
+builder.Services.AddScoped<GitHubWebhookEventTransformer>();
+builder.Services.AddScoped<ScmWorkOrderStore>();
+builder.Services.AddHostedService<ScmWorkOrderRetentionBackgroundService>();
 builder.Services.AddHttpClient<GitHubAppAuthService>(client =>
 {
     client.BaseAddress = new Uri("https://api.github.com/");

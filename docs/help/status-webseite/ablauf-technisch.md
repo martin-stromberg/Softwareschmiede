@@ -178,17 +178,46 @@ GitHub-Zustellungen nicht greift. Der Ablauf ist:
    ohne jede Speicherung.
 5. Erst nach erfolgreicher Signaturprüfung ruft der Endpunkt
    `GitHubWebhookIngestionService.StoreAsync`. Der Service normalisiert die
-   Delivery-Kennung, prüft auf vorhandene Zeile und fügt sonst
-   `GitHubWebhookDelivery` mit Anbindung, Eventtyp, Raw-Payload, SHA-256 und
-   Empfangszeit ein. Der Unique-Index auf `DeliveryId` fängt zusätzlich
-   parallele Zustellungen ab; der Verlierer wird als Duplikat quittiert.
-6. Erfolgreiche Speicherung → 202 (`accepted`); bereits gespeicherte Kennung →
+   Delivery-Kennung, prüft auf vorhandene Zeile und transformiert neue
+   Zustellungen mit `GitHubWebhookEventTransformer`. Unterstützt sind nur
+   `issues.opened`, `issue_comment.created` und `pull_request.opened`. Der
+   Transformer nutzt ausschließlich den Payload und die bereits gespeicherte
+   Installation↔Repository-Zuordnung; er lädt keine GitHub-Ressourcen nach.
+6. Bei einem unterstützten Ereignis erzeugt der Transformer eine generische
+   `ScmEventObservation` mit denselben Schlüsselregeln wie der Pull-Weg:
+   Repository-Node-ID, Referenzart/-nummer, ContentKind (`Description` oder
+   `IssueComment`), Node-ID des Textes, exakter UTF-8-Body,
+   `Revision = LastEditedAt ?? CreatedAt` und SHA-256-BodyHash. Daraus leitet
+   der SCM-neutrale `ScmWorkOrderStore` `EventKey` und den
+   installationsbezogenen `DeduplicationKey` ab.
+7. Rohbeleg und Auftrag werden in einer EF-Core-Transaktion gespeichert. Ist
+   bereits ein Auftrag mit demselben `DeduplicationKey` vorhanden, bleibt der
+   neue Rohbeleg erhalten, aber es entsteht kein zweiter Auftrag. Fehlt die
+   Mapping-Zuordnung oder ein Pflichtfeld eines unterstützten Payloads, schlägt
+   die Verarbeitung vor der durable Annahme fehl; die Antwort ist 500 und
+   GitHub kann nach dem Installationsabgleich erneut zustellen. Nicht
+   unterstützte Aktionen werden dagegen durable als Rohbeleg ohne Auftrag
+   gespeichert.
+8. Erfolgreiche Speicherung → 202 (`accepted`); bereits gespeicherte Kennung →
    202 (`duplicate`). Jeder sonstige Speicherfehler → 500, damit GitHub die
    Zustellung erneut versucht. Der Endpunkt protokolliert nur technische
    Kennungen und Payload-Größe, niemals Secret oder Payload.
 
-Die Tabelle ist in diesem Schritt bewusst nur der durable Eingangsbeleg; keine
-SCM-Transformation, kein Arbeitsauftrag und keine fachliche Ereignisverarbeitung.
+### 4d. SCM-neutraler Arbeitsauftrags-Puffer
+
+`ScmWorkOrders` puffern die generische Beobachtung ohne verbundene
+Softwareschmiede-Instanz. Der Auftrag ist kein fachliches WorkItem der App,
+sondern ein Transportauftrag mit den groben Zuständen `Pending`, `Running`,
+`Completed` und `Failed`. `TryReserveAsync` setzt eine Reservierung als einzelnes
+atomares SQL-UPDATE mit Status-, Fälligkeits-, Owner- und Lease-Bedingung; die
+HTTP-Abholschnittstelle ist erst Schritt 6 und verwendet diese vorbereitete
+Operation. `RecordFailureAsync` zählt fehlgeschlagene Verarbeitungen owner-
+gebunden, plant 30 s/2 min/10 min/30 min plus 0–3 s Jitter und markiert den
+Auftrag nach acht Fehlversuchen dauerhaft `Failed` samt gekürzter Diagnose.
+`ScmWorkOrderRetentionBackgroundService` entfernt Aufträge in einem Endstatus
+30 Tage nach `CompletedUtc` bzw. `FailedUtc` physisch. Der zentrale Namespace
+`Softwareschmiede.StatusServer.Scm` ist SCM-neutral; GitHub-Wissen liegt nur in
+`Softwareschmiede.StatusServer.GitHub`.
 
 ### 5. Admin-Verwaltung
 

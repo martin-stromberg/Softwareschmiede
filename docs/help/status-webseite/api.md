@@ -146,9 +146,13 @@ fehlende Pflichtheader → 400; unbekannte Anbindung → 404; Payload über 32 M
 
 **Persistenz/Wirkung:** Erfolgreich validierte Eingänge werden vor der Antwort
 als roher Eingangsbeleg in `GitHubWebhookDeliveries` gespeichert (Anbindung,
-Delivery-Kennung, Eventtyp, Raw-Payload, SHA-256, Empfangszeit). Eine inhaltliche
-Transformation oder SCM-Arbeitsauftragsanlage ist bewusst noch nicht Teil dieses
-Endpunkts.
+Delivery-Kennung, Eventtyp, Raw-Payload, SHA-256, Empfangszeit). Bei den drei
+freigegebenen Ereignissen `issues.opened`, `issue_comment.created` und
+`pull_request.opened` entsteht atomar derselben Transaktion zusätzlich ein
+`Pending`-Auftrag in `ScmWorkOrders`, dessen `EventJson` eine generische
+`ScmEventObservation` enthält. Andere Aktionen erzeugen bewusst nur den Rohbeleg.
+Fehlende Installation↔Repository-Zuordnungen oder unvollständige unterstützte
+Payloads verhindern die durable Annahme und führen zu 500/Neuzustellung.
 
 ### `GET`/`POST /register`
 

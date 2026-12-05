@@ -2,6 +2,7 @@ using System.Security.Cryptography;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Softwareschmiede.StatusServer.Data;
+using Softwareschmiede.StatusServer.Scm;
 
 namespace Softwareschmiede.StatusServer.GitHub;
 
@@ -35,16 +36,28 @@ public sealed class GitHubWebhookIngestionService : IGitHubWebhookIngestionServi
 
     private readonly StatusServerDbContext _db;
     private readonly TimeProvider _timeProvider;
+    private readonly GitHubWebhookEventTransformer _transformer;
+    private readonly ScmWorkOrderStore _workOrders;
 
     /// <summary>Erstellt den Entgegennahme-Service.</summary>
     /// <param name="db">Der StatusServer-Datenbankkontext.</param>
     /// <param name="timeProvider">Die Zeitquelle.</param>
-    public GitHubWebhookIngestionService(StatusServerDbContext db, TimeProvider timeProvider)
+    /// <param name="transformer">Der GitHub-spezifische Ereignis-Transformer.</param>
+    /// <param name="workOrders">Der SCM-neutrale Auftragsspeicher.</param>
+    public GitHubWebhookIngestionService(
+        StatusServerDbContext db,
+        TimeProvider timeProvider,
+        GitHubWebhookEventTransformer transformer,
+        ScmWorkOrderStore workOrders)
     {
         ArgumentNullException.ThrowIfNull(db);
         ArgumentNullException.ThrowIfNull(timeProvider);
+        ArgumentNullException.ThrowIfNull(transformer);
+        ArgumentNullException.ThrowIfNull(workOrders);
         _db = db;
         _timeProvider = timeProvider;
+        _transformer = transformer;
+        _workOrders = workOrders;
     }
 
     /// <inheritdoc/>
@@ -75,6 +88,14 @@ public sealed class GitHubWebhookIngestionService : IGitHubWebhookIngestionServi
         if (existing is not null)
             return new GitHubWebhookIngestionResult(existing.Id, existing.ReceivedUtc, IsDuplicate: true);
 
+        // Die Transformation erfolgt vor der durable Annahme. Unterstützte, aber
+        // unvollständige/nicht zugeordnete Payloads lösen hier eine Ausnahme aus,
+        // sodass der Endpunkt 5xx liefert und GitHub die Zustellung wiederholen kann.
+        var transformation = await _transformer.TransformAsync(
+                connectionId, normalizedEventType, rawPayload, normalizedDeliveryId, cancellationToken)
+            .ConfigureAwait(false);
+        var workOrder = transformation.WorkOrder is null ? null : _workOrders.CreatePendingEntity(transformation.WorkOrder);
+
         var receivedUtc = _timeProvider.GetUtcNow();
         var entity = new GitHubWebhookDelivery
         {
@@ -87,6 +108,7 @@ public sealed class GitHubWebhookIngestionService : IGitHubWebhookIngestionServi
             ReceivedUtc = receivedUtc,
         };
 
+        await using var transaction = await _db.Database.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
         _db.GitHubWebhookDeliveries.Add(entity);
         try
         {
@@ -97,7 +119,10 @@ public sealed class GitHubWebhookIngestionService : IGitHubWebhookIngestionServi
             // Zwei gleichzeitige Zustellungen können beide die Vorprüfung passieren.
             // Der eindeutige Index ist die authoritative Idempotenz-Grenze; der Verlierer
             // quittiert dieselbe Lieferung als Duplikat, statt eine zweite Wirkung zu erzeugen.
+            await transaction.RollbackAsync(cancellationToken).ConfigureAwait(false);
             _db.Entry(entity).State = EntityState.Detached;
+            if (workOrder is not null)
+                _db.Entry(workOrder).State = EntityState.Detached;
             var winner = await _db.GitHubWebhookDeliveries
                 .AsNoTracking()
                 .Where(d => d.DeliveryId == normalizedDeliveryId)
@@ -107,6 +132,24 @@ public sealed class GitHubWebhookIngestionService : IGitHubWebhookIngestionServi
             return new GitHubWebhookIngestionResult(winner.Id, winner.ReceivedUtc, IsDuplicate: true);
         }
 
+        if (workOrder is not null
+            && !await _workOrders.ExistsByDeduplicationKeyAsync(workOrder.DeduplicationKey, cancellationToken).ConfigureAwait(false))
+        {
+            _db.ScmWorkOrders.Add(workOrder);
+            try
+            {
+                await _db.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+            }
+            catch (DbUpdateException ex) when (IsDuplicateWorkOrderException(ex))
+            {
+                // Der eindeutige fachliche Auftragsschlüssel ist die authoritative
+                // Push/Pull-Dedup-Grenze. Der neue Rohbeleg bleibt durable, aber die
+                // bereits vorhandene Auftragsversion bleibt die einzige Verarbeitungseinheit.
+                _db.Entry(workOrder).State = EntityState.Detached;
+            }
+        }
+
+        await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
         return new GitHubWebhookIngestionResult(entity.Id, receivedUtc, IsDuplicate: false);
     }
 
@@ -117,6 +160,11 @@ public sealed class GitHubWebhookIngestionService : IGitHubWebhookIngestionServi
         => exception.InnerException is SqliteException sqliteException
             && sqliteException.SqliteErrorCode == 19
             && sqliteException.Message.Contains("GitHubWebhookDeliveries.DeliveryId", StringComparison.OrdinalIgnoreCase);
+
+    private static bool IsDuplicateWorkOrderException(DbUpdateException exception)
+        => exception.InnerException is SqliteException sqliteException
+            && sqliteException.SqliteErrorCode == 19
+            && sqliteException.Message.Contains("ScmWorkOrders.DeduplicationKey", StringComparison.OrdinalIgnoreCase);
 }
 
 /// <summary>Ergebnis der durable Webhook-Entgegennahme.</summary>

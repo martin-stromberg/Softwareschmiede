@@ -8,6 +8,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Softwareschmiede.StatusServer.Data;
 using Softwareschmiede.StatusServer.GitHub;
+using Softwareschmiede.StatusServer.Scm;
 using Softwareschmiede.StatusServer.Tests.TestSupport;
 
 namespace Softwareschmiede.StatusServer.Tests.GitHub;
@@ -15,8 +16,33 @@ namespace Softwareschmiede.StatusServer.Tests.GitHub;
 /// <summary>HTTP-Integrationstests des öffentlichen GitHub-Webhook-Endpunkts.</summary>
 public sealed class GitHubWebhookEndpointTests
 {
-    private static readonly byte[] Payload = Encoding.UTF8.GetBytes(
-        "{\n  \"action\": \"opened\",\n  \"issue\": { \"title\": \"Unicode äöü ✓\" },\n  \"repository\": { \"full_name\": \"owner/repo\" }\n}");
+    private const long TestInstallationId = 424242;
+    private const long TestRepositoryId = 777001;
+
+    private static readonly byte[] Payload = Encoding.UTF8.GetBytes("""
+        {
+          "action": "opened",
+          "issue": {
+            "id": 991,
+            "node_id": "I_kwDOTestIssue",
+            "number": 17,
+            "title": "Unicode äöü ✓",
+            "body": "Bitte umsetzen.",
+            "created_at": "2026-12-05T10:15:30Z",
+            "updated_at": "2026-12-05T10:15:30Z",
+            "html_url": "https://github.com/owner/repo/issues/17",
+            "user": { "id": 55, "node_id": "U_kwDOAuthor", "login": "author" }
+          },
+          "repository": {
+            "id": 777001,
+            "node_id": "R_kwDOTestRepo",
+            "name": "repo",
+            "full_name": "owner/repo",
+            "owner": { "id": 44, "node_id": "O_kwDOOwner", "login": "owner" }
+          },
+          "installation": { "id": 424242 }
+        }
+        """);
 
     /// <summary>Eine korrekt signierte Zustellung wird ohne Cookie- oder Relay-Token-Anmeldung
     /// mit 202 angenommen und genau einmal dauerhaft gespeichert; eine erneute Zustellung
@@ -120,6 +146,13 @@ public sealed class GitHubWebhookEndpointTests
         deliveries.Should().HaveCount(2);
         deliveries.Single(d => d.DeliveryId == firstDelivery).ConnectionId.Should().Be(first.Id);
         deliveries.Single(d => d.DeliveryId == secondDelivery).ConnectionId.Should().Be(second.Id);
+
+        // Dieselbe Repository-/Inhaltsidentität wird wegen der installationsbezogenen
+        // Auftragsidentität nicht app- bzw. instanzübergreifend zusammengefasst.
+        var orders = await ReadWorkOrdersAsync(factory, ct);
+        orders.Should().HaveCount(2);
+        orders.Select(o => o.ProviderInstallationKey).Distinct().Should().HaveCount(2);
+        orders.Select(o => o.EventKey).Distinct().Should().HaveCount(1);
     }
 
     /// <summary>Fehlende GitHub-Pflichtheader werden ohne Speicherung mit 400 abgelehnt;
@@ -212,6 +245,11 @@ public sealed class GitHubWebhookEndpointTests
             deliveries.Should().HaveCount(1);
             deliveries[0].DeliveryId.Should().Be(deliveryId);
             deliveries[0].RawPayload.Should().Equal(Payload);
+            var orders = await ReadWorkOrdersAsync(secondFactory, ct);
+            orders.Should().HaveCount(1);
+            orders[0].EventType.Should().Be("issues.opened");
+            orders[0].Status.Should().Be(ScmWorkOrderStatus.Pending);
+            orders[0].EventKey.Should().NotBeNullOrWhiteSpace();
         }
         finally
         {
@@ -229,13 +267,21 @@ public sealed class GitHubWebhookEndpointTests
     {
         await using var scope = factory.Services.CreateAsyncScope();
         var service = scope.ServiceProvider.GetRequiredService<GitHubAppConnectionService>();
-        return await service.CreateAsync(
+        var summary = await service.CreateAsync(
             new GitHubAppConnectionInput(
                 $"Test-App {appId}",
                 appId,
                 TestRsaKey.CreatePrivateKeyPem(),
                 webhookSecret),
             cancellationToken);
+        var installationStore = scope.ServiceProvider.GetRequiredService<GitHubAppInstallationStore>();
+        await installationStore.UpsertInstallationAsync(summary.Id, TestInstallationId, "owner", "Organization", cancellationToken);
+        await installationStore.AddRepositoriesAsync(
+            summary.Id,
+            TestInstallationId,
+            [new GitHubInstallationRepositoryInfo(TestRepositoryId, "owner/repo")],
+            cancellationToken);
+        return summary;
     }
 
     private static async Task<List<GitHubWebhookDelivery>> ReadDeliveriesAsync(
@@ -247,6 +293,18 @@ public sealed class GitHubWebhookEndpointTests
         return await db.GitHubWebhookDeliveries
             .AsNoTracking()
             .OrderBy(d => d.ReceivedUtc)
+            .ToListAsync(cancellationToken);
+    }
+
+    private static async Task<List<ScmWorkOrder>> ReadWorkOrdersAsync(
+        WebApplicationFactory<Program> factory,
+        CancellationToken cancellationToken)
+    {
+        await using var scope = factory.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<StatusServerDbContext>();
+        return await db.ScmWorkOrders
+            .AsNoTracking()
+            .OrderBy(o => o.CreatedUtc)
             .ToListAsync(cancellationToken);
     }
 
