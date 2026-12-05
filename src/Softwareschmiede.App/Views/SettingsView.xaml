@@ -326,6 +326,60 @@
                                    TextWrapping="Wrap" />
                     </StackPanel>
 
+                    <!-- Datenbank -->
+                    <StackPanel Margin="0,0,0,16" MaxWidth="600" HorizontalAlignment="Left">
+                        <TextBlock Text="Datenbank"
+                                   FontWeight="SemiBold"
+                                   Foreground="{DynamicResource PrimaryTextBrush}"
+                                   Margin="0,0,0,4" />
+                        <TextBlock Text="Legt fest, wo diese Installation ihre Daten speichert. „Automatisch getrennt“ verwendet für die normale Version und die Testversion jeweils einen eigenen Datenbestand (Standard). „Eigener Speicherort“ verwendet die ausgewählte Datenbankdatei. Eine Änderung wird erst nach einem Neustart wirksam; Sie können direkt neu starten oder später selbst neu starten. Die Einstellung gilt nur für diese Installation. Andere bereits geöffnete Softwareschmiede-Fenster wechseln nicht automatisch und arbeiten bis zu ihrem Neustart mit ihrem bisherigen Datenbestand — schließen Sie sie daher am besten vor dem Wechsel."
+                                   FontSize="12"
+                                   Foreground="{DynamicResource SecondaryTextBrush}"
+                                   TextWrapping="Wrap"
+                                   Margin="0,0,0,8" />
+                        <ComboBox SelectedItem="{Binding SelectedDatabasePathMode, UpdateSourceTrigger=PropertyChanged}"
+                                  AutomationProperties.Name="DatabasePathMode"
+                                  ItemsSource="{Binding DatabasePathModeOptions}"
+                                  HorizontalAlignment="Stretch"
+                                  Margin="0,0,0,12"
+                                  Padding="8,6">
+                            <ComboBox.ItemTemplate>
+                                <DataTemplate>
+                                    <TextBlock Text="{Binding Label}" TextWrapping="Wrap" />
+                                </DataTemplate>
+                            </ComboBox.ItemTemplate>
+                        </ComboBox>
+                        <TextBlock Text="Datenbankdatei am eigenen Speicherort"
+                                   Foreground="{DynamicResource PrimaryTextBrush}"
+                                   Margin="0,0,0,4" />
+                        <TextBox Text="{Binding CustomDatabasePath, UpdateSourceTrigger=PropertyChanged}"
+                                 AutomationProperties.Name="DatabaseCustomPath"
+                                 IsEnabled="{Binding IsCustomDatabasePathEnabled}"
+                                 Padding="8,6"
+                                 Margin="0,0,0,4"
+                                 BorderBrush="{DynamicResource BorderBrush}" />
+                        <TextBlock Text="Beispiel: %LocalAppData%\Softwareschmiede\softwareschmiede.db — Umgebungsvariablen werden beim Speichern aufgelöst."
+                                   FontSize="12"
+                                   Foreground="{DynamicResource SecondaryTextBrush}"
+                                   TextWrapping="Wrap"
+                                   Margin="0,0,0,8" />
+                        <Grid Margin="0,0,0,8">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Text="Wirksamer Pfad: "
+                                       Foreground="{DynamicResource PrimaryTextBrush}" />
+                            <TextBlock Grid.Column="1"
+                                       Text="{Binding EffectiveDatabasePath}"
+                                       AutomationProperties.Name="DatabaseEffectivePath"
+                                       AutomationProperties.HelpText="{Binding EffectiveDatabasePath}"
+                                       ToolTip="{Binding EffectiveDatabasePath}"
+                                       Foreground="{DynamicResource SecondaryTextBrush}"
+                                       TextWrapping="Wrap" />
+                        </Grid>
+                    </StackPanel>
+
                     <!-- Diagnose -->
                     <StackPanel Margin="0,0,0,16" MaxWidth="600" HorizontalAlignment="Left">
                         <TextBlock Text="Diagnose"

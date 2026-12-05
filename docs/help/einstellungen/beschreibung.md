@@ -11,8 +11,9 @@ Die Einstellungsseite ermöglicht die zentrale Konfiguration der Anwendung ohne 
 5. **Erscheinungsbild** — Dark Mode ein-/ausschalten
 6. **Promptvorlagen** — Wiederkehrende CLI-Prompts zentral verwalten
 7. **Updates** — Update-Modus (Aus / Nur prüfen / Bei Programmstart prüfen und ausführen) und Update-Pfad (exklusiver Kanal: nur stabile bzw. nur Vorabversionen)
-8. **Diagnose** — Öffnet das Konsolentestfenster zur Wiedergabe exportierter CLI-Aufzeichnungen
-9. **Automatisierung** — Die drei zyklischen Automatisierungsfunktionen: automatisches Starten von Aufgaben aus SCM-Ereignissen, automatisches Beenden von Aufgaben sowie die Backmerge-Prüfung
+8. **Datenbank** — Speicherort der Datenbank wählen: automatisch getrennt je Versionsart oder eigener Speicherort, optional mit Übernahme des bisherigen Datenbestands
+9. **Diagnose** — Öffnet das Konsolentestfenster zur Wiedergabe exportierter CLI-Aufzeichnungen
+10. **Automatisierung** — Die drei zyklischen Automatisierungsfunktionen: automatisches Starten von Aufgaben aus SCM-Ereignissen, automatisches Beenden von Aufgaben sowie die Backmerge-Prüfung
 
 ## Funktionsweise
 
@@ -115,6 +116,27 @@ Die Auswahlbox **„Update-Pfad"** legt den exklusiven Update-Kanal fest:
 
 Die Kanaltrennung ist strikt: Stabile und Vorabversionen werden niemals gemeinsam betrachtet. Darunter zeigt die schreibgeschützte Zeile **„Kanal:"** den resultierenden Kanal an. Beide Werte werden persistent gespeichert und erst mit **Speichern** wirksam. Details zum Update-Ablauf siehe [Programmupdate](../programmupdate/index.md).
 
+### Datenbank
+
+Im Abschnitt **Datenbank** der Registerkarte „Allgemein" legen Sie fest, wo diese Installation ihre Daten (Projekte, Repositories, Aufgaben usw.) speichert. Eine Auswahlbox bietet zwei Modi:
+
+- **Automatisch getrennt (Standard)** — die normale Version und die Testversion (Vorabversion) verwenden jeweils einen eigenen, voneinander getrennten Datenbestand. Dies entspricht dem bisherigen Verhalten und ist die Voreinstellung.
+- **Eigener Speicherort** — die Installation verwendet die ausgewählte Datenbankdatei, die Sie im Feld **„Datenbankdatei am eigenen Speicherort"** angeben. Das Feld ist nur in diesem Modus bedienbar. Umgebungsvariablen wie `%LocalAppData%` sind erlaubt und werden beim Speichern aufgelöst; der Pfad muss absolut sein und auf eine Datei mit der Endung `.db` zeigen (Beispiel wird unter dem Feld angezeigt).
+
+Die schreibgeschützte Zeile **„Wirksamer Pfad:"** zeigt jederzeit an, mit welcher Datenbankdatei die Anwendung tatsächlich arbeitet — auch im automatischen Modus.
+
+**Wechsel des Speicherorts:** Eine Änderung wird erst nach einem Neustart wirksam. Beim Speichern prüft die Anwendung den Zielpfad:
+
+- Liegt am Zielpfad bereits eine Datenbank vor, wird sie ohne weitere Abfrage verwendet — Ihr bisheriger Datenbestand am alten Ort bleibt unverändert erhalten.
+- Liegt am Zielpfad noch keine Datenbank vor, fragt ein Dialog **„Datenbankübernahme"** mit drei Auswahlmöglichkeiten: **„Übernehmen"** (der bisherige Datenbestand wird beim Neustart in den neuen Pfad kopiert), **„Frisch starten"** (es entsteht eine neue, leere Datenbank) oder **„Abbrechen"** (der Wechsel wird nicht durchgeführt, die bisherige Einstellung bleibt erhalten).
+- Anschließend fragt der Dialog **„Neustart erforderlich"**, ob die Anwendung jetzt neu gestartet werden soll. Bei **„Ja"** startet die Anwendung sich selbst neu und der neue Speicherort wird sofort wirksam. Bei **„Nein"** bleibt die Änderung gespeichert und wird beim nächsten regulären Start wirksam — bis dahin arbeitet das Fenster mit dem bisherigen Datenbestand.
+
+Die Übernahme ist eine reine Kopie: Die bisherige Datenbankdatei bleibt am alten Speicherort erhalten und wird nicht gelöscht oder verschoben.
+
+**Mehrinstanz-Verhalten:** Die Einstellung gilt nur für diese Installation. Andere bereits geöffnete Softwareschmiede-Fenster wechseln nicht automatisch und arbeiten bis zu ihrem eigenen Neustart mit ihrem bisherigen Datenbestand — schließen Sie sie daher am besten vor dem Wechsel.
+
+**Fehlersicherheit:** Kann die Übernahme beim Neustart nicht ausgeführt werden (z. B. weil ein Fenster nicht rechtzeitig beendet werden konnte oder am Ziel inzwischen eine Datenbank vorhanden ist), startet die Anwendung sicher mit dem bisherigen Datenbestand und zeigt den Dialog **„Datenbankübernahme fehlgeschlagen"** mit einer verständlichen Meldung und Lösungshinweisen; technische Details werden ins Protokoll geschrieben.
+
 ### Diagnose
 
 Im Abschnitt **Diagnose** der Registerkarte „Allgemein" öffnet die Schaltfläche **„Konsolentestfenster öffnen"** das Diagnosewerkzeug für die Terminal-Ausgabe: ein nicht-modales Fenster, in dem eine zuvor aus der Aufgabendetailansicht exportierte CLI-Aufzeichnung (`.clireplay`) zeitgesteuert durch den echten Terminal-Renderpfad abgespielt werden kann — mit Quell-Ansicht der aufgezeichneten Ausgabe-Blöcke, Pausieren/Fortsetzen, Einzelschritt-Wiedergabe vorwärts/rückwärts („Schritt vor"/„Schritt zurück"), Neu starten und einstellbarer Zeitraffer-Schwelle. Details siehe [Terminal-Integration](../terminal/index.md). Der Abschnitt enthält keine speicherbaren Einstellungen — ein **Speichern** ist dafür nicht nötig.
@@ -168,5 +190,6 @@ Sinkt die Anzahl laufender Automatisierungen bei aktiviertem Schalter auf 0, sta
 
 - Plugin-Einstellungen werden im Windows Credential Store gespeichert — nicht plattformübergreifend portierbar.
 - Arbeitsverzeichnis-Änderungen wirken sich erst auf neue Aufgaben aus; laufende Aufgaben behalten ihren Klonpfad.
+- Datenbank-Speicherort: Ein Wechsel wird erst nach einem Neustart wirksam; die Übernahme ist eine reine Kopie — die bisherige Datenbankdatei bleibt am alten Speicherort erhalten. Es gibt keine Zusammenführung zweier bestehender Datenbestände: Liegt am Zielpfad bereits eine Datenbank, wird diese verwendet, nicht gemischt. Die Einstellung gilt installationsbezogen — andere parallel geöffnete Fenster arbeiten bis zu ihrem eigenen Neustart mit ihrem bisherigen Datenbestand.
 - Dark Mode wirkt nicht auf eingebettete CLI-Fenster (native Prozesse behalten ihr eigenes Erscheinungsbild).
 - Automatisches Herunterfahren: Die Aktivierung gilt nur pro Sitzung und wird beim nächsten Programmstart nicht wiederhergestellt (nur Wartezeit und Erzwingen sind vorausgewählt). Aufgaben im Zustand „Wartet" verhindern den Shutdown nicht — noch auf Eingabe wartende Sitzungen werden beim Herunterfahren mit beendet. Die Option „Herunterfahren erzwingen" wirkt nur unter Windows; unter Linux und macOS wird regulär heruntergefahren.
