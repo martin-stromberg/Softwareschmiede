@@ -21,6 +21,7 @@ using Softwareschmiede.Infrastructure.Plugins;
 using Softwareschmiede.Infrastructure.Services;
 using Softwareschmiede.Infrastructure.Services.Updates;
 using Softwareschmiede.Infrastructure.Terminal;
+using Softwareschmiede.Infrastructure.Testing;
 
 namespace Softwareschmiede.App;
 
@@ -74,6 +75,17 @@ public sealed partial class App : System.Windows.Application
 
     private async System.Threading.Tasks.Task StartupAsync(StartupEventArgs e)
     {
+        // Ausstehende Datenbankkopie als allererster Schritt — zwingend vor dem Host-Aufbau,
+        // also bevor irgendein DbContext oder eine SQLite-Verbindung dieses Prozesses existieren
+        // kann. Das Ergebnis wird lokal vorgehalten und nach der MainWindow-Anzeige ausgewertet.
+        var bootstrapConfigurationFilePath = DatabasePathConfigurationStore.ResolveFilePath();
+        var bootstrapConfiguration = DatabasePathConfigurationStore.Load(bootstrapConfigurationFilePath);
+        var pendingCopyResult = await PendingDatabaseCopyProcessor.ProcessPendingCopyAsync(
+            bootstrapConfiguration,
+            bootstrapConfigurationFilePath,
+            (message, exception) => Log.Logger.Error(exception, "{Detail}", message),
+            message => Log.Logger.Information("{Detail}", message));
+
         _host = Host.CreateDefaultBuilder()
             .UseSerilog()
             .ConfigureServices(ConfigureServices)
@@ -129,11 +141,45 @@ public sealed partial class App : System.Windows.Application
             // schon bei einer sofortigen Start-Updateprüfung einen Owner haben.
             System.Windows.Application.Current.MainWindow = mainWindow;
             mainWindow.Show();
+
+            if (pendingCopyResult.Outcome == PendingDatabaseCopyOutcome.Rollback)
+            {
+                MessageBox.Show(
+                    mainWindow,
+                    BuildDatabaseCopyFailureUserMessage(pendingCopyResult),
+                    "Datenbankübernahme fehlgeschlagen",
+                    MessageBoxButton.OK,
+                    MessageBoxImage.Error);
+            }
         }
         catch (Exception ex)
         {
             Log.Logger.Error(ex, "MainWindow konnte nicht angezeigt werden.");
         }
+    }
+
+    /// <summary>
+    /// Erzeugt die Benutzermeldung für eine fehlgeschlagene Datenbankübernahme. Die technische
+    /// Fehlerursache (PID, temporäre Kopierpfade, SQLite-/IO-Ausnahmen) ist bereits im Protokoll
+    /// enthalten und wird bewusst nicht ungefiltert in der Oberfläche angezeigt.
+    /// </summary>
+    private static string BuildDatabaseCopyFailureUserMessage(PendingDatabaseCopyResult result)
+    {
+        var reason = result.Reason ?? string.Empty;
+        var actionText = reason.Contains("vorherige Instanz", StringComparison.OrdinalIgnoreCase)
+            ? "Das vorherige Programmfenster konnte nicht rechtzeitig beendet werden. Bitte schließen Sie alle Softwareschmiede-Fenster und starten Sie die Anwendung erneut."
+            : reason.Contains("Zieldatei", StringComparison.OrdinalIgnoreCase)
+                ? "Am gewählten Speicherort ist inzwischen bereits eine Datenbank vorhanden. Bitte prüfen Sie den Speicherort und wiederholen Sie den Wechsel in den Einstellungen, falls er gewünscht ist."
+                : "Die Datenbank konnte nicht vollständig übertragen werden. Bitte schließen Sie alle Softwareschmiede-Fenster und starten Sie die Anwendung erneut. Bleibt der Fehler bestehen, wählen Sie in den Einstellungen einen anderen Speicherort.";
+
+        var rollbackSaveHint = result.RollbackSaveFailed
+            ? "\n\nZusätzlich konnte die Wiederherstellung nicht gespeichert werden. Die Anwendung versucht den Ausgleich beim nächsten Start erneut."
+            : string.Empty;
+
+        return "Die Übernahme der bisherigen Datenbank in den neuen Speicherort ist fehlgeschlagen. Die bisherige Konfiguration wurde beibehalten; die Anwendung arbeitet mit dem bisherigen Datenbestand.\n\n"
+            + actionText
+            + "\n\nTechnische Details wurden in das Protokoll geschrieben."
+            + rollbackSaveHint;
     }
 
     private static void OnDispatcherUnhandledException(object sender, System.Windows.Threading.DispatcherUnhandledExceptionEventArgs e)
@@ -179,9 +225,22 @@ public sealed partial class App : System.Windows.Application
     private static void ConfigureServices(HostBuilderContext context, IServiceCollection services)
     {
         var testDatabasePath = Environment.GetEnvironmentVariable(UpdateE2ETestConfiguration.TestDatabaseEnvironmentVariable);
+        // Die Bootstrap-Konfiguration ist an dieser Stelle garantiert final: Die Abarbeitung einer
+        // ausstehenden Kopie (inkl. etwaigem Rollback) ist vor dem Host-Aufbau bereits abgeschlossen.
+        var bootstrapConfiguration = DatabasePathConfigurationStore.Load();
         var dbPath = DatabasePathResolver.ResolvePath(
             AppContext.BaseDirectory,
-            testDatabasePath);
+            testDatabasePath,
+            bootstrapConfiguration);
+        Log.Logger.Information(
+            "Datenbankpfad aufgelöst (Modus: {Modus}): {Datenbankpfad}",
+            bootstrapConfiguration.Mode,
+            dbPath);
+
+        // Prozessrealität festhalten: Dieser Pfad ist für die gesamte Prozesslaufzeit an den
+        // DbContext gebunden — auch dann, wenn die persistierte Konfiguration bereits einen
+        // noch nicht wirksamen neuen Zielpfad enthält (Wechsel gespeichert, Neustart abgelehnt).
+        ActiveDatabasePath.Set(dbPath);
 
         // Die kontrollierte Update-E2E-Umgebung aktiviert sich ausschließlich, wenn beide
         // Test-Umgebungsvariablen gesetzt sind und die referenzierte Konfiguration valide ist.
@@ -286,7 +345,7 @@ public sealed partial class App : System.Windows.Application
         services.AddSingleton<IUpdateService, UpdateService>();
 
         // Infrastructure Services
-        if (!string.IsNullOrEmpty(Environment.GetEnvironmentVariable(TerminalSessionService.TestDatabasePathVariable)))
+        if (TestModeDetector.IsTestMode())
         {
             services.AddSingleton<IProcessStarter>(sp => new RecordingProcessStarter(
                 sp.GetRequiredService<ILogger<RecordingProcessStarter>>(),
@@ -365,6 +424,9 @@ public sealed partial class App : System.Windows.Application
         services.AddSingleton<ICliAcpTranscriptExportService, CliAcpTranscriptExportService>();
         services.AddSingleton<IUpdateProgressDialogService, WpfUpdateProgressDialogService>();
         services.AddSingleton<IApplicationShutdownService, WpfApplicationShutdownService>();
+        services.AddSingleton<IDatabasePathConfigurationService, DatabasePathConfigurationService>();
+        services.AddSingleton<IDatabasePathSwitchService, DatabasePathSwitchService>();
+        services.AddSingleton<IApplicationRestartService, WpfApplicationRestartService>();
         services.AddSingleton<PluginSelectionDialogService>();
         services.AddSingleton(sp =>
             new HttpClient());

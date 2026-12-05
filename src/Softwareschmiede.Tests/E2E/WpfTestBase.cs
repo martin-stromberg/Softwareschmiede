@@ -60,6 +60,7 @@ public abstract class WpfTestBase : IDisposable
     private string? _appLogDirectory;
     private LogSnapshot _appLogSnapshot;
     private IReadOnlyDictionary<string, string?>? _lastLaunchEnvironmentVariables;
+    private string? _lastLaunchAppExecutablePathOverride;
 
     /// <summary>
     /// Pfad zur SQLite-Testdatenbank des laufenden App-Prozesses. Ermöglicht Tests, Vorbedingungen
@@ -234,9 +235,14 @@ public abstract class WpfTestBase : IDisposable
     /// Variable im Kindprozess. Die Variablen werden ausschließlich über <see cref="ProcessStartInfo.Environment"/>
     /// gesetzt und beeinflussen den Testprozess selbst nicht.
     /// </param>
+    /// <param name="appExecutablePathOverride">
+    /// Optionaler expliziter Pfad zu einer isolierten App-Kopie. Für Szenarien, deren automatischer
+    /// Datenbankpfad nicht im gemeinsamen Build-Ausgabeverzeichnis liegen darf.
+    /// </param>
     protected FlaUI.Core.Application LaunchApp(
         bool ensureDatabaseDeleted = true,
-        IReadOnlyDictionary<string, string?>? environmentVariables = null)
+        IReadOnlyDictionary<string, string?>? environmentVariables = null,
+        string? appExecutablePathOverride = null)
     {
         SkipWhenWpfE2ENotAvailable();
 
@@ -258,8 +264,13 @@ public abstract class WpfTestBase : IDisposable
         DeleteProcessStartLog();
         DeleteSystemShutdownLog();
         _lastLaunchEnvironmentVariables = environmentVariables;
+        _lastLaunchAppExecutablePathOverride = appExecutablePathOverride;
 
-        var appPath = ResolveAppExePath();
+        var appPath = appExecutablePathOverride ?? ResolveAppExePath();
+        if (!File.Exists(appPath))
+        {
+            throw new FileNotFoundException($"Die zu startende Softwareschmiede.App.exe existiert nicht: {appPath}");
+        }
 
         _appLogDirectory = ResolveAppLogDirectory(appPath);
         _appLogSnapshot = AppStartupLogInspector.Snapshot(_appLogDirectory);
@@ -279,6 +290,16 @@ public abstract class WpfTestBase : IDisposable
                 else
                     startInfo.Environment[name] = value;
             }
+        }
+
+        // Testisolation: Unit-Tests des Kopierprozessors setzen die Warte-PID zeitweise
+        // prozessweit auf den Testhost. Ohne dieses Entfernen könnte ein parallel gestarteter
+        // E2E-App-Prozess die Variable erben und bis zu 60s auf das Ende des Testhosts warten.
+        // Explizit gesetzte Werte bleiben selbstverständlich erhalten.
+        if (environmentVariables is null
+            || !environmentVariables.ContainsKey(PendingDatabaseCopyProcessor.RestartWaitPidVariable))
+        {
+            startInfo.Environment.Remove(PendingDatabaseCopyProcessor.RestartWaitPidVariable);
         }
 
         _automation = new UIA3Automation();
@@ -342,7 +363,10 @@ public abstract class WpfTestBase : IDisposable
         _automation = null;
         _application = null;
 
-        LaunchApp(ensureDatabaseDeleted: false, environmentVariables ?? _lastLaunchEnvironmentVariables);
+        LaunchApp(
+            ensureDatabaseDeleted: false,
+            environmentVariables ?? _lastLaunchEnvironmentVariables,
+            _lastLaunchAppExecutablePathOverride);
         return WaitOnRealMainwindow(FlaUiApp);
     }
 
@@ -399,6 +423,116 @@ public abstract class WpfTestBase : IDisposable
 
         throw new TimeoutException(
             $"Das Hauptfenster der Testanwendung wurde nicht gefunden (Top-Level-Fenster: {seen}).");
+    }
+
+    /// <summary>
+    /// Deklariert den effektiven Datenbankpfad für Läufe ohne <c>SOFTWARESCHMIEDE_TEST_DB_PATH</c>-Override:
+    /// In Szenarien, in denen der Datenbankpfad über die Bootstrap-Konfiguration gesteuert wird
+    /// (Datenbankpfad-Wechsel-E2E), zeigt <see cref="TestDbPath"/> auf den jeweils wirksamen Pfad,
+    /// damit Hilfsmethoden wie <see cref="OpenTestDbContext"/> und die Log-Pfad-Auflösung konsistent bleiben.
+    /// </summary>
+    /// <param name="effectiveTestDbPath">Der aktuell wirksame Datenbankpfad des laufenden Test-App-Prozesses.</param>
+    protected void UseEffectiveTestDbPath(string effectiveTestDbPath)
+    {
+        _testDbPath = effectiveTestDbPath;
+    }
+
+    /// <summary>
+    /// Hängt den Test nach einem Selbst-Neustart der Anwendung an die neu gestartete Instanz:
+    /// Wartet auf die vom bisherigen Prozess vor seinem Ende geschriebene erkennbare Logzeile
+    /// (<c>Selbst-Neustart: neue Instanz gestartet (PID …)</c>), liest die Kind-PID daraus und
+    /// attacht per FlaUI auf diesen Prozess. Danach wird — wie beim regulären Start — auf das
+    /// echte Hauptfenster gewartet. Der bisherige <see cref="FlaUiApp"/>-Handle wird durch den
+    /// der neuen Instanz ersetzt, sodass <see cref="Dispose"/> die neue Instanz aufräumt.
+    /// </summary>
+    /// <param name="timeout">Maximale Wartezeit auf die Neustart-Logzeile. Standard: <see cref="Long"/>.</param>
+    /// <returns>Das Hauptfenster der neu gestarteten Instanz.</returns>
+    /// <exception cref="TimeoutException">Wird geworfen, wenn keine Neustart-Logzeile erscheint oder der Kindprozess nicht erreichbar ist.</exception>
+    protected Window AttachToRestartedApp(TimeSpan? timeout = null)
+    {
+        var effectiveTimeout = timeout ?? Long;
+        var deadline = DateTime.UtcNow + effectiveTimeout;
+        var logContent = string.Empty;
+
+        while (DateTime.UtcNow < deadline)
+        {
+            logContent = GetLatestAppLogContent();
+
+            // Letzte (neueste) Neustart-Logzeile verwenden: Bei mehreren aufeinanderfolgenden
+            // Selbst-Neustarts sammeln sich die Zeilen im Log an. Zusätzlich wird eine Zeile
+            // ignoriert, deren PID die der aktuell angebundenen Instanz ist — das ist der
+            // Neustart, durch den genau diese Instanz entstanden ist: Ohne den Ausschluss
+            // gewänne die sofort erste Poll-Iteration eine veraltete Zeile (der neue Neustart
+            // wird erst nach dem Bestätigungs-Klick ausgelöst) und attachte auf die sterbende
+            // Vorgängerinstanz.
+            var currentPid = _application?.ProcessId;
+            var matches = System.Text.RegularExpressions.Regex.Matches(
+                logContent,
+                @"Selbst-Neustart: neue Instanz gestartet \(PID (\d+)\)")
+                .Where(m => !int.TryParse(m.Groups[1].Value, out var pid) || pid != currentPid)
+                .ToArray();
+            var match = matches.Length > 0 ? matches[matches.Length - 1] : System.Text.RegularExpressions.Match.Empty;
+            if (match.Success && int.TryParse(match.Groups[1].Value, out var childPid))
+            {
+                try
+                {
+                    var process = Process.GetProcessById(childPid);
+
+                    // Der bisherige Prozess hat sich bereits selbst beendet (Shutdown nach dem
+                    // Kindstart) — nur die FlaUI-Verwaltungsstrukturen umbauen, kein Close/Kill.
+                    _application = FlaUI.Core.Application.Attach(process);
+                    _application.WaitWhileMainHandleIsMissing(Long);
+                    return WaitOnRealMainwindow(_application);
+                }
+                catch (ArgumentException)
+                {
+                    // Kindprozess noch nicht im Prozessverzeichnis sichtbar — weiter pollen.
+                }
+            }
+
+            Thread.Sleep(250);
+        }
+
+        throw new TimeoutException(
+            $"Es erschien innerhalb von {effectiveTimeout.TotalSeconds}s keine Selbst-Neustart-Logzeile mit erreichbarem Kindprozess. Log-Neuinhalt: {logContent}");
+    }
+
+    /// <summary>
+    /// Schließt die per <see cref="AttachToRestartedApp"/> angebundene neu gestartete Instanz und
+    /// wartet auf deren Prozessende. Läuft das reguläre Schließen in einen Timeout, wird
+    /// ausschließlich diese eine, dem Test eindeutig zugeordnete PID gekillt — dokumentierte
+    /// Ausnahme der Selbsthosting-Regel: Der Prozess wurde vom Test selbst (über den Selbst-Neustart
+    /// der Test-App aus dem Build-Ausgabeverzeichnis) erzeugt und kann nicht die hostende
+    /// Desktop-Installation sein.
+    /// </summary>
+    protected void CloseRestartedAppAndWait()
+    {
+        var processId = _application?.ProcessId;
+        if (processId is null)
+            return;
+
+        try { _application!.Close(); }
+        catch (Exception ex) { Debug.WriteLine($"CloseRestartedAppAndWait: Fehler beim Schließen: {ex}"); }
+
+        try
+        {
+            using var process = Process.GetProcessById(processId.Value);
+            if (!process.WaitForExit((int)TimeSpan.FromSeconds(30).TotalMilliseconds))
+            {
+                process.Kill();
+                process.WaitForExit((int)TimeSpan.FromSeconds(10).TotalMilliseconds);
+            }
+        }
+        catch (ArgumentException)
+        {
+            // Prozess bereits beendet.
+        }
+        catch (InvalidOperationException)
+        {
+            // Prozess bereits beendet/zugeordnet.
+        }
+
+        _application = null;
     }
 
     private static void WaitForProcessExitOrThrow(int processId, TimeSpan timeout)
@@ -1042,7 +1176,8 @@ public abstract class WpfTestBase : IDisposable
     protected void StartAndPluginSelect(AutomationElement mainWindow, string pluginName, bool forProjectUse = false)
         => new Softwareschmiede.Tests.E2E.Views.TaskDetailView((Window)mainWindow).Start(pluginName, forProjectUse);
 
-    private static string ResolveAppExePath()
+    /// <summary>Löst den Standardpfad der für E2E-Tests zu startenden App-exe auf.</summary>
+    protected static string ResolveAppExePath()
     {
         // Test-only override: erlaubt E2E-Läufe gegen ein App-Build außerhalb des Repo-bin,
         // z. B. wenn das bin-Verzeichnis durch eine laufende (Self-Hosting-)Instanz gesperrt ist.

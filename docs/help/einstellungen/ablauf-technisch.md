@@ -253,3 +253,89 @@ Beteiligte Komponenten:
 - **Zählfehler im Final-Recheck:** `CountdownEndUtc` wird zurückgesetzt und neu ausgewertet — der Orchestrator bleibt nicht mit totem One-Shot-Timer hängen.
 - **Fehler beim `RequestShutdownAsync`:** Error-Log, `_shutdownTriggered` wird zurückgesetzt und neu ausgewertet — bei einem transienten Fehler kann die nächste Auswertung erneut armieren.
 - **Ungültige Wartezeit-Eingabe:** `AutoShutdownToleranceError` sichtbar; weder persistiert noch an den Orchestrator weitergereicht (letzter gültiger Wert bleibt wirksam). `SetOptions` normalisiert negative Werte defensiv auf 0; `GetAutoShutdownToleranceMinutesAsync` clampt gespeicherte Werte auf 0–1440.
+
+## Datenbankpfad-Wechsel
+
+### Übersicht
+
+Die Konfiguration des Datenbankpfads kann nicht in der SQLite-Datenbank selbst liegen (Henne-Ei-Problem: Die Pfadauflösung läuft synchron in `App.xaml.cs`/`ConfigureServices` vor dem Host- und DI-Aufbau). Sie liegt daher als installationsbezogene JSON-Bootstrap-Datei unter `%LocalAppData%\Softwareschmiede\database-path-<installationshash>.json` (Update-überlebend; der Hash bindet sie an das Installationsverzeichnis). Der Wechselvorgang besteht aus der Vorbereitung in der UI-Schicht (Validierung, Drei-Wege-Abfrage, atomares Speichern inkl. ausstehendem Kopiereintrag), einem optionalen Selbst-Neustart und der eigentlichen Kopie beim Start der neuen Instanz — zwingend vor jedem DbContext.
+
+### Ablauf
+
+#### 1. Pfadauflösung beim Start (vor dem Host-Aufbau)
+
+1. `App.StartupAsync` lädt über `DatabasePathConfigurationStore.Load` die Bootstrap-Konfiguration; fehlende, kaputte oder unleserliche Dateien liefern die Default-Konfiguration (`DatabasePathMode.Automatic`, keine ausstehende Kopie) — niemals eine Ausnahme.
+2. `DatabasePathResolver.ResolvePath(baseDirectory, testDbPathOverride, configuration)` ermittelt synchron den wirksamen Pfad mit fester Priorität: `SOFTWARESCHMIEDE_TEST_DB_PATH` (Test-Override, höchste Priorität) → `CustomPath` bei Modus `Custom` → automatische Trennung nach Release-Art (produktiver Tag: `%LocalAppData%\Softwareschmiede\softwareschmiede.db`; RC/versionslos: `{baseDirectory}\softwareschmiede.db`, Klassifikation via `UpdatePathChannelResolver.ResolveChannelForTagName` auf `version.json`).
+
+Beteiligte Komponenten:
+- `DatabasePathConfigurationStore.Load` / `.ResolveFilePath` — installationsbezogene Bootstrap-Datei, atomare Schreibweise (temporäre Schwesterdatei + Ersetzungs-Move)
+- `DatabasePathResolver.ResolvePath` — DI-freie, synchrone Pfadauflösung
+- `DatabasePathConfiguration` (`mode`, `customPath`, `pendingCopy`) — Persistenzmodell der Bootstrap-Datei
+
+#### 2. Abarbeitung einer ausstehenden Kopie beim Start
+
+1. `PendingDatabaseCopyProcessor.ProcessPendingCopyAsync` läuft als allererster Schritt in `StartupAsync`, bevor irgendein DbContext des neuen Prozesses existieren kann.
+2. Schritte: (a) Prozessende der Altinstanz abwarten (PID aus `SOFTWARESCHMIEDE_RESTART_WAIT_PID`, bounded 60 s), (b) Validierung und Zielkonflikt-Prüfung — eine inzwischen existierende Zieldatei wird niemals überschrieben, (c) Fragment-Bereinigung der temporären Artefakt-Familie, (d) konsistente Kopie über die SQLite-Backup-API in eine GUID-eindeutige Schwesterdatei (beide Verbindungen mit `Pooling=False`), danach atomarer Move auf den Zielpfad (Commit-Point), (e) Entfernen des Kopiereintrags und einmaliges atomares Speichern.
+3. Jeder Fehlschlag der Schritte a–e führt einheitlich zum Rollback auf die im Eintrag gespeicherte vorherige Konfiguration (`PreviousMode`/`PreviousCustomPath`) — die Anwendung startet sicher mit dem bisherigen Datenbestand. Keine Ausnahme verlässt den Processor.
+4. Nach der MainWindow-Anzeige wertet `App` das Ergebnis aus: Bei `PendingDatabaseCopyOutcome.Rollback` erscheint die MessageBox „Datenbankübernahme fehlgeschlagen" (`BuildDatabaseCopyFailureUserMessage`) mit laienverständlicher, an der Fehlerursache orientierter Handlungsanweisung; technische Details bleiben im Protokoll.
+
+#### 3. Wechselvorbereitung in den Einstellungen
+
+Auslöser: Anwender klickt **Speichern**; der Datenbankpfad-Wechsel wird bewusst als letzter Teilschritt von `SaveAsync` ausgeführt (`ApplyDatabasePathSwitchAsync`), weil ein etwaiger Neustart die Anwendung beendet.
+
+1. `SettingsViewModel.ValidateCustomDatabasePath` — syntaktische Validierung (Pflichtfeld bei Modus `Custom`, auflösbare Umgebungsvariablen via `Environment.ExpandEnvironmentVariables`, absoluter Pfad, keine ungültigen Zeichen, Endung `.db`).
+2. `DatabasePathSwitchService.PrepareSwitchAsync(mode, customPath, copyDecisionCallback, ct)`:
+   - Ermittelt aktuellen und neuen wirksamen Pfad über `DatabasePathResolver.ResolvePath`. Normalisierter Gleichheitsvergleich (`Path.GetFullPath`, OrdinalIgnoreCase) = „bereits am Ziel" → `NoChange`, keine Kopie.
+   - Semantische Zielvalidierung: Das Zielverzeichnis muss erzeug- und beschreibbar sein (Probe mit temporärer Datei `.write-probe-<guid>`, anschließend Bereinigung) — andernfalls `InvalidTarget` mit verständlicher `ErrorMessage`; die Konfiguration bleibt garantiert unverändert.
+   - Zieldatei vorhanden → Wiederverwendung ohne Abfrage und ohne Kopie. Quelldatei fehlt → Wechsel wie „Frisch starten" ohne Abfrage.
+   - Nur bei „Ziel leer + Quelle vorhanden" entscheidet die Drei-Wege-Abfrage: `WpfDialogService.ShowDatabaseCopyDecisionDialog` zeigt den `DatabaseCopyDecisionDialog` („Übernehmen" / „Frisch starten" / „Abbrechen"; Fenster-Schließen = Abbrechen). Bei `CopyDatabase` wird ein `PendingDatabaseCopy`-Eintrag (Quelle, Ziel, GUID-eindeutiger temporärer Kopierpfad, vorherige Konfiguration für den Rollback) in die Kandidaten-Konfiguration geschrieben.
+   - Atomares Speichern der Kandidaten-Konfiguration; Ergebnis `RestartRequired` bzw. `SaveFailed`.
+3. Bei `RestartRequired` fragt `IDialogService.ConfirmDialog` („Neustart erforderlich", Ja/Nein). „Nein" ist fachlich korrekt: Die Konfiguration ist bereits atomar gespeichert und wird — samt ausstehender Kopie — beim nächsten regulären Start wirksam. „Ja" ruft `IApplicationRestartService.Restart` (`WpfApplicationRestartService`): Start einer neuen Instanz der eigenen exe (mit `SOFTWARESCHMIEDE_RESTART_WAIT_PID` = eigene PID) und geordnetes Shutdown der laufenden Instanz; scheitert der Prozessstart, wird nicht beendet und eine Fehlermeldung weist auf den manuellen Neustart hin.
+4. Bei `Cancelled` werden die Einstellungsfelder auf den gespeicherten Stand zurückgesetzt; Erfolgsmeldung „… Der Datenbankpfad wurde nicht geändert."
+
+Beteiligte Komponenten:
+- `SettingsViewModel.ApplyDatabasePathSwitchAsync` / `.ValidateCustomDatabasePath` — UI-Orchestrierung und Validierung
+- `DatabasePathSwitchService.PrepareSwitchAsync` — Wechsel-Orchestrierung (Service-Layer, `IDatabasePathSwitchService`)
+- `DatabasePathConfigurationService` (`IDatabasePathConfigurationService`) — injizierbarer UI-Zugriff auf den statischen Store, `GetEffectiveDatabasePath` für die Anzeige „Wirksamer Pfad:"
+- `DatabasePathModeOption` — feste Auswahlliste mit den sichtbaren Labels „Automatisch getrennt (Standard)" / „Eigener Speicherort"
+- `WpfDialogService.ShowDatabaseCopyDecisionDialog` / `DatabaseCopyDecisionDialog` — Drei-Wege-Abfrage (`DatabaseCopyDecision.CopyDatabase` / `.FreshStart` / `.Cancel`)
+- `WpfApplicationRestartService` (`IApplicationRestartService`) — Selbst-Neustart
+
+## Diagramm (Datenbankpfad-Wechsel)
+
+```mermaid
+flowchart TD
+    A[Speichern in den Einstellungen] --> B[ValidateCustomDatabasePath]
+    B -->|ungültig| C[ErrorMessage, Abbruch]
+    B -->|gültig| D[PrepareSwitchAsync]
+    D --> E{Neuer Pfad = bisheriger?}
+    E -->|Ja| F[NoChange: nur Konfiguration speichern]
+    E -->|Nein| G{Zielverzeichnis beschreibbar?}
+    G -->|Nein| H[InvalidTarget: Konfiguration unverändert]
+    G -->|Ja| I{Zieldatei vorhanden?}
+    I -->|Ja| J[Wiederverwendung ohne Abfrage]
+    I -->|Nein| K{Quelldatei vorhanden?}
+    K -->|Nein| L[Wie Frisch starten, ohne Abfrage]
+    K -->|Ja| M{Drei-Wege-Dialog}
+    M -->|Abbrechen| N[Cancelled: Felder zurücksetzen]
+    M -->|Frisch starten| L
+    M -->|Übernehmen| O[PendingCopy-Eintrag vormerken]
+    J --> P[Konfiguration atomar speichern]
+    L --> P
+    O --> P
+    P --> Q{Jetzt neu starten?}
+    Q -->|Nein| R[Wirksam beim nächsten Start]
+    Q -->|Ja| S[Neue Instanz + Shutdown]
+    S --> T[Start: PendingDatabaseCopyProcessor vor Host-Aufbau]
+    T --> U{Kopie erfolgreich?}
+    U -->|Ja| V[Neuer Pfad aktiv]
+    U -->|Nein| W[Rollback auf bisherige Konfiguration + Meldung]
+```
+
+### Fehlerbehandlung
+
+- **Kaputte/fehlende Bootstrap-Datei:** `DatabasePathConfigurationStore.Load` fällt konservativ auf `Automatic` zurück — nie eine Ausnahme, nie ein Startverlust.
+- **Ungültiges/nicht beschreibbares Ziel:** `InvalidTarget` vor jeder Konfigurationsänderung; die Probedatei wird bereinigt, das ggf. erzeugte leere Verzeichnis bleibt als akzeptierter kosmetischer Nebeneffekt zurück.
+- **Abbrechen im Dialog:** `Cancelled` — keine Konfigurationsänderung, kein Neustart, Einstellungsfelder werden auf den gespeicherten Stand zurückgesetzt.
+- **Fehlschlag der Kopie beim Start:** einheitlicher Rollback auf die vorherige Konfiguration (`PreviousMode`/`PreviousCustomPath`); die Anwendung startet mit dem bisherigen Datenbestand, die MessageBox „Datenbankübernahme fehlgeschlagen" differenziert die Handlungsanweisung nach Ursache (Altinstanz nicht beendet / Zieldatei inzwischen vorhanden / sonstiger Übertragungsfehler). Scheitert zusätzlich das Rollback-Speichern, weist ein Hinweis in der Meldung darauf hin und der Ausgleich wird beim nächsten Start erneut versucht.
+- **Fehlschlag des automatischen Neustarts:** Die Anwendung wird nicht beendet; die Fehlermeldung weist auf den manuellen Neustart hin — die gespeicherte Konfiguration bleibt wirksam.

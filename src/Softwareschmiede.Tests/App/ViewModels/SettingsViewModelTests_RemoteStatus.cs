@@ -180,7 +180,10 @@ public sealed class SettingsViewModelTests_RemoteStatus : IDisposable
             new Mock<IDialogService>().Object,
             new Mock<IServiceProvider>().Object,
             _remoteStatusInfo,
-            _credentialStore);
+            _credentialStore,
+            DatabasePathSettingsTestMocks.CreateConfigurationService(),
+            DatabasePathSettingsTestMocks.CreateSwitchService(),
+            Mock.Of<IApplicationRestartService>());
 
     private static Task LoadAsync(SettingsViewModel sut)
         => ((AsyncRelayCommand)sut.LoadCommand).ExecuteAsync();

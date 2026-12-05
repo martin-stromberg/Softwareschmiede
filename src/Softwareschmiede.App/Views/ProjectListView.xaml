@@ -35,6 +35,15 @@
                       VerticalScrollBarVisibility="Auto"
                       HorizontalScrollBarVisibility="Disabled">
             <StackPanel>
+                <!-- Lade-Indikator der Projektliste: gebunden an den eigentlichen Projektlisten-
+                     Ladevorgang (IsLoading deckt das Befüllen von Projects vollständig ab, nicht
+                     nur die Repository-Vorschläge). IsLoading ist initial true, sodass der Indikator
+                     vom ersten Rendern an sichtbar ist, bis der erste Ladedurchlauf abgeschlossen ist. -->
+                <TextBlock Text="Wird geladen..."
+                           Foreground="{DynamicResource SecondaryTextBrush}"
+                           FontSize="13"
+                           Margin="24,24,24,0"
+                           Visibility="{Binding IsLoading, Converter={StaticResource BoolToVisibilityConverter}}" />
                 <!-- Projektkacheln -->
                 <ItemsControl ItemsSource="{Binding Projects}"
                               AutomationProperties.AutomationId="ProjectTilesList"
