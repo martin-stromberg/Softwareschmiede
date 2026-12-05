@@ -101,7 +101,7 @@ erzeugt (kein Dev-Fallback mehr).
 | `Page` | `RefreshSeconds` | Meta-Refresh-Intervall der HTML-Seite |
 | `Data` | `DatabasePath` | Interner Override für den SQLite-Pfad (Default `<ContentRoot>/data/statusserver.db`); primär für Tests gedacht |
 | `Data` | `SecretsDirectory` | Verzeichnis des verschlüsselten SecretStorage (Default `<Verzeichnis der StatusServer-DB>/secrets`, also regulär `<ContentRoot>/data/secrets`) |
-| `SecretStorage` | `MasterKey` | Optionaler Base64-kodierter 32-Byte-AES-256-Schlüssel; ohne Angabe wird `master.key` im Secrets-Verzeichnis erzeugt/gelesen |
+| `SecretStorage` | `MasterKey` | Base64-kodierter 32-Byte-AES-256-Schlüssel; **produktiv zwingend erforderlich** — ohne ihn scheitert der Serverstart. Nur in der Development-Umgebung darf stattdessen `master.key` im Secrets-Verzeichnis erzeugt/gelesen werden |
 | (top-level) | `PathBase` | Optionaler URL-Unterpfad-Präfix für den Betrieb hinter einem pfadbasierten Reverse Proxy (z. B. `/status` statt eigener Subdomain/Domain-Root); Default leer = unverändertes Verhalten. Siehe Abschnitt „PathBase-Betrieb" unten. |
 
 Die früheren Einträge `Relay:Tokens`, `Relay:DevToken`, `Page:Username` und
@@ -151,10 +151,18 @@ in Tabellen der regulären Datenbank noch in einer Sicherung allein dieser Daten
 im Klartext auf; selbst die Secret-Datenbank enthält nur Nonce, Ciphertext und
 Authentication-Tag.
 
-Der Master-Schlüssel ist ein 256-Bit-Schlüssel und wird bevorzugt als Base64-Wert
-über die Konfiguration/Umgebungsvariable `SecretStorage__MasterKey` bereitgestellt
-(niemals ins Repository einchecken). Ohne diese Konfiguration erzeugt der Server beim
-ersten Start `master.key` im SecretStorage-Verzeichnis. Das Verzeichnis wird beim
+Der Master-Schlüssel ist ein 256-Bit-Schlüssel und ist **produktiv zwingend** als
+Base64-Wert über die Konfiguration bzw. Umgebungsvariable `SecretStorage__MasterKey`
+bereitzustellen (niemals ins Repository einchecken). Der verbindliche Produktivweg
+ist damit außerhalb der Datenablage; ohne konfigurierten Schlüssel scheitert der
+Serverstart außerhalb der Development-Umgebung sofort mit einer klaren
+Fehlermeldung (fail-fast). Nur im Entwicklungsmodus (`ASPNETCORE_ENVIRONMENT=Development`)
+erzeugt/liest der Server beim ersten Start stattdessen eine lokale `master.key`-Datei
+im SecretStorage-Verzeichnis; in allen anderen Umgebungen wird eine solche Datei —
+selbst wenn sie noch vorhanden ist — nicht verwendet. Schlüssel aus Konfiguration und
+`master.key` sind formatgleich (Base64-kodierter 32-Byte-Wert, gleiche AES-256-GCM-Krypto),
+sodass eine Entwicklungsablage durch Übernahme des Base64-Werts in die Konfiguration
+produktiv weiterlesbar bleibt. Das Verzeichnis wird beim
 Start auf das aktuelle Serverkonto beschränkt (Windows: vererbungsgeschützte ACL mit
 Vollzugriff nur für dieses Konto; Unix: `0700`); eine erzeugte Schlüsseldatei erhält
 zusätzlich besitzerexklusive Rechte (Unix: `0600`). Beim

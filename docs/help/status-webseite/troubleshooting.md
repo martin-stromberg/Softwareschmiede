@@ -80,7 +80,8 @@ einzelne Anbindungen zeigen `hasPrivateKey=false` oder `hasWebhookSecret=false`.
 
 **Ursache:** Die Anbindung wurde noch nicht vollständig erfasst, der SecretStorage
 (`secrets.db`) fehlt/wurde nicht mitgesichert oder der aktuelle Master-Schlüssel
-(`SecretStorage:MasterKey` bzw. `master.key`) passt nicht mehr zu den verschlüsselten
+(`SecretStorage:MasterKey`; im Entwicklungsmodus alternativ `master.key`) passt
+nicht mehr zu den verschlüsselten
 Einträgen. Der Status prüft bewusst die integritätsgesicherte Lesbarkeit statt nur
 die Existenz eines Datenbank-Eintrags.
 

@@ -9,9 +9,10 @@ namespace Softwareschmiede.StatusServer.Security;
 
 /// <summary>Geschützter SecretStorage des StatusServers. Werte werden mit AES-256-GCM
 /// verschlüsselt in einer separaten SQLite-Datenbank außerhalb der regulären
-/// StatusServer-Datenbank abgelegt. Der zufällige Master-Schlüssel liegt entweder in
-/// der Konfiguration oder als separat abzusichernde Schlüsseldatei neben dieser
-/// Secret-Datenbank; Klartextwerte werden niemals persistiert.</summary>
+/// StatusServer-Datenbank abgelegt. Der Master-Schlüssel ist produktiv zwingend über
+/// die Konfiguration (<c>SecretStorage:MasterKey</c>) zu beziehen; die Erzeugung einer
+/// lokalen Schlüsseldatei <c>master.key</c> neben dieser Secret-Datenbank ist nur noch
+/// im Entwicklungsmodus zulässig. Klartextwerte werden niemals persistiert.</summary>
 public sealed class ProtectedSecretStorage
 {
     private const int KeySizeBytes = 32;
@@ -26,16 +27,27 @@ public sealed class ProtectedSecretStorage
     private bool _initialized;
 
     /// <summary>Erstellt den Speicher und initialisiert bzw. lädt den Master-Schlüssel.</summary>
-    /// <param name="secretsDirectory">Das Verzeichnis für Schlüsseldatei und verschlüsselte Secret-Datenbank.</param>
-    /// <param name="masterKeyBase64">Optionaler Base64-kodierter 256-Bit-Master-Schlüssel aus der Konfiguration.
-    /// Ohne Angabe wird ein Schlüssel in <c>master.key</c> erzeugt bzw. von dort gelesen.</param>
-    public ProtectedSecretStorage(string secretsDirectory, string? masterKeyBase64 = null)
+    /// <param name="secretsDirectory">Das Verzeichnis für die verschlüsselte Secret-Datenbank
+    /// (und im Entwicklungsmodus die Schlüsseldatei).</param>
+    /// <param name="masterKeyBase64">Base64-kodierter 256-Bit-Master-Schlüssel aus der Konfiguration
+    /// (<c>SecretStorage:MasterKey</c>). Produktiv zwingend erforderlich.</param>
+    /// <param name="allowMasterKeyFileFallback">Nur im Entwicklungsmodus <see langword="true"/>:
+    /// Ohne konfigurierten Schlüssel wird dann ein Schlüssel in <c>master.key</c> erzeugt bzw.
+    /// von dort gelesen. In allen anderen Umgebungen scheitert der Konstruktor ohne
+    /// konfigurierten Schlüssel sofort.</param>
+    public ProtectedSecretStorage(
+        string secretsDirectory,
+        string? masterKeyBase64 = null,
+        bool allowMasterKeyFileFallback = false)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(secretsDirectory);
         Directory.CreateDirectory(secretsDirectory);
         RestrictDirectoryToOwner(secretsDirectory);
         _databasePath = Path.Combine(secretsDirectory, SecretsDatabaseFileName);
-        _masterKey = LoadOrCreateMasterKey(Path.Combine(secretsDirectory, MasterKeyFileName), masterKeyBase64);
+        _masterKey = LoadOrCreateMasterKey(
+            Path.Combine(secretsDirectory, MasterKeyFileName),
+            masterKeyBase64,
+            allowMasterKeyFileFallback);
     }
 
     /// <summary>Speichert mehrere Geheimnisse atomar in einer Transaktion.</summary>
@@ -228,10 +240,23 @@ public sealed class ProtectedSecretStorage
         }
     }
 
-    private static byte[] LoadOrCreateMasterKey(string keyPath, string? masterKeyBase64)
+    private static byte[] LoadOrCreateMasterKey(
+        string keyPath,
+        string? masterKeyBase64,
+        bool allowMasterKeyFileFallback)
     {
         if (!string.IsNullOrWhiteSpace(masterKeyBase64))
             return DecodeMasterKey(masterKeyBase64, "Konfiguration");
+
+        if (!allowMasterKeyFileFallback)
+        {
+            throw new InvalidOperationException(
+                "Der SecretStorage-Master-Schlüssel ist nicht konfiguriert. Außerhalb der " +
+                "Development-Umgebung muss der Schlüssel zwingend über die Konfiguration " +
+                "'SecretStorage:MasterKey' (bzw. die Umgebungsvariable 'SecretStorage__MasterKey') " +
+                "als Base64-kodierter 32-Byte-Wert bereitgestellt werden. Der lokale " +
+                "master.key-Fallback ist ausschließlich im Entwicklungsmodus zulässig.");
+        }
 
         if (File.Exists(keyPath))
         {

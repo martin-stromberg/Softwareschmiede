@@ -36,7 +36,7 @@
 | `GitHub:CacheTtlSeconds` | int | 60 | Mindestabstand zwischen GitHub-Abrufen |
 | `Data:DatabasePath` | string? | `<ContentRoot>/data/statusserver.db` | Interner Override des SQLite-Pfads (primär Test-Isolation) |
 | `Data:SecretsDirectory` | string? | `<Verzeichnis der StatusServer-DB>/secrets` | Verzeichnis des verschlüsselten SecretStorage (`secrets.db`, ggf. `master.key`) |
-| `SecretStorage:MasterKey` | string? | `null` | Optionaler Base64-kodierter 32-Byte-AES-256-Master-Schlüssel; ohne Angabe wird `master.key` erzeugt/gelesen |
+| `SecretStorage:MasterKey` | string? | `null` | Base64-kodierter 32-Byte-AES-256-Master-Schlüssel; **produktiv zwingend erforderlich** — ohne ihn scheitert der Serverstart außerhalb der Development-Umgebung. Nur im Entwicklungsmodus wird stattdessen `master.key` erzeugt/gelesen |
 | `PathBase` | string? | `null` | Optionaler URL-Unterpfad-Präfix für den Betrieb hinter einem pfadbasierten Reverse Proxy (z. B. `/softwareschmiede` statt eigener Subdomain/Domain-Root) |
 | `Update:Enabled` | bool | `false` | Master-Schalter des Update-Subsystems; der persistierte Admin-Modus überschreibt ihn (manuelle Aktionen laufen unabhängig davon) |
 | `Update:HostedServicesEnabled` | bool | `true` | Registriert die Bibliotheks-Hintergrunddienste (Prüf-/Installations-Scheduler) |
@@ -120,9 +120,13 @@ Automatisierungsmodus und die Installationsuhrzeit (`ServerSettings`-Schlüssel
   Token-Hashes, Einstellungen, nicht geheime GitHub-App-Metadaten) liegen in
   `data/statusserver.db`. Private Keys und Webhook Secrets der GitHub-App-
   Anbindungen liegen dagegen AES-256-GCM-verschlüsselt in
-  `data/secrets/secrets.db`; der Master-Schlüssel liegt entweder außerhalb der
-  Datenablage in `SecretStorage:MasterKey` oder in der zugriffsgeschützten
-  Datei `data/secrets/master.key`. Das `data`-Verzeichnis gehört in Sicherung
+  `data/secrets/secrets.db`; der Master-Schlüssel liegt produktiv zwingend
+  außerhalb der Datenablage in `SecretStorage:MasterKey` (Konfiguration bzw.
+  Umgebungsvariable `SecretStorage__MasterKey`) — die frühere Alternative
+  `data/secrets/master.key` ist nur noch im Entwicklungsmodus zulässig und
+  wird produktiv selbst dann nicht verwendet, wenn die Datei noch existiert.
+  Der Schlüssel muss daher gesichert getrennt von der Datenablage verwahrt
+  werden (z. B. im Secret-Store des Deployments). Das `data`-Verzeichnis gehört in Sicherung
   und Monitoring — ein Vollbackup enthält Geheimnisse nur verschlüsselt. Für
   eine wiederherstellbare GitHub-App-Konfiguration müssen `secrets.db` und der
   zugehörige Master-Schlüssel zusammen erhalten bleiben; bei Schlüsselverlust

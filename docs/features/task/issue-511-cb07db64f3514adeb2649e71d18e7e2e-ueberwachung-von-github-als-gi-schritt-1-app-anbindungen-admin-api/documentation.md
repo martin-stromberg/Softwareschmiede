@@ -17,8 +17,8 @@ Erstellt am: 2026-12-05
 
 ## Dokumentierte Betriebsentscheidungen
 
-- Bevorzugt `SecretStorage:MasterKey` als Base64-kodierter 32-Byte-Schlüssel aus Konfiguration/Umgebung verwenden.
-- Ohne konfigurierten Schlüssel erzeugt der Server `master.key` im SecretStorage-Verzeichnis und schränkt Verzeichnis/Datei auf das Serverkonto ein.
+- Produktiv zwingend `SecretStorage:MasterKey` als Base64-kodierter 32-Byte-Schlüssel aus Konfiguration/Umgebung bereitstellen (Korrektur nach Nutzerentscheidung, siehe `korrektur-master-key.md`); ohne ihn scheitert der Serverstart außerhalb der Development-Umgebung fail-fast.
+- Nur im Entwicklungsmodus erzeugt der Server ohne konfigurierten Schlüssel weiterhin `master.key` im SecretStorage-Verzeichnis und schränkt Verzeichnis/Datei auf das Serverkonto ein.
 - Reguläre `statusserver.db` enthält nur Metadaten; `secrets.db` enthält nur verschlüsselte Einträge.
 - Für Wiederherstellung müssen `secrets.db` und der zugehörige Master-Schlüssel zusammen erhalten bleiben; bei Schlüsselverlust müssen Private Keys/Webhook Secrets neu erfasst werden.
 - Die JSON-Admin-API akzeptiert Relay-Tokens nur als `Authorization: Bearer`, nicht als Query-Token.

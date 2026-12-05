@@ -21,7 +21,7 @@
 
 ## Wichtige Hinweise vor dem Update
 
-- Es gibt keine besonderen Hinweise.
+- Der StatusServer benötigt für den verschlüsselten SecretStorage der GitHub-App-Anbindungen produktiv zwingend den Master-Schlüssel über die Konfiguration `SecretStorage:MasterKey` (bzw. Umgebungsvariable `SecretStorage__MasterKey`, Base64-kodierter 32-Byte-Wert); ohne ihn scheitert der Serverstart außerhalb der Development-Umgebung. Der bisherige lokale `master.key`-Fallback gilt nur noch im Entwicklungsmodus — ein vorhandener Base64-Wert aus `master.key` kann unverändert in die Konfiguration übernommen werden.
 
 ## Neuerungen
 

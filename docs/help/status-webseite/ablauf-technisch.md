@@ -26,7 +26,9 @@ Anwendungs-Cookie (`LoginPath=/login`, `AccessDeniedPath=/access-denied`,
 `EventsType=StatusServerCookieEvents`) und `ForwardedHeadersOptions`
 (`ForwardedHeaders.All`, Known-Proxies/-Networks geleert). Zusätzlich registriert
 sie den `ProtectedSecretStorage` (Default-Verzeichnis `<db-verzeichnis>/secrets`,
-Master-Schlüssel aus `SecretStorage:MasterKey` oder erzeugter `master.key`),
+Master-Schlüssel produktiv zwingend aus `SecretStorage:MasterKey` — ohne
+Konfiguration scheitert der Start außerhalb der Development-Umgebung sofort;
+nur dort wird sonst eine `master.key` erzeugt/gelesen),
 `GitHubAppConnectionService` und den typed HttpClient `GitHubAppAuthService`.
 
 Vor `app.Run` ruft ein Scope `StatusServerDatabaseInitializer.InitializeAsync`

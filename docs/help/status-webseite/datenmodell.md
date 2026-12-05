@@ -77,7 +77,10 @@ persistiert werden nur logischer Schlüssel, Nonce, Ciphertext,
 Authentication-Tag und Aktualisierungszeitpunkt (`SecretEntries`). Die logischen
 Schlüssel folgen dem Muster `github-app/{anbindungs-id}/private-key` bzw.
 `…/webhook-secret`. Der 256-Bit-Master-Schlüssel stammt aus
-`SecretStorage:MasterKey` oder aus der separaten Datei `master.key`; Klartext-
+produktiv zwingend aus `SecretStorage:MasterKey` (außerhalb der Datenablage);
+die separate Datei `master.key` ist nur noch im Entwicklungsmodus zulässig.
+Beide Wege verwenden denselben Base64-kodierten 256-Bit-Wert und sind
+formatgleich. Klartext-
 Geheimnisse werden nirgendwo persistiert und nicht über die Admin-API
 zurückgegeben.
 

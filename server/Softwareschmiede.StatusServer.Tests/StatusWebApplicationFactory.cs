@@ -41,6 +41,12 @@ public class StatusWebApplicationFactory : WebApplicationFactory<Program>
         builder.UseSetting("Data:DatabasePath", DatabasePath);
         builder.UseSetting("Data:SecretsDirectory", SecretsDirectory);
 
+        // Produktiv-Pflichtkonfiguration: Die Factory läuft bewusst in der
+        // Production-Umgebung, also muss der Master-Schlüssel wie produktiv über
+        // die Konfiguration kommen (der master.key-Entwicklungsfallback ist hier
+        // nicht erlaubt). Fester Testschlüssel, keine produktive Verwendung.
+        builder.UseSetting("SecretStorage:MasterKey", "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=");
+
         // Update-Subsystem (msTools.Updater) in Tests hermetisch halten: keine echten
         // GitHub-Checks durch die Bibliotheks-Hintergrunddienste und kein Workspace
         // im produktiven Anwendungspfad.

@@ -16,7 +16,7 @@
 | `RelayTokenService` / `RelayTokenValidator` | Scoped-Services | Token-Erzeugung (Hash-only), Widerruf; Prüfung eingehender `/relay`-Verbindungen und der GitHub-App-Admin-API |
 | `RelayTokenPlaintextStore` | Singleton | Single-Use-Puffer für die Einmal-Anzeige des Token-Klartexts (2 min TTL) |
 | `ServerSettingsService` | Scoped-Service | `SessionDurationMinutes` und die Update-Einstellungen (`UpdateChannel`, `UpdateAutomationMode`, `UpdateInstallTime`) aus `ServerSettings` |
-| `ProtectedSecretStorage` | Singleton | AES-256-GCM-verschlüsselte Ablage geheimer Werte in separater `secrets.db` außerhalb der regulären Datenbank; Master-Schlüssel aus `SecretStorage:MasterKey` oder zugriffsgeschützter `master.key` |
+| `ProtectedSecretStorage` | Singleton | AES-256-GCM-verschlüsselte Ablage geheimer Werte in separater `secrets.db` außerhalb der regulären Datenbank; Master-Schlüssel produktiv zwingend aus `SecretStorage:MasterKey` (fail-fast beim Start, wenn nicht konfiguriert), zugriffsgeschützte `master.key` nur im Entwicklungsmodus |
 | `GitHubAppConnectionService` | Scoped-Service | CRUD und Vollständigkeitsstatus der GitHub-App-Anbindungen; trennt Metadaten (SQLite) und Geheimnisse (SecretStorage), serverinterne Secret-Bereitstellung |
 | `GitHubAppAuthService` | Typed HttpClient-Service | Erzeugt RS256-App-JWTs und bezieht GitHub-Installations-Zugriffstoken über `POST /app/installations/{id}/access_tokens` |
 | `AuthPagesComposer` / `AdminPagesComposer` / `PageShell` | statische Renderer | Serverseitig gerenderte, JS-freie HTML-Seiten (inkl. Update-Sektion und Neustart-Ergebnisseite) |

@@ -69,7 +69,7 @@ public sealed class GitHubAppAuthServiceTests
         var directory = CreateTempDirectory();
         try
         {
-            var storage = new ProtectedSecretStorage(directory);
+            var storage = new ProtectedSecretStorage(directory, "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=");
             var connections = new GitHubAppConnectionService(db.Context, storage, new TestTimeProvider());
             var privateKey = TestRsaKey.CreatePrivateKeyPem();
             var connection = await connections.CreateAsync(
@@ -117,7 +117,7 @@ public sealed class GitHubAppAuthServiceTests
         {
             var connections = new GitHubAppConnectionService(
                 db.Context,
-                new ProtectedSecretStorage(directory),
+                new ProtectedSecretStorage(directory, "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY="),
                 new TestTimeProvider());
             var connection = await connections.CreateAsync(
                 new GitHubAppConnectionInput("App", 98765, TestRsaKey.CreatePrivateKeyPem(), "hook-secret"), ct);

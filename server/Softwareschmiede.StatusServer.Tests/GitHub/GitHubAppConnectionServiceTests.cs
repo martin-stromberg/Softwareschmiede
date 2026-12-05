@@ -19,7 +19,7 @@ public sealed class GitHubAppConnectionServiceTests
         var directory = CreateTempDirectory();
         try
         {
-            var storage = new ProtectedSecretStorage(directory);
+            var storage = new ProtectedSecretStorage(directory, "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=");
             var sut = CreateSut(db, storage);
             var privateKey = TestRsaKey.CreatePrivateKeyPem();
             var created = await sut.CreateAsync(
@@ -64,7 +64,7 @@ public sealed class GitHubAppConnectionServiceTests
         var directory = CreateTempDirectory();
         try
         {
-            var sut = CreateSut(db, new ProtectedSecretStorage(directory));
+            var sut = CreateSut(db, new ProtectedSecretStorage(directory, "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY="));
             var input1 = new GitHubAppConnectionInput("Installation A", 42, TestRsaKey.CreatePrivateKeyPem(), "secret-a");
             var input2 = new GitHubAppConnectionInput("Installation B", 42, TestRsaKey.CreatePrivateKeyPem(), "secret-b");
 
@@ -94,7 +94,7 @@ public sealed class GitHubAppConnectionServiceTests
         var directory = CreateTempDirectory();
         try
         {
-            var sut = CreateSut(db, new ProtectedSecretStorage(directory));
+            var sut = CreateSut(db, new ProtectedSecretStorage(directory, "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY="));
             var originalKey = TestRsaKey.CreatePrivateKeyPem();
             var updatedKey = TestRsaKey.CreatePrivateKeyPem();
             var created = await sut.CreateAsync(
@@ -133,7 +133,7 @@ public sealed class GitHubAppConnectionServiceTests
         var directory = CreateTempDirectory();
         try
         {
-            var sut = CreateSut(db, new ProtectedSecretStorage(directory));
+            var sut = CreateSut(db, new ProtectedSecretStorage(directory, "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY="));
             var act = () => sut.CreateAsync(
                 new GitHubAppConnectionInput("App", 1, "kein pem", "secret"), ct);
 
