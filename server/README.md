@@ -221,6 +221,43 @@ diesem Schritt noch nicht. Der Server protokolliert Annahme, Duplikate und
 Verwerfungen nur mit technischen Kennungen und Payload-Größe — niemals mit
 Secret oder Payload-Inhalt.
 
+### Installationserkennung und Repository-Zuordnung
+
+Der Server erkennt, auf welchen Repositories eine verwaltete GitHub App installiert
+ist, und speichert diese Zuordnung dauerhaft (`GitHubAppInstallations` —
+Installations-ID, Konto, Zeitstempel — und `GitHubAppInstallationRepositories` —
+Repository-ID und `owner/name` je Installationszeile). Die Zuordnung hängt
+ausschließlich an der Installationszeile und damit eindeutig an der Kombination aus
+Anbindung und GitHub-Installations-ID: Überlappende Repositories mehrerer
+Installationen (derselben oder verschiedener Apps) bleiben getrennte Datensätze.
+
+Der Aktualisierungsweg ist zweigleisig:
+
+- **Reaktiver Primärweg:** Eingehende `installation`- und
+  `installation_repositories`-Webhooks aktualisieren die Zuordnung unmittelbar
+  nach der durable Entgegennahme best-effort (`created`/`deleted` bzw.
+  `added`/`removed`). Ein Verarbeitungsfehler beeinflusst die 202-Quittierung
+  nicht — der Rohbeleg bleibt und der periodische Abgleich korrigiert den Bestand.
+  Bei der GitHub App sind dafür die Ereignisse `installation` und
+  `installation_repositories` zu abonnieren.
+- **Periodisches Korrektiv:** Der Hintergrunddienst
+  `GitHubAppInstallationSyncBackgroundService` listet einmal kurz nach dem
+  Serverstart und danach im konfigurierten Intervall über die GitHub-App-API alle
+  Installationen je vollständiger Anbindung (`GET /app/installations` mit App-JWT)
+  sowie deren Repositories (`GET /installation/repositories` mit
+  Installations-Zugriffstoken) und gleicht den Bestand vollständig ab: fehlende
+  Installationen und Repositories werden ergänzt, entfallene entfernt. Konfiguration
+  über den Abschnitt `GitHubInstallationSync` (`Enabled` standardmäßig `true`,
+  `IntervalMinutes` standardmäßig 360, `InitialDelaySeconds` standardmäßig 30).
+
+Der Abgleichskern (`GitHubAppInstallationSyncService` zusammen mit
+`GitHubAppInstallationApiClient` und `GitHubAppInstallationStore`) ist bewusst
+eigenständig gehalten, damit die spätere Reconciliation denselben Weg
+wiederverwendet. Für nachgelagerte Verarbeitung ist die Zuordnung über den
+Speicher abrufbar — installationsbezogen (`GetInstallationsAsync`/
+`GetAllInstallationsAsync`) sowie repositorybezogen
+(`FindMappingsByRepositoryIdAsync`/`FindMappingsByFullNameAsync`).
+
 ### Token-Einrichtung und -Rotation
 
 1. In der Admin-UI unter **Tokens** ein Token mit sprechendem Label anlegen

@@ -53,6 +53,10 @@ public class StatusWebApplicationFactory : WebApplicationFactory<Program>
         builder.UseSetting("Update:Enabled", "false");
         builder.UseSetting("Update:HostedServicesEnabled", "false");
         builder.UseSetting("Update:WorkingDirectory", Path.Combine(_ownedDirectory, "updates"));
+
+        // Periodischer GitHub-Installationsabgleich: in Tests hermetisch halten —
+        // der Hintergrunddienst würde sonst echte GitHub-API-Aufrufe versuchen.
+        builder.UseSetting("GitHubInstallationSync:Enabled", "false");
     }
 
     /// <inheritdoc/>

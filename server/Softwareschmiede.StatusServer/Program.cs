@@ -94,6 +94,23 @@ builder.Services.AddHttpClient<GitHubAppAuthService>(client =>
     client.Timeout = TimeSpan.FromSeconds(20);
 });
 
+// Installationserkennung: reaktive Webhook-Auswertung (Primärweg), persistenter
+// Zuordnungsspeicher sowie periodischer API-Abgleich (Korrektiv, für die spätere
+// Reconciliation wiederverwendbar aufgebaut).
+builder.Services.Configure<GitHubInstallationSyncOptions>(
+    builder.Configuration.GetSection(GitHubInstallationSyncOptions.SectionName));
+builder.Services.AddScoped<GitHubAppInstallationStore>();
+builder.Services.AddScoped<GitHubInstallationWebhookProcessor>();
+builder.Services.AddHttpClient<GitHubAppInstallationApiClient>(client =>
+{
+    client.BaseAddress = new Uri("https://api.github.com/");
+    client.DefaultRequestHeaders.UserAgent.ParseAdd("softwareschmiede-status-server/1.0");
+    client.DefaultRequestHeaders.Accept.ParseAdd("application/vnd.github+json");
+    client.Timeout = TimeSpan.FromSeconds(20);
+});
+builder.Services.AddScoped<GitHubAppInstallationSyncService>();
+builder.Services.AddHostedService<GitHubAppInstallationSyncBackgroundService>();
+
 builder.Services
     .AddIdentity<ApplicationUser, IdentityRole>(options =>
     {
