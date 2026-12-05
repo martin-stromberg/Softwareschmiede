@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Softwareschmiede.Domain.ValueObjects;
 using Softwareschmiede.StatusServer.Data;
@@ -45,6 +46,22 @@ public sealed class ScmWorkOrderStore
         ArgumentException.ThrowIfNullOrWhiteSpace(providerInstallationKey);
         ArgumentException.ThrowIfNullOrWhiteSpace(eventKey);
         return providerInstallationKey.Trim() + "/" + eventKey.Trim();
+    }
+
+    /// <summary>Bildet den installationsbezogenen Versionsschlüssel ohne Body-Hash.
+    /// Er entspricht dem führenden identitäts- und revisionstragenden Teil des EventKeys
+    /// und ist die Reconciliation-Grenze für Erstellungsereignisse, deren Text zwischen
+    /// Webhook und API-Abgleich nachträglich bearbeitet worden sein kann.</summary>
+    /// <param name="providerInstallationKey">Die opaque Installationsidentität.</param>
+    /// <param name="observation">Die generische Beobachtung.</param>
+    /// <returns>Der eindeutige versionierte Auftragsidentitätsschlüssel ohne Inhaltshash.</returns>
+    public static string CreateEventVersionKey(string providerInstallationKey, ScmEventObservation observation)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(providerInstallationKey);
+        ArgumentNullException.ThrowIfNull(observation);
+        return providerInstallationKey.Trim()
+            + "/" + observation.ContentKey
+            + "/" + observation.Revision.ToUniversalTime().ToString("O", System.Globalization.CultureInfo.InvariantCulture);
     }
 
     /// <summary>Berechnet die gestufte Retry-Verzögerung inklusive begrenztem Jitter.</summary>
@@ -95,6 +112,7 @@ public sealed class ScmWorkOrderStore
             Status = ScmWorkOrderStatus.Pending,
             EventJson = JsonSerializer.Serialize(observation, JsonOptions),
             EventKey = observation.EventKey,
+            EventVersionKey = CreateEventVersionKey(input.ProviderInstallationKey, observation),
             DeduplicationKey = CreateDeduplicationKey(input.ProviderInstallationKey, observation.EventKey),
             SourceDeliveryKey = input.SourceDeliveryKey,
             AttemptCount = 0,
@@ -112,6 +130,48 @@ public sealed class ScmWorkOrderStore
         ArgumentException.ThrowIfNullOrWhiteSpace(deduplicationKey);
         return _db.ScmWorkOrders.AsNoTracking().AnyAsync(o => o.DeduplicationKey == deduplicationKey, cancellationToken);
     }
+
+    /// <summary>Fügt eine SCM-neutrale Auftragseingabe als Pending-Auftrag idempotent hinzu.
+    /// Die eindeutigen fachlichen Deduplizierungs- und Erstellungsereignis-Versionsschlüssel sind die authoritative Grenze;
+    /// ein gleichzeitig oder bereits eingestellter Auftrag bleibt die einzige
+    /// Verarbeitungseinheit und erzeugt keinen Fehler.</summary>
+    /// <param name="input">Die SCM-neutrale Auftragseingabe.</param>
+    /// <param name="cancellationToken">Abbruchtoken.</param>
+    /// <returns><see langword="true"/>, wenn ein neuer Auftrag persistiert wurde;
+    /// andernfalls <see langword="false"/> für einen fachlich vorhandenen Auftrag.</returns>
+    public async Task<bool> TryAddPendingIfAbsentAsync(
+        ScmWorkOrderInput input,
+        CancellationToken cancellationToken = default)
+    {
+        var workOrder = CreatePendingEntity(input);
+        if (await ExistsByDeduplicationKeyAsync(workOrder.DeduplicationKey, cancellationToken).ConfigureAwait(false)
+            || await _db.ScmWorkOrders.AsNoTracking().AnyAsync(
+                o => o.EventVersionKey == workOrder.EventVersionKey,
+                cancellationToken).ConfigureAwait(false))
+        {
+            return false;
+        }
+
+        _db.ScmWorkOrders.Add(workOrder);
+        try
+        {
+            await _db.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+            return true;
+        }
+        catch (DbUpdateException ex) when (IsDuplicateWorkOrderException(ex))
+        {
+            // Check-then-create kann bei zwei gleichzeitigen Reconciliation-/Webhook-Läufen
+            // verlieren. Der Unique-Index entscheidet; der Verlierer ist erfolgreich idempotent.
+            _db.Entry(workOrder).State = EntityState.Detached;
+            return false;
+        }
+    }
+
+    private static bool IsDuplicateWorkOrderException(DbUpdateException exception)
+        => exception.InnerException is SqliteException sqliteException
+            && sqliteException.SqliteErrorCode == 19
+            && (sqliteException.Message.Contains("ScmWorkOrders.DeduplicationKey", StringComparison.OrdinalIgnoreCase)
+                || sqliteException.Message.Contains("ScmWorkOrders.EventVersionKey", StringComparison.OrdinalIgnoreCase));
 
     /// <summary>Lädt einen einzelnen Auftrag ohne Änderungsverfolgung.</summary>
     /// <param name="id">Die Auftrags-Id.</param>

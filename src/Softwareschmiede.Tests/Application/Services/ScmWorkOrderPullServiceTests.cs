@@ -166,6 +166,66 @@ public sealed class ScmWorkOrderPullServiceTests
         harness.Completions.Should().BeEmpty();
     }
 
+    /// <summary>Der Start-/Periodikabgleich beschränkt sich nicht auf die erste zehnerseitige
+    /// Serverseite: Ein beim Start vorgefundener größerer Puffer wird im selben Abgleichlauf
+    /// batchweise vollständig übernommen, während die Server-Lease jede bereits übernommene
+    /// Seite sofort aus dem erneuten Angebot entfernt.</summary>
+    [Fact]
+    public async Task RunOnceAsync_ShouldDrainAllPendingBatches_InSingleStartupReconciliation()
+    {
+        await using var fixture = new ScmDispatchFixture();
+        await fixture.InitializeAsync();
+        fixture.ConfigureIssue(7);
+        await AddLocalRepositoryAsync(fixture);
+        await ConfigureRemoteStatusAsync(fixture);
+        var harness = new PullApiHarness();
+        var orders = Enumerable.Range(0, 12)
+            .Select(_ => CreateOrder(fixture, "$Softwareschmiede bitte umsetzen"))
+            .ToArray();
+        foreach (var order in orders)
+            harness.Add(order);
+        var sut = CreateService(fixture, harness);
+
+        await sut.RunOnceAsync(TestContext.Current.CancellationToken);
+
+        orders.Should().OnlyContain(o => harness.ClaimCount(o.OrderId) == 1);
+        harness.PendingRequestCount.Should().Be(3, "zehn Aufträge, zwei Aufträge und die abschließende leere Bestätigung");
+    }
+
+    /// <summary>Der fachliche Neustart-Fall: Eine neue Dienstinstanz ohne flüchtige Claims
+    /// findet einen während des App-Ausfalls lease-frei gewordenen Auftrag erneut im
+    /// Server-Puffer, übernimmt ihn atomar und dedupliziert das bereits aufgenommene
+    /// Kernereignis über denselben EventKey statt eine zweite Bearbeitung zu erzeugen.</summary>
+    [Fact]
+    public async Task RunOnceAsync_AfterRestart_ShouldReclaimExpiredLease_WithoutDuplicateCoreEvent()
+    {
+        await using var fixture = new ScmDispatchFixture();
+        await fixture.InitializeAsync();
+        fixture.ConfigureIssue(7);
+        await AddLocalRepositoryAsync(fixture);
+        await ConfigureRemoteStatusAsync(fixture);
+        var harness = new PullApiHarness();
+        var order = CreateOrder(fixture, "$Softwareschmiede bitte umsetzen");
+        harness.Add(order);
+        var beforeCrash = CreateService(fixture, harness);
+
+        await beforeCrash.RunOnceAsync(TestContext.Current.CancellationToken);
+        harness.ClaimCount(order.OrderId).Should().Be(1);
+
+        // App-Ausfall ohne Endmeldung: Der flüchtige Client-Zustand geht verloren; der
+        // Serverauftrag bleibt bestehen und wird erst durch den Lease-Ablauf wieder abholbar.
+        harness.ExpireLease(order.OrderId);
+        var afterRestart = CreateService(fixture, harness);
+        await afterRestart.RunOnceAsync(TestContext.Current.CancellationToken);
+
+        harness.ClaimCount(order.OrderId).Should().Be(2, "die neue Instanz übernimmt den lease-freien Auftrag erneut");
+        harness.OwnerOf(order.OrderId).Should().NotBeNull();
+        using var scope = fixture.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<SoftwareschmiedeDbContext>();
+        (await db.ScmIncomingEvents.CountAsync(x => x.EventKey == order.Event.EventKey, TestContext.Current.CancellationToken))
+            .Should().Be(1, "die erneute Auftragseinlieferung wird über den konsistenten EventKey dedupliziert");
+    }
+
     /// <summary>Ein Fehler vor der Kernaufnahme wird als Failed mit Diagnose zurückgemeldet,
     /// statt den Serverauftrag ohne Endmeldung verfallen zu lassen.</summary>
     [Fact]
@@ -282,11 +342,18 @@ public sealed class ScmWorkOrderPullServiceTests
         private readonly Dictionary<Guid, ServerOrder> _orders = [];
 
         public List<CompletionRecord> Completions { get; } = [];
+        public int PendingRequestCount { get; private set; }
         public string? ClaimOwnerOverride { get; set; }
 
         public void Add(ScmWorkOrderDto order) => _orders.Add(order.OrderId, new ServerOrder(order));
 
-        public void StealLease(Guid orderId) => _orders[orderId].Owner = "other-instance";
+        public void StealLease(Guid orderId)
+        {
+            _orders[orderId].Owner = "other-instance";
+            _orders[orderId].LeaseUntilUtc = DateTimeOffset.UtcNow.AddMinutes(3);
+        }
+
+        public void ExpireLease(Guid orderId) => _orders[orderId].LeaseUntilUtc = DateTimeOffset.UtcNow.AddSeconds(-1);
 
         public string? OwnerOf(Guid orderId) => _orders[orderId].Owner;
 
@@ -300,8 +367,19 @@ public sealed class ScmWorkOrderPullServiceTests
             var path = request.RequestUri?.AbsolutePath ?? string.Empty;
             if (request.Method == HttpMethod.Get && path.EndsWith("/pending", StringComparison.Ordinal))
             {
-                var pending = _orders.Values.Where(x => x.Owner is null && x.Completion is null)
-                    .Select(x => x.Dto).ToArray();
+                PendingRequestCount++;
+                var now = DateTimeOffset.UtcNow;
+                var maxCountText = request.RequestUri?.Query.TrimStart('?').Split('&', StringSplitOptions.RemoveEmptyEntries)
+                    .Select(x => x.Split('=', 2))
+                    .Where(x => x.Length == 2 && x[0] == "maxCount")
+                    .Select(x => x[1])
+                    .FirstOrDefault();
+                var maxCount = int.TryParse(maxCountText, out var parsedMaxCount) ? parsedMaxCount : 10;
+                var pending = _orders.Values.Where(x => x.Completion is null
+                        && (x.Owner is null || x.LeaseUntilUtc is null || x.LeaseUntilUtc <= now))
+                    .Select(x => x.Dto)
+                    .Take(maxCount)
+                    .ToArray();
                 return Json(new ScmWorkOrderPendingResponse(ScmWorkOrderPullProtocolVersion.Current, pending));
             }
 
@@ -316,15 +394,19 @@ public sealed class ScmWorkOrderPullServiceTests
             if (action == "claims")
             {
                 order.ClaimCount++;
-                if (order.Completion is not null || (order.Owner is not null && order.Owner != instanceId))
+                var now = DateTimeOffset.UtcNow;
+                var leaseActive = order.LeaseUntilUtc is not null && order.LeaseUntilUtc > now;
+                if (order.Completion is not null || (leaseActive && order.Owner is not null && order.Owner != instanceId))
                     return Json(new ScmWorkOrderClaimResponse(false, null, null, "already-claimed-or-not-due"), HttpStatusCode.Conflict);
                 if (ClaimOwnerOverride is not null)
                 {
                     order.Owner = ClaimOwnerOverride;
+                    order.LeaseUntilUtc = now.AddMinutes(3);
                     return Json(new ScmWorkOrderClaimResponse(false, null, null, "already-claimed-or-not-due"), HttpStatusCode.Conflict);
                 }
                 order.Owner = instanceId;
-                return Json(new ScmWorkOrderClaimResponse(true, order.Dto, DateTimeOffset.UtcNow.AddSeconds(180), null));
+                order.LeaseUntilUtc = now.AddSeconds(180);
+                return Json(new ScmWorkOrderClaimResponse(true, order.Dto, order.LeaseUntilUtc, null));
             }
 
             if (action == "claims/release")
@@ -359,6 +441,7 @@ public sealed class ScmWorkOrderPullServiceTests
         {
             public ScmWorkOrderDto Dto { get; } = dto;
             public string? Owner { get; set; }
+            public DateTimeOffset? LeaseUntilUtc { get; set; }
             public int ClaimCount { get; set; }
             public int ReleaseCount { get; set; }
             public ScmWorkOrderCompletionRequest? Completion { get; set; }

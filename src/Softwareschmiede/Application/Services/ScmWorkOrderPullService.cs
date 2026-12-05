@@ -156,6 +156,21 @@ public sealed class ScmWorkOrderPullService(
 
     private async Task PullNewOrdersAsync(IServiceScope scope, ConnectionContext connection, CancellationToken ct)
     {
+        // Start- und Periodikabgleich leeren den aktuell sichtbaren Server-Puffer vollständig,
+        // statt nach jeweils zehn Aufträgen eine Minute zu warten. Eine erneute Abfrage ist
+        // sicher, weil erfolgreich geclaimte Aufträge bis zu ihrer Endmeldung eine aktive
+        // Server-Lease besitzen und daher nicht erneut angeboten werden. Die Schleife endet
+        // zusätzlich, wenn eine Seite keinen Fortschritt erzeugt (z. B. ausschließlich nicht
+        // lokale Repositories oder verlorene Claims) — sonst könnten sofort wieder freigegebene
+        // Aufträge dieselbe Instanz endlos beschäftigen.
+        while (await PullNewOrderBatchAsync(scope, connection, ct).ConfigureAwait(false))
+        {
+        }
+    }
+
+    private async Task<bool> PullNewOrderBatchAsync(IServiceScope scope, ConnectionContext connection, CancellationToken ct)
+    {
+        var madeProgress = false;
         ScmWorkOrderPendingResponse pending;
         try
         {
@@ -165,14 +180,14 @@ public sealed class ScmWorkOrderPullService(
         catch (Exception ex) when (IsTransientCommunicationError(ex))
         {
             logger.LogWarning(ex, "Die offenen SCM-Arbeitsaufträge konnten nicht vom Status-Server abgerufen werden.");
-            return;
+            return false;
         }
 
         if (pending.ProtocolVersion != ScmWorkOrderPullProtocolVersion.Current)
         {
             logger.LogWarning("Die SCM-Arbeitsauftrags-Protokollversion {ServerVersion} des Servers wird von dieser App nicht unterstützt (erwartet: {ExpectedVersion}).",
                 pending.ProtocolVersion, ScmWorkOrderPullProtocolVersion.Current);
-            return;
+            return false;
         }
 
         foreach (var order in pending.Orders)
@@ -203,6 +218,7 @@ public sealed class ScmWorkOrderPullService(
                     logger.LogError(ex, "Die Aufnahme des SCM-Arbeitsauftrags {OrderId} in den generischen Ereigniskern ist fehlgeschlagen.", order.OrderId);
                     _tracked[order.OrderId] = new TrackedWorkOrder(order.OrderId, eventKey, null,
                         "Aufnahme in den generischen Ereigniskern fehlgeschlagen: " + ex.Message);
+                    madeProgress = true;
                     continue;
                 }
 
@@ -225,6 +241,7 @@ public sealed class ScmWorkOrderPullService(
                 }
 
                 _tracked[order.OrderId] = new TrackedWorkOrder(order.OrderId, eventKey, result.EventId, result.ProcessingError);
+                madeProgress = true;
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
             catch (ScmWorkOrderPullApiException ex) when (ex.StatusCode == HttpStatusCode.NotFound)
@@ -236,6 +253,8 @@ public sealed class ScmWorkOrderPullService(
                 logger.LogWarning(ex, "Der SCM-Arbeitsauftrag {OrderId} konnte wegen eines Kommunikationsfehlers nicht verarbeitet werden.", order.OrderId);
             }
         }
+
+        return pending.Orders.Count != 0 && madeProgress;
     }
 
     private static bool IsTransientCommunicationError(Exception ex)

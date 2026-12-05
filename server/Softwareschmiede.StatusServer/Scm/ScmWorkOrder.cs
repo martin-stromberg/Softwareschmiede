@@ -60,6 +60,12 @@ public sealed class ScmWorkOrder
     /// <summary>Inhalts- und versionsbewusster Ereignisschlüssel des generischen Modells.</summary>
     public string EventKey { get; set; } = string.Empty;
 
+    /// <summary>Installationsbezogener, body-unabhängiger Versionsschlüssel desselben
+    /// SCM-Inhalts. Für die hier gepufferten Erstellungsereignisse ist er die robuste
+    /// Reconciliation-Grenze: Eine später über die API gelesene, inzwischen bearbeitete
+    /// Version desselben Erstellungsereignisses darf keinen zweiten Auftrag erzeugen.</summary>
+    public string EventVersionKey { get; set; } = string.Empty;
+
     /// <summary>Installationsbezogener fachlicher Deduplizierungsschlüssel des Auftrags.</summary>
     public string DeduplicationKey { get; set; } = string.Empty;
 

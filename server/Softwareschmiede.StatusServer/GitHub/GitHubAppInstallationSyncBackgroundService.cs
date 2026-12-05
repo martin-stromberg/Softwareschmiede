@@ -78,6 +78,29 @@ public sealed class GitHubAppInstallationSyncBackgroundService : BackgroundServi
                     failure.ConnectionName,
                     failure.Error);
             }
+
+            // Ergänzende Reconciliation verpasster Aktivität: Sie läuft bewusst im selben
+            // seltenen Korrektivrhythmus unmittelbar nach dem Installationsabgleich, damit
+            // nur die aktuell bestätigte Installation↔Repository-Zuordnung gelesen wird.
+            // Eine fehlgeschlagene Anbindung wird übersprungen; ihre Aktivität wird nach
+            // dem nächsten erfolgreichen Installationsabgleich bzw. durch GitHub-Wiederzustellung
+            // der verworfenen Deliveries nachgeholt.
+            var reconciliation = scope.ServiceProvider.GetRequiredService<GitHubWorkOrderReconciliationService>();
+            foreach (var succeeded in results.Where(r => r.Succeeded))
+            {
+                var reconciliationResult = await reconciliation
+                    .ReconcileConnectionAsync(succeeded.ConnectionId, stoppingToken)
+                    .ConfigureAwait(false);
+                foreach (var failure in reconciliationResult.Failures)
+                {
+                    _logger.LogWarning(
+                        "GitHub-Reconciliation der Anbindung {ConnectionId}, Repository {Repository} ({RepositoryId}) ohne Erfolg: {Error}",
+                        succeeded.ConnectionId,
+                        failure.RepositoryFullName,
+                        failure.RepositoryId,
+                        failure.Error);
+                }
+            }
         }
         catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
         {

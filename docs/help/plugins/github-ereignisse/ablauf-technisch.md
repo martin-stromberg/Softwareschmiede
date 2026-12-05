@@ -111,3 +111,15 @@ flowchart TD
 ## Fehlerbehandlung
 
 Providerfehler erhalten Fehlerart, Diagnose und nächste Prüfzeit am Checkpoint. Authentifizierungs- oder Berechtigungsfehler sperren automatische Wiederholungen bis zu einer gezielten Prüfung. Ausgangsaktionen sind idempotent gekennzeichnet und werden vor Wiederholung abgeglichen. Ein unterbrochener oder nicht sicher bestätigter CLI-Schreibversuch wechselt in einen ungewissen Status; nach Statusprüfung ist ein Neuversand nur nach sichtbarer Warnung möglich.
+
+## Serverseitige GitHub-App-Reconciliation
+
+Für den GitHub-App-Eingang des StatusServers gilt: Nicht durable verarbeitete
+Deliveries bleiben mit 5xx für GitHub wiederzustellbar. Ergänzend scannt der
+periodische serverseitige Installationsabgleich die Erstellungsaktivität zugeordneter
+Repositories über die GitHub-App-API und zieht fehlende SCM-Arbeitsaufträge
+checkpoint-gestützt nach. Webhook- und API-Weg nutzen denselben Transformer sowie
+dieselbe SCM-Ereignisdienste-Pipeline; fachliche Duplikate werden über die
+EventKey-/EventVersionKey-Grenze unterdrückt. Die Softwareschmiede startet ihren
+Pull sofort beim Start und nimmt den sichtbaren Server-Puffer batchweise vollständig
+auf.

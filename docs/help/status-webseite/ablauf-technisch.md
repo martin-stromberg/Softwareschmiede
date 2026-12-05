@@ -547,3 +547,44 @@ flowchart TD
 - **Persistierte Update-Einstellungen korrupt:**
   `ApplyPersistedUpdateSettingsAsync` loggt den Fehler und startet mit den
   `appsettings`-Defaults — der Start wird nicht blockiert.
+
+## Reconciliation verpasster GitHub-Aktivität und clientseitiger Startabgleich
+
+Die Reconciliation eines StatusServer-Ausfalls ist zweigleisig. Primär bleibt die
+5xx-Antwortsemantik führend: Kann eine signaturvalidierte, unterstützte Delivery
+nicht durable in Rohbeleg und Auftrag überführt werden, quittiert der Server sie
+nicht; GitHub kann dieselbe Delivery später erneut zustellen. Delivery- und
+Auftragsdeduplizierung machen diese Wiederholung idempotent. Das ist zugleich der
+Weg, der eine zunächst fehlende Installation↔Repository-Zuordnung nach dem
+periodischen Installationsabgleich nachträglich auflöst.
+
+Ergänzend führt derselbe seltene `GitHubAppInstallationSyncBackgroundService` nach
+jedem erfolgreichen Installationsabgleich einer Anbindung den
+`GitHubWorkOrderReconciliationService` aus. Dieser liest mit einem
+Installations-Zugriffstoken die drei freigegebenen Aktivitätsarten der aktuell
+zugeordneten Repositories (`issues`, `pulls` und `issues/comments` der GitHub-API),
+erzeugt webhook-äquivalente Payloads und führt sie durch denselben
+`GitHubWebhookEventTransformer` wie echte Webhooks. Es entsteht dadurch kein
+paralleles fachliches Modell und keine zweite Verarbeitungspipeline.
+
+`GitHubReconciliationCheckpoints` speichern je Anbindung, Installation und
+numerischer Repository-ID den Startzeitpunkt des letzten vollständig erfolgreichen
+Repository-Scans. Der erste Scan beginnt am serverseitigen Erkennungszeitpunkt der
+Repository-Zuordnung; jedes Scanfenster überlappt zusätzlich fünf Minuten. Nur ein
+vollständig erfolgreicher Scan setzt den Checkpoint fort — API-, Transformations-
+oder Speicherfehler wiederholen denselben Bereich beim nächsten Zyklus. Bereits
+vorhandene Aufträge werden über den eindeutigen `DeduplicationKey` sowie den
+body-unabhängigen `EventVersionKey` unterdrückt. Letzterer verhindert insbesondere
+eine Doppelbearbeitung, wenn GitHub die Erstellungsdelivery bereits zugestellt
+hatte, die API später aber denselben Text inzwischen bearbeiteter Form zeigt; für
+Erstellungsereignisse ist dieselbe Remote-Objekt-/Revision-Identität fachlich
+dasselbe Ereignis.
+
+Clientseitig läuft der erste Pull unmittelbar beim Start und danach im
+60-Sekunden-Rhythmus. Start- und Periodikläufe lesen den aktuell sichtbaren
+Server-Puffer batchweise vollständig, statt nach zehn Aufträgen eine Minute zu
+warten. Erfolgreiche Claims verschwinden sofort durch ihre Server-Lease aus dem
+nächsten Pending-Angebot; endet eine Seite ohne Fortschritt (etwa bei nur fremden
+Repositories), stoppt die Schleife und der nächste reguläre Poll übernimmt.
+Bereits im lokalen Kern bekannte `EventKey`s werden vor erneuter Provider- oder
+Referenzauflösung dedupliziert.

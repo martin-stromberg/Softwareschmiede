@@ -44,6 +44,9 @@ public sealed class StatusServerDbContext : IdentityDbContext<ApplicationUser, I
     /// <summary>Persistente SCM-neutrale Transport-Arbeitsaufträge.</summary>
     public DbSet<ScmWorkOrder> ScmWorkOrders => Set<ScmWorkOrder>();
 
+    /// <summary>Persistente Fortschritte der repository-bezogenen GitHub-Reconciliation.</summary>
+    public DbSet<GitHubReconciliationCheckpoint> GitHubReconciliationCheckpoints => Set<GitHubReconciliationCheckpoint>();
+
     /// <inheritdoc/>
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -110,6 +113,20 @@ public sealed class StatusServerDbContext : IdentityDbContext<ApplicationUser, I
                 .OnDelete(DeleteBehavior.Cascade);
         });
 
+        modelBuilder.Entity<GitHubReconciliationCheckpoint>(e =>
+        {
+            e.HasKey(c => c.Id);
+            e.HasIndex(c => new { c.ConnectionId, c.InstallationId, c.RepositoryId }).IsUnique();
+            e.HasIndex(c => c.ConnectionId);
+            e.Property(c => c.LastScanUtc).HasConversion(UnixMillisConverter);
+            e.Property(c => c.CreatedUtc).HasConversion(UnixMillisConverter);
+            e.Property(c => c.UpdatedUtc).HasConversion(UnixMillisConverter);
+            e.HasOne<GitHubAppConnection>()
+                .WithMany()
+                .HasForeignKey(c => c.ConnectionId)
+                .OnDelete(DeleteBehavior.Cascade);
+        });
+
         modelBuilder.Entity<ScmWorkOrder>(e =>
         {
             e.HasKey(o => o.Id);
@@ -125,11 +142,13 @@ public sealed class StatusServerDbContext : IdentityDbContext<ApplicationUser, I
             e.Property(o => o.ReferenceNodeId).HasMaxLength(300);
             e.Property(o => o.ReferenceUrl).HasMaxLength(1000);
             e.Property(o => o.EventKey).HasMaxLength(500);
+            e.Property(o => o.EventVersionKey).HasMaxLength(800);
             e.Property(o => o.DeduplicationKey).HasMaxLength(800);
             e.Property(o => o.SourceDeliveryKey).HasMaxLength(200);
             e.Property(o => o.LeaseOwner).HasMaxLength(200);
             e.Property(o => o.Status).HasConversion<string>().HasMaxLength(20);
             e.HasIndex(o => o.DeduplicationKey).IsUnique();
+            e.HasIndex(o => o.EventVersionKey).IsUnique();
             e.HasIndex(o => o.ProviderInstallationKey);
             e.HasIndex(o => new { o.Status, o.NextAttemptUtc });
             e.HasIndex(o => o.LeaseUntilUtc);

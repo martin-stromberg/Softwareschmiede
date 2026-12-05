@@ -15,7 +15,7 @@ partial class StatusServerDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261205120735_ScmWorkOrders";
+    public override string LastMigrationId => "20261205150426_ScmWorkOrderEventVersionKeys";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -315,6 +315,40 @@ partial class StatusServerDbContextModelSnapshot : ModelSnapshot
                 b.ToTable("GitHubAppInstallationRepositories");
             });
 
+        modelBuilder.Entity("Softwareschmiede.StatusServer.Data.GitHubReconciliationCheckpoint", b =>
+            {
+                b.Property<Guid>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("TEXT");
+
+                b.Property<Guid>("ConnectionId")
+                    .HasColumnType("TEXT");
+
+                b.Property<long>("CreatedUtc")
+                    .HasColumnType("INTEGER");
+
+                b.Property<long>("InstallationId")
+                    .HasColumnType("INTEGER");
+
+                b.Property<long>("LastScanUtc")
+                    .HasColumnType("INTEGER");
+
+                b.Property<long>("RepositoryId")
+                    .HasColumnType("INTEGER");
+
+                b.Property<long>("UpdatedUtc")
+                    .HasColumnType("INTEGER");
+
+                b.HasKey("Id");
+
+                b.HasIndex("ConnectionId");
+
+                b.HasIndex("ConnectionId", "InstallationId", "RepositoryId")
+                    .IsUnique();
+
+                b.ToTable("GitHubReconciliationCheckpoints");
+            });
+
         modelBuilder.Entity("Softwareschmiede.StatusServer.Data.GitHubWebhookDelivery", b =>
             {
                 b.Property<Guid>("Id")
@@ -439,6 +473,11 @@ partial class StatusServerDbContextModelSnapshot : ModelSnapshot
                     .HasMaxLength(100)
                     .HasColumnType("TEXT");
 
+                b.Property<string>("EventVersionKey")
+                    .IsRequired()
+                    .HasMaxLength(800)
+                    .HasColumnType("TEXT");
+
                 b.Property<long?>("FailedUtc")
                     .HasColumnType("INTEGER");
 
@@ -526,6 +565,9 @@ partial class StatusServerDbContextModelSnapshot : ModelSnapshot
                 b.HasIndex("DeduplicationKey")
                     .IsUnique();
 
+                b.HasIndex("EventVersionKey")
+                    .IsUnique();
+
                 b.HasIndex("FailedUtc");
 
                 b.HasIndex("LeaseUntilUtc");
@@ -602,6 +644,15 @@ partial class StatusServerDbContextModelSnapshot : ModelSnapshot
                 b.HasOne("Softwareschmiede.StatusServer.Data.GitHubAppInstallation", null)
                     .WithMany("Repositories")
                     .HasForeignKey("InstallationRowId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+            });
+
+        modelBuilder.Entity("Softwareschmiede.StatusServer.Data.GitHubReconciliationCheckpoint", b =>
+            {
+                b.HasOne("Softwareschmiede.StatusServer.Data.GitHubAppConnection", null)
+                    .WithMany()
+                    .HasForeignKey("ConnectionId")
                     .OnDelete(DeleteBehavior.Cascade)
                     .IsRequired();
             });
