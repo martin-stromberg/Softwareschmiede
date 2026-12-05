@@ -7,9 +7,9 @@
 | Komponente | Typ | Rolle |
 |------------|-----|-------|
 | `Program` | Composition Root | DI-Registrierung (EF Core, Identity, Cookie-Auth, Antiforgery, Forwarded Headers) und Middleware-Pipeline |
-| `StatusServerDbContext` | EF-Core-Kontext (`IdentityDbContext`) | Persistenz von Benutzern/Rollen (Identity-Schema), `RelayTokens`, `ServerSettings` und nicht geheimen `GitHubAppConnections`-Metadaten in `data/statusserver.db` |
+| `StatusServerDbContext` | EF-Core-Kontext (`IdentityDbContext`) | Persistenz von Benutzern/Rollen (Identity-Schema), `RelayTokens`, `ServerSettings`, nicht geheimen `GitHubAppConnections`-Metadaten und durable `GitHubWebhookDeliveries` in `data/statusserver.db` |
 | `StatusServerDatabaseInitializer` | interner Initializer | Migrationen + Rollen-Seeding beim Start |
-| `AuthEndpoints` / `AdminEndpoints` / `GitHubAppAdminEndpoints` | Minimal-API-Endpunkte | Registrierung, Login/Logout, Profil; HTML-Admin-Verwaltung Benutzer/Tokens/Einstellungen; JSON-Admin-API für GitHub-App-Anbindungen |
+| `AuthEndpoints` / `AdminEndpoints` / `GitHubAppAdminEndpoints` / `GitHubWebhookEndpoints` | Minimal-API-Endpunkte | Registrierung, Login/Logout, Profil; HTML-Admin-Verwaltung Benutzer/Tokens/Einstellungen; JSON-Admin-API für GitHub-App-Anbindungen; öffentlicher HMAC-validierter Webhook-Eingang |
 | `EndpointSecurityExtensions` | interne Helfer | `RequireAntiforgery`-Filter (CSRF aller POST-Routen), `BuildUserContextAsync` |
 | `StatusServerCookieEvents` | `CookieAuthenticationEvents` | Sitzungsdauer beim Ausstellen/Erneuern, Deaktivierungs-Prüfung und Rollen-Claim-Abgleich je Request, Setup-aware Umleitung |
 | `UserAdminService` | Scoped-Service (Transaction Script) | Benutzeroperationen inkl. Letzter-Admin-Schutz und `SetupCompleted`-Guard |
@@ -19,6 +19,8 @@
 | `ProtectedSecretStorage` | Singleton | AES-256-GCM-verschlüsselte Ablage geheimer Werte in separater `secrets.db` außerhalb der regulären Datenbank; Master-Schlüssel produktiv zwingend aus `SecretStorage:MasterKey` (fail-fast beim Start, wenn nicht konfiguriert), zugriffsgeschützte `master.key` nur im Entwicklungsmodus |
 | `GitHubAppConnectionService` | Scoped-Service | CRUD und Vollständigkeitsstatus der GitHub-App-Anbindungen; trennt Metadaten (SQLite) und Geheimnisse (SecretStorage), serverinterne Secret-Bereitstellung |
 | `GitHubAppAuthService` | Typed HttpClient-Service | Erzeugt RS256-App-JWTs und bezieht GitHub-Installations-Zugriffstoken über `POST /app/installations/{id}/access_tokens` |
+| `GitHubWebhookSignatureValidator` | interner Security-Helfer | HMAC-SHA256 über den rohen Webhook-Body und zeitkonstanter Digest-Vergleich über `SecretComparer` |
+| `GitHubWebhookIngestionService` | Scoped-Service | Durable und über `X-GitHub-Delivery` deduplizierte Entgegennahme validierter Webhooks in `GitHubWebhookDeliveries` |
 | `AuthPagesComposer` / `AdminPagesComposer` / `PageShell` | statische Renderer | Serverseitig gerenderte, JS-freie HTML-Seiten (inkl. Update-Sektion und Neustart-Ergebnisseite) |
 | `StatusRelayHub` | SignalR-Hub | Annahme der Snapshots; Token-Prüfung im `OnConnectedAsync` |
 | `StatusServerUpdateService` | Scoped-Service (Adapter `Update/`) | Admin-Aktionen über `IAutoUpdateOrchestrator`: Status, Einstellungen anwenden, manueller Check/Download/Install (Enabled-Override), Lock-Reset |
@@ -69,7 +71,13 @@
    zurückzugeben. Für GitHub-Zugriffe entschlüsselt `GitHubAppAuthService`
    den Private Key ausschließlich serverintern, erzeugt ein RS256-App-JWT und
    bezieht damit ein flüchtiges Installations-Zugriffstoken.
-4. **Update:** Admin-POST → `StatusServerUpdateService` →
+5. **GitHub-Webhooks:** öffentlicher `POST` auf die anbindungsspezifische URL →
+   Secret dieser Anbindung aus dem `ProtectedSecretStorage` → HMAC-Prüfung des
+   rohen Bodys → bei Erfolg `GitHubWebhookIngestionService` →
+   `GitHubWebhookDeliveries`; Duplikate werden über den eindeutigen
+   `DeliveryId`-Index ohne zweite Wirkung quittiert. Fehler vor dauerhafter
+   Speicherung bleiben 5xx, damit GitHub erneut zustellt.
+6. **Update:** Admin-POST → `StatusServerUpdateService` →
    `IAutoUpdateOrchestrator` → `IAutoUpdateSource` (GitHub Releases bzw.
    LocalFolder) → Download+Verifikation in `updates/` → detached
    Installationsskript (Stopp → Austausch mit `PreserveFile`-Backup/Restore →

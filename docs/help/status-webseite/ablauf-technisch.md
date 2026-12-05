@@ -29,14 +29,19 @@ sie den `ProtectedSecretStorage` (Default-Verzeichnis `<db-verzeichnis>/secrets`
 Master-Schlüssel produktiv zwingend aus `SecretStorage:MasterKey` — ohne
 Konfiguration scheitert der Start außerhalb der Development-Umgebung sofort;
 nur dort wird sonst eine `master.key` erzeugt/gelesen),
-`GitHubAppConnectionService` und den typed HttpClient `GitHubAppAuthService`.
+`GitHubAppConnectionService`, `GitHubWebhookIngestionService` und den typed
+HttpClient `GitHubAppAuthService`.
 
 Vor `app.Run` ruft ein Scope `StatusServerDatabaseInitializer.InitializeAsync`
 auf: `db.Database.MigrateAsync()` plus idempotentes Seeding der Rollen
 `Administration` und `Ueberwacher` über den `RoleManager`.
 
-Pipeline: `UseForwardedHeaders` → `UseAuthentication` → `UseAuthorization` →
-`UseAntiforgery` → Endpunkte. Die frühere `PageAccessMiddleware` entfällt.
+Pipeline: optional `UsePathBase` → request-lokale `PageShell`-PathBase-Kontext-
+Middleware → `UseForwardedHeaders` → `UseAuthentication` → `UseAuthorization` →
+`UseAntiforgery` → Endpunkte. Die frühere `PageAccessMiddleware` entfällt. Der
+PathBase-Kontext wird per `AsyncLocal` aus der konfigurierten externen PathBase gespeist, damit
+server-gerenderte root-absolute Links im Reverse-Proxy-Unterpfad stimmen, ohne
+prozessglobalen Zustand zwischen parallelen Serverinstanzen zu teilen.
 
 Beteiligte Komponenten:
 - `Program` — Composition Root, DI- und Pipeline-Aufbau
@@ -155,6 +160,35 @@ Alle HTML-Antworten teilen ein gemeinsames Gerüst in `PageShell`:
   „Administration / Benutzerverwaltung").
 - **`EndPage`** schließt mit `footer.page-foot` (Produkthinweis +
   `href=""`-Reload-Link).
+
+### 4c. GitHub-Webhook-Eingang
+
+`POST /api/github-apps/{connectionId:guid}/webhook` ist bewusst anonym gemappt
+(`.AllowAnonymous()`), weil die menschliche Cookie-Anmeldung für maschinelle
+GitHub-Zustellungen nicht greift. Der Ablauf ist:
+
+1. Anbindung laden; unbekannte GUID → 404, nicht lesbares Secret → 503.
+2. `X-GitHub-Delivery` und `X-GitHub-Event` als Pflichtheader prüfen; Fehler →
+   400 ohne Speicherung.
+3. Den rohen Body bis höchstens 32 MiB als Bytes lesen; darüber → 413.
+4. Das Webhook Secret der adressierten Anbindung aus dem
+   `ProtectedSecretStorage` lesen und mit `GitHubWebhookSignatureValidator`
+   prüfen: `HMACSHA256(secret, rawBody)` als Hexdigest muss dem Wert hinter
+   `sha256=` in `X-Hub-Signature-256` zeitkonstant entsprechen. Fehler → 401
+   ohne jede Speicherung.
+5. Erst nach erfolgreicher Signaturprüfung ruft der Endpunkt
+   `GitHubWebhookIngestionService.StoreAsync`. Der Service normalisiert die
+   Delivery-Kennung, prüft auf vorhandene Zeile und fügt sonst
+   `GitHubWebhookDelivery` mit Anbindung, Eventtyp, Raw-Payload, SHA-256 und
+   Empfangszeit ein. Der Unique-Index auf `DeliveryId` fängt zusätzlich
+   parallele Zustellungen ab; der Verlierer wird als Duplikat quittiert.
+6. Erfolgreiche Speicherung → 202 (`accepted`); bereits gespeicherte Kennung →
+   202 (`duplicate`). Jeder sonstige Speicherfehler → 500, damit GitHub die
+   Zustellung erneut versucht. Der Endpunkt protokolliert nur technische
+   Kennungen und Payload-Größe, niemals Secret oder Payload.
+
+Die Tabelle ist in diesem Schritt bewusst nur der durable Eingangsbeleg; keine
+SCM-Transformation, kein Arbeitsauftrag und keine fachliche Ereignisverarbeitung.
 
 ### 5. Admin-Verwaltung
 

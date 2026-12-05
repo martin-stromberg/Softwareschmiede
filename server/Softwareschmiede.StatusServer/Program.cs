@@ -85,6 +85,7 @@ builder.Services.AddSingleton(new ProtectedSecretStorage(
     builder.Configuration["SecretStorage:MasterKey"],
     allowMasterKeyFileFallback: builder.Environment.IsDevelopment()));
 builder.Services.AddScoped<GitHubAppConnectionService>();
+builder.Services.AddScoped<IGitHubWebhookIngestionService, GitHubWebhookIngestionService>();
 builder.Services.AddHttpClient<GitHubAppAuthService>(client =>
 {
     client.BaseAddress = new Uri("https://api.github.com/");
@@ -148,15 +149,23 @@ using (var scope = app.Services.CreateScope())
 // Optionaler PathBase-Betrieb hinter einem Reverse Proxy unter einem URL-Unterpfad
 // (z.B. https://example.com/softwareschmiede/) statt auf dem Domain-Root. Gesteuert
 // ueber den Konfigurationsschluessel "PathBase"; leer = unveraendertes Verhalten.
-// PageShell.BasePath wird zusaetzlich gesetzt, weil die server-gerenderten Seiten
-// ihre Links/Formular-Aktionen/Redirects als literale, root-absolute Pfade bauen
-// (kein Blazor-Router), die von UsePathBase selbst nicht erfasst werden.
-var pathBase = app.Configuration["PathBase"];
-if (!string.IsNullOrWhiteSpace(pathBase))
+// PageShell.BasePath wird zusaetzlich request-lokal aus der konfigurierten externen
+// PathBase gespeist, weil die server-gerenderten Seiten ihre Links/Formular-Aktionen/
+// Redirects als literale, root-absolute Pfade bauen (kein Blazor-Router), die von
+// UsePathBase selbst nicht erfasst werden.
+var configuredPathBase = app.Configuration["PathBase"]?.TrimEnd('/');
+if (!string.IsNullOrWhiteSpace(configuredPathBase))
+    app.UsePathBase(configuredPathBase);
+app.Use(async (context, next) =>
 {
-    app.UsePathBase(pathBase);
-    PageShell.BasePath = pathBase.TrimEnd('/');
-}
+    // Reverse Proxies können den Präfix entweder durchreichen (UsePathBase
+    // extrahiert ihn dann) oder bereits vor der Weiterleitung abschneiden.
+    // Für Links zählt daher die konfigurierte externe PathBase dieser Server-
+    // instanz; die Request-Pipeline macht sie nur async-lokal statt prozessglobal wirksam.
+    using var basePathScope = PageShell.UseBasePath(
+        string.IsNullOrWhiteSpace(configuredPathBase) ? context.Request.PathBase.Value : configuredPathBase);
+    await next(context);
+});
 
 // Persistierte Admin-Einstellungen (Kanal/Modus/Installationszeit) auf die
 // Bibliotheksoptionen anwenden, bevor app.Run() die Hintergrunddienste startet.
@@ -171,6 +180,7 @@ app.MapHub<StatusRelayHub>("/relay");
 app.MapAuthEndpoints();
 app.MapAdminEndpoints();
 app.MapGitHubAppAdminEndpoints();
+app.MapGitHubWebhookEndpoints();
 
 app.MapGet("/", async (
     HttpContext httpContext,

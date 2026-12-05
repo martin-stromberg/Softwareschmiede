@@ -15,7 +15,7 @@ partial class StatusServerDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261205075817_GitHubAppConnections";
+    public override string LastMigrationId => "20261205102027_GitHubWebhookDeliveries";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -247,6 +247,47 @@ partial class StatusServerDbContextModelSnapshot : ModelSnapshot
                 b.ToTable("GitHubAppConnections");
             });
 
+        modelBuilder.Entity("Softwareschmiede.StatusServer.Data.GitHubWebhookDelivery", b =>
+            {
+                b.Property<Guid>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("TEXT");
+
+                b.Property<Guid>("ConnectionId")
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("DeliveryId")
+                    .IsRequired()
+                    .HasMaxLength(100)
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("EventType")
+                    .IsRequired()
+                    .HasMaxLength(100)
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("PayloadSha256")
+                    .IsRequired()
+                    .HasMaxLength(64)
+                    .HasColumnType("TEXT");
+
+                b.Property<byte[]>("RawPayload")
+                    .IsRequired()
+                    .HasColumnType("BLOB");
+
+                b.Property<long>("ReceivedUtc")
+                    .HasColumnType("INTEGER");
+
+                b.HasKey("Id");
+
+                b.HasIndex("ConnectionId");
+
+                b.HasIndex("DeliveryId")
+                    .IsUnique();
+
+                b.ToTable("GitHubWebhookDeliveries");
+            });
+
         modelBuilder.Entity("Softwareschmiede.StatusServer.Data.RelayToken", b =>
             {
                 b.Property<long>("Id")
@@ -340,6 +381,15 @@ partial class StatusServerDbContextModelSnapshot : ModelSnapshot
                 b.HasOne("Softwareschmiede.StatusServer.Data.ApplicationUser", null)
                     .WithMany()
                     .HasForeignKey("UserId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+            });
+
+        modelBuilder.Entity("Softwareschmiede.StatusServer.Data.GitHubWebhookDelivery", b =>
+            {
+                b.HasOne("Softwareschmiede.StatusServer.Data.GitHubAppConnection", null)
+                    .WithMany()
+                    .HasForeignKey("ConnectionId")
                     .OnDelete(DeleteBehavior.Cascade)
                     .IsRequired();
             });

@@ -7,7 +7,8 @@
 Alle Entitäten liegen in der SQLite-Datenbank `data/statusserver.db` unter dem
 `StatusServerDbContext` (`IdentityDbContext<ApplicationUser, IdentityRole, string>`,
 Migrationen `20261127095016_InitialCreate`, `20261128095408_UserTheme`,
-`20261205075817_GitHubAppConnections`).
+`20261205075817_GitHubAppConnections`,
+`20261205102027_GitHubWebhookDeliveries`).
 `DateTimeOffset`-Spalten werden als Unix-Millisekunden (`long`) persistiert,
 damit SQLite-Sortierungen stimmen (Konvention des `SoftwareschmiedeDbContext`).
 
@@ -68,6 +69,22 @@ Webhook Secret sind bewusst **nicht** Teil dieser Tabelle.
 | `CreatedUtc` | DateTimeOffset (Unix-ms) | Anlagezeitpunkt |
 | `UpdatedUtc` | DateTimeOffset (Unix-ms) | letzter Aktualisierungszeitpunkt |
 
+### `GitHubWebhookDelivery` (Tabelle `GitHubWebhookDeliveries`)
+
+Authentisch validierter und dauerhaft entgegengenommener GitHub-Webhook-
+Eingangsbeleg. Diese Tabelle ist noch kein SCM-Arbeitsauftrag; sie sichert die
+signaturgeprüfte Zustellung als Grundlage des späteren Transformationsschritts.
+
+| Eigenschaft | Typ | Beschreibung |
+|-------------|-----|--------------|
+| `Id` | Guid (PK) | serverseitige Beleg-ID |
+| `ConnectionId` | Guid (FK → `GitHubAppConnections.Id`, Cascade) | Anbindung, deren Webhook Secret erfolgreich geprüft wurde |
+| `DeliveryId` | string (max 100, Unique-Index) | normalisierte Kennung aus `X-GitHub-Delivery`; verhindert doppelte Entgegennahme inkl. paralleler Zustellungen |
+| `EventType` | string (max 100) | Ereignistyp aus `X-GitHub-Event` |
+| `RawPayload` | byte[] (BLOB) | unveränderter roher Request-Body der validierten Zustellung |
+| `PayloadSha256` | string (max 64) | kleingeschriebener SHA-256-Hexdigest der Raw-Payload |
+| `ReceivedUtc` | DateTimeOffset (Unix-ms) | Zeitpunkt der ersten dauerhaften Entgegennahme |
+
 ### SecretStorage (separate Datei `data/secrets/secrets.db`)
 
 Geheimnisse der GitHub-App-Anbindungen liegen nicht in `statusserver.db`,
@@ -92,6 +109,8 @@ feature-eigenen Felder.
 
 - `ApplicationUser` ↔ `IdentityRole` über `AspNetUserRoles` (m:n, faktisch
   genau eine Rolle je Benutzer).
+- `GitHubWebhookDelivery.ConnectionId` verweist auf `GitHubAppConnection.Id`
+  mit Cascade-Delete.
 - `RelayToken` und `ServerSetting` sind unabhängige Tabellen ohne Fremdschlüssel.
 
 ## Diagramm
@@ -125,11 +144,21 @@ erDiagram
         string Key PK
         string Value
     }
+    GitHubAppConnections ||--o{ GitHubWebhookDeliveries : "empfängt"
     GitHubAppConnections {
         guid Id PK
         string Name
         long AppId
         long CreatedUtc_unix_ms
         long UpdatedUtc_unix_ms
+    }
+    GitHubWebhookDeliveries {
+        guid Id PK
+        guid ConnectionId FK
+        string DeliveryId UK
+        string EventType
+        blob RawPayload
+        string PayloadSha256
+        long ReceivedUtc_unix_ms
     }
 ```

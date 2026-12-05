@@ -6,6 +6,7 @@
 
 ## What's New
 
+- The status server now accepts public GitHub App webhooks on per-connection URLs, validates `X-Hub-Signature-256` against the stored webhook secret, deduplicates redeliveries by `X-GitHub-Delivery`, persists accepted deliveries durably before acknowledging them, and answers storage failures with 5xx so GitHub retries.
 - The status server now provides a relay-token-protected JSON admin API for managing GitHub App connections; private keys and webhook secrets are stored AES-256-GCM-encrypted in a separate secret store and are never returned by the API.
 - Configurable database location (issue #541): the settings now offer a choice between the automatic separation by release channel (default, unchanged behavior) and a custom storage location for the database.
 - When switching the database location, an existing database in the target path is used directly; otherwise a three-way prompt asks whether the previous database should be copied over (copy / start fresh / cancel).
@@ -25,6 +26,7 @@
 
 ## Neuerungen
 
+- Der StatusServer nimmt öffentliche GitHub-App-Webhooks auf anbindungsspezifischen URLs entgegen, validiert `X-Hub-Signature-256` gegen das gespeicherte Webhook Secret, dedupliziert Wiederholungen über `X-GitHub-Delivery`, speichert angenommene Zustellungen dauerhaft vor der Quittierung und beantwortet Speicherfehler mit 5xx, damit GitHub erneut zustellt.
 - Der StatusServer bietet jetzt eine relay-token-geschützte JSON-Admin-API zur Verwaltung von GitHub-App-Anbindungen; Private Keys und Webhook Secrets werden AES-256-GCM-verschlüsselt in einem separaten SecretStorage abgelegt und niemals über die API zurückgegeben.
 - Konfigurierbarer Datenbankpfad (Issue #541): In den Einstellungen ist jetzt wählbar zwischen der automatischen Trennung nach Release-Art (Standard, bisheriges Verhalten) und einem eigenen Speicherort für die Datenbank.
 - Beim Wechsel des Speicherorts wird eine im Zielpfad vorhandene Datenbank direkt verwendet; andernfalls fragt eine Drei-Wege-Abfrage, ob die bisherige Datenbank übernommen werden soll (Übernehmen / Frisch starten / Abbrechen).
