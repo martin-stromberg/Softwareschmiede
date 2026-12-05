@@ -397,6 +397,9 @@ public sealed partial class App : System.Windows.Application
         // gespeicherte Remote-Status-Verbindung inklusive Relay-Token auflöst.
         services.AddSingleton<GitHubAppAdminClient>();
         services.AddScoped<IGitHubAppAdminService, GitHubAppAdminService>();
+        // Beobachtungsmodus: entscheidend pro Überwachungszyklus, ob der Inbox-/Pull-Abruf
+        // für GitHub durch den bestätigt eingerichteten GitHub-App-Weg ersetzt ist.
+        services.AddScoped<ScmObservationModeService>();
         // SCM-Arbeitsaufträge: relay-token-authentifizierter Pull-Client und ergänzender
         // Hintergrunddienst in denselben generischen Ereigniskern (keine Parallelpipeline).
         services.AddSingleton<ScmWorkOrderPullClient>();

@@ -559,6 +559,25 @@ public sealed class SettingsView : BaseWindowView
     /// <returns><c>true</c>, wenn das Ausrufezeichen der unvollständigen GitHub-App-Einrichtung sichtbar ist.</returns>
     public bool IsGitHubAppSetupWarningVisible() => IsAreaVisible("GitHubAppSetupWarningIcon");
 
+    /// <returns>Der aktuell in der Beobachtungsmodus-ComboBox ausgewählte Eintrag (sichtbarer Text).</returns>
+    public string GetScmObservationMode()
+        => WaitForElement(Window, cf => cf.ByName("ScmObservationMode"), Short).AsComboBox().SelectedItem?.Name ?? string.Empty;
+
+    /// <summary>Wählt einen Beobachtungsmodus über die sichtbare ComboBox aus.</summary>
+    /// <param name="label">Der sichtbare Anzeigetext der Option.</param>
+    /// <returns>Diese Instanz.</returns>
+    public SettingsView SelectScmObservationMode(string label)
+    {
+        var box = WaitForElement(Window, cf => cf.ByName("ScmObservationMode"), Short);
+        SelectComboBoxItemByClick(box, label, Short);
+        ElementWaitHelper.WaitForSelectedComboBoxItem(box, label, Short);
+        return this;
+    }
+
+    /// <returns>Der erklärende Hinweistext unter der Beobachtungsmodus-Auswahl.</returns>
+    public string GetScmObservationModeHint()
+        => WaitForElement(Window, cf => cf.ByName("ScmObservationModeHint"), Short).HelpText;
+
     /// <summary>Öffnet den Wizard zur GitHub-App-Einrichtung aus dem Remote-Übersichts-Expander.</summary>
     /// <returns>Die Dialog-View des geöffneten Wizards.</returns>
     public GitHubAppSetupWizardDialogView OpenGitHubAppSetupWizard()

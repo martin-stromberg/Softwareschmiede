@@ -5,6 +5,7 @@ using Moq;
 using Softwareschmiede.App.Services;
 using Softwareschmiede.App.ViewModels;
 using Softwareschmiede.Application.Services;
+using Softwareschmiede.Domain.Enums;
 using Softwareschmiede.Domain.Interfaces;
 using Softwareschmiede.Tests.Helpers;
 
@@ -73,6 +74,99 @@ public sealed class SettingsViewModelGitHubAppSetupTests : IDisposable
 
         sut.IsGitHubAppSetupIncomplete.Should().BeFalse();
         sut.GitHubAppSetupStatusText.Should().Contain("nicht erreichbar");
+    }
+
+    /// <summary>Standard: Der bisherige Abruf ist gewählt, der Hinweis erklärt neutral und warnt nicht.</summary>
+    [Fact]
+    public async Task LoadAsync_DefaultObservationMode_NeutralHintWithoutWarning()
+    {
+        _adminService.Setup(s => s.GetStatusAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(GitHubAppAdminResult<GitHubAppAdminConnectionsStatus>.Error(
+                GitHubAppAdminErrorKind.ServerUnavailable, "nicht erreichbar"));
+        var sut = CreateSut();
+
+        await ((AsyncRelayCommand)sut.LoadCommand).ExecuteAsync();
+
+        sut.SelectedObservationMode?.Mode.Should().Be(ScmObservationMode.InboxPull);
+        sut.IsObservationModeWarning.Should().BeFalse();
+        sut.ObservationModeHintText.Should().Contain("regelmäßig selbst ab");
+    }
+
+    /// <summary>GitHub-App-Modus mit bestätigt vollständiger Einrichtung erklärt die Abschaltung ohne Warnung.</summary>
+    [Fact]
+    public async Task LoadAsync_GitHubAppModeWithCompleteSetup_ExplainsDeactivatedPull()
+    {
+        await _settingService.SetScmObservationModeAsync(ScmObservationMode.GitHubApp, TestContext.Current.CancellationToken);
+        var summary = new GitHubAppAdminConnectionSummary(
+            Guid.NewGuid(), "App", 42, DateTimeOffset.UtcNow, DateTimeOffset.UtcNow, true, true, true);
+        _adminService.Setup(s => s.GetStatusAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(GitHubAppAdminResult<GitHubAppAdminConnectionsStatus>.Ok(
+                new GitHubAppAdminConnectionsStatus(1, 1, 0, true, [summary])));
+        var sut = CreateSut();
+
+        await ((AsyncRelayCommand)sut.LoadCommand).ExecuteAsync();
+
+        sut.SelectedObservationMode?.Mode.Should().Be(ScmObservationMode.GitHubApp);
+        sut.IsObservationModeWarning.Should().BeFalse();
+        sut.ObservationModeHintText.Should().Contain("abgeschaltet");
+    }
+
+    /// <summary>GitHub-App-Modus ohne bestätigte Einrichtung warnt verständlich, dass der Abruf aktiv bleibt.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task LoadAsync_GitHubAppModeWithoutConfirmedSetup_WarnsPullStaysActive(bool serverReachable)
+    {
+        await _settingService.SetScmObservationModeAsync(ScmObservationMode.GitHubApp, TestContext.Current.CancellationToken);
+        _adminService.Setup(s => s.GetStatusAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(serverReachable
+                ? GitHubAppAdminResult<GitHubAppAdminConnectionsStatus>.Ok(new GitHubAppAdminConnectionsStatus(0, 0, 0, false, []))
+                : GitHubAppAdminResult<GitHubAppAdminConnectionsStatus>.Error(
+                    GitHubAppAdminErrorKind.ServerUnavailable, "nicht erreichbar"));
+        var sut = CreateSut();
+
+        await ((AsyncRelayCommand)sut.LoadCommand).ExecuteAsync();
+
+        sut.IsObservationModeWarning.Should().BeTrue();
+        sut.ObservationModeHintText.Should().Contain("noch nicht bestätigt");
+        sut.ObservationModeHintText.Should().Contain("bleibt");
+    }
+
+    /// <summary>Die Auswahl in der Oberfläche aktualisiert den Hinweis sofort, ohne Serverrundreise.</summary>
+    [Fact]
+    public async Task SelectedObservationMode_Change_UpdatesHintImmediately()
+    {
+        _adminService.Setup(s => s.GetStatusAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(GitHubAppAdminResult<GitHubAppAdminConnectionsStatus>.Error(
+                GitHubAppAdminErrorKind.ServerUnavailable, "nicht erreichbar"));
+        var sut = CreateSut();
+        await ((AsyncRelayCommand)sut.LoadCommand).ExecuteAsync();
+        sut.IsObservationModeWarning.Should().BeFalse();
+
+        sut.SelectedObservationMode = ScmObservationModeOption.ForMode(ScmObservationMode.GitHubApp);
+
+        sut.IsObservationModeWarning.Should().BeTrue();
+
+        sut.SelectedObservationMode = ScmObservationModeOption.ForMode(ScmObservationMode.InboxPull);
+
+        sut.IsObservationModeWarning.Should().BeFalse();
+    }
+
+    /// <summary>Die Modusauswahl wird mit den übrigen Einstellungen persistent gespeichert.</summary>
+    [Fact]
+    public async Task SaveAsync_PersistsObservationMode()
+    {
+        _adminService.Setup(s => s.GetStatusAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(GitHubAppAdminResult<GitHubAppAdminConnectionsStatus>.Error(
+                GitHubAppAdminErrorKind.ServerUnavailable, "nicht erreichbar"));
+        var sut = CreateSut();
+        await ((AsyncRelayCommand)sut.LoadCommand).ExecuteAsync();
+        sut.SelectedObservationMode = ScmObservationModeOption.ForMode(ScmObservationMode.GitHubApp);
+
+        await ((AsyncRelayCommand)sut.SaveCommand).ExecuteAsync();
+
+        (await _settingService.GetScmObservationModeAsync(TestContext.Current.CancellationToken))
+            .Should().Be(ScmObservationMode.GitHubApp);
     }
 
     private SettingsViewModel CreateSut()

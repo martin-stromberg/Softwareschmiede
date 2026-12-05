@@ -38,6 +38,7 @@
     <Compile Include="..\Softwareschmiede.Tests\Helpers\InMemoryCredentialStore.cs" Link="Infrastructure\InMemoryCredentialStore.cs" />
     <Compile Include="..\Softwareschmiede.Tests\Helpers\TestTimeProvider.cs" Link="Infrastructure\TestTimeProvider.cs" />
     <Compile Include="..\Softwareschmiede.Tests\Helpers\ScmTestServices.cs" Link="Infrastructure\ScmTestServices.cs" />
+    <Compile Include="..\Softwareschmiede.Tests\Helpers\FakeGitHubAppAdminService.cs" Link="Infrastructure\FakeGitHubAppAdminService.cs" />
     <Compile Include="..\Softwareschmiede.Tests\Helpers\TempDirectoryCleanup.cs" Link="Infrastructure\TempDirectoryCleanup.cs" />
     <Compile Include="..\Softwareschmiede.Tests\Helpers\FakeGitHubEventApi.cs" Link="Helpers\FakeGitHubEventApi.cs" />
     <!-- FlakyConventionTests scannt jeweils die eigene Assembly — per Link auch hier

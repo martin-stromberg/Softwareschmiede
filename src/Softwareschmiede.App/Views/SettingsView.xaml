@@ -914,6 +914,39 @@
                                            Foreground="{DynamicResource SecondaryTextBrush}"
                                            TextWrapping="Wrap"
                                            Margin="22,4,0,0" />
+
+                                <TextBlock Text="Beobachtungsweg für GitHub-Ereignisse"
+                                           FontWeight="SemiBold"
+                                           Foreground="{DynamicResource PrimaryTextBrush}"
+                                           Margin="22,16,0,4" />
+                                <ComboBox ItemsSource="{Binding ObservationModeOptions}"
+                                          SelectedItem="{Binding SelectedObservationMode, UpdateSourceTrigger=PropertyChanged}"
+                                          AutomationProperties.Name="ScmObservationMode"
+                                          HorizontalAlignment="Stretch"
+                                          Margin="22,0,0,0"
+                                          Padding="8,6">
+                                    <ComboBox.ItemTemplate>
+                                        <DataTemplate>
+                                            <TextBlock Text="{Binding Label}" TextWrapping="Wrap" />
+                                        </DataTemplate>
+                                    </ComboBox.ItemTemplate>
+                                </ComboBox>
+                                <TextBlock Text="{Binding ObservationModeHintText}"
+                                           AutomationProperties.Name="ScmObservationModeHint"
+                                           AutomationProperties.HelpText="{Binding ObservationModeHintText}"
+                                           TextWrapping="Wrap"
+                                           Margin="22,4,0,0">
+                                    <TextBlock.Style>
+                                        <Style TargetType="TextBlock">
+                                            <Setter Property="Foreground" Value="{DynamicResource SecondaryTextBrush}" />
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding IsObservationModeWarning}" Value="True">
+                                                    <Setter Property="Foreground" Value="{DynamicResource ErrorBrush}" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </TextBlock.Style>
+                                </TextBlock>
                             </StackPanel>
                         </StackPanel>
                     </Expander>

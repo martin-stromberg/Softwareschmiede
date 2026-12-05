@@ -117,6 +117,9 @@ public sealed class AppSettingService
     /// <summary>Schlüssel für den Kontomodus der SCM-Ereignisüberwachung (<see cref="ScmAccountMode"/>-Wert als Zahl gespeichert).</summary>
     public const string ScmAccountModeKey = "scm.monitoring.accountmode";
 
+    /// <summary>Schlüssel für den Beobachtungsmodus der SCM-Ereignisse (<see cref="ScmObservationMode"/>-Wert als Zahl gespeichert).</summary>
+    public const string ScmObservationModeKey = "scm.observation.mode";
+
     /// <summary>Schlüsselpräfix für die projektbezogene Backmerge-Freigabe; der vollständige Schlüssel ist <c>plugins.backmerge.project.{projektId}</c>.</summary>
     public const string BackmergeProjectKeyPrefix = "plugins.backmerge.project.";
 
@@ -330,6 +333,33 @@ public sealed class AppSettingService
             throw new ArgumentOutOfRangeException(nameof(mode), mode, "Unbekannter SCM-Kontomodus.");
 
         return SetIntSettingAsync(ScmAccountModeKey, (int)mode, ct);
+    }
+
+    /// <summary>
+    /// Liest den Beobachtungsmodus der SCM-Ereignisse unter <see cref="ScmObservationModeKey"/>.
+    /// Fehlende oder ungültige gespeicherte Werte fallen auf
+    /// <see cref="ScmObservationMode.InboxPull"/> zurück — das bisherige, rückwärtskompatible Verhalten.
+    /// </summary>
+    /// <param name="ct">Abbruchtoken.</param>
+    /// <returns>Der effektive Beobachtungsmodus.</returns>
+    public async Task<ScmObservationMode> GetScmObservationModeAsync(CancellationToken ct = default)
+    {
+        var value = await GetSettingAsync(ScmObservationModeKey, ct);
+        return int.TryParse(value, out var mode) && Enum.IsDefined((ScmObservationMode)mode)
+            ? (ScmObservationMode)mode
+            : ScmObservationMode.InboxPull;
+    }
+
+    /// <summary>Speichert den Beobachtungsmodus der SCM-Ereignisse unter <see cref="ScmObservationModeKey"/>.</summary>
+    /// <param name="mode">Der zu speichernde Modus.</param>
+    /// <param name="ct">Abbruchtoken.</param>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="mode"/> ist kein definierter <see cref="ScmObservationMode"/>-Wert.</exception>
+    public Task SetScmObservationModeAsync(ScmObservationMode mode, CancellationToken ct = default)
+    {
+        if (!Enum.IsDefined(mode))
+            throw new ArgumentOutOfRangeException(nameof(mode), mode, "Unbekannter SCM-Beobachtungsmodus.");
+
+        return SetIntSettingAsync(ScmObservationModeKey, (int)mode, ct);
     }
 
     /// <summary>Ermittelt, ob die projektbezogene Backmerge-Freigabe für das Projekt gesetzt ist (Standard: <see langword="false"/>).</summary>
