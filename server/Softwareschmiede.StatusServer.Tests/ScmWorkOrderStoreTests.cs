@@ -182,6 +182,95 @@ public sealed class ScmWorkOrderStoreTests
         (await testDb.Context.ScmWorkOrders.CountAsync(ct)).Should().Be(1);
     }
 
+    /// <summary>Konkurrierende Endmeldungen desselben Lease-Besitzers werden durch die
+    /// atomaren owner-gebundenen Updates auf genau eine akzeptierte Rückmeldung begrenzt.</summary>
+    [Fact]
+    public async Task ConcurrentCompletionAndFailureHaveExactlyOneAcceptedFeedback()
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"scm-order-feedback-{Guid.NewGuid():N}.db");
+        try
+        {
+            Guid orderId;
+            await using (var setup = CreateFileContext(path))
+            {
+                await setup.Database.EnsureCreatedAsync(TestContext.Current.CancellationToken);
+                var store = new ScmWorkOrderStore(setup, TimeProvider.System);
+                var order = store.CreatePendingEntity(CreateInput());
+                setup.ScmWorkOrders.Add(order);
+                await setup.SaveChangesAsync(TestContext.Current.CancellationToken);
+                orderId = order.Id;
+                (await store.TryReserveAsync(orderId, "app", TimeSpan.FromMinutes(5), TestContext.Current.CancellationToken)).Should().BeTrue();
+            }
+
+            var results = await Task.WhenAll(
+                ExecuteFeedbackAsync(path, orderId, complete: true),
+                ExecuteFeedbackAsync(path, orderId, complete: false));
+
+            results.Count(x => x).Should().Be(1);
+            await using var verification = CreateFileContext(path);
+            var stored = await verification.ScmWorkOrders.AsNoTracking().SingleAsync(TestContext.Current.CancellationToken);
+            stored.Status.Should().BeOneOf(ScmWorkOrderStatus.Completed, ScmWorkOrderStatus.Pending, ScmWorkOrderStatus.Failed);
+        }
+        finally
+        {
+            SqliteConnection.ClearAllPools();
+            if (File.Exists(path))
+                File.Delete(path);
+        }
+
+        static async Task<bool> ExecuteFeedbackAsync(string databasePath, Guid id, bool complete)
+        {
+            await using var context = CreateFileContext(databasePath);
+            var store = new ScmWorkOrderStore(context, TimeProvider.System);
+            return complete
+                ? await store.MarkCompletedAsync(id, "app", TestContext.Current.CancellationToken)
+                : await store.RecordFailureAsync(id, "app", "parallel fehlgeschlagen", TestContext.Current.CancellationToken);
+        }
+    }
+
+    /// <summary>Die Abholliste enthält fällige Pending- und abgelaufene Running-Aufträge,
+    /// aber keine aktiv reservierten oder noch zurückgestellten Aufträge.</summary>
+    [Fact]
+    public async Task ListAvailableReturnsOnlyDueUnclaimedOrExpiredOrders()
+    {
+        using var testDb = new StatusServerTestDb();
+        var ct = TestContext.Current.CancellationToken;
+        var time = new MutableTimeProvider(new DateTimeOffset(2026, 12, 5, 12, 0, 0, TimeSpan.Zero));
+        var store = new ScmWorkOrderStore(testDb.Context, time);
+        var order = await SeedOrderAsync(testDb, store, ct);
+
+        (await store.ListAvailableAsync(10, ct)).Select(o => o.Id).Should().Equal(order.Id);
+
+        (await store.TryReserveAsync(order.Id, "app-a", TimeSpan.FromMinutes(5), ct)).Should().BeTrue();
+        (await store.ListAvailableAsync(10, ct)).Should().BeEmpty();
+
+        time.Advance(TimeSpan.FromMinutes(6));
+        (await store.ListAvailableAsync(10, ct)).Select(o => o.Id).Should().Equal(order.Id);
+    }
+
+    /// <summary>Die Lease-Freigabe ist owner-gebunden und macht den Auftrag ohne
+    /// Versuchszähler sofort wieder abholbar.</summary>
+    [Fact]
+    public async Task ReleaseIsOwnerBoundAndMakesOrderAvailableAgain()
+    {
+        using var testDb = new StatusServerTestDb();
+        var ct = TestContext.Current.CancellationToken;
+        var time = new MutableTimeProvider(new DateTimeOffset(2026, 12, 5, 12, 0, 0, TimeSpan.Zero));
+        var store = new ScmWorkOrderStore(testDb.Context, time);
+        var order = await SeedOrderAsync(testDb, store, ct);
+        (await store.TryReserveAsync(order.Id, "app-a", TimeSpan.FromMinutes(5), ct)).Should().BeTrue();
+
+        (await store.ReleaseAsync(order.Id, "app-b", ct)).Should().BeFalse();
+        (await store.ReleaseAsync(order.Id, "app-a", ct)).Should().BeTrue();
+
+        testDb.Context.ChangeTracker.Clear();
+        var stored = await testDb.Context.ScmWorkOrders.AsNoTracking().SingleAsync(ct);
+        stored.Status.Should().Be(ScmWorkOrderStatus.Pending);
+        stored.AttemptCount.Should().Be(0);
+        stored.LeaseOwner.Should().BeNull();
+        (await store.ListAvailableAsync(10, ct)).Select(o => o.Id).Should().Equal(order.Id);
+    }
+
     private static async Task<ScmWorkOrder> SeedOrderAsync(
         StatusServerTestDb testDb,
         ScmWorkOrderStore store,

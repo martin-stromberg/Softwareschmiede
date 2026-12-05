@@ -9,11 +9,11 @@
 | `Program` | Composition Root | DI-Registrierung (EF Core, Identity, Cookie-Auth, Antiforgery, Forwarded Headers) und Middleware-Pipeline |
 | `StatusServerDbContext` | EF-Core-Kontext (`IdentityDbContext`) | Persistenz von Benutzern/Rollen (Identity-Schema), `RelayTokens`, `ServerSettings`, nicht geheimen `GitHubAppConnections`-Metadaten, durable `GitHubWebhookDeliveries`, Installation↔Repository-Zuordnungen und SCM-neutrale `ScmWorkOrders` in `data/statusserver.db` |
 | `StatusServerDatabaseInitializer` | interner Initializer | Migrationen + Rollen-Seeding beim Start |
-| `AuthEndpoints` / `AdminEndpoints` / `GitHubAppAdminEndpoints` / `GitHubWebhookEndpoints` | Minimal-API-Endpunkte | Registrierung, Login/Logout, Profil; HTML-Admin-Verwaltung Benutzer/Tokens/Einstellungen; JSON-Admin-API für GitHub-App-Anbindungen; öffentlicher HMAC-validierter Webhook-Eingang |
+| `AuthEndpoints` / `AdminEndpoints` / `GitHubAppAdminEndpoints` / `GitHubWebhookEndpoints` / `ScmWorkOrderEndpoints` | Minimal-API-Endpunkte | Registrierung, Login/Logout, Profil; HTML-Admin-Verwaltung Benutzer/Tokens/Einstellungen; JSON-Admin-API für GitHub-App-Anbindungen; öffentlicher HMAC-validierter Webhook-Eingang; versionierte HTTP-Pull-Abholung, Lease-Steuerung und Statusrückmeldung von SCM-Arbeitsaufträgen |
 | `EndpointSecurityExtensions` | interne Helfer | `RequireAntiforgery`-Filter (CSRF aller POST-Routen), `BuildUserContextAsync` |
 | `StatusServerCookieEvents` | `CookieAuthenticationEvents` | Sitzungsdauer beim Ausstellen/Erneuern, Deaktivierungs-Prüfung und Rollen-Claim-Abgleich je Request, Setup-aware Umleitung |
 | `UserAdminService` | Scoped-Service (Transaction Script) | Benutzeroperationen inkl. Letzter-Admin-Schutz und `SetupCompleted`-Guard |
-| `RelayTokenService` / `RelayTokenValidator` | Scoped-Services | Token-Erzeugung (Hash-only), Widerruf; Prüfung eingehender `/relay`-Verbindungen und der GitHub-App-Admin-API |
+| `RelayTokenService` / `RelayTokenValidator` | Scoped-Services | Token-Erzeugung (Hash-only), Widerruf; Prüfung eingehender `/relay`-Verbindungen, der GitHub-App-Admin-API und der SCM-Arbeitsauftrags-Pull-API |
 | `RelayTokenPlaintextStore` | Singleton | Single-Use-Puffer für die Einmal-Anzeige des Token-Klartexts (2 min TTL) |
 | `ServerSettingsService` | Scoped-Service | `SessionDurationMinutes` und die Update-Einstellungen (`UpdateChannel`, `UpdateAutomationMode`, `UpdateInstallTime`) aus `ServerSettings` |
 | `ProtectedSecretStorage` | Singleton | AES-256-GCM-verschlüsselte Ablage geheimer Werte in separater `secrets.db` außerhalb der regulären Datenbank; Master-Schlüssel produktiv zwingend aus `SecretStorage:MasterKey` (fail-fast beim Start, wenn nicht konfiguriert), zugriffsgeschützte `master.key` nur im Entwicklungsmodus |
@@ -22,7 +22,7 @@
 | `GitHubWebhookSignatureValidator` | interner Security-Helfer | HMAC-SHA256 über den rohen Webhook-Body und zeitkonstanter Digest-Vergleich über `SecretComparer` |
 | `GitHubWebhookIngestionService` | Scoped-Service | Orchestriert Transformation sowie durable, über `X-GitHub-Delivery` deduplizierte Entgegennahme validierter Webhooks; Rohbeleg und unterstützter SCM-Auftrag entstehen in einer Transaktion |
 | `GitHubWebhookEventTransformer` | Scoped-Service | GitHub-spezifische Transformation der drei freigegebenen Ereignisse in eine `ScmEventObservation`, ohne Nachladen von GitHub-Ressourcen |
-| `ScmWorkOrderStore` | Scoped-Service im SCM-neutralen Namespace | Auftragsfabrik, installationsbezogene fachliche Deduplizierung, atomare Reservierung, Completion, Retry/Failure und Retention-Cleanup |
+| `ScmWorkOrderStore` | Scoped-Service im SCM-neutralen Namespace | Auftragsfabrik, installationsbezogene fachliche Deduplizierung, günstige Fälligkeitsabfrage, atomare Reservierung/Verlängerung/Freigabe, atomare Completion sowie Retry/Failure und Retention-Cleanup |
 | `ScmWorkOrderRetentionBackgroundService` | `BackgroundService` | Entfernt Endstatus-Aufträge nach 30 Tagen periodisch; Fehler werden geloggt und später erneut versucht |
 | `AuthPagesComposer` / `AdminPagesComposer` / `PageShell` | statische Renderer | Serverseitig gerenderte, JS-freie HTML-Seiten (inkl. Update-Sektion und Neustart-Ergebnisseite) |
 | `StatusRelayHub` | SignalR-Hub | Annahme der Snapshots; Token-Prüfung im `OnConnectedAsync` |
@@ -83,7 +83,15 @@
    `DeliveryId`-Index quittiert; fachlich identische Inhaltsversionen über den
    installationsbezogenen `DeduplicationKey` nicht erneut als Auftrag angelegt.
    Fehler vor dauerhafter Speicherung bleiben 5xx, damit GitHub erneut zustellt.
-6. **Update:** Admin-POST → `StatusServerUpdateService` →
+6. **SCM-Arbeitsaufträge:** Softwareschmiede-Instanz → HTTP-Pull auf
+   `/api/scm/work-orders/v1` → `RelayTokenValidator` →
+   `ScmWorkOrderEndpoints` → `ScmWorkOrderStore`. `GET /pending` liest fällige
+   Aufträge ohne Schreibzugriff; `POST …/claims` reserviert/verlängert/übernimmt
+   atomar, `POST …/claims/release` gibt die eigene Lease frei und
+   `POST …/completion` meldet `Completed`/`Failed` owner-gebunden zurück.
+   Übertragen wird das geteilte, versionierte DTO mit typisierter generischer
+   `ScmEventObservation`, niemals eine GitHub-Rohpayload.
+7. **Update:** Admin-POST → `StatusServerUpdateService` →
    `IAutoUpdateOrchestrator` → `IAutoUpdateSource` (GitHub Releases bzw.
    LocalFolder) → Download+Verifikation in `updates/` → detached
    Installationsskript (Stopp → Austausch mit `PreserveFile`-Backup/Restore →
@@ -129,6 +137,9 @@ graph TD
     GWIS --> DB
     SWOS --> DB
     RET[ScmWorkOrderRetentionBackgroundService] --> SWOS
+    SWInstanz[Softwareschmiede-Instanz] -->|HTTP-Pull + Bearer Relay-Token| SWOE[ScmWorkOrderEndpoints]
+    SWOE --> RTV
+    SWOE --> SWOS
 ```
 
 ## Skalierung und Zuverlässigkeit

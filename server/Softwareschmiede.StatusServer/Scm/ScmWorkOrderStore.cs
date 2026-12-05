@@ -113,6 +113,35 @@ public sealed class ScmWorkOrderStore
         return _db.ScmWorkOrders.AsNoTracking().AnyAsync(o => o.DeduplicationKey == deduplicationKey, cancellationToken);
     }
 
+    /// <summary>Lädt einen einzelnen Auftrag ohne Änderungsverfolgung.</summary>
+    /// <param name="id">Die Auftrags-Id.</param>
+    /// <param name="cancellationToken">Abbruchtoken.</param>
+    /// <returns>Der Auftrag oder <see langword="null"/>, wenn er nicht existiert.</returns>
+    public Task<ScmWorkOrder?> GetByIdAsync(Guid id, CancellationToken cancellationToken = default)
+        => _db.ScmWorkOrders.AsNoTracking().FirstOrDefaultAsync(o => o.Id == id, cancellationToken);
+
+    /// <summary>Listet die aktuell fälligen, nicht aktiv reservierten Aufträge in Erstellungsreihenfolge.
+    /// Die Abfrage nutzt den vorhandenen Status/Fälligkeitsindex und bleibt bei Leerabrufen eine
+    /// einzelne begrenzte Indexabfrage ohne weitere Ressourcen.</summary>
+    /// <param name="maxCount">Die maximale Anzahl zurückgegebener Aufträge.</param>
+    /// <param name="cancellationToken">Abbruchtoken.</param>
+    /// <returns>Die abholbaren Aufträge ohne Änderungsverfolgung.</returns>
+    public async Task<IReadOnlyList<ScmWorkOrder>> ListAvailableAsync(int maxCount, CancellationToken cancellationToken = default)
+    {
+        if (maxCount <= 0)
+            throw new ArgumentOutOfRangeException(nameof(maxCount), "Die maximale Anzahl muss positiv sein.");
+
+        var now = _timeProvider.GetUtcNow();
+        return await _db.ScmWorkOrders.AsNoTracking()
+            .Where(o =>
+                (o.Status == ScmWorkOrderStatus.Pending && (o.NextAttemptUtc == null || o.NextAttemptUtc <= now))
+                || (o.Status == ScmWorkOrderStatus.Running && (o.LeaseUntilUtc == null || o.LeaseUntilUtc <= now)))
+            .OrderBy(o => o.CreatedUtc)
+            .Take(maxCount)
+            .ToListAsync(cancellationToken)
+            .ConfigureAwait(false);
+    }
+
     /// <summary>Reserviert einen fälligen Auftrag atomar oder erneuert/übernimmt eine eigene
     /// bzw. abgelaufene Reservierung. Das einzelne UPDATE ist die vorbereitete Grundlage
     /// für die spätere HTTP-Abholschnittstelle und vermeidet Read-modify-write-Rennen.</summary>
@@ -131,16 +160,18 @@ public sealed class ScmWorkOrderStore
         var nowMs = now.ToUnixTimeMilliseconds();
         var leaseUntilMs = now.Add(leaseDuration).ToUnixTimeMilliseconds();
         var ownerValue = owner.Trim();
+        var pendingStatus = ScmWorkOrderStatus.Pending.ToString();
+        var runningStatus = ScmWorkOrderStatus.Running.ToString();
         var rows = await _db.Database.ExecuteSqlAsync($"""
             UPDATE "ScmWorkOrders"
-            SET "Status" = {"Running"},
+            SET "Status" = {runningStatus},
                 "LeaseOwner" = {ownerValue},
                 "LeaseUntilUtc" = {leaseUntilMs},
                 "UpdatedUtc" = {nowMs}
             WHERE "Id" = {id}
               AND (
-                    ("Status" = {"Pending"} AND ("NextAttemptUtc" IS NULL OR "NextAttemptUtc" <= {nowMs}))
-                 OR ("Status" = {"Running"} AND ("LeaseOwner" = {ownerValue} OR "LeaseUntilUtc" IS NULL OR "LeaseUntilUtc" <= {nowMs}))
+                    ("Status" = {pendingStatus} AND ("NextAttemptUtc" IS NULL OR "NextAttemptUtc" <= {nowMs}))
+                 OR ("Status" = {runningStatus} AND ("LeaseOwner" = {ownerValue} OR "LeaseUntilUtc" IS NULL OR "LeaseUntilUtc" <= {nowMs}))
               )
             """, cancellationToken).ConfigureAwait(false);
         return rows == 1;
@@ -156,9 +187,11 @@ public sealed class ScmWorkOrderStore
         ArgumentException.ThrowIfNullOrWhiteSpace(owner);
         var nowMs = _timeProvider.GetUtcNow().ToUnixTimeMilliseconds();
         var ownerValue = owner.Trim();
+        var runningStatus = ScmWorkOrderStatus.Running.ToString();
+        var completedStatus = ScmWorkOrderStatus.Completed.ToString();
         var rows = await _db.Database.ExecuteSqlAsync($"""
             UPDATE "ScmWorkOrders"
-            SET "Status" = {"Completed"},
+            SET "Status" = {completedStatus},
                 "LeaseOwner" = NULL,
                 "LeaseUntilUtc" = NULL,
                 "NextAttemptUtc" = NULL,
@@ -166,7 +199,33 @@ public sealed class ScmWorkOrderStore
                 "CompletedUtc" = {nowMs},
                 "UpdatedUtc" = {nowMs}
             WHERE "Id" = {id}
-              AND "Status" = {"Running"}
+              AND "Status" = {runningStatus}
+              AND "LeaseOwner" = {ownerValue}
+            """, cancellationToken).ConfigureAwait(false);
+        return rows == 1;
+    }
+
+    /// <summary>Gibt eine owner-gebundene laufende Reservierung atomar wieder für die allgemeine Abholung frei,
+    /// ohne einen Verarbeitungsversuch oder Endstatus zu registrieren.</summary>
+    /// <param name="id">Die Auftrags-Id.</param>
+    /// <param name="owner">Der Reservierungsbesitzer.</param>
+    /// <param name="cancellationToken">Abbruchtoken.</param>
+    /// <returns><see langword="true"/>, wenn die eigene Reservierung freigegeben wurde.</returns>
+    public async Task<bool> ReleaseAsync(Guid id, string owner, CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(owner);
+        var nowMs = _timeProvider.GetUtcNow().ToUnixTimeMilliseconds();
+        var ownerValue = owner.Trim();
+        var pendingStatus = ScmWorkOrderStatus.Pending.ToString();
+        var runningStatus = ScmWorkOrderStatus.Running.ToString();
+        var rows = await _db.Database.ExecuteSqlAsync($"""
+            UPDATE "ScmWorkOrders"
+            SET "Status" = {pendingStatus},
+                "LeaseOwner" = NULL,
+                "LeaseUntilUtc" = NULL,
+                "UpdatedUtc" = {nowMs}
+            WHERE "Id" = {id}
+              AND "Status" = {runningStatus}
               AND "LeaseOwner" = {ownerValue}
             """, cancellationToken).ConfigureAwait(false);
         return rows == 1;
@@ -183,34 +242,52 @@ public sealed class ScmWorkOrderStore
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(owner);
         ArgumentException.ThrowIfNullOrWhiteSpace(diagnosis);
+
+        // Die komplette Zustandsumschaltung erfolgt bewusst in einem einzigen UPDATE:
+        // Nur so bleibt die Endmeldung auch dann atomar owner-gebunden, wenn zeitgleich
+        // eine Completion eingeht oder eine abgelaufene Lease von einer anderen Instanz
+        // übernommen wird. Die möglichen nächsten Fälligkeiten werden vorab über dieselbe
+        // RetryDelay-Staffel bestimmt und als Parameter in das atomare Statement gegeben,
+        // damit die Staffel nicht an zwei Stellen gepflegt werden muss.
         var ownerValue = owner.Trim();
-        var order = await _db.ScmWorkOrders.FirstOrDefaultAsync(
-                o => o.Id == id && o.Status == ScmWorkOrderStatus.Running && o.LeaseOwner == ownerValue,
-                cancellationToken)
-            .ConfigureAwait(false);
-        if (order is null)
-            return false;
-
+        var trimmedDiagnosis = diagnosis.Length <= MaxErrorLength ? diagnosis : diagnosis[..MaxErrorLength];
         var now = _timeProvider.GetUtcNow();
-        order.AttemptCount++;
-        order.LastError = diagnosis.Length <= MaxErrorLength ? diagnosis : diagnosis[..MaxErrorLength];
-        order.LeaseOwner = null;
-        order.LeaseUntilUtc = null;
-        order.UpdatedUtc = now;
-        if (order.AttemptCount >= MaxAttempts)
-        {
-            order.Status = ScmWorkOrderStatus.Failed;
-            order.NextAttemptUtc = null;
-            order.FailedUtc = now;
-        }
-        else
-        {
-            order.Status = ScmWorkOrderStatus.Pending;
-            order.NextAttemptUtc = now.Add(RetryDelay(order.AttemptCount));
-        }
-
-        await _db.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
-        return true;
+        var nowMs = now.ToUnixTimeMilliseconds();
+        var retry1Ms = now.Add(RetryDelay(1)).ToUnixTimeMilliseconds();
+        var retry2Ms = now.Add(RetryDelay(2)).ToUnixTimeMilliseconds();
+        var retry3Ms = now.Add(RetryDelay(3)).ToUnixTimeMilliseconds();
+        var retry4Ms = now.Add(RetryDelay(4)).ToUnixTimeMilliseconds();
+        var maxAttempts = MaxAttempts;
+        var pendingStatus = ScmWorkOrderStatus.Pending.ToString();
+        var runningStatus = ScmWorkOrderStatus.Running.ToString();
+        var failedStatus = ScmWorkOrderStatus.Failed.ToString();
+        var rows = await _db.Database.ExecuteSqlAsync($"""
+            UPDATE "ScmWorkOrders"
+            SET "AttemptCount" = "AttemptCount" + 1,
+                "LastError" = {trimmedDiagnosis},
+                "LeaseOwner" = NULL,
+                "LeaseUntilUtc" = NULL,
+                "UpdatedUtc" = {nowMs},
+                "Status" = CASE
+                    WHEN "AttemptCount" + 1 >= {maxAttempts} THEN {failedStatus}
+                    ELSE {pendingStatus}
+                END,
+                "NextAttemptUtc" = CASE
+                    WHEN "AttemptCount" + 1 >= {maxAttempts} THEN NULL
+                    WHEN "AttemptCount" + 1 <= 1 THEN {retry1Ms}
+                    WHEN "AttemptCount" + 1 = 2 THEN {retry2Ms}
+                    WHEN "AttemptCount" + 1 = 3 THEN {retry3Ms}
+                    ELSE {retry4Ms}
+                END,
+                "FailedUtc" = CASE
+                    WHEN "AttemptCount" + 1 >= {maxAttempts} THEN {nowMs}
+                    ELSE "FailedUtc"
+                END
+            WHERE "Id" = {id}
+              AND "Status" = {runningStatus}
+              AND "LeaseOwner" = {ownerValue}
+            """, cancellationToken).ConfigureAwait(false);
+        return rows == 1;
     }
 
     /// <summary>Entfernt Aufträge in einem Endstatus, deren Endzeitpunkt die Retention überschritten hat.</summary>

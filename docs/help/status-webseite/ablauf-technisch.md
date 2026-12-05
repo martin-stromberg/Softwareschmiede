@@ -209,15 +209,54 @@ GitHub-Zustellungen nicht greift. Der Ablauf ist:
 Softwareschmiede-Instanz. Der Auftrag ist kein fachliches WorkItem der App,
 sondern ein Transportauftrag mit den groben Zuständen `Pending`, `Running`,
 `Completed` und `Failed`. `TryReserveAsync` setzt eine Reservierung als einzelnes
-atomares SQL-UPDATE mit Status-, Fälligkeits-, Owner- und Lease-Bedingung; die
-HTTP-Abholschnittstelle ist erst Schritt 6 und verwendet diese vorbereitete
-Operation. `RecordFailureAsync` zählt fehlgeschlagene Verarbeitungen owner-
-gebunden, plant 30 s/2 min/10 min/30 min plus 0–3 s Jitter und markiert den
-Auftrag nach acht Fehlversuchen dauerhaft `Failed` samt gekürzter Diagnose.
-`ScmWorkOrderRetentionBackgroundService` entfernt Aufträge in einem Endstatus
-30 Tage nach `CompletedUtc` bzw. `FailedUtc` physisch. Der zentrale Namespace
-`Softwareschmiede.StatusServer.Scm` ist SCM-neutral; GitHub-Wissen liegt nur in
-`Softwareschmiede.StatusServer.GitHub`.
+atomares SQL-UPDATE mit Status-, Fälligkeits-, Owner- und Lease-Bedingung.
+`ListAvailableAsync` liest fällige Pending-Aufträge sowie Running-Aufträge mit
+abgelaufener Lease als begrenzte, nicht getrackte Indexabfrage; `ReleaseAsync`
+gibt eine eigene Reservierung owner-gebunden wieder frei. `MarkCompletedAsync`
+und `RecordFailureAsync` sind ebenfalls einzelne atomare owner-gebundene Updates —
+dadurch kann eine verspätete oder parallele Endmeldung eine bereits übernommene
+oder abgeschlossene Bearbeitung nicht mehr überschreiben. `RecordFailureAsync`
+zählt fehlgeschlagene Verarbeitungen, plant 30 s/2 min/10 min/30 min plus
+0–3 s Jitter und markiert den Auftrag nach acht Fehlversuchen dauerhaft `Failed`
+samt gekürzter Diagnose. `ScmWorkOrderRetentionBackgroundService` entfernt
+Aufträge in einem Endstatus 30 Tage nach `CompletedUtc` bzw. `FailedUtc`
+physisch. Der zentrale Namespace `Softwareschmiede.StatusServer.Scm` ist
+SCM-neutral; GitHub-Wissen liegt nur in `Softwareschmiede.StatusServer.GitHub`.
+
+### 4e. HTTP-Pull-Abholung der SCM-Arbeitsaufträge
+
+`ScmWorkOrderEndpoints` bildet die versionierte Maschinenschnittstelle unter
+`/api/scm/work-orders/v1` ab und wird wie die Webhook-Endpunkte ohne Cookie-
+Policy und ohne Antiforgery gemappt. Jede Operation extrahiert zuerst ein
+Relay-Token aus dem Bearer-Header oder `access_token` und prüft es über den
+bestehenden `RelayTokenValidator` gegen den gespeicherten SHA-256-Hash; fehlende,
+unbekannte oder widerrufene Tokens enden mit 401, bevor ein Auftrag gelesen oder
+verändert wird.
+
+1. `GET /pending` begrenzt `maxCount` auf 1–50 (Default 10), ruft
+   `ListAvailableAsync` und projiziert jede Zeile in das geteilte
+   `ScmWorkOrderDto`. Die gespeicherte `EventJson` wird als generische
+   `ScmEventObservation` deserialisiert und typisiert verschachtelt ausgegeben;
+   es wird keine provider-spezifische Rohpayload und kein Serverentitätstyp
+   übertragen. Ein leerer Poll ist damit nur eine begrenzte Lesefrage.
+2. `POST /{orderId}/claims` validiert Instanzkennung und Lease-Dauer, prüft die
+   Existenz des Auftrags und ruft `TryReserveAsync`. Dasselbe atomare Update
+   deckt Erstreservierung, eigene Lease-Verlängerung und Übernahme nach
+   Lease-Ablauf ab. Nur der Gewinner erhält den vollständigen Auftrag; verlierende
+   Parallel-Claims erhalten 409 ohne Auftragsdaten.
+3. `POST /{orderId}/claims/release` ruft `ReleaseAsync` und stellt den Auftrag
+   ohne Erhöhung des Versuchszählers wieder auf `Pending`.
+4. `POST /{orderId}/completion` validiert den gemeldeten Ausgang. `Completed`
+   ruft `MarkCompletedAsync`; `Failed` erfordert eine Diagnose und ruft
+   `RecordFailureAsync`. Die Antwort enthält den serverseitig resultierenden
+   groben Status (`Completed`, `Pending` bei geplantem Retry oder `Failed` nach
+   der Maximalversuchszahl). Owner- oder Zustandskonflikte liefern 409 und
+   verändern nichts.
+
+Die geteilten Verträge liegen in `src/Softwareschmiede.StatusContracts` und
+referenzieren ausschließlich das ebenfalls geteilte generische SCM-Modell aus
+`Softwareschmiede.Plugin.Contracts`; eine Serverabhängigkeit ist für den späteren
+App-Client nicht erforderlich.
 
 ### 5. Admin-Verwaltung
 

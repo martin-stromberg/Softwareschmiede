@@ -111,8 +111,16 @@ Signaturvalidierte Webhooks der freigegebenen Ereignisse `issues.opened`,
 `issue_comment.created` und `pull_request.opened` transformiert der Server in
 das generische SCM-Ereignismodell und puffert sie als persistente SCM-
 Arbeitsaufträge. Die Pufferung ist installationsbezogen dedupliziert und
-funktioniert auch ohne verbundene Softwareschmiede-Instanz; eine Abhol- oder
-Rückmeldeschnittstelle für App-Instanzen ist noch nicht Teil dieses Stands.
+funktioniert auch ohne verbundene Softwareschmiede-Instanz.
+
+Die versionierte HTTP-Pull-API `/api/scm/work-orders/v1` ermöglicht es einer
+Softwareschmiede-Instanz mit gültigem Relay-Token, fällige Aufträge günstig
+abzufragen, einen Auftrag atomar mit befristeter Lease zu reservieren, diese
+Lease zu verlängern oder wieder freizugeben und nach der Verarbeitung
+`Completed` oder `Failed` samt Diagnose zurückzumelden. Übertragen werden
+ausschließlich versionierte geteilte Verträge mit dem generischen SCM-
+Ereignismodell — keine GitHub-Rohpayloads. Der konkrete Client in der
+Softwareschmiede ist ein späterer Ausbauschritt.
 
 ### Automatische Updates (Stufe Administration)
 
