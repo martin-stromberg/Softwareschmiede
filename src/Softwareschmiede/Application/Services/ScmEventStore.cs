@@ -92,12 +92,47 @@ public sealed class ScmEventStore(SoftwareschmiedeDbContext db, ScmEventChangeNo
         // Der sourceKey ist ohne Checkpoint nur Parametervertrag der gemeinsamen Aufnahme.
         // Die inhaltliche Dedup- und Snapshot-Identität entsteht ausschließlich aus den
         // pull-konsistenten ContentKey-/EventKey-Feldern der Beobachtung.
-        await AcceptBatchCoreAsync(workItemId, "scm-work-order", batch, unassigned,
-            triggerKeyword, delayKeyword, unassignedRejection: null, updateCheckpoint: false, ct);
+        try
+        {
+            await AcceptBatchCoreAsync(workItemId, "scm-work-order", batch, unassigned,
+                triggerKeyword, delayKeyword, unassignedRejection: null, updateCheckpoint: false, ct);
+        }
+        catch (DbUpdateException ex) when (IsUniqueConstraintViolation(ex))
+        {
+            // Koexistenz-Rennlauf (Schritt 9): Ein paralleler Eingangsweg hat denselben EventKey
+            // zeitgleich aufgenommen; der eindeutige Index ist die authoritative Grenze der
+            // „zuerst gewinnt"-Regel. Nur wenn das Ereignis tatsächlich (vom Gewinner) vorhanden
+            // ist, gilt die Aufnahme als dedupliziert — jede andere Verletzung bleibt ein Fehler.
+            // Die gescheiterte Aufnahme hinterlässt keine vergifteten Nachverfolgungsreste im
+            // zyklusweit geteilten Kontext (die Aufnahme ist je Beobachtung eine abgeschlossene
+            // Arbeitseinheit — ausstehende Fremdänderungen existieren hier nicht).
+            db.ChangeTracker.Clear();
+            var existing = await db.ScmIncomingEvents.AsNoTracking()
+                .Where(x => x.EventKey == observation.EventKey)
+                .Select(x => (Guid?)x.Id)
+                .FirstOrDefaultAsync(ct);
+            if (existing is not null)
+                return existing;
+            throw;
+        }
         return await db.ScmIncomingEvents.AsNoTracking()
             .Where(x => x.EventKey == observation.EventKey)
             .Select(x => (Guid?)x.Id)
             .FirstOrDefaultAsync(ct);
+    }
+
+    private static bool IsUniqueConstraintViolation(DbUpdateException ex)
+    {
+        for (Exception? current = ex; current is not null; current = current.InnerException)
+        {
+            // SQLITE_CONSTRAINT (primärer Fehlercode 19) deckt Unique-/PK-Verletzungen ab;
+            // die fachliche Prüfung, ob der eigene EventKey tatsächlich vorhanden ist,
+            // erfolgt anschließend am Aufruferstandort.
+            if (current is Microsoft.Data.Sqlite.SqliteException sqlite
+                && sqlite.SqliteErrorCode == 19)
+                return true;
+        }
+        return false;
     }
 
     private async Task AcceptBatchCoreAsync(Guid? workItemId, string sourceKey, ScmEventBatch batch,

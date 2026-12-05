@@ -13,6 +13,16 @@
 - Die CLI darf erlaubte Issue-/PR-Aktionen (Kommentar, Review, Merge inkl. Admin-Merge, Commit/Push, Schließen u. a.) selbst über `gh`/git ausführen: Die Sitzung erhält beim Start dieselbe GitHub-Anmeldung wie die Anwendung (Token aus **Einstellungen → Plugins → GitHub → Authentifizierung** als Prozessumgebung). Der Aktionsumfang bleibt durch die Token-/Repository-Berechtigungen begrenzt; `gh` muss auf dem Rechner erreichbar sein.
 - Optional kannst du unter **Einstellungen → Automatisierung → Aufgaben ausführen** Prompt-Anhänge pflegen: Texte, die der Anwendung bei der Zustellung je Ereignisart angehängt werden (Allgemein gilt immer, dazu kommt der Anhang für Issue, Issue-Kommentar, Pull Request oder Pull-Request-Kommentar inklusive Reviews). So erhält die CLI z. B. Hinweise auf verfügbare Skills oder Bearbeitungsregeln, ohne dass sie in jedem GitHub-Kommentar stehen müssen. Leere Felder hängen nichts an; Trigger-Keyword und gespeicherter Ereignistext bleiben unverändert.
 
+## Beobachtungsweg wählen (GitHub-App oder bisheriger Abruf)
+
+Unter **Einstellungen → Automatisierung → Remote-Übersicht** wählst du im Feld
+**„Beobachtungsweg für GitHub-Ereignisse"**, wie GitHub-Ereignisse die Anwendung erreichen:
+
+- **„Bisheriger Abruf"** (Voreinstellung): Die App fragt GitHub selbst regelmäßig ab — so wie bisher.
+- **„GitHub-App"**: GitHub meldet neue Ereignisse sofort über die eingerichtete GitHub-App an den Status-Server; die App holt sie dort ab, statt regelmäßig abzufragen.
+
+Wichtig: Der regelmäßige Abruf für GitHub wird erst abgeschaltet, wenn die GitHub-App auf dem Status-Server **vollständig eingerichtet** ist (Schaltfläche **„GitHub-App einrichten…"** im selben Abschnitt). Solange die Einrichtung fehlt, unvollständig ist oder der Server nicht erreichbar ist, läuft der bisherige Abruf automatisch weiter — es gehen keine Ereignisse verloren, und der Hinweistext unter der Auswahl erklärt den aktuellen Zustand. Andere Anbieter (z. B. BitBucket) werden in beiden Fällen weiterhin regelmäßig abgefragt. Ereignisse, die in der Übergangszeit über beide Wege eintreffen, bearbeitet die Anwendung automatisch nur einmal. Das Auslösen per Trigger-Keyword oder Erwähnung funktioniert in beiden Einstellungen unverändert.
+
 ## Schritt-für-Schritt-Anleitung
 
 ### 1. Anfrage in GitHub schreiben

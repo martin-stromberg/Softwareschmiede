@@ -99,6 +99,7 @@ public sealed class SettingsViewModel : ViewModelBase, IDisposable
     private UpdatePathOption? _selectedUpdatePath = UpdatePathOption.ForPath(null);
     private ScmBackmergeModeOption? _selectedBackmergeMode = ScmBackmergeModeOption.ForMode(ScmBackmergeMode.Disabled);
     private ScmAccountModeOption? _selectedAccountMode = ScmAccountModeOption.ForMode(ScmAccountMode.UserAccount);
+    private ScmObservationModeOption? _selectedObservationMode = ScmObservationModeOption.ForMode(ScmObservationMode.InboxPull);
     private ScmTaskCompletionCheckModeOption? _selectedScmTaskCompletionCheckmode = ScmTaskCompletionCheckModeOption.ForMode(ScmTaskCompletionCheckMode.EventDriven);
     private bool _isScmBackmergeDraftActivation;
     private bool _isScmBackmergeAdminMerge;
@@ -109,6 +110,10 @@ public sealed class SettingsViewModel : ViewModelBase, IDisposable
     private string _remoteStatusToken = string.Empty;
     private string _remoteStatusConnectionText = "deaktiviert";
     private bool _isGitHubAppSetupIncomplete;
+    private const string ObservationModeNeutralHint = "Diese App fragt GitHub und andere Anbieter regelmäßig selbst ab. Ereignisse, die zusätzlich über eine GitHub-App eintreffen, werden automatisch nur einmal bearbeitet.";
+    private bool _gitHubAppSetupConfirmed;
+    private string _observationModeHintText = ObservationModeNeutralHint;
+    private bool _isObservationModeWarning;
     private string _gitHubAppSetupStatusText = "Die GitHub-App-Einrichtung wurde noch nicht geprüft.";
     private DatabasePathModeOption? _selectedDatabasePathMode = DatabasePathModeOption.ForMode(DatabasePathMode.Automatic);
     private string? _customDatabasePath;
@@ -204,6 +209,57 @@ public sealed class SettingsViewModel : ViewModelBase, IDisposable
         {
             if (SetProperty(ref _selectedAccountMode, value))
                 OnPropertyChanged(nameof(IsTriggerKeywordVisible));
+        }
+    }
+
+    /// <summary>Feste Auswahlliste der SCM-Beobachtungsmodi (Steuerwert + Anzeige-Label).</summary>
+    public IReadOnlyList<ScmObservationModeOption> ObservationModeOptions => ScmObservationModeOption.All;
+
+    /// <summary>Aktuell ausgewählte Beobachtungsmodus-Option aus <see cref="ObservationModeOptions"/>.</summary>
+    public ScmObservationModeOption? SelectedObservationMode
+    {
+        get => _selectedObservationMode;
+        set
+        {
+            if (SetProperty(ref _selectedObservationMode, value))
+                UpdateObservationModeHint();
+        }
+    }
+
+    /// <summary>Laienverständlicher Erklärtext zum gewählten Beobachtungsmodus und seiner
+    /// derzeitigen Wirksamkeit (bestätigte oder fehlende GitHub-App-Einrichtung).</summary>
+    public string ObservationModeHintText
+    {
+        get => _observationModeHintText;
+        private set => SetProperty(ref _observationModeHintText, value);
+    }
+
+    /// <summary>Ob der Hinweistext eine Warnung darstellt (GitHub-App-Modus ohne bestätigte Einrichtung).</summary>
+    public bool IsObservationModeWarning
+    {
+        get => _isObservationModeWarning;
+        private set => SetProperty(ref _isObservationModeWarning, value);
+    }
+
+    private void UpdateObservationModeHint()
+    {
+        if (SelectedObservationMode?.Mode == ScmObservationMode.GitHubApp)
+        {
+            if (_gitHubAppSetupConfirmed)
+            {
+                IsObservationModeWarning = false;
+                ObservationModeHintText = "Die GitHub-App ist vollständig eingerichtet. Der regelmäßige Abruf durch diese App ist für GitHub abgeschaltet; andere Anbieter (z. B. BitBucket) werden weiterhin regelmäßig abgefragt.";
+            }
+            else
+            {
+                IsObservationModeWarning = true;
+                ObservationModeHintText = "Die GitHub-App-Einrichtung ist noch nicht bestätigt. Der bisherige regelmäßige Abruf bleibt deshalb aktiv, damit keine Ereignisse verloren gehen. Richten Sie die GitHub-App über „GitHub-App einrichten…“ vollständig ein.";
+            }
+        }
+        else
+        {
+            IsObservationModeWarning = false;
+            ObservationModeHintText = ObservationModeNeutralHint;
         }
     }
 
@@ -767,21 +823,25 @@ public sealed class SettingsViewModel : ViewModelBase, IDisposable
         if (result.Success && result.Value is not null)
         {
             var status = result.Value;
+            _gitHubAppSetupConfirmed = status.IsComplete;
             IsGitHubAppSetupIncomplete = !status.IsComplete;
             GitHubAppSetupStatusText = status.IsComplete
                 ? "Die GitHub-App-Anbindung ist auf dem Status-Server vollständig eingerichtet."
                 : status.TotalCount == 0
                     ? "Auf dem Status-Server ist noch keine GitHub-App eingerichtet."
                     : "Die GitHub-App-Anbindung auf dem Status-Server ist unvollständig.";
+            UpdateObservationModeHint();
             return;
         }
 
         // Ein unbekannter oder nicht abfragbarer Serverzustand wird nicht fälschlich als
         // unvollständige GitHub-App-Konfiguration markiert; der Hinweis erklärt stattdessen,
         // warum der Status gerade nicht festgestellt werden kann.
+        _gitHubAppSetupConfirmed = false;
         IsGitHubAppSetupIncomplete = false;
         GitHubAppSetupStatusText = result.ErrorMessage
             ?? "Der Einrichtungsstatus der GitHub-App kann derzeit nicht abgefragt werden.";
+        UpdateObservationModeHint();
     }
 
     private async Task LoadAsync(CancellationToken ct)
@@ -879,6 +939,7 @@ public sealed class SettingsViewModel : ViewModelBase, IDisposable
             // auf dem Stand der verworfenen Auswahl.
             SelectedBackmergeMode = ScmBackmergeModeOption.ForMode(await _settingService.GetScmBackmergeModeAsync(ct));
             SelectedAccountMode = ScmAccountModeOption.ForMode(await _settingService.GetScmAccountModeAsync(ct));
+            SelectedObservationMode = ScmObservationModeOption.ForMode(await _settingService.GetScmObservationModeAsync(ct));
             SelectedScmTaskCompletionCheckmode = ScmTaskCompletionCheckModeOption.ForMode(
                 await _settingService.GetScmTaskCompletionCheckModeAsync(ct));
             IsScmBackmergeDraftActivation = await _settingService.GetScmBackmergeDraftActivationAsync(ct);
@@ -944,6 +1005,12 @@ public sealed class SettingsViewModel : ViewModelBase, IDisposable
             if (SelectedAccountMode is not { Mode: var accountMode })
             {
                 ErrorMessage = "Der ausgewählte Überwachungsmodus ist ungültig.";
+                return;
+            }
+
+            if (SelectedObservationMode is not { Mode: var observationMode })
+            {
+                ErrorMessage = "Der ausgewählte Beobachtungsmodus ist ungültig.";
                 return;
             }
 
@@ -1021,6 +1088,7 @@ public sealed class SettingsViewModel : ViewModelBase, IDisposable
                 await _projectService.SetIssuePreparationEnabledAsync(repositoryEntry.Repository.Id, repositoryEntry.IsSelected, ct);
             await _settingService.SetScmBackmergeModeAsync(backmergeMode, ct);
             await _settingService.SetScmAccountModeAsync(accountMode, ct);
+            await _settingService.SetScmObservationModeAsync(observationMode, ct);
             await _settingService.SetScmTaskCompletionCheckModeAsync(checkMode, ct);
             await _settingService.SetScmBackmergeDraftActivationAsync(IsScmBackmergeDraftActivation, ct);
             await _settingService.SetScmBackmergeAdminMergeAsync(IsScmBackmergeAdminMerge, ct);

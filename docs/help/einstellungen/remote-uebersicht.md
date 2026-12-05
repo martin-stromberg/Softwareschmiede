@@ -41,6 +41,17 @@ erforderlich; die Abholung folgt dem vorhandenen Schalter der SCM-Ereignisüberw
    der normalen SCM-Ereignisübersicht und werden dort wie andere SCM-Ereignisse
    verarbeitet; Aufträge anderer Instanzen oder Repositories gibt sie wieder frei.
 
+## Beobachtungsweg für GitHub-Ereignisse
+
+Die Auswahl **„Beobachtungsweg für GitHub-Ereignisse"** im selben Abschnitt legt fest, wie GitHub-Ereignisse diese App erreichen:
+
+| Einstellung | Bedeutung |
+|-------------|-----------|
+| **„Bisheriger Abruf (diese App fragt GitHub regelmäßig ab)"** | Voreinstellung und bisheriges Verhalten: Die App beobachtet die registrierten Repositories selbst im Poll-Rhythmus. |
+| **„GitHub-App (GitHub meldet neue Ereignisse sofort)"** | GitHub meldet Ereignisse über die eingerichtete GitHub-App an den Status-Server; die App holt sie dort ab. |
+
+Die Umstellung ist bewusst abgesichert: Der regelmäßige Abruf für GitHub wird erst abgeschaltet, wenn der Status-Server die App-Einrichtung als vollständig bestätigt. Solange das nicht der Fall ist — oder der Server nicht erreichbar ist — bleibt der bisherige Abruf automatisch aktiv, und der Hinweistext unter der Auswahl warnt verständlich. Treffen Ereignisse in der Übergangszeit über beide Wege ein, werden sie automatisch nur einmal bearbeitet. BitBucket und andere Anbieter bleiben von der Auswahl unberührt; auch das Auslösen per Trigger-Keyword oder Erwähnung funktioniert in beiden Einstellungen gleich.
+
 ## GitHub-App einrichten
 
 Wenn der Status-Server GitHub-Webhooks auswerten soll, kann die dazugehörige GitHub App direkt aus diesem Einstellungsabschnitt vorbereitet werden. Öffnen Sie dazu **„GitHub-App einrichten…“**. Der Wizard verwendet dieselbe Server-URL und dasselbe Relay-Token wie die Remote-Übersicht; beide müssen vorher eingegeben und gespeichert sein.

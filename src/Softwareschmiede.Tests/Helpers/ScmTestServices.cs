@@ -68,6 +68,8 @@ internal static class ScmTestServices
         services.AddSingleton<ScmStartSlotReservationPool>();
         services.AddScoped<ScmEventExecutionLimitService>();
         services.AddScoped<ScmEventTaskResolver>();
+        services.AddScoped<IGitHubAppAdminService, FakeGitHubAppAdminService>();
+        services.AddScoped<ScmObservationModeService>();
         services.AddScoped<ScmWorkOrderEventIngestionService>();
         services.AddScoped<ScmIssuePreparationService>();
         services.AddScoped<ScmBackmergeService>();

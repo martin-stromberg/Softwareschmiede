@@ -24,3 +24,13 @@ Branch: `task/issue-511-cb07db64f3514adeb2649e71d18e7e2e-ueberwachung-von-github
 | [ ] | 12c | Release Notes aktualisieren | `docs/RELEASE_NOTES.md` |
 | [ ] | – | Feature-Verzeichnis löschen | – |
 | [ ] | – | Commit durchführen | – |
+
+## Abschlussstand (Lifecycle-Ende)
+
+- [x] Implementierung (Enum, Settings, Moduslogik, Monitoring-Gating, UI)
+- [x] Unit-/Integrationstests Dedup + Moduslogik (15 neue Tests, grün)
+- [x] Voller Build + stabile Testlane (3210/3210)
+- [x] E2E-Nachweis inkl. Screenshot-Sichtprüfung
+- [x] Plan-Review, Usability-Review, Code-Review (alle ohne verbleibende Mängel)
+- [x] Doku (anwender/technisch/remote-übersicht), README, Release Notes
+- [x] Format-Check sauber
