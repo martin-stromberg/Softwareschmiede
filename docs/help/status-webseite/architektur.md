@@ -7,15 +7,18 @@
 | Komponente | Typ | Rolle |
 |------------|-----|-------|
 | `Program` | Composition Root | DI-Registrierung (EF Core, Identity, Cookie-Auth, Antiforgery, Forwarded Headers) und Middleware-Pipeline |
-| `StatusServerDbContext` | EF-Core-Kontext (`IdentityDbContext`) | Persistenz von Benutzern/Rollen (Identity-Schema), `RelayTokens`, `ServerSettings` in `data/statusserver.db` |
+| `StatusServerDbContext` | EF-Core-Kontext (`IdentityDbContext`) | Persistenz von Benutzern/Rollen (Identity-Schema), `RelayTokens`, `ServerSettings` und nicht geheimen `GitHubAppConnections`-Metadaten in `data/statusserver.db` |
 | `StatusServerDatabaseInitializer` | interner Initializer | Migrationen + Rollen-Seeding beim Start |
-| `AuthEndpoints` / `AdminEndpoints` | Minimal-API-Endpunkte | Registrierung, Login/Logout, Profil; Admin-Verwaltung Benutzer/Tokens/Einstellungen |
+| `AuthEndpoints` / `AdminEndpoints` / `GitHubAppAdminEndpoints` | Minimal-API-Endpunkte | Registrierung, Login/Logout, Profil; HTML-Admin-Verwaltung Benutzer/Tokens/Einstellungen; JSON-Admin-API für GitHub-App-Anbindungen |
 | `EndpointSecurityExtensions` | interne Helfer | `RequireAntiforgery`-Filter (CSRF aller POST-Routen), `BuildUserContextAsync` |
 | `StatusServerCookieEvents` | `CookieAuthenticationEvents` | Sitzungsdauer beim Ausstellen/Erneuern, Deaktivierungs-Prüfung und Rollen-Claim-Abgleich je Request, Setup-aware Umleitung |
 | `UserAdminService` | Scoped-Service (Transaction Script) | Benutzeroperationen inkl. Letzter-Admin-Schutz und `SetupCompleted`-Guard |
-| `RelayTokenService` / `RelayTokenValidator` | Scoped-Services | Token-Erzeugung (Hash-only), Widerruf; Prüfung eingehender `/relay`-Verbindungen |
+| `RelayTokenService` / `RelayTokenValidator` | Scoped-Services | Token-Erzeugung (Hash-only), Widerruf; Prüfung eingehender `/relay`-Verbindungen und der GitHub-App-Admin-API |
 | `RelayTokenPlaintextStore` | Singleton | Single-Use-Puffer für die Einmal-Anzeige des Token-Klartexts (2 min TTL) |
 | `ServerSettingsService` | Scoped-Service | `SessionDurationMinutes` und die Update-Einstellungen (`UpdateChannel`, `UpdateAutomationMode`, `UpdateInstallTime`) aus `ServerSettings` |
+| `ProtectedSecretStorage` | Singleton | AES-256-GCM-verschlüsselte Ablage geheimer Werte in separater `secrets.db` außerhalb der regulären Datenbank; Master-Schlüssel aus `SecretStorage:MasterKey` oder zugriffsgeschützter `master.key` |
+| `GitHubAppConnectionService` | Scoped-Service | CRUD und Vollständigkeitsstatus der GitHub-App-Anbindungen; trennt Metadaten (SQLite) und Geheimnisse (SecretStorage), serverinterne Secret-Bereitstellung |
+| `GitHubAppAuthService` | Typed HttpClient-Service | Erzeugt RS256-App-JWTs und bezieht GitHub-Installations-Zugriffstoken über `POST /app/installations/{id}/access_tokens` |
 | `AuthPagesComposer` / `AdminPagesComposer` / `PageShell` | statische Renderer | Serverseitig gerenderte, JS-freie HTML-Seiten (inkl. Update-Sektion und Neustart-Ergebnisseite) |
 | `StatusRelayHub` | SignalR-Hub | Annahme der Snapshots; Token-Prüfung im `OnConnectedAsync` |
 | `StatusServerUpdateService` | Scoped-Service (Adapter `Update/`) | Admin-Aktionen über `IAutoUpdateOrchestrator`: Status, Einstellungen anwenden, manueller Check/Download/Install (Enabled-Override), Lock-Reset |
@@ -58,6 +61,14 @@
 3. **Snapshots:** App-Instanz → `wss://…/relay?access_token=…` →
    `RelayTokenValidator` (DB-Hash-Lookup) → `StatusRelayHub` →
    `InstanceSnapshotCache` (im Arbeitsspeicher).
+4. **GitHub-App-Anbindungen:** Bearer-authentifizierter JSON-Aufruf →
+   Endpoint-Filter mit `RelayTokenValidator` → `GitHubAppConnectionService` →
+   Metadaten in `GitHubAppConnections` plus AES-256-GCM-verschlüsselte
+   Private Keys/Webhook Secrets in `data/secrets/secrets.db`. Statusabfragen
+   prüfen die integritätsgesicherte Lesbarkeit, ohne Geheimnisinhalte
+   zurückzugeben. Für GitHub-Zugriffe entschlüsselt `GitHubAppAuthService`
+   den Private Key ausschließlich serverintern, erzeugt ein RS256-App-JWT und
+   bezieht damit ein flüchtiges Installations-Zugriffstoken.
 4. **Update:** Admin-POST → `StatusServerUpdateService` →
    `IAutoUpdateOrchestrator` → `IAutoUpdateSource` (GitHub Releases bzw.
    LocalFolder) → Download+Verifikation in `updates/` → detached
@@ -90,6 +101,13 @@ graph TD
     ORCH --> SK[Detached Install-Skript]
     SUS --> OPT[AutoUpdateOptions]
     SSS --> OPT
+    Wizard[Spaeterer WPF-Wizard] -->|Bearer Relay-Token| GAE[GitHubAppAdminEndpoints]
+    GAE --> RTV
+    GAE --> GACS[GitHubAppConnectionService]
+    GACS --> DB
+    GACS --> SEC[( verschluesselte SQLite data/secrets/secrets.db )]
+    GAA[GitHubAppAuthService] --> GACS
+    GAA --> GHAPI[(GitHub API)]
 ```
 
 ## Skalierung und Zuverlässigkeit

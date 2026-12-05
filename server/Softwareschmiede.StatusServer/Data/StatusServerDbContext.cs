@@ -28,6 +28,9 @@ public sealed class StatusServerDbContext : IdentityDbContext<ApplicationUser, I
     /// <summary>Admin-konfigurierbare Server-Einstellungen.</summary>
     public DbSet<ServerSetting> ServerSettings => Set<ServerSetting>();
 
+    /// <summary>Nicht geheime Metadaten der verwalteten GitHub-App-Anbindungen.</summary>
+    public DbSet<GitHubAppConnection> GitHubAppConnections => Set<GitHubAppConnection>();
+
     /// <inheritdoc/>
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -54,6 +57,15 @@ public sealed class StatusServerDbContext : IdentityDbContext<ApplicationUser, I
             e.HasKey(s => s.Key);
             e.Property(s => s.Key).HasMaxLength(100);
             e.Property(s => s.Value).HasMaxLength(500);
+        });
+
+        modelBuilder.Entity<GitHubAppConnection>(e =>
+        {
+            e.HasKey(c => c.Id);
+            e.Property(c => c.Name).HasMaxLength(200);
+            e.HasIndex(c => c.AppId);
+            e.Property(c => c.CreatedUtc).HasConversion(UnixMillisConverter);
+            e.Property(c => c.UpdatedUtc).HasConversion(UnixMillisConverter);
         });
     }
 }

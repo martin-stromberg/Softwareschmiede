@@ -6,7 +6,8 @@
 
 Alle Entitäten liegen in der SQLite-Datenbank `data/statusserver.db` unter dem
 `StatusServerDbContext` (`IdentityDbContext<ApplicationUser, IdentityRole, string>`,
-Migrationen `20261127095016_InitialCreate`, `20261128095408_UserTheme`).
+Migrationen `20261127095016_InitialCreate`, `20261128095408_UserTheme`,
+`20261205075817_GitHubAppConnections`).
 `DateTimeOffset`-Spalten werden als Unix-Millisekunden (`long`) persistiert,
 damit SQLite-Sortierungen stimmen (Konvention des `SoftwareschmiedeDbContext`).
 
@@ -54,6 +55,32 @@ Erst-Registrierung) sowie die Update-Einstellungen `UpdateChannel`
 Default `03:00`) — fehlende oder korrupte Werte fallen beim Lesen auf die
 jeweiligen Defaults zurück.
 
+### `GitHubAppConnection` (Tabelle `GitHubAppConnections`)
+
+Nicht geheime Metadaten einer verwalteten GitHub-App-Anbindung. Private Key und
+Webhook Secret sind bewusst **nicht** Teil dieser Tabelle.
+
+| Eigenschaft | Typ | Beschreibung |
+|-------------|-----|--------------|
+| `Id` | Guid (PK) | serverseitig vergebene eindeutige Anbindungs-Id; auch bei mehrfach verwendeter `AppId` unterscheidbar |
+| `Name` | string (max 200) | Anzeigename der Anbindung |
+| `AppId` | long, Index nicht eindeutig | numerische GitHub-App-ID |
+| `CreatedUtc` | DateTimeOffset (Unix-ms) | Anlagezeitpunkt |
+| `UpdatedUtc` | DateTimeOffset (Unix-ms) | letzter Aktualisierungszeitpunkt |
+
+### SecretStorage (separate Datei `data/secrets/secrets.db`)
+
+Geheimnisse der GitHub-App-Anbindungen liegen nicht in `statusserver.db`,
+sondern in einer separaten SQLite-Datei im zugriffsgeschützten
+SecretStorage-Verzeichnis. Jeder Eintrag wird mit AES-256-GCM verschlüsselt;
+persistiert werden nur logischer Schlüssel, Nonce, Ciphertext,
+Authentication-Tag und Aktualisierungszeitpunkt (`SecretEntries`). Die logischen
+Schlüssel folgen dem Muster `github-app/{anbindungs-id}/private-key` bzw.
+`…/webhook-secret`. Der 256-Bit-Master-Schlüssel stammt aus
+`SecretStorage:MasterKey` oder aus der separaten Datei `master.key`; Klartext-
+Geheimnisse werden nirgendwo persistiert und nicht über die Admin-API
+zurückgegeben.
+
 Übrige Tabellen (`AspNetUserClaims`, `AspNetUserLogins`, `AspNetUserTokens`,
 `AspNetRoleClaims`) gehören zum Identity-Schema und tragen keine
 feature-eigenen Felder.
@@ -94,5 +121,12 @@ erDiagram
     ServerSettings {
         string Key PK
         string Value
+    }
+    GitHubAppConnections {
+        guid Id PK
+        string Name
+        long AppId
+        long CreatedUtc_unix_ms
+        long UpdatedUtc_unix_ms
     }
 ```

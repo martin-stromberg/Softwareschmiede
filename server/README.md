@@ -20,6 +20,7 @@ Identity + SQLite).
 | `GET /profile`, `POST /profile/password`, `POST /profile/theme` | Eigenes Profil / Passwort ändern / Anzeige-Theme wählen | angemeldet |
 | `GET /access-denied` | Hinweisseite bei fehlender Berechtigung (z. B. `Ueberwacher` auf Admin-URLs) | anonym |
 | `/admin/users`, `/admin/tokens`, `/admin/settings` | Verwaltungs-UI (Benutzer, Relay-Tokens, Sitzungsdauer, Updates) | Stufe `Administration` |
+| `/api/admin/github-apps` | Maschinelle Verwaltung der GitHub-App-Anbindungen (CRUD + Status, JSON; keine Server-UI) | Relay-Token (`Authorization: Bearer …`) |
 
 ## Erststart (Setup)
 
@@ -99,6 +100,8 @@ erzeugt (kein Dev-Fallback mehr).
 | `GitHub` | `CacheTtlSeconds` | Mindestabstand zwischen GitHub-Abrufen; ETag/304 wird zusätzlich genutzt |
 | `Page` | `RefreshSeconds` | Meta-Refresh-Intervall der HTML-Seite |
 | `Data` | `DatabasePath` | Interner Override für den SQLite-Pfad (Default `<ContentRoot>/data/statusserver.db`); primär für Tests gedacht |
+| `Data` | `SecretsDirectory` | Verzeichnis des verschlüsselten SecretStorage (Default `<Verzeichnis der StatusServer-DB>/secrets`, also regulär `<ContentRoot>/data/secrets`) |
+| `SecretStorage` | `MasterKey` | Optionaler Base64-kodierter 32-Byte-AES-256-Schlüssel; ohne Angabe wird `master.key` im Secrets-Verzeichnis erzeugt/gelesen |
 | (top-level) | `PathBase` | Optionaler URL-Unterpfad-Präfix für den Betrieb hinter einem pfadbasierten Reverse Proxy (z. B. `/status` statt eigener Subdomain/Domain-Root); Default leer = unverändertes Verhalten. Siehe Abschnitt „PathBase-Betrieb" unten. |
 
 Die früheren Einträge `Relay:Tokens`, `Relay:DevToken`, `Page:Username` und
@@ -108,6 +111,66 @@ nicht; alte Einträge werden ignoriert.
 
 Das optionale `GitHub:Token` nicht ins Repo einchecken — per Umgebungsvariable
 oder User-Secrets setzen, z. B. `export GitHub__Token="github_pat_..."`.
+
+## GitHub-App-Anbindungen (Admin-API und SecretStorage)
+
+Der Server kann mehrere extern in GitHub registrierte GitHub Apps als Anbindungen
+verwalten. Er legt oder verändert dabei **keine** App-Objekte bei GitHub; verwaltet
+werden ausschließlich die lokal benötigten Anbindungsdaten Name, App-ID, Private Key
+und Webhook Secret. Eine allgemeine Server-Admin-UI dafür existiert bewusst nicht —
+der vorgesehene Nutzer ist später der Einrichtungs-Wizard der WPF-Anwendung.
+
+Alle Endpunkte unter `/api/admin/github-apps` verwenden dasselbe maschinelle
+Relay-Token-Verfahren wie `/relay`, jedoch ausschließlich als
+`Authorization: Bearer <token>`; anders als beim SignalR-Relay werden Query-Tokens
+hier bewusst nicht akzeptiert, damit sie nicht in URLs oder Proxy-Logs landen.
+Unbekannte oder widerrufene Tokens erhalten
+`401 Unauthorized`. Die API liefert niemals Private Keys oder Webhook Secrets zurück.
+
+| Methode/Pfad | Zweck |
+|--------------|-------|
+| `GET /api/admin/github-apps` | Alle Anbindungen mit Metadaten und Vollständigkeitsflags listen |
+| `POST /api/admin/github-apps` | Anbindung anlegen (`name`, `appId`, `privateKey`, `webhookSecret`) |
+| `GET /api/admin/github-apps/{id}` | Eine Anbindung lesen (ohne Geheimnisinhalte) |
+| `PUT /api/admin/github-apps/{id}` | Anbindung vollständig aktualisieren; Private Key und Webhook Secret werden ersetzt |
+| `DELETE /api/admin/github-apps/{id}` | Anbindung inklusive ihrer gespeicherten Geheimnisse entfernen |
+| `GET /api/admin/github-apps/status` | Gesamtstatus (`totalCount`, `completeCount`, `incompleteCount`, `isComplete`) samt Einzelstatus |
+| `GET /api/admin/github-apps/{id}/status` | Einzelstatus (`hasPrivateKey`, `hasWebhookSecret`, `isComplete`; vorhandene Einträge müssen zusätzlich mit dem aktuellen Master-Schlüssel integritätsgesichert lesbar sein) |
+
+Die serverseitige `id` ist eine neu vergebene GUID und damit auch dann eindeutig,
+wenn dieselbe GitHub-App-ID mehrfach verwaltet wird (z. B. für mehrere Installationen
+derselben App). Die App-ID ist bewusst nicht eindeutig.
+
+### Schutzform der Geheimnisse
+
+Die reguläre SQLite-Datenbank `statusserver.db` enthält nur nicht geheime Metadaten
+(`GitHubAppConnections`: Id, Name, App-ID, Zeitstempel). Private Key und Webhook
+Secret werden dagegen mit **AES-256-GCM** verschlüsselt in einer separaten SQLite-
+Datei `secrets.db` im SecretStorage-Verzeichnis abgelegt. Dadurch tauchen sie weder
+in Tabellen der regulären Datenbank noch in einer Sicherung allein dieser Datenbank
+im Klartext auf; selbst die Secret-Datenbank enthält nur Nonce, Ciphertext und
+Authentication-Tag.
+
+Der Master-Schlüssel ist ein 256-Bit-Schlüssel und wird bevorzugt als Base64-Wert
+über die Konfiguration/Umgebungsvariable `SecretStorage__MasterKey` bereitgestellt
+(niemals ins Repository einchecken). Ohne diese Konfiguration erzeugt der Server beim
+ersten Start `master.key` im SecretStorage-Verzeichnis. Das Verzeichnis wird beim
+Start auf das aktuelle Serverkonto beschränkt (Windows: vererbungsgeschützte ACL mit
+Vollzugriff nur für dieses Konto; Unix: `0700`); eine erzeugte Schlüsseldatei erhält
+zusätzlich besitzerexklusive Rechte (Unix: `0600`). Beim
+Standardpfad liegt es unter `data/secrets` und wird damit vom Update-Schutz für
+`data/*` mit erfasst. Ein Backup des gesamten Datenverzeichnisses enthält die
+Geheimnisse nur verschlüsselt; für die Wiederherstellung werden `secrets.db` und
+Master-Schlüssel gemeinsam benötigt.
+
+### GitHub-App-Authentifizierung
+
+Serverintern erzeugt `GitHubAppAuthService` aus App-ID und Private Key ein
+RS256-signiertes App-JWT (GitHub-konforme `iat`/`exp`/`iss`-Claims) und kann damit
+per `POST /app/installations/{installationId}/access_tokens` ein Installations-
+Zugriffstoken beziehen. Diese Tokens werden nicht persistiert und sind kein Bestandteil
+der Admin-API-Antworten. Die bisherige read-only PAT-Statusaggregation unter
+`GitHub:Token` bleibt davon unberührt.
 
 ### Token-Einrichtung und -Rotation
 
