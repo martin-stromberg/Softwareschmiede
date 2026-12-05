@@ -6,8 +6,9 @@
 
 Der Status-Server exponiert die HTML-Status-Seite, eine JSON-Sicht, den
 SignalR-Relay-Hub für App-Instanzen, die serverseitig gerenderten
-Authentifizierungs- und Verwaltungs-Endpunkte sowie eine schlanke maschinelle
-JSON-Admin-API für GitHub-App-Anbindungen. Für die Benutzerverwaltung gibt es
+Authentifizierungs- und Verwaltungs-Endpunkte, eine schlanke maschinelle
+JSON-Admin-API für GitHub-App-Anbindungen sowie die versionierte HTTP-Pull-
+Abholschnittstelle für SCM-Arbeitsaufträge. Für die Benutzerverwaltung gibt es
 weiterhin keine separate REST-API — diese Verwaltungsaktionen laufen über
 HTML-Formulare.
 
@@ -18,6 +19,7 @@ HTML-Formulare.
 | `/`, `/status.json`, `/profile`, `/logout`, `/admin/*` | Identity-Anwendungs-Cookie (Policy `PageAccess` = Rollen `Administration` oder `Ueberwacher`; `/admin/*` zusätzlich Policy `AdminOnly`) |
 | `/relay` (SignalR-Hub) | Relay-Token im Query-Parameter `access_token`, bei Nicht-WebSocket-Transporten als `Authorization: Bearer <token>` — geprüft gegen die Datenbank (SHA-256-Hash, nicht widerrufen) |
 | `/api/admin/github-apps` | Relay-Token ausschließlich als `Authorization: Bearer <token>` — gleiche Hash-/Widerrufsprüfung; Query-Tokens werden hier nicht akzeptiert |
+| `/api/scm/work-orders/v1/*` | Relay-Token als `Authorization: Bearer <token>` oder wie am Relay als `access_token`-Query — gleiche Hash-/Widerrufsprüfung, kein Identity-Cookie und kein Antiforgery |
 | `POST /api/github-apps/{id}/webhook` | anonym, ausschließlich GitHub-HMAC-SHA256-Signatur `X-Hub-Signature-256` mit dem Webhook Secret dieser Anbindung |
 | `/register`, `/login`, `/access-denied` | anonym |
 
@@ -153,6 +155,51 @@ freigegebenen Ereignissen `issues.opened`, `issue_comment.created` und
 `ScmEventObservation` enthält. Andere Aktionen erzeugen bewusst nur den Rohbeleg.
 Fehlende Installation↔Repository-Zuordnungen oder unvollständige unterstützte
 Payloads verhindern die durable Annahme und führen zu 500/Neuzustellung.
+
+### SCM-Arbeitsauftrags-Pull-API (`/api/scm/work-orders/v1`)
+
+**Beschreibung:** Maschinen-zu-Maschinen-Abholschnittstelle für Softwareschmiede-
+Instanzen. Die Richtung ist ausschließlich Pull durch die App; der Server muss die
+App nie aktiv erreichen. Die API ist über die Pfadversion `v1` sowie das in
+Antworten mitgeführte `protocolVersion` (`ScmWorkOrderPullProtocolVersion.Current`,
+aktuell `1`) versioniert. Auftragsinhalte werden typisiert als generische
+`ScmEventObservation` aus dem geteilten SCM-Modell übertragen — nicht als
+GitHub-spezifische Rohpayload und nicht als serverseitiger Entitätstyp.
+
+**Authentifizierung:** Relay-Token als `Authorization: Bearer <token>` oder
+`access_token`-Query. Fehlende, unbekannte oder widerrufene Tokens erhalten
+`401 Unauthorized`. Ein Identity-Cookie der Statuswebseite berechtigt nicht;
+Antiforgery ist für diese JSON-Maschinenschnittstelle nicht vorgesehen.
+
+| Methode/Pfad | Zweck | Erfolg | Konflikt/Fehler |
+|--------------|-------|--------|-----------------|
+| `GET /api/scm/work-orders/v1/pending?maxCount={n}` | Fällige, nicht aktiv reservierte Aufträge listen; abgelaufene Running-Leases gelten wieder als abholbar | 200 `ScmWorkOrderPendingResponse` mit `protocolVersion` und `orders`; ohne Aufträge leere Liste | 401 ohne gültiges Token; `maxCount` wird serverseitig auf 1–50 begrenzt (Default 10) |
+| `POST /api/scm/work-orders/v1/{orderId}/claims` | Auftrag atomar reservieren oder die eigene Lease verlängern | 200 `ScmWorkOrderClaimResponse` mit `claimed=true`, vollständigem Auftrag und `leaseUntilUtc` | 404 bei unbekannter Id; 409 mit `claimed=false` und ohne Auftrag bei aktiver fremder Lease oder noch nicht fälligem Retry; 400 bei ungültiger `instanceId`/Lease-Dauer |
+| `POST /api/scm/work-orders/v1/{orderId}/claims/release` | Eigene Reservierung ohne Endstatus wieder freigeben | 200 `ScmWorkOrderReleaseResponse` mit `released=true` | 409 bei fremder/fehlender Lease; 400 bei ungültiger `instanceId` |
+| `POST /api/scm/work-orders/v1/{orderId}/completion` | Endmeldung `Completed` oder `Failed` der reservierenden Instanz übermitteln | 200 `ScmWorkOrderCompletionResponse` mit `accepted=true` und resultierendem `orderStatus` | 409 bei fremder/fehlender Lease oder nicht mehr laufendem Auftrag; 400 bei ungültiger Anfrage, bei `Failed` ohne `error` |
+
+**Claim-Request:** `{ "instanceId": "instanz-id", "leaseDurationSeconds": 60 }`.
+`instanceId` ist die eindeutige Instanzkennung der Softwareschmiede (1–200
+Zeichen); die Lease-Dauer muss zwischen 1 und 86400 Sekunden liegen. Das empfohlene
+spätere Client-Abrufintervall von 30–60 Sekunden wird serverseitig nicht erzwungen.
+
+**Completion-Request:** `{ "instanceId": "instanz-id", "status": "Completed", "error": null }`
+bzw. `{ "instanceId": "instanz-id", "status": "Failed", "error": "Diagnose" }`.
+`status` wird als JSON-String übertragen. Bei `Failed` ist `error` Pflicht; der
+Server entscheidet anhand der bestehenden Retry-Staffel, ob der Auftrag erneut
+`Pending` wird oder nach der Maximalversuchszahl dauerhaft `Failed` endet.
+
+**Atomarität:** Die Reservierung und die Endstatus-/Retry-Umschaltungen laufen als
+einzelne owner-gebundene SQL-Updates. Zwei parallele Claims desselben Auftrags —
+auch aus unterschiedlichen Softwareschmiede-Instanzen — haben daher genau einen
+Gewinner; der Verlierer erhält 409 ohne Auftragsdaten. Nach Lease-Ablauf darf eine
+andere Instanz übernehmen; danach sind Rückmeldungen des früheren Besitzers
+wirkungslos.
+
+**Leerabruf:** Ein Poll ohne offene Aufträge ist eine einzelne begrenzte,
+indexgestützte SQLite-Abfrage und erzeugt keine Hintergrundarbeit, keine
+Writes und keine zusätzlichen Server-Ressourcen je Auftrag.
+
 
 ### `GET`/`POST /register`
 

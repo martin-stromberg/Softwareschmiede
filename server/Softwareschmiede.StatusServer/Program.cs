@@ -202,6 +202,7 @@ app.MapAuthEndpoints();
 app.MapAdminEndpoints();
 app.MapGitHubAppAdminEndpoints();
 app.MapGitHubWebhookEndpoints();
+app.MapScmWorkOrderEndpoints();
 
 app.MapGet("/", async (
     HttpContext httpContext,

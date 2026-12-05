@@ -162,7 +162,7 @@ Softwareschmiede-Instanz und kennt nur die Transportzustände `Pending`,
 werden bewusst nicht abgebildet.
 
 **Bedingungen:** Reservierungen sind owner- und lease-gebunden und werden als
-atomares SQL-UPDATE vorbereitet. Fehlgeschlagene Verarbeitungen werden nach
+atomares SQL-UPDATE ausgeführt. Fehlgeschlagene Verarbeitungen werden nach
 30 s/2 min/10 min/30 min plus begrenztem Jitter erneut fällig; nach acht
 Fehlversuchen ist der Auftrag dauerhaft `Failed` und behält eine gekürzte
 Diagnose. Aufträge in einem Endstatus werden 30 Tage nach ihrem Endzeitpunkt
@@ -170,10 +170,40 @@ entfernt.
 
 **Umsetzung:** `ScmWorkOrderStore`, `ScmWorkOrderRetentionBackgroundService`.
 
+## SCM-Arbeitsaufträge: Pull-Lease schützt vor paralleler Bearbeitung
+
+**Beschreibung:** Die Abholung ist ein HTTP-Pull der Softwareschmiede; der
+StatusServer initiiert niemals eine Verbindung zur App. Ein gelisteter Auftrag
+ist noch nicht reserviert — erst der Claim ist die atomare Übergabe. Zwei
+parallele Claims desselben Auftrags haben deshalb unabhängig von der Zahl der
+App-Instanzen genau einen Gewinner. Der Verlierer erhält 409 ohne Auftragsdaten.
+
+**Bedingungen:**
+- Alle Pull-Operationen verlangen ein gültiges, nicht widerrufenes Relay-Token;
+  das Identity-Cookie der Statuswebseite ist für diese Maschinenschnittstelle
+  nicht relevant.
+- Eine Lease besitzt eine begrenzte Laufzeit. Nach ihrem Ablauf darf eine andere
+  Instanz denselben Auftrag übernehmen; der bisherige Besitzer verliert damit
+  das Recht auf Freigabe oder Endmeldung.
+- Derselbe Claim-Endpunkt erneuert die Lease des aktuellen Besitzers. Ein
+  explizites Release stellt den Auftrag ohne Versuchszähler wieder auf
+  `Pending`.
+- Endmeldungen sind owner- und zustandsgebunden. `Failed` benötigt eine
+  Diagnose; der Server entscheidet nach der Retry-Staffel, ob der Auftrag
+  erneut fällig wird oder dauerhaft fehlschlägt.
+- Die übertragenen Auftragsdaten sind das versionierte geteilte Vertragsmodell
+  mit generischer `ScmEventObservation`; GitHub-spezifische Rohpayloads werden
+  nicht ausgeliefert.
+
+**Umsetzung:** `ScmWorkOrderEndpoints`, `ScmWorkOrderStore.TryReserveAsync`,
+`ReleaseAsync`, `MarkCompletedAsync`, `RecordFailureAsync`,
+`src/Softwareschmiede.StatusContracts/ScmWorkOrderPullContracts.cs`.
+
 ## Relay-Token: Klartext einmal, Hash immer
 
 **Beschreibung:** Ein Relay-Token berechtigt bis zum Widerruf zum
-Verbindungsaufbau auf `/relay`; gespeichert wird ausschließlich der
+Verbindungsaufbau auf `/relay` sowie zur Nutzung der maschinellen GitHub-App-
+Admin- und SCM-Arbeitsauftrags-Pull-APIs; gespeichert wird ausschließlich der
 SHA-256-Hash.
 
 **Bedingungen:**

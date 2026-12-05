@@ -22,6 +22,7 @@ Identity + SQLite).
 | `/admin/users`, `/admin/tokens`, `/admin/settings` | Verwaltungs-UI (Benutzer, Relay-Tokens, Sitzungsdauer, Updates) | Stufe `Administration` |
 | `/api/admin/github-apps` | Maschinelle Verwaltung der GitHub-App-Anbindungen (CRUD + Status, JSON; keine Server-UI) | Relay-Token (`Authorization: Bearer …`) |
 | `POST /api/github-apps/{id}/webhook` | Öffentlicher Empfang von GitHub-Webhooks einer konkreten Anbindung | anonym, ausschließlich HMAC-Signatur `X-Hub-Signature-256` |
+| `/api/scm/work-orders/v1` | Versionierte HTTP-Pull-Abholung und Statusrückmeldung von SCM-Arbeitsaufträgen | Relay-Token (`Authorization: Bearer …` oder `access_token`-Query) |
 
 ## Erststart (Setup)
 
@@ -248,14 +249,38 @@ Repositories mehrerer Apps/Installationen werden daher niemals zu einem Auftrag
 zusammengefasst. Eine neue Delivery desselben fachlichen Inhaltsstands erzeugt
 einen Rohbeleg, aber keinen zweiten Auftrag.
 
-Der `ScmWorkOrderStore` ist bewusst frei von GitHub-Typen. Er bereitet die spätere
-Abholschnittstelle vor, ohne sie bereits als HTTP-API anzubieten:
+Der `ScmWorkOrderStore` ist bewusst frei von GitHub-Typen.
 `TryReserveAsync` reserviert fällige Aufträge über ein einzelnes atomares
-SQL-UPDATE owner- und lease-gebunden. Fehler werden mit 30 s/2 min/10 min/30 min
-plus 0–3 s Jitter erneut fällig; nach acht Fehlversuchen ist der Auftrag dauerhaft
-`Failed` samt gekürzter Diagnose. Ein Hintergrunddienst entfernt Aufträge in einem
-Endstatus 30 Tage nach dem Endzeitpunkt. Der Puffer benötigt zu keinem Zeitpunkt
-eine verbundene Softwareschmiede-Instanz.
+SQL-UPDATE owner- und lease-gebunden; `ListAvailableAsync` liefert fällige oder
+abgelaufen reservierte Aufträge als begrenzte Lesefrage, `ReleaseAsync` gibt eine
+eigene Lease wieder frei. `MarkCompletedAsync` und `RecordFailureAsync` schalten
+die Endmeldung ebenfalls in einzelnen atomaren owner-gebundenen Updates um.
+Fehler werden mit 30 s/2 min/10 min/30 min plus 0–3 s Jitter erneut fällig; nach
+acht Fehlversuchen ist der Auftrag dauerhaft `Failed` samt gekürzter Diagnose.
+Ein Hintergrunddienst entfernt Aufträge in einem Endstatus 30 Tage nach dem
+Endzeitpunkt. Der Puffer benötigt zu keinem Zeitpunkt eine verbundene
+Softwareschmiede-Instanz.
+
+### HTTP-Pull-Abholung der SCM-Arbeitsaufträge
+
+Unter `/api/scm/work-orders/v1` liegt die maschinelle Abholschnittstelle für
+Softwareschmiede-Instanzen. Sie verwendet dasselbe Relay-Token-Verfahren wie
+`/relay` (Bearer-Header oder `access_token`-Query) und keine Identity-Cookies.
+Die Verträge liegen versioniert in `src/Softwareschmiede.StatusContracts` und
+tragen das generische SCM-Ereignis typisiert als `ScmEventObservation`; GitHub-
+Rohpayloads werden nicht ausgeliefert.
+
+| Methode/Pfad | Zweck |
+|--------------|-------|
+| `GET /api/scm/work-orders/v1/pending?maxCount={n}` | fällige unreservierte oder abgelaufen reservierte Aufträge listen (Default 10, maximal 50; Leerabruf als einzelne begrenzte Lesefrage) |
+| `POST /api/scm/work-orders/v1/{orderId}/claims` | Auftrag atomar reservieren oder eigene Lease verlängern (`instanceId`, `leaseDurationSeconds`); parallele Claims haben genau einen Gewinner, Verlierer erhalten 409 ohne Auftrag |
+| `POST /api/scm/work-orders/v1/{orderId}/claims/release` | eigene Reservierung ohne Versuchszähler wieder freigeben |
+| `POST /api/scm/work-orders/v1/{orderId}/completion` | `Completed` oder `Failed` owner-gebunden zurückmelden; `Failed` benötigt `error`, der Server entscheidet nach Retry-Staffel über erneute Fälligkeit oder endgültigen Fehlerstatus |
+
+Leases laufen zeitlich ab; nach Ablauf kann eine andere Instanz den Auftrag
+übernehmen. Endmeldungen eines früheren Besitzers sind danach wirkungslos. Das
+empfohlene spätere Poll-Intervall der App von 30–60 Sekunden ist clientseitig und
+wird von diesem Endpunkt nicht erzwungen.
 
 ### Installationserkennung und Repository-Zuordnung
 

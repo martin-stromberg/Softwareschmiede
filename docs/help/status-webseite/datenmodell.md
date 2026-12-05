@@ -120,7 +120,7 @@ schlüssel- und abfragebezogene Felder separat gespeichert.
 | `DeduplicationKey` | string, Unique-Index | `ProviderInstallationKey + "/" + EventKey`; verhindert doppelte Aufträge desselben fachlichen Ereignisses |
 | `SourceDeliveryKey` | string? | opaque Kennung des Eingangsbelegs zu Diagnosezwecken |
 | `AttemptCount` / `NextAttemptUtc` | int / DateTimeOffset? | begrenzte Retry-Verarbeitung mit gestufter Wiederholzeit |
-| `LeaseOwner` / `LeaseUntilUtc` | string? / DateTimeOffset? | atomare Reservierung als Vorbereitung der späteren Abholschnittstelle |
+| `LeaseOwner` / `LeaseUntilUtc` | string? / DateTimeOffset? | owner- und zeitgebundene atomare Reservierung der HTTP-Pull-Abholschnittstelle |
 | `LastError` | string? | gekürzte Diagnose des letzten Fehlschlags |
 | `CreatedUtc` / `UpdatedUtc` / `CompletedUtc` / `FailedUtc` | DateTimeOffset (Unix-ms) | Lebenszyklus- und Retention-Zeitpunkte |
 
