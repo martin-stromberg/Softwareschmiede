@@ -205,3 +205,16 @@ werden vorher gesichert und danach restauriert.
   Pipeline-Erweiterung melden die installierte Version als „unbekannt", und
   die Update-Prüfung bleibt wirkungslos, bis einmal ein aktuelles Paket
   (manuell) installiert wurde.
+
+## Reconciliation und Startabgleich
+
+Verworfene oder während eines Serverausfalls verpasste Deliveries werden primär
+über die GitHub-Wiederzustellung nicht quittierter Zustellungen nachgeholt. Ergänzend
+prüft der periodische Installationsabgleich die Erstellungsaktivität der zugeordneten
+Repositories über die GitHub-App-API und zieht fehlende SCM-Arbeitsaufträge
+checkpoint-gestützt sowie dedupliziert nach.
+
+Die Softwareschmiede startet ihren Pull-Abgleich unmittelbar beim Anwendungsstart
+und wiederholt ihn anschließend alle 60 Sekunden. Jeder Lauf nimmt den sichtbaren
+Server-Puffer batchweise vollständig auf; bereits bekannte Ereignisse werden über
+denselben EventKey dedupliziert, ohne eine zweite lokale Pipeline aufzubauen.

@@ -314,7 +314,9 @@ Der Aktualisierungsweg ist zweigleisig:
 Der Abgleichskern (`GitHubAppInstallationSyncService` zusammen mit
 `GitHubAppInstallationApiClient` und `GitHubAppInstallationStore`) ist bewusst
 eigenständig gehalten, damit die spätere Reconciliation denselben Weg
-wiederverwendet. Für nachgelagerte Verarbeitung ist die Zuordnung über den
+wiederverwendet. Nach jedem erfolgreichen Installationsabgleich führt derselbe Hintergrunddienst auch die Aktivitäts-Reconciliation aus: `GitHubWorkOrderReconciliationService` liest die freigegebenen Erstellungsaktivitäten der zugeordneten Repositories über die GitHub-App-API, führt webhook-äquivalente Payloads durch denselben `GitHubWebhookEventTransformer` und ergänzt fehlende SCM-Arbeitsaufträge idempotent. `GitHubReconciliationCheckpoints` merken je Anbindung/Installation/Repository den letzten vollständig erfolgreichen Scan; Fehler wiederholen denselben Bereich. Der primäre Ausfallweg bleibt die GitHub-Wiederzustellung nicht quittierter Deliveries (5xx vor durable Verarbeitung), der API-Abgleich ist das zusätzliche Korrektiv.
+
+Für nachgelagerte Verarbeitung ist die Zuordnung über den
 Speicher abrufbar — installationsbezogen (`GetInstallationsAsync`/
 `GetAllInstallationsAsync`) sowie repositorybezogen
 (`FindMappingsByRepositoryIdAsync`/`FindMappingsByFullNameAsync`).

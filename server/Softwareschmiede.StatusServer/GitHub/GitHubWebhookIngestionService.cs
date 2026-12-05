@@ -164,7 +164,8 @@ public sealed class GitHubWebhookIngestionService : IGitHubWebhookIngestionServi
     private static bool IsDuplicateWorkOrderException(DbUpdateException exception)
         => exception.InnerException is SqliteException sqliteException
             && sqliteException.SqliteErrorCode == 19
-            && sqliteException.Message.Contains("ScmWorkOrders.DeduplicationKey", StringComparison.OrdinalIgnoreCase);
+            && (sqliteException.Message.Contains("ScmWorkOrders.DeduplicationKey", StringComparison.OrdinalIgnoreCase)
+                || sqliteException.Message.Contains("ScmWorkOrders.EventVersionKey", StringComparison.OrdinalIgnoreCase));
 }
 
 /// <summary>Ergebnis der durable Webhook-Entgegennahme.</summary>

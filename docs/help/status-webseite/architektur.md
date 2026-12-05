@@ -161,3 +161,16 @@ graph TD
   unkritisch, bewusst ohne Cache.
 - Snapshot-Daten sind flüchtig (`InstanceSnapshotCache` im RAM); Benutzer-,
   Token- und Einstellungsdaten überstehen Neustarts in der SQLite-Datei.
+
+## Reconciliation-Erweiterung
+
+Zusätzlich zu den zuvor beschriebenen Komponenten persistiert der
+`StatusServerDbContext` `GitHubReconciliationCheckpoints`. Der Typed-HttpClient
+`GitHubReconciliationApiClient` liest Erstellungsaktivität über die GitHub-App-API;
+der scoped `GitHubWorkOrderReconciliationService` bildet webhook-äquivalente
+Payloads, nutzt denselben `GitHubWebhookEventTransformer` und stellt fehlende
+Aufträge über `ScmWorkOrderStore.TryAddPendingIfAbsentAsync` idempotent ein. Der
+`GitHubReconciliationCheckpointStore` schreibt den Repository-Checkpoint erst nach
+einem vollständig erfolgreichen Scan fort. Der clientseitige Pull-Dienst bleibt
+ohne persistente Schattenwarteschlange und leert den sichtbaren Puffer je Lauf
+batchweise.

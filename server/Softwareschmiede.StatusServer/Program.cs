@@ -113,6 +113,15 @@ builder.Services.AddHttpClient<GitHubAppInstallationApiClient>(client =>
     client.Timeout = TimeSpan.FromSeconds(20);
 });
 builder.Services.AddScoped<GitHubAppInstallationSyncService>();
+builder.Services.AddScoped<GitHubReconciliationCheckpointStore>();
+builder.Services.AddScoped<GitHubWorkOrderReconciliationService>();
+builder.Services.AddHttpClient<GitHubReconciliationApiClient>(client =>
+{
+    client.BaseAddress = new Uri("https://api.github.com/");
+    client.DefaultRequestHeaders.UserAgent.ParseAdd("softwareschmiede-status-server/1.0");
+    client.DefaultRequestHeaders.Accept.ParseAdd("application/vnd.github+json");
+    client.Timeout = TimeSpan.FromSeconds(30);
+});
 builder.Services.AddHostedService<GitHubAppInstallationSyncBackgroundService>();
 
 builder.Services

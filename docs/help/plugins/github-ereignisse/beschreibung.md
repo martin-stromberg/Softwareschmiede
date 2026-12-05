@@ -53,3 +53,15 @@ Für die CLI-Verarbeitung unterstützt die Anwendung aktuell Codex CLI, Claude C
 - Die Ereignisverarbeitung erfordert eine gültige GitHub-Anmeldung und passende Repository-Berechtigungen. Auch mit Codex oder Claude CLI kann ein Eintrag wartend bleiben, wenn die erkannte Version außerhalb des unterstützten Bereichs liegt, das Promptformat unbekannt ist oder Berechtigungen beziehungsweise Zugriff auf den geprüften Antwortkanal nicht unterstützt werden.
 - Die „Issue erstellt"-Erkennung der Issue-Aufbereitung gilt nur für im Panel **Issue-Aufbereitung** freigeschaltete Repositories; der vor dem Beobachtungsbeginn vorhandene Bestand wird nicht rückwirkend aufbereitet.
 - Die Aktion **Jetzt verarbeiten…** steht nur an Einträgen ohne begonnenen Versandversuch bereit — bei einem ungewissen oder unklaren Ausgang eines bereits gestarteten Versands bleiben **Status erneut prüfen** und **Neu senden…** die zuständigen Aktionen. Verarbeitete und abgebrochene Einträge sowie Einträge auf entfernten, beendeten oder archivierten Aufgaben bieten die Schaltfläche nicht an; sie überstimmt nur die Wartebedingungen, nie die inhaltlichen Prüfungen und Schutzregeln.
+
+## Serverseitige GitHub-App-Reconciliation
+
+Für den GitHub-App-Eingang des StatusServers gilt: Nicht durable verarbeitete
+Deliveries bleiben mit 5xx für GitHub wiederzustellbar. Ergänzend scannt der
+periodische serverseitige Installationsabgleich die Erstellungsaktivität zugeordneter
+Repositories über die GitHub-App-API und zieht fehlende SCM-Arbeitsaufträge
+checkpoint-gestützt nach. Webhook- und API-Weg nutzen denselben Transformer sowie
+dieselbe SCM-Ereignisdienste-Pipeline; fachliche Duplikate werden über die
+EventKey-/EventVersionKey-Grenze unterdrückt. Die Softwareschmiede startet ihren
+Pull sofort beim Start und nimmt den sichtbaren Server-Puffer batchweise vollständig
+auf.

@@ -438,3 +438,20 @@ korrigiert den persistierten Status (`IsLocked=false`,
 
 **Umsetzung:** `StatusServerUpdateService.ResetLockAsync` über
 `IAutoUpdatePackageStore` + `AutoUpdateStatusService`.
+
+## Reconciliation: GitHub-Wiederzustellung primär, API-Abgleich ergänzend
+
+**Beschreibung:** Kein valides Erstellungsereignis eines installierten Repositories
+soll dauerhaft verloren gehen, nur weil der StatusServer zeitweise ausgefallen war
+oder eine Delivery wegen fehlender Zuordnung verworfen werden musste. Primär nutzt
+der Server die GitHub-Wiederzustellung; ergänzend gleicht der periodische
+Installationsabgleich repository-bezogene Erstellungsaktivität über die GitHub-App-API
+mit dem Auftragsbestand ab.
+
+**Bedingungen:** Der API-Abgleich verwendet denselben Transformer und denselben
+SCM-neutralen Store. Checkpoints werden je Anbindung/Installation/Repository erst
+nach vollständigem Scan fortgeschrieben. Die erste Prüfung beginnt am serverseitigen
+Erkennungszeitpunkt der Zuordnung; Scanfenster überlappen fünf Minuten.
+Doppelbearbeitung wird durch Delivery-/Auftragsdeduplizierung und den eindeutigen
+body-unabhängigen `EventVersionKey` verhindert. Clientseitig nimmt jeder Start- und
+Periodikdurchlauf den sichtbaren Server-Puffer batchweise vollständig auf.

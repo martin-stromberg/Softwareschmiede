@@ -237,3 +237,15 @@ Beim Start einer CLI-Sitzung ergänzt der Host die vom Repository-SCM-Plugin ber
 ## Abbruch durch den Anwender
 
 Der Anwender kann jedes nicht abgeschlossene Ereignis in der SCM-Ereignisübersicht nach kurzer Bestätigung endgültig **abbrechen** (Endstatus `Abgebrochen`, gesetzt über `ScmEventOrchestrator.CancelAsync`). „Verarbeitet“ und „Abgebrochen“ sind die einzigen Endstatus; ein abgebrochenes Ereignis wird nie erneut eingelesen, zugestellt, geprüft oder abgeglichen — auch fällige Hostaktionen (Empfangsreaktion, Wartehinweis, KI-Antworten) werden nicht mehr remote ausgeführt. Ein abgebrochenes früheres Ereignis blockiert die Warteschlange seiner Aufgabe nicht weiter — wie jeder Status der Freigabeliste (final oder terminal ungeklärt, siehe „Ereignis-Stati und Blockwirkung") gibt der Abbruch Folgeereignisse frei. Der Abbruch beendet ausschließlich das Ereignis-Tracking: Eine bereits zugestellte, laufende CLI-Verarbeitung läuft regulär weiter und wird nicht abgebrochen. Tritt der Abbruch während eines laufenden Zustell- oder Abgleichversuchs ein, gewinnt der persistierte Endstatus an den Prüfpunkten des Dispatchers; ein in diesem Moment bereits gesendeter Prompt bleibt zugestellt, ohne den Endstatus zu überschreiben. Nach einem erfolgreichen Abbruch fordert der Orchestrator außerdem die ereignisgesteuerte Startprüfung an (`ScmStartCheckTrigger`) — eine dabei zurückgestufte Direktiven-Pause kann einen Ausführungsplatz freigeben oder spätere Ereignisse derselben Aufgabe entsperren, ohne auf den nächsten Poll zu warten. Der Eintrag bleibt mit Endstatus sichtbar (Filter „Abgebrochen“/„Alle“) und zählt nicht mehr zur Anzahl wartender Ereignisse.
+
+## Serverseitige GitHub-App-Reconciliation
+
+Für den GitHub-App-Eingang des StatusServers gilt: Nicht durable verarbeitete
+Deliveries bleiben mit 5xx für GitHub wiederzustellbar. Ergänzend scannt der
+periodische serverseitige Installationsabgleich die Erstellungsaktivität zugeordneter
+Repositories über die GitHub-App-API und zieht fehlende SCM-Arbeitsaufträge
+checkpoint-gestützt nach. Webhook- und API-Weg nutzen denselben Transformer sowie
+dieselbe SCM-Ereignisdienste-Pipeline; fachliche Duplikate werden über die
+EventKey-/EventVersionKey-Grenze unterdrückt. Die Softwareschmiede startet ihren
+Pull sofort beim Start und nimmt den sichtbaren Server-Puffer batchweise vollständig
+auf.
