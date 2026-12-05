@@ -228,6 +228,23 @@ public sealed class WpfDialogService : IDialogService
         }).Task;
     }
 
+    /// <inheritdoc/>
+    public Task<bool> ShowGitHubAppSetupWizardAsync(
+        GitHubAppSetupWizardViewModel viewModel,
+        CancellationToken ct = default)
+    {
+        ct.ThrowIfCancellationRequested();
+        return System.Windows.Application.Current.Dispatcher.InvokeAsync(() =>
+        {
+            ct.ThrowIfCancellationRequested();
+            var dialog = new GitHubAppSetupWizardDialog(viewModel)
+            {
+                Owner = System.Windows.Application.Current.MainWindow
+            };
+            return dialog.ShowDialog() == true;
+        }).Task;
+    }
+
     /// <summary>Liefert das aktuell aktive Fenster als Dialog-Owner — bei Aufrufen aus einem
     /// nicht-modalen Fenster (z. B. dem Konsolentestfenster) ist das modal geöffnete
     /// Datei-Dialogfenster sonst falsch zugeordnet (Owner=MainWindow liegt hinter dem

@@ -556,6 +556,17 @@ public sealed class SettingsView : BaseWindowView
     public string GetRemoteStatusConnectionText()
         => WaitForElement(Window, cf => cf.ByName("RemoteStatusConnectionText"), Short).HelpText;
 
+    /// <returns><c>true</c>, wenn das Ausrufezeichen der unvollständigen GitHub-App-Einrichtung sichtbar ist.</returns>
+    public bool IsGitHubAppSetupWarningVisible() => IsAreaVisible("GitHubAppSetupWarningIcon");
+
+    /// <summary>Öffnet den Wizard zur GitHub-App-Einrichtung aus dem Remote-Übersichts-Expander.</summary>
+    /// <returns>Die Dialog-View des geöffneten Wizards.</returns>
+    public GitHubAppSetupWizardDialogView OpenGitHubAppSetupWizard()
+    {
+        WaitForElement(Window, cf => cf.ByName("OpenGitHubAppSetupWizard"), Short).AsButton().ClickInForeground();
+        return (GitHubAppSetupWizardDialogView)new GitHubAppSetupWizardDialogView(Window).ForceShow();
+    }
+
     /// <summary>Klappt den benannten Expander im "Automatisierung"-Tab auf (no-op, wenn er
     /// bereits geöffnet ist) und wartet kurz auf den Aufbau des Inhalts.</summary>
     /// <param name="automationName">Der <c>AutomationProperties.Name</c> des Expanders.</param>

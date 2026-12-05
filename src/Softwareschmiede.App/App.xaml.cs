@@ -392,6 +392,10 @@ public sealed partial class App : System.Windows.Application
         services.AddSingleton<IRemoteStatusRelayClient>(sp => sp.GetRequiredService<RemoteStatusRelayClient>());
         services.AddSingleton<RemoteStatusRelayService>();
         services.AddHostedService(sp => sp.GetRequiredService<RemoteStatusRelayService>());
+        // GitHub-App-Einrichtung: dünner Admin-API-Client plus Fachdienst, der die
+        // gespeicherte Remote-Status-Verbindung inklusive Relay-Token auflöst.
+        services.AddSingleton<GitHubAppAdminClient>();
+        services.AddScoped<IGitHubAppAdminService, GitHubAppAdminService>();
         // Ereignisgesteuerter Auslöser der SCM-Startprüfung (freiwerdende Plätze, Pausen).
         services.AddSingleton<ScmStartCheckTrigger>();
         services.AddSingleton<ScmStartCheckService>();
@@ -481,6 +485,7 @@ public sealed partial class App : System.Windows.Application
         services.AddTransient<OpenTodosDialogViewModel>();
         services.AddTransient<PauseWorkItemDialogViewModel>();
         services.AddTransient<ConsoleTestViewModel>();
+        services.AddTransient<GitHubAppSetupWizardViewModel>();
 
         var scmTestConfiguration = ScmE2ETestConfiguration.LoadFromEnvironment(testDatabasePath);
         if (scmTestConfiguration is not null)

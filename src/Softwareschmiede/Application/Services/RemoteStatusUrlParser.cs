@@ -50,4 +50,33 @@ public static class RemoteStatusUrlParser
         hubUrl = builder.Uri;
         return true;
     }
+
+    /// <summary>Erzeugt die Basis-URL der relay-token-geschützten GitHub-App-Admin-API
+    /// aus derselben Benutzereingabe wie die Remote-Übersicht. Ein Reverse-Proxy-Unterpfad
+    /// bleibt erhalten (<c>https://host/status</c> → <c>https://host/status/api/admin/github-apps/</c>).</summary>
+    /// <param name="input">Die konfigurierte Status-Server-Basis-URL.</param>
+    /// <param name="apiBaseUrl">Die Admin-API-Basis-URL mit abschließendem Schrägstrich oder <see langword="null"/> bei Fehler.</param>
+    /// <param name="error">Eine verständliche Fehlermeldung oder <see langword="null"/>.</param>
+    /// <returns><see langword="true"/>, wenn die Eingabe zu einer gültigen Admin-API-Basis-URL führt.</returns>
+    public static bool TryCreateGitHubAppAdminApiBaseUrl(
+        string? input,
+        out Uri? apiBaseUrl,
+        out string? error)
+    {
+        apiBaseUrl = null;
+        if (!TryCreateHubUrl(input, out var hubUrl, out error) || hubUrl is null)
+            return false;
+
+        var builder = new UriBuilder(hubUrl);
+        var path = builder.Path?.TrimEnd('/') ?? string.Empty;
+        var prefix = path.EndsWith(RelayHubPath, StringComparison.OrdinalIgnoreCase)
+            ? path[..^RelayHubPath.Length]
+            : path;
+        builder.Path = $"{prefix}/api/admin/github-apps/";
+        builder.Query = string.Empty;
+        builder.Fragment = string.Empty;
+        apiBaseUrl = builder.Uri;
+        error = null;
+        return true;
+    }
 }
