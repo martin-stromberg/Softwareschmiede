@@ -32,6 +32,17 @@ der daraus eine öffentlich abrufbare, rein lesende Status-Webseite rendert.
 5. Der Verbindungsstatus meldet wenige Sekunden später „Verbunden"; auf der
    Status-Seite erscheint die Instanz mit ihrem Anzeigenamen.
 
+## GitHub-App einrichten
+
+Wenn der Status-Server GitHub-Webhooks auswerten soll, kann die dazugehörige GitHub App direkt aus diesem Einstellungsabschnitt vorbereitet werden. Öffnen Sie dazu **„GitHub-App einrichten…“**. Der Wizard verwendet dieselbe Server-URL und dasselbe Relay-Token wie die Remote-Übersicht; beide müssen vorher eingegeben und gespeichert sein.
+
+Der Wizard führt in zwei Schritten:
+
+1. Er prüft die Remote-Status-Verbindung und meldet, ob auf dem Server bereits eine vollständige oder unvollständige GitHub-App-Anbindung existiert. Fehlt die Remote-Verbindung, erklärt er die nötige Vorbereitung, statt nur einen technischen Fehler anzuzeigen.
+2. Er überträgt **Name**, **App-ID**, **Private Key (PEM)** und **Webhook Secret** an die Admin-API des Status-Servers. Bereits vorhandene Daten werden dabei ersetzt.
+
+Private Key und Webhook Secret werden nur flüchtig für diese eine Übertragung verwendet und beim Schließen oder nach erfolgreicher Übertragung verworfen; sie werden nicht in den Einstellungen oder im Credential Store dieser App gespeichert. Das Ausrufezeichen neben **„GitHub-App-Einrichtung“** erscheint, wenn der Server noch keine vollständig eingerichtete GitHub-App meldet. Kann der Serverstatus nicht abgefragt werden, wird stattdessen der Grund verständlich angezeigt.
+
 ## Lokale Prüfung
 
 Zum Ausprobieren genügt ein lokal gestarteter Server:

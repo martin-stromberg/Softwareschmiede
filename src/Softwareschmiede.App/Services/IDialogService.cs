@@ -72,4 +72,12 @@ public interface IDialogService
     Task ShowConsoleTestDialogAsync(
         ConsoleTestViewModel viewModel,
         CancellationToken ct = default);
+
+    /// <summary>Zeigt den geführten Wizard zur GitHub-App-Einrichtung modal an.</summary>
+    /// <param name="viewModel">Das Wizard-ViewModel.</param>
+    /// <param name="ct">Abbruchtoken.</param>
+    /// <returns><see langword="true"/>, wenn die Anbindung erfolgreich übermittelt wurde; sonst <see langword="false"/>.</returns>
+    Task<bool> ShowGitHubAppSetupWizardAsync(
+        GitHubAppSetupWizardViewModel viewModel,
+        CancellationToken ct = default);
 }

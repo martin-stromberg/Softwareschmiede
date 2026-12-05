@@ -35,6 +35,14 @@ public partial class End2EndTest
         WaitForElement(mainWindow, cf => cf.ByName("RemoteStatusInstanceId"), Short);
         WaitForElement(mainWindow, cf => cf.ByName("RemoteStatusConnectionText"), Short);
         Assert.False(string.IsNullOrWhiteSpace(settings.GetRemoteStatusConnectionText()));
+
+        // Der GitHub-App-Wizard ist auch ohne aktive Remote-Verbindung erreichbar und führt
+        // verständlich zur fehlenden Status-Webseiten-Konfiguration, statt technisch zu scheitern.
+        var disabledWizard = settings.OpenGitHubAppSetupWizard();
+        Assert.Contains("Status-Webseite", disabledWizard.GetConnectionStatusText());
+        disabledWizard.Cancel();
+        Assert.False(settings.IsGitHubAppSetupWarningVisible());
+
         settings.CollapseRemoteStatus();
         Assert.Equal("deaktiviert", settings.GetRemoteStatusStatus());
 

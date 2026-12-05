@@ -32,6 +32,8 @@
   <ItemGroup>
     <Using Include="Xunit" />
     <ProjectReference Include="..\Softwareschmiede.StatusServer\Softwareschmiede.StatusServer.csproj" />
+    <!-- Produktiver WPF-Admin-Client (Application-Schicht) für den End-to-End-Nachweis Wizard-Transport ↔ Server-API. -->
+    <ProjectReference Include="..\..\src\Softwareschmiede\Softwareschmiede.csproj" />
   </ItemGroup>
 
 </Project>

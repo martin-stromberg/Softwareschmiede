@@ -884,6 +884,36 @@
                                         </Style>
                                     </TextBlock.Style>
                                 </TextBlock>
+
+                                <TextBlock Text="GitHub-App-Einrichtung"
+                                           FontWeight="SemiBold"
+                                           Foreground="{DynamicResource PrimaryTextBrush}"
+                                           Margin="22,16,0,4" />
+                                <StackPanel Orientation="Horizontal" Margin="22,0,0,0">
+                                    <TextBlock Text="⚠"
+                                               AutomationProperties.Name="GitHubAppSetupWarningIcon"
+                                               FontSize="18"
+                                               Foreground="{DynamicResource ErrorBrush}"
+                                               VerticalAlignment="Center"
+                                               Margin="0,0,8,0"
+                                               Visibility="{Binding IsGitHubAppSetupIncomplete, Converter={StaticResource BoolToVisibilityConverter}}" />
+                                    <TextBlock Text="{Binding GitHubAppSetupStatusText}"
+                                               AutomationProperties.Name="GitHubAppSetupStatus"
+                                               AutomationProperties.HelpText="{Binding GitHubAppSetupStatusText}"
+                                               Foreground="{DynamicResource SecondaryTextBrush}"
+                                               TextWrapping="Wrap"
+                                               VerticalAlignment="Center" />
+                                </StackPanel>
+                                <Button Content="GitHub-App einrichten…"
+                                        AutomationProperties.Name="OpenGitHubAppSetupWizard"
+                                        Command="{Binding OpenGitHubAppSetupWizardCommand}"
+                                        HorizontalAlignment="Left"
+                                        Margin="22,8,0,0"
+                                        Padding="12,6" />
+                                <TextBlock Text="Der geführte Wizard überträgt Name, App-ID, Private Key und Webhook Secret an den Status-Server. Die geheimen Daten werden nicht in dieser App gespeichert."
+                                           Foreground="{DynamicResource SecondaryTextBrush}"
+                                           TextWrapping="Wrap"
+                                           Margin="22,4,0,0" />
                             </StackPanel>
                         </StackPanel>
                     </Expander>

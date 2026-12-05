@@ -57,4 +57,27 @@ public sealed class RemoteStatusUrlParserTests
             .Should().BeTrue();
         hubUrl.Should().Be(new Uri(expected));
     }
+
+    /// <summary>Die Admin-API-Basis nutzt denselben Host und denselben Reverse-Proxy-Unterpfad wie die Relay-Verbindung.</summary>
+    [Theory]
+    [InlineData("http://localhost:5055", "http://localhost:5055/api/admin/github-apps/")]
+    [InlineData("https://status.example.org/status", "https://status.example.org/status/api/admin/github-apps/")]
+    [InlineData("wss://status.example.org/status/relay", "https://status.example.org/status/api/admin/github-apps/")]
+    public void TryCreateGitHubAppAdminApiBaseUrl_PreservesReverseProxyPath(string input, string expected)
+    {
+        RemoteStatusUrlParser.TryCreateGitHubAppAdminApiBaseUrl(input, out var apiBaseUrl, out var error)
+            .Should().BeTrue();
+        error.Should().BeNull();
+        apiBaseUrl.Should().Be(new Uri(expected));
+    }
+
+    /// <summary>Ungültige Eingaben werden auch für die Admin-API-Basis verständlich abgelehnt.</summary>
+    [Fact]
+    public void TryCreateGitHubAppAdminApiBaseUrl_RejectsInvalidInput()
+    {
+        RemoteStatusUrlParser.TryCreateGitHubAppAdminApiBaseUrl("keine-url", out var apiBaseUrl, out var error)
+            .Should().BeFalse();
+        apiBaseUrl.Should().BeNull();
+        error.Should().NotBeNullOrEmpty();
+    }
 }

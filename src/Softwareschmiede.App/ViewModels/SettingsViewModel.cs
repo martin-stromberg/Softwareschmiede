@@ -62,6 +62,7 @@ public sealed class SettingsViewModel : ViewModelBase, IDisposable
     private readonly IDatabasePathConfigurationService _databasePathConfigurationService;
     private readonly IDatabasePathSwitchService _databasePathSwitchService;
     private readonly IApplicationRestartService _applicationRestartService;
+    private readonly IGitHubAppAdminService? _gitHubAppAdminService;
     private readonly List<Guid> _deletedPromptTemplatesIds = [];
 
     private string? _workingDirectory;
@@ -107,6 +108,8 @@ public sealed class SettingsViewModel : ViewModelBase, IDisposable
     private string _remoteStatusInstanceId = string.Empty;
     private string _remoteStatusToken = string.Empty;
     private string _remoteStatusConnectionText = "deaktiviert";
+    private bool _isGitHubAppSetupIncomplete;
+    private string _gitHubAppSetupStatusText = "Die GitHub-App-Einrichtung wurde noch nicht geprüft.";
     private DatabasePathModeOption? _selectedDatabasePathMode = DatabasePathModeOption.ForMode(DatabasePathMode.Automatic);
     private string? _customDatabasePath;
     private string? _effectiveDatabasePath;
@@ -481,6 +484,21 @@ public sealed class SettingsViewModel : ViewModelBase, IDisposable
     /// <summary>Statuszeile des „Remote-Übersicht“-Bereichs im Ausklapp-Header.</summary>
     public string RemoteStatusHeaderStatusText => IsRemoteStatusEnabled ? "aktiviert" : "deaktiviert";
 
+    /// <summary>Ob die serverseitige GitHub-App-Einrichtung fehlt oder unvollständig ist;
+    /// steuert das Ausrufezeichen in den Remote-Übersichts-Einstellungen.</summary>
+    public bool IsGitHubAppSetupIncomplete
+    {
+        get => _isGitHubAppSetupIncomplete;
+        private set => SetProperty(ref _isGitHubAppSetupIncomplete, value);
+    }
+
+    /// <summary>Laienverständlicher Statustext zur serverseitigen GitHub-App-Einrichtung.</summary>
+    public string GitHubAppSetupStatusText
+    {
+        get => _gitHubAppSetupStatusText;
+        private set => SetProperty(ref _gitHubAppSetupStatusText, value);
+    }
+
     /// <summary>Wartezeit in Minuten zwischen dem erkannten Referenz-Schluss und dem automatischen Beenden der Aufgabe.</summary>
     public string ScmTaskCompletionWaitMinutes
     {
@@ -627,6 +645,9 @@ public sealed class SettingsViewModel : ViewModelBase, IDisposable
     /// <summary>Öffnet das nicht-modale Konsolentestfenster (Diagnose-Werkzeug für das CLI-Ausgabe-Replay).</summary>
     public ICommand OpenConsoleTestCommand { get; }
 
+    /// <summary>Öffnet den geführten Wizard zur GitHub-App-Einrichtung auf dem Status-Server.</summary>
+    public ICommand OpenGitHubAppSetupWizardCommand { get; }
+
     /// <inheritdoc cref="SettingsViewModel"/>
     public SettingsViewModel(
         AppSettingService settingService,
@@ -644,7 +665,8 @@ public sealed class SettingsViewModel : ViewModelBase, IDisposable
         ICredentialStore credentialStore,
         IDatabasePathConfigurationService databasePathConfigurationService,
         IDatabasePathSwitchService databasePathSwitchService,
-        IApplicationRestartService applicationRestartService)
+        IApplicationRestartService applicationRestartService,
+        IGitHubAppAdminService? gitHubAppAdminService = null)
     {
         _settingService = settingService;
         _workingDirectoryService = workingDirectoryService;
@@ -662,6 +684,7 @@ public sealed class SettingsViewModel : ViewModelBase, IDisposable
         _databasePathConfigurationService = databasePathConfigurationService;
         _databasePathSwitchService = databasePathSwitchService;
         _applicationRestartService = applicationRestartService;
+        _gitHubAppAdminService = gitHubAppAdminService;
 
         _designMode = darkModeService.Current;
         _darkModeService.ModeChanged += OnDarkModeChanged;
@@ -688,6 +711,7 @@ public sealed class SettingsViewModel : ViewModelBase, IDisposable
         AddPromptTemplateCommand = new RelayCommand(AddPromptTemplate);
         DeletePromptTemplateCommand = new RelayCommand<PromptTemplateEntry>(DeletePromptTemplate, entry => entry is not null);
         OpenConsoleTestCommand = new AsyncRelayCommand(OpenConsoleTestAsync);
+        OpenGitHubAppSetupWizardCommand = new AsyncRelayCommand(OpenGitHubAppSetupWizardAsync);
     }
 
     private async Task OpenConsoleTestAsync(CancellationToken ct)
@@ -706,6 +730,58 @@ public sealed class SettingsViewModel : ViewModelBase, IDisposable
             _logger.LogError(ex, "Das Konsolentestfenster konnte nicht geöffnet werden.");
             ErrorMessage = $"Konsolentestfenster konnte nicht geöffnet werden: {ex.Message}";
         }
+    }
+
+    private async Task OpenGitHubAppSetupWizardAsync(CancellationToken ct)
+    {
+        try
+        {
+            ErrorMessage = null;
+            var viewModel = _serviceProvider.GetRequiredService<GitHubAppSetupWizardViewModel>();
+            var saved = await _dialogService.ShowGitHubAppSetupWizardAsync(viewModel, ct);
+            if (!saved)
+                return;
+
+            await RefreshGitHubAppSetupStatusAsync(ct);
+            SuccessMessage = IsGitHubAppSetupIncomplete
+                ? "Die GitHub-App-Daten wurden übertragen, aber der Server meldet noch keine vollständige Einrichtung."
+                : "Die GitHub-App-Anbindung wurde erfolgreich auf dem Status-Server eingerichtet.";
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Der Wizard zur GitHub-App-Einrichtung konnte nicht geöffnet werden.");
+            ErrorMessage = $"Der Wizard zur GitHub-App-Einrichtung konnte nicht geöffnet werden: {ex.Message}";
+        }
+    }
+
+    private async Task RefreshGitHubAppSetupStatusAsync(CancellationToken ct)
+    {
+        if (_gitHubAppAdminService is null)
+            return;
+
+        var result = await _gitHubAppAdminService.GetStatusAsync(ct);
+        if (result.Success && result.Value is not null)
+        {
+            var status = result.Value;
+            IsGitHubAppSetupIncomplete = !status.IsComplete;
+            GitHubAppSetupStatusText = status.IsComplete
+                ? "Die GitHub-App-Anbindung ist auf dem Status-Server vollständig eingerichtet."
+                : status.TotalCount == 0
+                    ? "Auf dem Status-Server ist noch keine GitHub-App eingerichtet."
+                    : "Die GitHub-App-Anbindung auf dem Status-Server ist unvollständig.";
+            return;
+        }
+
+        // Ein unbekannter oder nicht abfragbarer Serverzustand wird nicht fälschlich als
+        // unvollständige GitHub-App-Konfiguration markiert; der Hinweis erklärt stattdessen,
+        // warum der Status gerade nicht festgestellt werden kann.
+        IsGitHubAppSetupIncomplete = false;
+        GitHubAppSetupStatusText = result.ErrorMessage
+            ?? "Der Einrichtungsstatus der GitHub-App kann derzeit nicht abgefragt werden.";
     }
 
     private async Task LoadAsync(CancellationToken ct)
@@ -819,6 +895,8 @@ public sealed class SettingsViewModel : ViewModelBase, IDisposable
             SelectedDatabasePathMode = DatabasePathModeOption.ForMode(databasePathConfiguration.Mode);
             CustomDatabasePath = databasePathConfiguration.CustomPath;
             EffectiveDatabasePath = _databasePathConfigurationService.GetEffectiveDatabasePath();
+
+            await RefreshGitHubAppSetupStatusAsync(ct);
         }
         catch (OperationCanceledException)
         {
@@ -1013,6 +1091,7 @@ public sealed class SettingsViewModel : ViewModelBase, IDisposable
             if (!databasePathSave.CanContinue)
                 return;
 
+            await RefreshGitHubAppSetupStatusAsync(ct);
             SuccessMessage = databasePathSave.SuccessMessageOverride ?? "Settings gespeichert.";
         }
         catch (OperationCanceledException)
