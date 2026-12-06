@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Windows;
 using System.Windows.Controls;
 using Softwareschmiede.App.ViewModels;
@@ -39,6 +40,33 @@ public partial class GitHubAppSetupWizardDialog : Window
     {
         if (sender is PasswordBox passwordBox && _viewModel is not null)
             _viewModel.WebhookSecret = passwordBox.Password;
+    }
+
+    private void OnCopyWebhookUrlClick(object sender, RoutedEventArgs e)
+    {
+        if (_viewModel is null || string.IsNullOrWhiteSpace(_viewModel.WebhookUrl))
+            return;
+
+        try
+        {
+            Clipboard.SetText(_viewModel.WebhookUrl);
+        }
+        catch (Exception)
+        {
+            // Die Zwischenablage kann in seltenen Fällen gesperrt sein. Die Adresse bleibt
+            // im selektierbaren Textfeld weiterhin manuell kopierbar.
+        }
+    }
+
+    /// <inheritdoc/>
+    protected override void OnClosing(CancelEventArgs e)
+    {
+        // Nach erfolgreicher Übertragung ist auch das Schließen über den Fenster-Schließen-Button
+        // fachlich ein erfolgreicher Abschluss; die Einstellungen müssen dann ihren Status aktualisieren.
+        if (_viewModel?.IsResultStep == true && DialogResult != true)
+            DialogResult = true;
+
+        base.OnClosing(e);
     }
 
     private void OnCloseRequested(object? sender, bool dialogResult)

@@ -54,12 +54,13 @@ Die Umstellung ist bewusst abgesichert: Der regelmäßige Abruf für GitHub wird
 
 ## GitHub-App einrichten
 
-Wenn der Status-Server GitHub-Webhooks auswerten soll, kann die dazugehörige GitHub App direkt aus diesem Einstellungsabschnitt vorbereitet werden. Öffnen Sie dazu **„GitHub-App einrichten…“**. Der Wizard verwendet dieselbe Server-URL und dasselbe Relay-Token wie die Remote-Übersicht; beide müssen vorher eingegeben und gespeichert sein.
+Wenn der Status-Server GitHub-Webhooks auswerten soll, kann die dazugehörige GitHub App direkt aus diesem Einstellungsabschnitt vorbereitet werden. Öffnen Sie dazu **„GitHub-App einrichten…“**. Der Wizard verwendet dieselbe Server-URL und dasselbe Relay-Token wie die Remote-Übersicht; beide müssen vorher eingegeben und gespeichert sein. Die vollständige Schritt-für-Schritt-Anleitung inklusive Registrierung bei GitHub, Berechtigungen und Fehlersuche steht unter [GitHub-App vollständig einrichten](github-app-einrichten.md).
 
-Der Wizard führt in zwei Schritten:
+Der Wizard führt in drei Schritten:
 
 1. Er prüft die Remote-Status-Verbindung und meldet, ob auf dem Server bereits eine vollständige oder unvollständige GitHub-App-Anbindung existiert. Fehlt die Remote-Verbindung, erklärt er die nötige Vorbereitung, statt nur einen technischen Fehler anzuzeigen.
 2. Er überträgt **Name**, **App-ID**, **Private Key (PEM)** und **Webhook Secret** an die Admin-API des Status-Servers. Bereits vorhandene Daten werden dabei ersetzt.
+3. Nach erfolgreicher Übertragung zeigt er die fertige, kopierbare Webhook-Adresse mit der serverseitig vergebenen Anbindungs-ID. Diese Adresse muss bei GitHub in den App-Einstellungen als Webhook-URL eingetragen und der Webhook aktiviert werden; erst dann fließen Ereignisse. Bei einer bloßen Aktualisierung bleibt eine bereits eingetragene Adresse unverändert gültig.
 
 Private Key und Webhook Secret werden nur flüchtig für diese eine Übertragung verwendet und beim Schließen oder nach erfolgreicher Übertragung verworfen; sie werden nicht in den Einstellungen oder im Credential Store dieser App gespeichert. Das Ausrufezeichen neben **„GitHub-App-Einrichtung“** erscheint, wenn der Server noch keine vollständig eingerichtete GitHub-App meldet. Kann der Serverstatus nicht abgefragt werden, wird stattdessen der Grund verständlich angezeigt.
 
