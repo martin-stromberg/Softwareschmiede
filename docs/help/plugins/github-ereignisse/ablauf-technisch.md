@@ -4,7 +4,7 @@
 
 ## Übersicht
 
-`ScmEventMonitoringService` fragt regelmäßig die lokal verknüpften SCM-Referenzen sowie repository-weit alle Referenzen aktivierter Projekt-Repositories ab. `GitHubPlugin` liest Quelltexte und Metadaten, `ScmEventStore` persistiert Beobachtungen und `ScmEventOrchestrator` validiert und verteilt gültige Einträge. Die Queue-Oberfläche verwendet denselben Orchestrator für manuelle Aktionen und Sitzungswahl.
+`ScmEventMonitoringService` fragt regelmäßig die lokal verknüpften SCM-Referenzen sowie repository-weit alle Referenzen aktivierter Projekt-Repositories ab. `GitHubPlugin` liest Quelltexte und Metadaten, `ScmEventStore` persistiert Beobachtungen und `ScmEventOrchestrator` validiert und verteilt gültige Einträge. Die Queue-Oberfläche verwendet denselben Orchestrator für manuelle Aktionen und Sitzungswahl. Zusätzlich kann der `ScmWorkOrderPullService` vom StatusServer gepufferte, bereits in das generische SCM-Modell transformierte GitHub-App-Webhook-Ereignisse abholen; beide Eingänge verwenden denselben `ScmEventStore`, dieselbe Aufgabenauflösung und denselben `ScmEventOrchestrator`.
 
 Der Laufzeit-Schalter `scm.monitoring.enabled` (`AppSettingService.ScmMonitoringEnabledKey`, GUI: Einstellungen → Automatisierung → Aufgaben ausführen, Standard `true`) wird von beiden Hintergrunddiensten pro Poll-Zyklus gelesen: Ist die Überwachung deaktiviert, beendet `ScmEventMonitoringService.RunOnceAsync` den Durchlauf vor jeder Quell- oder Repositoryabfrage — einschließlich der abschließenden Dispatch-Schleife — und `ScmEventExchangeService.RunOnceAsync` überspringt die Abholung offener Versuche. Der Orchestrator selbst bleibt ungeschützt, damit explizite UI-Aktionen (Öffnen, Erneut prüfen, Jetzt verarbeiten, Status prüfen, Neu senden, Abbrechen) weiterhin ausdrücklich zugestellt werden können. Das konfigurierte Trigger-Keyword (`scm.trigger.keyword`, `AppSettingService.ScmTriggerKeywordKey`, Standard `ScmEventValidationService.DefaultTriggerKeyword`) liest der Monitor einmal pro Durchlauf und reicht es an `ScmEventStore.AcceptBatchAsync` und die Kandidatenprüfung weiter; der Orchestrator liest es bei der Zustellungs-Gegenprüfung über `AppSettingService.GetScmTriggerKeywordAsync`. Ebenfalls pro Durchlauf liest der Monitor das Verzögerungs-Keyword (`scm.delay.keyword`, `AppSettingService.ScmDelayKeywordKey`, Standard `ScmDelayDirective.DefaultDelayKeyword` `#verzögert`) und reicht es an `AcceptBatchAsync` weiter — die Direktivenauswertung wirkt ausschließlich bei der Aufnahme.
 
@@ -12,7 +12,23 @@ Der Überwachungsmodus `scm.monitoring.accountmode` (`AppSettingService.ScmAccou
 
 ## Ablauf
 
-### 1. Referenzen und Quellen abfragen
+### 1. Serverseitig gepufferte Arbeitsaufträge abholen
+
+Der `ScmWorkOrderPullService` läuft parallel zum klassischen Repository-Polling im selben 60-Sekunden-Pollintervall, jedoch nur bei aktivierter SCM-Ereignisüberwachung und vollständig konfigurierter Remote-Übersicht. Er listet höchstens zehn fällige SCM-Arbeitsaufträge des StatusServers, reserviert jeden Auftrag atomar mit der persistenten Remote-Instanz-ID und wertet ausschließlich die enthaltene generische `ScmEventObservation` aus. Der Verlierer eines konkurrierenden Claims erhält eine reguläre 409-Vertragsantwort ohne Auftragsdaten und erzeugt keine lokale Beobachtung.
+
+`ScmWorkOrderEventIngestionService` ordnet die Beobachtung einem aktiven lokalen Projekt-Repository zu. Entscheidend sind Provider-Präfix, normalisierter Alias, Host und die stabile Repository-Node-ID; reine owner/name-Gleichheit reicht bei einer wiederverwendeten Repository-Bezeichnung nicht. Viewer, Konto und Schreibberechtigung werden anschließend aus der lokalen `GetEventRepositoryAsync`-Auflösung auf die serverseitig gelieferte Repository-Identität rebasiert, ohne den EventKey zu verändern. Bereits im Kern vorhandene EventKeys werden vor einer erneuten Provider-/Referenzauflösung dedupliziert, sodass Pull- und Push-Eingang dasselbe `ScmIncomingEvent` teilen.
+
+Für zuständige Aufträge ruft die Ingestion unverändert `ScmEventValidationService`, `ScmEventTaskResolver` und `ScmEventStore.AcceptPushedObservationAsync`; Trigger-Keyword, Verzögerungskeyword und Überwachungsmodus werden pro Auftrag aktuell gelesen. Eine triggerlose Beobachtung ist eine erfolgreiche Filterung und wird dem Server nach der Prüfung als `Completed` gemeldet. Ein auslösender Auftrag ohne eindeutige lokale Aufgabe wird dagegen als `Failed` mit providerneutraler Diagnose gemeldet, damit der Server ihn nicht als verlorenen Erfolg abschließt. Fremde/unbekannte Repositories werden released. Der Dienst verlängert eigene Leases, solange das Kernereignis weiterläuft, und meldet `Completed` bei `Verarbeitet` bzw. `Failed` bei terminalen Fehlerzuständen; bei Absturz besitzt er keinen persistenten Schattenzustand — der Lease-Ablauf des Servers macht den Auftrag wieder abholbar.
+
+### 1a. Koexistenz, Deduplizierung und Modusauswahl (Ablösung des Inbox-Abrufs)
+
+Beide Eingangswege — der klassische Inbox-/Pull-Abruf des `ScmEventMonitoringService` und der GitHub-App-Weg über `ScmWorkOrderPullService` — können für dasselbe fachliche Ereignis je eine Beobachtung liefern. Die verbindliche Führungsregel der Koexistenz lautet: **Der Ereigniskern ist die Führungsinstanz; die zuerst eintreffende Beobachtung gewinnt — es gibt keinen fachlich führenden Eingangsweg.** Grundlage ist die wegübergreifend konsistente Ereignisidentifikation: Der serverseitige Webhook-Transformer und der pluginseitige Pull-Leser befüllen dasselbe Wertobjekt `ScmEventObservation` mit identischen schlüsseltragenden Feldern — Provider-Präfix, Host, Repository-Node-ID, Referenzart/-nummer, Inhaltsart, Inhalts-Node-ID (GitHub-Node-IDs sind kanalübergreifend stabil), Revision (`CreatedAt`, da nur Erstellungsereignisse im Umfang sind und `LastEditedAt` bei beiden Wegen `null` bleibt) sowie `BodyHash` (SHA-256 über denselben bei GitHub gespeicherten Text). Beide Aufnahmen laufen durch dieselbe `AcceptBatchCoreAsync`-Dedup-Prüfung auf den `EventKey`; der eindeutige Index auf `ScmIncomingEvent.EventKey` ist die authoritative Grenze auch bei Rennläufen — ein zeitgleicher Insert beider Wege erzeugt niemals zwei Kernereignisse, der verlierende Push-Weg löst das vorhandene Ereignis auf statt den Arbeitsauftrag fälschlich als fehlgeschlagen zu melden.
+
+**Zeilenenden-Entscheidung (dokumentiert, keine Normalisierung):** Der `BodyHash` wird in beiden Eingangswegen von derselben Hash-Funktion (`ScmEventObservation.BodyHash`) über denselben Text gebildet, den GitHub einmal speichert und auf beiden Kanälen (Webhook-Payload wie REST/GraphQL) identisch serialisiert. Eine Normalisierung der Zeilenenden ist daher nicht erforderlich; das Restrisiko abweichender Kanal-Serialisierung ist bewusst akzeptiert und im Test `BodyHash_DifferingLineEndings_ShouldDiffer_DocumentedDecision` als Entscheidung festgehalten.
+
+**Modusauswahl:** Der Beobachtungsmodus `scm.observation.mode` (`AppSettingService.ScmObservationModeKey`, GUI: Einstellungen → Automatisierung → Remote-Übersicht → Beobachtungsweg für GitHub-Ereignisse, Standard `InboxPull` = bisheriges Verhalten) wählt zwischen dem bisherigen Inbox-/Pull-Abruf und dem GitHub-App-Weg. Die Wirksamkeit entscheidet `ScmObservationModeService.IsInboxPullReplacedAsync` pro Überwachungszyklus live: Der Pull-Abruf für GitHub ruht nur, wenn der Modus `GitHubApp` gewählt ist **und** der Status-Endpunkt des Status-Servers die vollständige App-Einrichtung bestätigt (`IsComplete` über `IGitHubAppAdminService.GetStatusAsync` — dieselbe Einrichtungsbestätigung wie die Statusanzeige des Wizards). Ist die Einrichtung unvollständig, noch nicht vorhanden oder der Server nicht abfragbar, bleibt der Pull-Abruf konservativ aktiv — im neuen Modus gehen dadurch keine Ereignisse verloren, und ein Serverausfall oder eine nachträglich entfernte Einrichtung reaktiviert den Abruf von selbst. Die Ablösung gilt ausschließlich für den GitHub-Provider (`Softwareschmiede.GitHub`): Die Plugin-Schleife des Monitors überspringt dann alle drei Beobachtungswege (verknüpfte Referenzen, repository-weite Enumeration, Notifications-Inbox) für GitHub, während andere Provider (z. B. BitBucket) in beiden Modi unverändert abgefragt werden. Die Keyword-basierte Auslösung ist davon nicht betroffen — Trigger-/Verzögerungsvalidierung läuft in beiden Modi unverändert im Ereigniskern. In den Einstellungen erklärt ein Hinweistext den jeweils wirksamen Zustand laienverständlich und warnt bei gewähltem GitHub-App-Modus ohne bestätigte Einrichtung, dass der bisherige Abruf aktiv bleibt.
+
+### 2. Referenzen und Quellen abfragen
 
 Der Monitor lädt aktive lokale Aufgaben samt Repository, Issue-Referenz und Pull Requests sowie alle aktivierten, an Projekten erfassten `GitRepository`-Einträge. Er überspringt Provider ohne `IScmEventSource`. Jede lokale Alias-Adresse wird über `GetEventRepositoryAsync` in die kanonische Repository-Identität aufgelöst — mit dem `Account` des aktiven Modus, sodass Auflösung, Lesen und Antworten im `SeparateAccount` unter dem AgentToken laufen; erst bei vollständig gelungener Auflösung werden Ereignisse gelesen. Anschließend enumeriert `GitHubPlugin.EnumerateReferencesAsync` jedes aufgelöste Repository: offene Issues und Pull Requests immer, geschlossene nur bei `updatedAt` innerhalb des Aktivitätsfensters (`enumeration/`-Checkpoint, Watermark abzüglich zweier Poll-Intervalle). Alle Referenzen — aufgabenverknüpft wie enumeriert — durchlaufen danach denselben `ReadEventsAsync`-Pfad. Für GitHub werden Beschreibung, Issue-/PR-Kommentare, PR-Zeilenkommentare und veröffentlichte Reviews gelesen. REST-Seiten und GraphQL-Verbindungen werden vollständig abgearbeitet; Quell-Checkpoints führen den jeweiligen Wasserstand.
 
@@ -42,7 +58,7 @@ Beteiligte Komponenten:
 - `GitHubPlugin.EnumerateReferencesAsync` — listet offene und im Aktivitätsfenster bewegte geschlossene Referenzen.
 - `GitHubPlugin.ReadEventsAsync` — liest Textstände und Versionsmetadaten.
 
-### 2. Version und Identität prüfen
+### 3. Version und Identität prüfen
 
 Gehört eine Referenz zu keiner lokalen Aufgabe und enthält der gelesene Batch mindestens eine qualifizierte Beobachtung, löst `ScmEventTaskResolver.ResolveAsync` die Aufgabe auf: Es lädt die Anlagedaten über `IScmEventSource.ReadIssueAsync`/`ReadPullRequestAsync`, sucht vorhandene Aufgaben über die Referenzschlüssel und legt bei Fehlschlag genau eine Aufgabe im Projekt des aufgelösten `GitRepository` an (`CreateFromIssueEventAsync` mit `SourceKey`-Unique-Index bzw. `CreateFromPullRequestAsync` mit dem `(Provider, RepositoryId, PullRequestNumber)`-Index — bei Anlagerennen gewinnt die bestehende Anlage). Auflösungsfehler laufen in den Quell-Checkpoint-Backoff.
 
@@ -52,7 +68,7 @@ Für Pull-Request-Referenzen folgt bei fehlendem `PullRequestReference`-Treffer 
 
 Zusätzlich dient die remote sichtbare Kontoreaktion als instanzübergreifendes Duplikatsmerkmal: Das gemeinsame GraphQL-Feldfragment `TextFields` fordert auf allen Textknoten `reactionGroups { content viewerHasReacted }` an; `GitHubPlugin.AddObservation` sammelt daraus die Inhalte der Gruppen mit `viewerHasReacted` als `ScmEventObservation.ViewerReactions` (fehlendes oder nicht-arrayförmiges `reactionGroups` gilt als strukturell unvollständige Antwort und geht als `Permanent`-Fehler in den Quell-Checkpoint-Backoff — der Schutz wird nicht still deaktiviert). `viewerHasReacted` bindet serverseitig an die Identität des abfragenden Tokens; `ClientFor(repository.Account)` liefert damit in beiden Kontomodi automatisch das aktive Ereignis-Konto. `GetRejection` lehnt Beobachtungen der Kommentar-Arten `IssueComment`, `ReviewComment` und `PullRequestReview` mit nicht-leeren `ViewerReactions` nach der Trigger-Prüfung mit `AlreadyReactedRejection` ab — `AcceptBatchAsync` persistiert den Grund als `ScmContentSnapshot.Diagnostic` ohne Inbox-Eintrag, und die Trigger-Suche für `ScmEventTaskResolver` verwendet dieselbe Prüfung, sodass ein reagierter Kommentar auf einer unzugeordneten Referenz auch keine Aufgabe anlegt. `Description`-Beobachtungen bleiben ausgenommen; `ViewerReactions` ist ein optionaler, abwärtskompatibler Bestandteil des `ObservationJson` (Altbestand ohne die Eigenschaft deserialisiert zu `null`).
 
-### 3. Bestätigung und CLI-Zustellung
+### 4. Bestätigung und CLI-Zustellung
 
 `ScmEventOrchestrator.DispatchAsync` beansprucht eine Aufgaben-Lease. Issue-Kommentare und PR-Kommentare erhalten über `ScmEventOutbox` eine `eyes`-Reaktion; veröffentlichte PR-Reviews werden durch GitHub GraphQL (`addReaction` auf dem Review-Node) bestätigt. Beschreibungen erhalten keine Empfangsreaktion. Scheitert eine Reaktion, wird kein Ersatzkommentar für genau diese Reaktion erzeugt; ein separater Warte-Kommentar kann bei wartender Verarbeitung dennoch hinzukommen. Die gesetzte Empfangsreaktion ist zugleich das remote sichtbare Merkmal der instanzübergreifenden Duplikaterkennung: Eine zweite Installation mit demselben Ereignis-Konto liest sie beim Poll als `viewerHasReacted` mit und verwirft den Kommentar bereits bei der Aufnahme. Die Zustellungs-Gegenprüfung (`GetRejection` auf dem gespeicherten Observationsstand) behandelt `AlreadyReactedRejection` in einem eigenen Zweig: Ein solcher Datensatz wird nicht zugestellt, sondern mit dem Hinweis wartend gehalten, dass vermutlich eine zweite Installation verarbeitet — sie wird nicht remote erneuert (Rest-Zeitfenster bei echter Gleichzeitigkeit ist bewusst ausgenommen).
 
@@ -70,7 +86,7 @@ Der `ScmTaskCompletionMonitoringService` (eigener `PeriodicBackgroundService` im
 
 Der Antwortkanal beherrscht zudem `ScmResponseKind.IssueBodyUpdate` als weitere Antwort-Art: Eine dauerhafte Outbox-Aktion des hostseitigen Zwecks `issuebody` (deterministische Aktions-ID `ScmEventStore.ActionId(item.Id, "issuebody")`) ersetzt die Beschreibung eines Issues über `PATCH repos/{owner}/{repo}/issues/{n}` — gesendet wird ausschließlich der neue Body mitsamt SCM-Aktionsmarker, der Titel bleibt unberührt. Der Vorab-Abgleich liest das Issue (`GET issues/{n}`) und erkennt eine bereits geschriebene Beschreibung am Marker als `AlreadyExisted`, sodass kein zweiter Schreibzugriff erfolgt; Referenzen auf Pull Requests und leere Beschreibungen werden als permanente Fehler abgelehnt. Die Provider-Fehlerabbildung entspricht den übrigen Arten (401/403 gesperrt, 429 mit `RetryAfterUtc` sowie temporäre Fehler retrybar, 404 permanent, ungewisser Schreibausgang `Uncertain` ohne automatischen Neuversand). Der Orchestrator holt ausstehende Host-Aktionen aller Nicht-`ai:`-Zwecke unabhängig vom Zustellstatus des Ereignisses nach; versuchsgebundene `ai:`-Aktionen bleiben dem Exchange-Abgleich vorbehalten.
 
-### 4. UI-Aktionen und Wiederaufnahme
+### 5. UI-Aktionen und Wiederaufnahme
 
 `ScmEventQueueViewModel` lädt gespeicherte Ereignisse und bietet Öffnen, erneute Prüfung, Bereitschaftsbestätigung, einmalig erzwungene Zustellung („Jetzt verarbeiten…"), Statusprüfung, bestätigten Neuversand und bestätigten Abbruch an. Fehlgeschlagene Remoteaktionen können separat erneut versucht werden. Zustellung mit ungewissem Ergebnis löst keinen automatischen Prompt-Neuversand aus.
 
@@ -87,7 +103,10 @@ Bei `forced` entfallen in `DispatchCoreAsync` die `NextAttemptUtc`-Fälligkeitsp
 ```mermaid
 flowchart TD
     A[ScmEventMonitoringService] --> B[GitHubPlugin: Quellen lesen]
+    P[ScmWorkOrderPullService] --> Q[StatusServer Pull-API]
+    Q --> R[ScmWorkOrderEventIngestionService]
     B --> C[ScmEventStore: Snapshots und Inbox]
+    R --> C
     C --> D[ScmEventValidationService]
     D -->|gültig und eindeutig| E[ScmEventOrchestrator]
     E --> F[CLI-Antwortkanal]
@@ -100,3 +119,15 @@ flowchart TD
 ## Fehlerbehandlung
 
 Providerfehler erhalten Fehlerart, Diagnose und nächste Prüfzeit am Checkpoint. Authentifizierungs- oder Berechtigungsfehler sperren automatische Wiederholungen bis zu einer gezielten Prüfung. Ausgangsaktionen sind idempotent gekennzeichnet und werden vor Wiederholung abgeglichen. Ein unterbrochener oder nicht sicher bestätigter CLI-Schreibversuch wechselt in einen ungewissen Status; nach Statusprüfung ist ein Neuversand nur nach sichtbarer Warnung möglich.
+
+## Serverseitige GitHub-App-Reconciliation
+
+Für den GitHub-App-Eingang des StatusServers gilt: Nicht durable verarbeitete
+Deliveries bleiben mit 5xx für GitHub wiederzustellbar. Ergänzend scannt der
+periodische serverseitige Installationsabgleich die Erstellungsaktivität zugeordneter
+Repositories über die GitHub-App-API und zieht fehlende SCM-Arbeitsaufträge
+checkpoint-gestützt nach. Webhook- und API-Weg nutzen denselben Transformer sowie
+dieselbe SCM-Ereignisdienste-Pipeline; fachliche Duplikate werden über die
+EventKey-/EventVersionKey-Grenze unterdrückt. Die Softwareschmiede startet ihren
+Pull sofort beim Start und nimmt den sichtbaren Server-Puffer batchweise vollständig
+auf.

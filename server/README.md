@@ -20,6 +20,9 @@ Identity + SQLite).
 | `GET /profile`, `POST /profile/password`, `POST /profile/theme` | Eigenes Profil / Passwort ändern / Anzeige-Theme wählen | angemeldet |
 | `GET /access-denied` | Hinweisseite bei fehlender Berechtigung (z. B. `Ueberwacher` auf Admin-URLs) | anonym |
 | `/admin/users`, `/admin/tokens`, `/admin/settings` | Verwaltungs-UI (Benutzer, Relay-Tokens, Sitzungsdauer, Updates) | Stufe `Administration` |
+| `/api/admin/github-apps` | Maschinelle Verwaltung der GitHub-App-Anbindungen (CRUD + Status, JSON; keine Server-UI) | Relay-Token (`Authorization: Bearer …`) |
+| `POST /api/github-apps/{id}/webhook` | Öffentlicher Empfang von GitHub-Webhooks einer konkreten Anbindung | anonym, ausschließlich HMAC-Signatur `X-Hub-Signature-256` |
+| `/api/scm/work-orders/v1` | Versionierte HTTP-Pull-Abholung und Statusrückmeldung von SCM-Arbeitsaufträgen | Relay-Token (`Authorization: Bearer …` oder `access_token`-Query) |
 
 ## Erststart (Setup)
 
@@ -99,6 +102,8 @@ erzeugt (kein Dev-Fallback mehr).
 | `GitHub` | `CacheTtlSeconds` | Mindestabstand zwischen GitHub-Abrufen; ETag/304 wird zusätzlich genutzt |
 | `Page` | `RefreshSeconds` | Meta-Refresh-Intervall der HTML-Seite |
 | `Data` | `DatabasePath` | Interner Override für den SQLite-Pfad (Default `<ContentRoot>/data/statusserver.db`); primär für Tests gedacht |
+| `Data` | `SecretsDirectory` | Verzeichnis des verschlüsselten SecretStorage (Default `<Verzeichnis der StatusServer-DB>/secrets`, also regulär `<ContentRoot>/data/secrets`) |
+| `SecretStorage` | `MasterKey` | Base64-kodierter 32-Byte-AES-256-Schlüssel; **produktiv zwingend erforderlich** — ohne ihn scheitert der Serverstart. Nur in der Development-Umgebung darf stattdessen `master.key` im Secrets-Verzeichnis erzeugt/gelesen werden |
 | (top-level) | `PathBase` | Optionaler URL-Unterpfad-Präfix für den Betrieb hinter einem pfadbasierten Reverse Proxy (z. B. `/status` statt eigener Subdomain/Domain-Root); Default leer = unverändertes Verhalten. Siehe Abschnitt „PathBase-Betrieb" unten. |
 
 Die früheren Einträge `Relay:Tokens`, `Relay:DevToken`, `Page:Username` und
@@ -108,6 +113,232 @@ nicht; alte Einträge werden ignoriert.
 
 Das optionale `GitHub:Token` nicht ins Repo einchecken — per Umgebungsvariable
 oder User-Secrets setzen, z. B. `export GitHub__Token="github_pat_..."`.
+
+## GitHub-App-Anbindungen (Admin-API und SecretStorage)
+
+Der Server kann mehrere extern in GitHub registrierte GitHub Apps als Anbindungen
+verwalten. Er legt oder verändert dabei **keine** App-Objekte bei GitHub; verwaltet
+werden ausschließlich die lokal benötigten Anbindungsdaten Name, App-ID, Private Key
+und Webhook Secret. Eine allgemeine Server-Admin-UI dafür existiert bewusst nicht —
+der vorgesehene Nutzer ist der Einrichtungs-Wizard der WPF-Anwendung. Nach dem
+Speichern zeigt dieser Wizard die vollständige öffentliche Webhook-URL der Anbindung
+zum Kopieren an. Die laienverständliche vollständige Einrichtungsanleitung liegt unter
+`docs/help/einstellungen/github-app-einrichten.md`.
+
+Alle Endpunkte unter `/api/admin/github-apps` verwenden dasselbe maschinelle
+Relay-Token-Verfahren wie `/relay`, jedoch ausschließlich als
+`Authorization: Bearer <token>`; anders als beim SignalR-Relay werden Query-Tokens
+hier bewusst nicht akzeptiert, damit sie nicht in URLs oder Proxy-Logs landen.
+Unbekannte oder widerrufene Tokens erhalten
+`401 Unauthorized`. Die API liefert niemals Private Keys oder Webhook Secrets zurück.
+
+| Methode/Pfad | Zweck |
+|--------------|-------|
+| `GET /api/admin/github-apps` | Alle Anbindungen mit Metadaten und Vollständigkeitsflags listen |
+| `POST /api/admin/github-apps` | Anbindung anlegen (`name`, `appId`, `privateKey`, `webhookSecret`) |
+| `GET /api/admin/github-apps/{id}` | Eine Anbindung lesen (ohne Geheimnisinhalte) |
+| `PUT /api/admin/github-apps/{id}` | Anbindung vollständig aktualisieren; Private Key und Webhook Secret werden ersetzt |
+| `DELETE /api/admin/github-apps/{id}` | Anbindung inklusive ihrer gespeicherten Geheimnisse entfernen |
+| `GET /api/admin/github-apps/status` | Gesamtstatus (`totalCount`, `completeCount`, `incompleteCount`, `isComplete`) samt Einzelstatus |
+| `GET /api/admin/github-apps/{id}/status` | Einzelstatus (`hasPrivateKey`, `hasWebhookSecret`, `isComplete`; vorhandene Einträge müssen zusätzlich mit dem aktuellen Master-Schlüssel integritätsgesichert lesbar sein) |
+
+Die serverseitige `id` ist eine neu vergebene GUID und damit auch dann eindeutig,
+wenn dieselbe GitHub-App-ID mehrfach verwaltet wird (z. B. für mehrere Installationen
+derselben App). Die App-ID ist bewusst nicht eindeutig.
+
+### Benötigte GitHub-App-Rechte und Webhook-Ereignisse
+
+Für die bei GitHub registrierte App genügen lesende Repository-Berechtigungen:
+**Issues: Read-only**, **Pull requests: Read-only** sowie die von GitHub implizit
+vorgegebene **Metadata: Read-only**. Schreib-, Organisations- oder Kontorechte sind
+nicht erforderlich. Dieselben Leserechte decken die Reconciliation-Endpunkte für
+Repositories, Issues, Issue-Kommentare und Pull Requests ab.
+
+Unter **Subscribe to events** müssen **Issues**, **Issue comment** und
+**Pull request** ausgewählt werden; fachlich ausgewertet werden jeweils nur
+`opened` bzw. bei Kommentaren `created`. Die Ereignisse `installation` und
+`installation_repositories` sendet GitHub nach seiner Dokumentation bei jeder
+GitHub App automatisch; sie können nicht manuell abonniert werden. Der Webhook sollte
+als Content-Type `application/json` konfiguriert werden, damit der Server den Body
+als GitHub-JSON-Payload verarbeiten kann.
+
+### Schutzform der Geheimnisse
+
+Die reguläre SQLite-Datenbank `statusserver.db` enthält nur nicht geheime Metadaten
+(`GitHubAppConnections`: Id, Name, App-ID, Zeitstempel). Private Key und Webhook
+Secret werden dagegen mit **AES-256-GCM** verschlüsselt in einer separaten SQLite-
+Datei `secrets.db` im SecretStorage-Verzeichnis abgelegt. Dadurch tauchen sie weder
+in Tabellen der regulären Datenbank noch in einer Sicherung allein dieser Datenbank
+im Klartext auf; selbst die Secret-Datenbank enthält nur Nonce, Ciphertext und
+Authentication-Tag.
+
+Der Master-Schlüssel ist ein 256-Bit-Schlüssel und ist **produktiv zwingend** als
+Base64-Wert über die Konfiguration bzw. Umgebungsvariable `SecretStorage__MasterKey`
+bereitzustellen (niemals ins Repository einchecken). Der verbindliche Produktivweg
+ist damit außerhalb der Datenablage; ohne konfigurierten Schlüssel scheitert der
+Serverstart außerhalb der Development-Umgebung sofort mit einer klaren
+Fehlermeldung (fail-fast). Nur im Entwicklungsmodus (`ASPNETCORE_ENVIRONMENT=Development`)
+erzeugt/liest der Server beim ersten Start stattdessen eine lokale `master.key`-Datei
+im SecretStorage-Verzeichnis; in allen anderen Umgebungen wird eine solche Datei —
+selbst wenn sie noch vorhanden ist — nicht verwendet. Schlüssel aus Konfiguration und
+`master.key` sind formatgleich (Base64-kodierter 32-Byte-Wert, gleiche AES-256-GCM-Krypto),
+sodass eine Entwicklungsablage durch Übernahme des Base64-Werts in die Konfiguration
+produktiv weiterlesbar bleibt. Das Verzeichnis wird beim
+Start auf das aktuelle Serverkonto beschränkt (Windows: vererbungsgeschützte ACL mit
+Vollzugriff nur für dieses Konto; Unix: `0700`); eine erzeugte Schlüsseldatei erhält
+zusätzlich besitzerexklusive Rechte (Unix: `0600`). Beim
+Standardpfad liegt es unter `data/secrets` und wird damit vom Update-Schutz für
+`data/*` mit erfasst. Ein Backup des gesamten Datenverzeichnisses enthält die
+Geheimnisse nur verschlüsselt; für die Wiederherstellung werden `secrets.db` und
+Master-Schlüssel gemeinsam benötigt.
+
+### GitHub-App-Authentifizierung
+
+Serverintern erzeugt `GitHubAppAuthService` aus App-ID und Private Key ein
+RS256-signiertes App-JWT (GitHub-konforme `iat`/`exp`/`iss`-Claims) und kann damit
+per `POST /app/installations/{installationId}/access_tokens` ein Installations-
+Zugriffstoken beziehen. Diese Tokens werden nicht persistiert und sind kein Bestandteil
+der Admin-API-Antworten. Die bisherige read-only PAT-Statusaggregation unter
+`GitHub:Token` bleibt davon unberührt.
+
+### GitHub-Webhook-Empfang
+
+Jede Anbindung besitzt einen eigenen öffentlichen Webhook-Endpunkt:
+
+```text
+POST /api/github-apps/{anbindungs-id}/webhook
+```
+
+Die `anbindungs-id` ist die serverseitige GUID aus der Admin-API bzw. der
+Wizard-Anlage. Bei Betrieb unter `PathBase` lautet die extern in der GitHub App
+einzutragende Adresse entsprechend
+`https://<server-host><pathbase>/api/github-apps/{anbindungs-id}/webhook`.
+Der Endpunkt ist bewusst anonym erreichbar und hängt nicht an der Cookie-
+Anmeldung oder einem Relay-Token; Authentizität entsteht ausschließlich durch
+GitHubs HMAC-SHA256-Signatur im Header `X-Hub-Signature-256` über den exakten
+rohen Request-Body mit dem Webhook Secret dieser einen Anbindung.
+
+Verhalten im Überblick:
+
+- `202 Accepted`: Die Signatur ist gültig und die Zustellung wurde vor der
+  Antwort dauerhaft in `GitHubWebhookDeliveries` gespeichert. Der JSON-Status
+  ist `accepted` oder bei bereits bekannter `X-GitHub-Delivery`-Kennung
+  `duplicate`; Duplikate erzeugen keine zweite Zeile oder Verarbeitungswirkung.
+- `401 Unauthorized`: Signatur fehlt, ist malformed oder passt nicht zum
+  anbindungsspezifischen Secret; es entsteht keinerlei Speicherung.
+- `400 Bad Request`: `X-GitHub-Delivery` oder `X-GitHub-Event` fehlt bzw. ist
+  ungültig; `404 Not Found` bei unbekannter Anbindungs-ID; `413` bei mehr als
+  32 MiB Payload.
+- `503 Service Unavailable`: Das gespeicherte Webhook Secret ist nicht lesbar.
+- `500 Internal Server Error`: Die validierte Zustellung konnte nicht dauerhaft
+  gespeichert werden. GitHub kann sie deshalb erneut zustellen.
+
+Die Tabelle `GitHubWebhookDeliveries` ist der authentisch validierte Eingangsbeleg
+(Anbindung, Delivery-Kennung, Eventtyp, rohe Payload, SHA-256 der Payload,
+Empfangszeitpunkt). Bei den drei freigegebenen Ereignissen `issues.opened`,
+`issue_comment.created` und `pull_request.opened` entsteht atomar derselben
+Transaktion zusätzlich ein SCM-neutraler Arbeitsauftrag in `ScmWorkOrders`; alle
+übrigen Aktionen werden nach durable Rohablage ohne Auftrag verworfen. Der Server
+protokolliert Annahme, Duplikate und Verwerfungen nur mit technischen Kennungen
+und Payload-Größe — niemals mit Secret oder Payload-Inhalt.
+
+### SCM-Ereignis-Transformation und Arbeitsauftrags-Puffer
+
+Der `GitHubWebhookEventTransformer` bildet die freigegebenen Payloads auf das
+bestehende generische SCM-Ereignismodell `ScmEventObservation` aus
+`Softwareschmiede.Plugin.Contracts` ab. Er lädt keine GitHub-Ressourcen nach:
+Voraussetzung ist die bereits erkannte Installation↔Repository-Zuordnung des
+Payloads. Fehlt sie oder ein Pflichtfeld, wird die Zustellung nicht durable
+angenommen (500/Neuzustellung). Die Transformation verwendet dieselben
+Schlüsselfelder wie der Pull-Weg — Provider-Präfix `Softwareschmiede.GitHub`,
+Host `github.com`, Repository-Node-ID, kanonischer Owner/Name, Referenzart und
+Nummer, `Description` bzw. `IssueComment`, Node-ID des Textes,
+`Revision = LastEditedAt ?? CreatedAt` sowie SHA-256 des exakten UTF-8-Bodys.
+Viewer-/Berechtigungsfelder enthalten konservative Platzhalter der Installation
+(`github-app`, `CanWrite=false`); sie sind nicht Teil des `EventKey` und werden
+später in der App erneut aufgelöst.
+
+`ScmWorkOrders` ist ein SCM-neutraler Transport-Puffer und kein App-WorkItem.
+Jeder Auftrag trägt die serialisierte generische Beobachtung, Repository- und
+Referenzdaten, `EventKey`, `DeduplicationKey = ProviderInstallationKey + "/" +
+EventKey`, den groben Status (`Pending`/`Running`/`Completed`/`Failed`), Lease-,
+Retry- und Diagnosefelder. Der `ProviderInstallationKey` hat die Form
+`github-app/{anbindungs-id}/installation/{installation-id}`; überlappende
+Repositories mehrerer Apps/Installationen werden daher niemals zu einem Auftrag
+zusammengefasst. Eine neue Delivery desselben fachlichen Inhaltsstands erzeugt
+einen Rohbeleg, aber keinen zweiten Auftrag.
+
+Der `ScmWorkOrderStore` ist bewusst frei von GitHub-Typen.
+`TryReserveAsync` reserviert fällige Aufträge über ein einzelnes atomares
+SQL-UPDATE owner- und lease-gebunden; `ListAvailableAsync` liefert fällige oder
+abgelaufen reservierte Aufträge als begrenzte Lesefrage, `ReleaseAsync` gibt eine
+eigene Lease wieder frei. `MarkCompletedAsync` und `RecordFailureAsync` schalten
+die Endmeldung ebenfalls in einzelnen atomaren owner-gebundenen Updates um.
+Fehler werden mit 30 s/2 min/10 min/30 min plus 0–3 s Jitter erneut fällig; nach
+acht Fehlversuchen ist der Auftrag dauerhaft `Failed` samt gekürzter Diagnose.
+Ein Hintergrunddienst entfernt Aufträge in einem Endstatus 30 Tage nach dem
+Endzeitpunkt. Der Puffer benötigt zu keinem Zeitpunkt eine verbundene
+Softwareschmiede-Instanz.
+
+### HTTP-Pull-Abholung der SCM-Arbeitsaufträge
+
+Unter `/api/scm/work-orders/v1` liegt die maschinelle Abholschnittstelle für
+Softwareschmiede-Instanzen. Sie verwendet dasselbe Relay-Token-Verfahren wie
+`/relay` (Bearer-Header oder `access_token`-Query) und keine Identity-Cookies.
+Die Verträge liegen versioniert in `src/Softwareschmiede.StatusContracts` und
+tragen das generische SCM-Ereignis typisiert als `ScmEventObservation`; GitHub-
+Rohpayloads werden nicht ausgeliefert.
+
+| Methode/Pfad | Zweck |
+|--------------|-------|
+| `GET /api/scm/work-orders/v1/pending?maxCount={n}` | fällige unreservierte oder abgelaufen reservierte Aufträge listen (Default 10, maximal 50; Leerabruf als einzelne begrenzte Lesefrage) |
+| `POST /api/scm/work-orders/v1/{orderId}/claims` | Auftrag atomar reservieren oder eigene Lease verlängern (`instanceId`, `leaseDurationSeconds`); parallele Claims haben genau einen Gewinner, Verlierer erhalten 409 ohne Auftrag |
+| `POST /api/scm/work-orders/v1/{orderId}/claims/release` | eigene Reservierung ohne Versuchszähler wieder freigeben |
+| `POST /api/scm/work-orders/v1/{orderId}/completion` | `Completed` oder `Failed` owner-gebunden zurückmelden; `Failed` benötigt `error`, der Server entscheidet nach Retry-Staffel über erneute Fälligkeit oder endgültigen Fehlerstatus |
+
+Leases laufen zeitlich ab; nach Ablauf kann eine andere Instanz den Auftrag
+übernehmen. Endmeldungen eines früheren Besitzers sind danach wirkungslos. Das
+empfohlene spätere Poll-Intervall der App von 30–60 Sekunden ist clientseitig und
+wird von diesem Endpunkt nicht erzwungen.
+
+### Installationserkennung und Repository-Zuordnung
+
+Der Server erkennt, auf welchen Repositories eine verwaltete GitHub App installiert
+ist, und speichert diese Zuordnung dauerhaft (`GitHubAppInstallations` —
+Installations-ID, Konto, Zeitstempel — und `GitHubAppInstallationRepositories` —
+Repository-ID und `owner/name` je Installationszeile). Die Zuordnung hängt
+ausschließlich an der Installationszeile und damit eindeutig an der Kombination aus
+Anbindung und GitHub-Installations-ID: Überlappende Repositories mehrerer
+Installationen (derselben oder verschiedener Apps) bleiben getrennte Datensätze.
+
+Der Aktualisierungsweg ist zweigleisig:
+
+- **Reaktiver Primärweg:** Eingehende `installation`- und
+  `installation_repositories`-Webhooks aktualisieren die Zuordnung unmittelbar
+  nach der durable Entgegennahme best-effort (`created`/`deleted` bzw.
+  `added`/`removed`). Ein Verarbeitungsfehler beeinflusst die 202-Quittierung
+  nicht — der Rohbeleg bleibt und der periodische Abgleich korrigiert den Bestand.
+  Bei der GitHub App sind dafür die Ereignisse `installation` und
+  `installation_repositories` zu abonnieren.
+- **Periodisches Korrektiv:** Der Hintergrunddienst
+  `GitHubAppInstallationSyncBackgroundService` listet einmal kurz nach dem
+  Serverstart und danach im konfigurierten Intervall über die GitHub-App-API alle
+  Installationen je vollständiger Anbindung (`GET /app/installations` mit App-JWT)
+  sowie deren Repositories (`GET /installation/repositories` mit
+  Installations-Zugriffstoken) und gleicht den Bestand vollständig ab: fehlende
+  Installationen und Repositories werden ergänzt, entfallene entfernt. Konfiguration
+  über den Abschnitt `GitHubInstallationSync` (`Enabled` standardmäßig `true`,
+  `IntervalMinutes` standardmäßig 360, `InitialDelaySeconds` standardmäßig 30).
+
+Der Abgleichskern (`GitHubAppInstallationSyncService` zusammen mit
+`GitHubAppInstallationApiClient` und `GitHubAppInstallationStore`) ist bewusst
+eigenständig gehalten, damit die spätere Reconciliation denselben Weg
+wiederverwendet. Nach jedem erfolgreichen Installationsabgleich führt derselbe Hintergrunddienst auch die Aktivitäts-Reconciliation aus: `GitHubWorkOrderReconciliationService` liest die freigegebenen Erstellungsaktivitäten der zugeordneten Repositories über die GitHub-App-API, führt webhook-äquivalente Payloads durch denselben `GitHubWebhookEventTransformer` und ergänzt fehlende SCM-Arbeitsaufträge idempotent. `GitHubReconciliationCheckpoints` merken je Anbindung/Installation/Repository den letzten vollständig erfolgreichen Scan; Fehler wiederholen denselben Bereich. Der primäre Ausfallweg bleibt die GitHub-Wiederzustellung nicht quittierter Deliveries (5xx vor durable Verarbeitung), der API-Abgleich ist das zusätzliche Korrektiv.
+
+Für nachgelagerte Verarbeitung ist die Zuordnung über den
+Speicher abrufbar — installationsbezogen (`GetInstallationsAsync`/
+`GetAllInstallationsAsync`) sowie repositorybezogen
+(`FindMappingsByRepositoryIdAsync`/`FindMappingsByFullNameAsync`).
 
 ### Token-Einrichtung und -Rotation
 

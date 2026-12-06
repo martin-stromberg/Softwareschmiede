@@ -10,6 +10,7 @@ using Softwareschmiede.StatusServer.GitHub;
 using Softwareschmiede.StatusServer.Options;
 using Softwareschmiede.StatusServer.Pages;
 using Softwareschmiede.StatusServer.Relay;
+using Softwareschmiede.StatusServer.Scm;
 using Softwareschmiede.StatusServer.Security;
 using Softwareschmiede.StatusServer.Status;
 using Softwareschmiede.StatusServer.Update;
@@ -72,6 +73,57 @@ if (!string.IsNullOrEmpty(databaseDirectory))
 builder.Services.AddDbContext<StatusServerDbContext>(options =>
     options.UseSqlite($"Data Source={databasePath}"));
 
+// Geschützte Secret-Ablage außerhalb der regulären Datenbank: Die GitHub-App-
+// Geheimnisse liegen AES-256-GCM-verschlüsselt in einer separaten SQLite-Datei.
+// Produktiv ist der Master-Schlüssel zwingend über SecretStorage:MasterKey aus der
+// Konfiguration (außerhalb der Datenablage) zu beziehen — ohne ihn scheitert der
+// Serverstart hier sofort mit einer klaren Fehlermeldung (fail-fast). Nur in der
+// Development-Umgebung darf der Speicher eine lokale master.key-Datei erzeugen/lesen.
+var secretsDirectory = builder.Configuration["Data:SecretsDirectory"]
+    ?? Path.Combine(databaseDirectory ?? Path.Combine(builder.Environment.ContentRootPath, "data"), "secrets");
+builder.Services.AddSingleton(new ProtectedSecretStorage(
+    secretsDirectory,
+    builder.Configuration["SecretStorage:MasterKey"],
+    allowMasterKeyFileFallback: builder.Environment.IsDevelopment()));
+builder.Services.AddScoped<GitHubAppConnectionService>();
+builder.Services.AddScoped<IGitHubWebhookIngestionService, GitHubWebhookIngestionService>();
+builder.Services.AddScoped<GitHubWebhookEventTransformer>();
+builder.Services.AddScoped<ScmWorkOrderStore>();
+builder.Services.AddHostedService<ScmWorkOrderRetentionBackgroundService>();
+builder.Services.AddHttpClient<GitHubAppAuthService>(client =>
+{
+    client.BaseAddress = new Uri("https://api.github.com/");
+    client.DefaultRequestHeaders.UserAgent.ParseAdd("softwareschmiede-status-server/1.0");
+    client.DefaultRequestHeaders.Accept.ParseAdd("application/vnd.github+json");
+    client.Timeout = TimeSpan.FromSeconds(20);
+});
+
+// Installationserkennung: reaktive Webhook-Auswertung (Primärweg), persistenter
+// Zuordnungsspeicher sowie periodischer API-Abgleich (Korrektiv, für die spätere
+// Reconciliation wiederverwendbar aufgebaut).
+builder.Services.Configure<GitHubInstallationSyncOptions>(
+    builder.Configuration.GetSection(GitHubInstallationSyncOptions.SectionName));
+builder.Services.AddScoped<GitHubAppInstallationStore>();
+builder.Services.AddScoped<GitHubInstallationWebhookProcessor>();
+builder.Services.AddHttpClient<GitHubAppInstallationApiClient>(client =>
+{
+    client.BaseAddress = new Uri("https://api.github.com/");
+    client.DefaultRequestHeaders.UserAgent.ParseAdd("softwareschmiede-status-server/1.0");
+    client.DefaultRequestHeaders.Accept.ParseAdd("application/vnd.github+json");
+    client.Timeout = TimeSpan.FromSeconds(20);
+});
+builder.Services.AddScoped<GitHubAppInstallationSyncService>();
+builder.Services.AddScoped<GitHubReconciliationCheckpointStore>();
+builder.Services.AddScoped<GitHubWorkOrderReconciliationService>();
+builder.Services.AddHttpClient<GitHubReconciliationApiClient>(client =>
+{
+    client.BaseAddress = new Uri("https://api.github.com/");
+    client.DefaultRequestHeaders.UserAgent.ParseAdd("softwareschmiede-status-server/1.0");
+    client.DefaultRequestHeaders.Accept.ParseAdd("application/vnd.github+json");
+    client.Timeout = TimeSpan.FromSeconds(30);
+});
+builder.Services.AddHostedService<GitHubAppInstallationSyncBackgroundService>();
+
 builder.Services
     .AddIdentity<ApplicationUser, IdentityRole>(options =>
     {
@@ -127,15 +179,23 @@ using (var scope = app.Services.CreateScope())
 // Optionaler PathBase-Betrieb hinter einem Reverse Proxy unter einem URL-Unterpfad
 // (z.B. https://example.com/softwareschmiede/) statt auf dem Domain-Root. Gesteuert
 // ueber den Konfigurationsschluessel "PathBase"; leer = unveraendertes Verhalten.
-// PageShell.BasePath wird zusaetzlich gesetzt, weil die server-gerenderten Seiten
-// ihre Links/Formular-Aktionen/Redirects als literale, root-absolute Pfade bauen
-// (kein Blazor-Router), die von UsePathBase selbst nicht erfasst werden.
-var pathBase = app.Configuration["PathBase"];
-if (!string.IsNullOrWhiteSpace(pathBase))
+// PageShell.BasePath wird zusaetzlich request-lokal aus der konfigurierten externen
+// PathBase gespeist, weil die server-gerenderten Seiten ihre Links/Formular-Aktionen/
+// Redirects als literale, root-absolute Pfade bauen (kein Blazor-Router), die von
+// UsePathBase selbst nicht erfasst werden.
+var configuredPathBase = app.Configuration["PathBase"]?.TrimEnd('/');
+if (!string.IsNullOrWhiteSpace(configuredPathBase))
+    app.UsePathBase(configuredPathBase);
+app.Use(async (context, next) =>
 {
-    app.UsePathBase(pathBase);
-    PageShell.BasePath = pathBase.TrimEnd('/');
-}
+    // Reverse Proxies können den Präfix entweder durchreichen (UsePathBase
+    // extrahiert ihn dann) oder bereits vor der Weiterleitung abschneiden.
+    // Für Links zählt daher die konfigurierte externe PathBase dieser Server-
+    // instanz; die Request-Pipeline macht sie nur async-lokal statt prozessglobal wirksam.
+    using var basePathScope = PageShell.UseBasePath(
+        string.IsNullOrWhiteSpace(configuredPathBase) ? context.Request.PathBase.Value : configuredPathBase);
+    await next(context);
+});
 
 // Persistierte Admin-Einstellungen (Kanal/Modus/Installationszeit) auf die
 // Bibliotheksoptionen anwenden, bevor app.Run() die Hintergrunddienste startet.
@@ -149,6 +209,9 @@ app.UseAntiforgery();
 app.MapHub<StatusRelayHub>("/relay");
 app.MapAuthEndpoints();
 app.MapAdminEndpoints();
+app.MapGitHubAppAdminEndpoints();
+app.MapGitHubWebhookEndpoints();
+app.MapScmWorkOrderEndpoints();
 
 app.MapGet("/", async (
     HttpContext httpContext,

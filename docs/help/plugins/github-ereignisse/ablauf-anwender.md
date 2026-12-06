@@ -7,10 +7,21 @@
 - Das GitHub-Repository ist mit einer Aufgabe verknüpft; die Aufgabe enthält eine Issue- oder Pull-Request-Referenz.
 - In **Einstellungen → Plugins → GitHub → Authentifizierung** ist ein gültiger **Personal Access Token** gespeichert, der auf das Repository zugreifen darf.
 - Der Text enthält das Trigger-Keyword (Standard `$Softwareschmiede`, einstellbar unter **Einstellungen → Automatisierung → Aufgaben ausführen**) und stammt vom Repository-Owner oder dem GitHub-Actions-Konto des Repositories. Bei einer bearbeiteten Textfassung muss eine dieser Identitäten auch als Bearbeiter erkennbar sein. Im Überwachungsmodus **„Separates Konto“** gilt stattdessen: Der Repository-Owner oder eine Repository-Automatisierung über das GitHub-Actions-Konto erwähnt das separate Konto frei stehend als `@Kontoname`; das Trigger-Keyword ist dann nicht erforderlich. Gleichwertig dazu löst auch eine Zuweisung des Issues oder Pull Requests an das separate Konto aus — die Referenzbeschreibung trägt dann den Auftrag; als Zuweisende gelten der Repository-Owner, das separate Konto selbst und das GitHub-Actions-Konto. Voraussetzung ist ein unter **Einstellungen → Plugins → GitHub → Authentifizierung** hinterlegter Token des separaten Kontos.
+- Für den optionalen Push-Weg über GitHub-App-Webhooks ist zusätzlich die **Remote-Übersicht** vollständig eingerichtet und der StatusServer nimmt die Webhooks entgegen; die SCM-Arbeitsauftragsabholung nutzt dann automatisch dieselbe Server-URL, dasselbe Relay-Token und dieselbe Instanz-ID.
 - Die SCM-Ereignisüberwachung ist aktiviert (Checkbox „Aufgaben automatisch starten" unter **Einstellungen → Automatisierung → Aufgaben ausführen**, standardmäßig an). Ist sie deaktiviert, werden weder neue Ereignisse eingelesen noch bestehende automatisch zugestellt; die manuellen Aktionen in der Übersicht bleiben nutzbar.
 - Für die automatische CLI-Verarbeitung werden derzeit Codex CLI, Claude CLI oder Devin CLI nur in einer unterstützten Version (Codex `v0.114.x`, Claude Code `v2.1.x`, Devin CLI `v3000.x`) und mit einem tatsächlich geprüften Schreibzugriff verwendet. Eine erkannte Version außerhalb des Bereichs lässt sich beim wartenden Ereignis ausdrücklich bestätigen; andere ausgewählte KI-Plugins können in der Ereignisverarbeitung wartend bleiben.
 - Die CLI darf erlaubte Issue-/PR-Aktionen (Kommentar, Review, Merge inkl. Admin-Merge, Commit/Push, Schließen u. a.) selbst über `gh`/git ausführen: Die Sitzung erhält beim Start dieselbe GitHub-Anmeldung wie die Anwendung (Token aus **Einstellungen → Plugins → GitHub → Authentifizierung** als Prozessumgebung). Der Aktionsumfang bleibt durch die Token-/Repository-Berechtigungen begrenzt; `gh` muss auf dem Rechner erreichbar sein.
 - Optional kannst du unter **Einstellungen → Automatisierung → Aufgaben ausführen** Prompt-Anhänge pflegen: Texte, die der Anwendung bei der Zustellung je Ereignisart angehängt werden (Allgemein gilt immer, dazu kommt der Anhang für Issue, Issue-Kommentar, Pull Request oder Pull-Request-Kommentar inklusive Reviews). So erhält die CLI z. B. Hinweise auf verfügbare Skills oder Bearbeitungsregeln, ohne dass sie in jedem GitHub-Kommentar stehen müssen. Leere Felder hängen nichts an; Trigger-Keyword und gespeicherter Ereignistext bleiben unverändert.
+
+## Beobachtungsweg wählen (GitHub-App oder bisheriger Abruf)
+
+Unter **Einstellungen → Automatisierung → Remote-Übersicht** wählst du im Feld
+**„Beobachtungsweg für GitHub-Ereignisse"**, wie GitHub-Ereignisse die Anwendung erreichen:
+
+- **„Bisheriger Abruf"** (Voreinstellung): Die App fragt GitHub selbst regelmäßig ab — so wie bisher.
+- **„GitHub-App"**: GitHub meldet neue Ereignisse sofort über die eingerichtete GitHub-App an den Status-Server; die App holt sie dort ab, statt regelmäßig abzufragen.
+
+Wichtig: Der regelmäßige Abruf für GitHub wird erst abgeschaltet, wenn die GitHub-App auf dem Status-Server **vollständig eingerichtet** ist (Schaltfläche **„GitHub-App einrichten…"** im selben Abschnitt). Solange die Einrichtung fehlt, unvollständig ist oder der Server nicht erreichbar ist, läuft der bisherige Abruf automatisch weiter — es gehen keine Ereignisse verloren, und der Hinweistext unter der Auswahl erklärt den aktuellen Zustand. Andere Anbieter (z. B. BitBucket) werden in beiden Fällen weiterhin regelmäßig abgefragt. Ereignisse, die in der Übergangszeit über beide Wege eintreffen, bearbeitet die Anwendung automatisch nur einmal. Das Auslösen per Trigger-Keyword oder Erwähnung funktioniert in beiden Einstellungen unverändert.
 
 ## Schritt-für-Schritt-Anleitung
 
@@ -26,7 +37,7 @@ Schreibe das Trigger-Keyword (Standard `$Softwareschmiede`) in die Beschreibung,
 
 ### 2. Eingang prüfen
 
-Öffne links **SCM-Ereignisse**. Die Liste zeigt Aufgabe, Repository, Ursprung, Art, Eingangszeit und Status. Mit **Aktualisieren** lässt sich die Anzeige neu laden. Wähle einen Eintrag, um den vollständigen Text, die Ursprungsadresse und einen möglichen Wartegrund zu sehen.
+Öffne links **SCM-Ereignisse**. Die Liste zeigt Aufgabe, Repository, Ursprung, Art, Eingangszeit und Status. Sie enthält sowohl lokal gelesene Ereignisse als auch über den StatusServer abgeholte SCM-Arbeitsaufträge; für dich ist kein Unterschied in der Bedienung sichtbar. Mit **Aktualisieren** lässt sich die Anzeige neu laden. Wähle einen Eintrag, um den vollständigen Text, die Ursprungsadresse und einen möglichen Wartegrund zu sehen.
 
 ### 3. Wartenden Eintrag öffnen
 

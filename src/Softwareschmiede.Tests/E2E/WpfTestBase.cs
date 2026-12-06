@@ -403,6 +403,11 @@ public abstract class WpfTestBase : IDisposable
                     f => f.Title.StartsWith("Softwareschmiede", StringComparison.Ordinal)).Hwnd;
                 if (mainHandle != IntPtr.Zero)
                 {
+                    // Auf einem belegten Desktop (maximierte Fremdfenster über der Kaskaden-
+                    // Position des Testfensters) landen echte Mausklicks sonst auf dem
+                    // verdeckenden Fenster; die Topmost-Band liegt über allen normalen
+                    // Fenstern und wird mit dem Schließen der Testanwendung aufgehoben.
+                    ProcessWindowEnumeration.MakeTopmost(mainHandle);
                     var mainWindow = Automation.FromHandle(mainHandle)?.AsWindow();
                     if (mainWindow is not null)
                         return mainWindow;

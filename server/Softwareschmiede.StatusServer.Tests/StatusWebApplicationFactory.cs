@@ -21,16 +21,31 @@ public class StatusWebApplicationFactory : WebApplicationFactory<Program>
     /// dem Test, die Factory löscht nur ihr eigenes Temp-Verzeichnis).</summary>
     public string? DatabasePathOverride { get; init; }
 
+    /// <summary>Optionaler, fester SecretStorage-Pfad (für Neustart-Persistenz-Tests,
+    /// die denselben Pfad mit zwei Factory-Instanzen nutzen).</summary>
+    public string? SecretsDirectoryOverride { get; init; }
+
     /// <summary>Der SQLite-Pfad, den diese Factory-Instanz dem Server per
     /// <c>Data:DatabasePath</c> vorgibt.</summary>
     public string DatabasePath
         => DatabasePathOverride ?? Path.Combine(_ownedDirectory, "statusserver.db");
+
+    /// <summary>Das SecretStorage-Verzeichnis, das diese Factory-Instanz dem Server vorgibt.</summary>
+    public string SecretsDirectory
+        => SecretsDirectoryOverride ?? Path.Combine(_ownedDirectory, "secrets");
 
     /// <inheritdoc/>
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
         builder.UseEnvironment(Environments.Production);
         builder.UseSetting("Data:DatabasePath", DatabasePath);
+        builder.UseSetting("Data:SecretsDirectory", SecretsDirectory);
+
+        // Produktiv-Pflichtkonfiguration: Die Factory läuft bewusst in der
+        // Production-Umgebung, also muss der Master-Schlüssel wie produktiv über
+        // die Konfiguration kommen (der master.key-Entwicklungsfallback ist hier
+        // nicht erlaubt). Fester Testschlüssel, keine produktive Verwendung.
+        builder.UseSetting("SecretStorage:MasterKey", "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=");
 
         // Update-Subsystem (msTools.Updater) in Tests hermetisch halten: keine echten
         // GitHub-Checks durch die Bibliotheks-Hintergrunddienste und kein Workspace
@@ -38,6 +53,10 @@ public class StatusWebApplicationFactory : WebApplicationFactory<Program>
         builder.UseSetting("Update:Enabled", "false");
         builder.UseSetting("Update:HostedServicesEnabled", "false");
         builder.UseSetting("Update:WorkingDirectory", Path.Combine(_ownedDirectory, "updates"));
+
+        // Periodischer GitHub-Installationsabgleich: in Tests hermetisch halten —
+        // der Hintergrunddienst würde sonst echte GitHub-API-Aufrufe versuchen.
+        builder.UseSetting("GitHubInstallationSync:Enabled", "false");
     }
 
     /// <inheritdoc/>

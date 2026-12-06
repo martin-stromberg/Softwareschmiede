@@ -6,7 +6,11 @@
 
 Alle Entitäten liegen in der SQLite-Datenbank `data/statusserver.db` unter dem
 `StatusServerDbContext` (`IdentityDbContext<ApplicationUser, IdentityRole, string>`,
-Migrationen `20261127095016_InitialCreate`, `20261128095408_UserTheme`).
+Migrationen `20261127095016_InitialCreate`, `20261128095408_UserTheme`,
+`20261205075817_GitHubAppConnections`,
+`20261205102027_GitHubWebhookDeliveries`,
+`20261205105730_GitHubAppInstallations` sowie
+`20261205120735_ScmWorkOrders`).
 `DateTimeOffset`-Spalten werden als Unix-Millisekunden (`long`) persistiert,
 damit SQLite-Sortierungen stimmen (Konvention des `SoftwareschmiedeDbContext`).
 
@@ -54,6 +58,88 @@ Erst-Registrierung) sowie die Update-Einstellungen `UpdateChannel`
 Default `03:00`) — fehlende oder korrupte Werte fallen beim Lesen auf die
 jeweiligen Defaults zurück.
 
+### `GitHubAppConnection` (Tabelle `GitHubAppConnections`)
+
+Nicht geheime Metadaten einer verwalteten GitHub-App-Anbindung. Private Key und
+Webhook Secret sind bewusst **nicht** Teil dieser Tabelle.
+
+| Eigenschaft | Typ | Beschreibung |
+|-------------|-----|--------------|
+| `Id` | Guid (PK) | serverseitig vergebene eindeutige Anbindungs-Id; auch bei mehrfach verwendeter `AppId` unterscheidbar |
+| `Name` | string (max 200) | Anzeigename der Anbindung |
+| `AppId` | long, Index nicht eindeutig | numerische GitHub-App-ID |
+| `CreatedUtc` | DateTimeOffset (Unix-ms) | Anlagezeitpunkt |
+| `UpdatedUtc` | DateTimeOffset (Unix-ms) | letzter Aktualisierungszeitpunkt |
+
+### `GitHubWebhookDelivery` (Tabelle `GitHubWebhookDeliveries`)
+
+Authentisch validierter und dauerhaft entgegengenommener GitHub-Webhook-
+Eingangsbeleg. Bei den drei unterstützten Ereignissen entsteht atomar derselben
+Transaktion zusätzlich ein SCM-Arbeitsauftrag; bei allen übrigen Ereignissen bleibt
+die Tabelle der durable Rohbeleg für Diagnose und spätere Erweiterungen.
+
+| Eigenschaft | Typ | Beschreibung |
+|-------------|-----|--------------|
+| `Id` | Guid (PK) | serverseitige Beleg-ID |
+| `ConnectionId` | Guid (FK → `GitHubAppConnections.Id`, Cascade) | Anbindung, deren Webhook Secret erfolgreich geprüft wurde |
+| `DeliveryId` | string (max 100, Unique-Index) | normalisierte Kennung aus `X-GitHub-Delivery`; verhindert doppelte Entgegennahme inkl. paralleler Zustellungen |
+| `EventType` | string (max 100) | Ereignistyp aus `X-GitHub-Event` |
+| `RawPayload` | byte[] (BLOB) | unveränderter roher Request-Body der validierten Zustellung |
+| `PayloadSha256` | string (max 64) | kleingeschriebener SHA-256-Hexdigest der Raw-Payload |
+| `ReceivedUtc` | DateTimeOffset (Unix-ms) | Zeitpunkt der ersten dauerhaften Entgegennahme |
+
+### `GitHubAppInstallation` und `GitHubAppInstallationRepository`
+
+Installation↔Repository-Zuordnung verwalteter GitHub Apps. Die Installation trägt
+`ConnectionId`, numerische `InstallationId`, Kontoinformationen und Zeitstempel;
+das Paar `(ConnectionId, InstallationId)` ist eindeutig. Die Repositoryzeile trägt
+die numerische GitHub-`RepositoryId` und den vollständigen Namen `owner/name` und
+hängt cascade-löschbar an genau einer Installationszeile. Überlappende Repositories
+mehrerer Installationen bleiben dadurch getrennte Datensätze.
+
+### `ScmWorkOrder` (Tabelle `ScmWorkOrders`)
+
+SCM-neutraler, persistenter Transport-Arbeitsauftrag. Die Tabelle hängt bewusst
+nicht per Fremdschlüssel an GitHub-Tabellen; provider- und instanzenbezogene
+Identität steht als opaque Zeichenfolge in `ProviderInstallationKey`
+(z. B. `github-app/{connectionId:N}/installation/{installationId}`). Neben der
+vollständig serialisierten generischen `ScmEventObservation` (`EventJson`) werden
+schlüssel- und abfragebezogene Felder separat gespeichert.
+
+| Eigenschaft | Typ | Beschreibung |
+|-------------|-----|--------------|
+| `Id` | Guid (PK) | serverseitige Auftrags-ID |
+| `ScmType` / `Host` | string | SCM-Präfix und normalisierter Host |
+| `ProviderInstallationKey` | string, Index | opaque Installationsidentität; Teil der fachlichen Auftragsidentität |
+| `RepositoryId` / `NumericRepositoryId` / `RepositoryOwner` / `RepositoryName` | string | stabile Repository-Identität des generischen Modells |
+| `EventType` | string | logischer Typ wie `issues.opened`, `issue_comment.created` oder `pull_request.opened` |
+| `ReferenceKind` / `ReferenceNumber` / `ReferenceNodeId` / `ReferenceUrl` | string/int | Issue-/Pull-Request-Ursprung der Beobachtung |
+| `EventTimestampUtc` | DateTimeOffset (Unix-ms) | fachlicher Zeitpunkt des beobachteten Textes |
+| `Status` | string (`Pending`/`Running`/`Completed`/`Failed`) | grober Transportstatus, Index mit `NextAttemptUtc` |
+| `EventKey` | string | inhalts- und versionsbewusster Schlüssel der generischen Beobachtung |
+| `DeduplicationKey` | string, Unique-Index | `ProviderInstallationKey + "/" + EventKey`; verhindert doppelte Aufträge desselben fachlichen Ereignisses |
+| `SourceDeliveryKey` | string? | opaque Kennung des Eingangsbelegs zu Diagnosezwecken |
+| `AttemptCount` / `NextAttemptUtc` | int / DateTimeOffset? | begrenzte Retry-Verarbeitung mit gestufter Wiederholzeit |
+| `LeaseOwner` / `LeaseUntilUtc` | string? / DateTimeOffset? | owner- und zeitgebundene atomare Reservierung der HTTP-Pull-Abholschnittstelle |
+| `LastError` | string? | gekürzte Diagnose des letzten Fehlschlags |
+| `CreatedUtc` / `UpdatedUtc` / `CompletedUtc` / `FailedUtc` | DateTimeOffset (Unix-ms) | Lebenszyklus- und Retention-Zeitpunkte |
+
+### SecretStorage (separate Datei `data/secrets/secrets.db`)
+
+Geheimnisse der GitHub-App-Anbindungen liegen nicht in `statusserver.db`,
+sondern in einer separaten SQLite-Datei im zugriffsgeschützten
+SecretStorage-Verzeichnis. Jeder Eintrag wird mit AES-256-GCM verschlüsselt;
+persistiert werden nur logischer Schlüssel, Nonce, Ciphertext,
+Authentication-Tag und Aktualisierungszeitpunkt (`SecretEntries`). Die logischen
+Schlüssel folgen dem Muster `github-app/{anbindungs-id}/private-key` bzw.
+`…/webhook-secret`. Der 256-Bit-Master-Schlüssel stammt aus
+produktiv zwingend aus `SecretStorage:MasterKey` (außerhalb der Datenablage);
+die separate Datei `master.key` ist nur noch im Entwicklungsmodus zulässig.
+Beide Wege verwenden denselben Base64-kodierten 256-Bit-Wert und sind
+formatgleich. Klartext-
+Geheimnisse werden nirgendwo persistiert und nicht über die Admin-API
+zurückgegeben.
+
 Übrige Tabellen (`AspNetUserClaims`, `AspNetUserLogins`, `AspNetUserTokens`,
 `AspNetRoleClaims`) gehören zum Identity-Schema und tragen keine
 feature-eigenen Felder.
@@ -62,6 +148,13 @@ feature-eigenen Felder.
 
 - `ApplicationUser` ↔ `IdentityRole` über `AspNetUserRoles` (m:n, faktisch
   genau eine Rolle je Benutzer).
+- `GitHubWebhookDelivery.ConnectionId` verweist auf `GitHubAppConnection.Id`
+  mit Cascade-Delete.
+- `GitHubAppInstallation.ConnectionId` verweist auf `GitHubAppConnection.Id`;
+  `GitHubAppInstallationRepository.InstallationRowId` verweist cascade-löschbar
+  auf die Installation.
+- `ScmWorkOrder` ist bewusst fremdschlüsselfrei und SCM-neutral; die Zugehörigkeit
+  zu einer Provider-Installation ist eine opaque Zeichenfolge.
 - `RelayToken` und `ServerSetting` sind unabhängige Tabellen ohne Fremdschlüssel.
 
 ## Diagramm
@@ -94,5 +187,48 @@ erDiagram
     ServerSettings {
         string Key PK
         string Value
+    }
+    GitHubAppConnections ||--o{ GitHubWebhookDeliveries : "empfängt"
+    GitHubAppConnections {
+        guid Id PK
+        string Name
+        long AppId
+        long CreatedUtc_unix_ms
+        long UpdatedUtc_unix_ms
+    }
+    GitHubWebhookDeliveries {
+        guid Id PK
+        guid ConnectionId FK
+        string DeliveryId UK
+        string EventType
+        blob RawPayload
+        string PayloadSha256
+        long ReceivedUtc_unix_ms
+    }
+    GitHubAppConnections ||--o{ GitHubAppInstallations : "hat"
+    GitHubAppInstallations ||--o{ GitHubAppInstallationRepositories : "ordnet zu"
+    GitHubAppInstallations {
+        guid Id PK
+        guid ConnectionId FK
+        long InstallationId
+        string AccountLogin
+    }
+    GitHubAppInstallationRepositories {
+        guid Id PK
+        guid InstallationRowId FK
+        long RepositoryId
+        string FullName
+    }
+    ScmWorkOrders {
+        guid Id PK
+        string ProviderInstallationKey
+        string EventType
+        string Status
+        string EventKey
+        string DeduplicationKey UK
+        int AttemptCount
+        long NextAttemptUtc_unix_ms
+        string LeaseOwner
+        long LeaseUntilUtc_unix_ms
     }
 ```

@@ -298,6 +298,7 @@ public sealed partial class App : System.Windows.Application
         services.AddSingleton<ScmStartSlotReservationPool>();
         services.AddScoped<ScmEventExecutionLimitService>();
         services.AddScoped<ScmEventTaskResolver>();
+        services.AddScoped<ScmWorkOrderEventIngestionService>();
         services.AddScoped<ScmIssuePreparationService>();
         services.AddScoped<ScmBackmergeService>();
         services.AddSingleton<ScmEventMonitoringService>();
@@ -392,6 +393,18 @@ public sealed partial class App : System.Windows.Application
         services.AddSingleton<IRemoteStatusRelayClient>(sp => sp.GetRequiredService<RemoteStatusRelayClient>());
         services.AddSingleton<RemoteStatusRelayService>();
         services.AddHostedService(sp => sp.GetRequiredService<RemoteStatusRelayService>());
+        // GitHub-App-Einrichtung: dünner Admin-API-Client plus Fachdienst, der die
+        // gespeicherte Remote-Status-Verbindung inklusive Relay-Token auflöst.
+        services.AddSingleton<GitHubAppAdminClient>();
+        services.AddScoped<IGitHubAppAdminService, GitHubAppAdminService>();
+        // Beobachtungsmodus: entscheidend pro Überwachungszyklus, ob der Inbox-/Pull-Abruf
+        // für GitHub durch den bestätigt eingerichteten GitHub-App-Weg ersetzt ist.
+        services.AddScoped<ScmObservationModeService>();
+        // SCM-Arbeitsaufträge: relay-token-authentifizierter Pull-Client und ergänzender
+        // Hintergrunddienst in denselben generischen Ereigniskern (keine Parallelpipeline).
+        services.AddSingleton<ScmWorkOrderPullClient>();
+        services.AddSingleton<ScmWorkOrderPullService>();
+        services.AddHostedService(sp => sp.GetRequiredService<ScmWorkOrderPullService>());
         // Ereignisgesteuerter Auslöser der SCM-Startprüfung (freiwerdende Plätze, Pausen).
         services.AddSingleton<ScmStartCheckTrigger>();
         services.AddSingleton<ScmStartCheckService>();
@@ -481,6 +494,7 @@ public sealed partial class App : System.Windows.Application
         services.AddTransient<OpenTodosDialogViewModel>();
         services.AddTransient<PauseWorkItemDialogViewModel>();
         services.AddTransient<ConsoleTestViewModel>();
+        services.AddTransient<GitHubAppSetupWizardViewModel>();
 
         var scmTestConfiguration = ScmE2ETestConfiguration.LoadFromEnvironment(testDatabasePath);
         if (scmTestConfiguration is not null)

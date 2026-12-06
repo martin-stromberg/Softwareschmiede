@@ -76,10 +76,21 @@ public sealed class ScmEventMonitoringService(
                 foreach (var reference in task.PullRequests)
                     linked.Add(new(task.Id, repository, ScmReferenceKind.PullRequest, reference.PullRequestNumber, reference.RepositoryId, task.Purpose));
         }
+        var observationMode = scope.ServiceProvider.GetRequiredService<ScmObservationModeService>();
         foreach (var plugin in plugins)
         {
             if (plugin is not IScmEventSource source)
                 continue;
+            // Modusauswahl (Einstellungen → GitHub-App): Ist der GitHub-App-Weg für diesen
+            // Provider bestätigt wirksam, ruht der gesamte Inbox-/Pull-Abruf des Providers —
+            // verknüpfte Referenzen, repository-weite Enumeration und Notifications-Inbox
+            // gleichermaßen. Die Keyword-basierte Auslösung im Ereigniskern bleibt davon
+            // unberührt; ohne Bestätigung bleibt der Abruf aktiv, damit nichts verloren geht.
+            if (await observationMode.IsInboxPullReplacedAsync(plugin.PluginPrefix, ct))
+            {
+                logger.LogDebug("Der Inbox-/Pull-Abruf für Provider {Provider} ruht: Die GitHub-App-Beobachtung ist bestätigt wirksam.", plugin.PluginPrefix);
+                continue;
+            }
             var resolved = new List<ResolvedReference>();
             var repositoriesForEnumeration = new List<ScmEventRepository>();
             var localRepositories = new Dictionary<ScmEventRepository, List<GitRepository>>();

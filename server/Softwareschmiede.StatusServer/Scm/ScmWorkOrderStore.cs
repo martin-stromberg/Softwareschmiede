@@ -1,0 +1,371 @@
+using System.Text.Json;
+using Microsoft.Data.Sqlite;
+using Microsoft.EntityFrameworkCore;
+using Softwareschmiede.Domain.ValueObjects;
+using Softwareschmiede.StatusServer.Data;
+
+namespace Softwareschmiede.StatusServer.Scm;
+
+/// <summary>SCM-neutrale Auftragsverwaltung des Transport-Puffers. Der Store kennt
+/// keine Provider-Implementierung und kann von jedem SCM-Eingang verwendet werden,
+/// der bereits eine generische <see cref="ScmEventObservation"/> erzeugt hat.</summary>
+public sealed class ScmWorkOrderStore
+{
+    /// <summary>Maximale Anzahl fehlgeschlagener Verarbeitungsversuche vor dem dauerhaften Endstatus.</summary>
+    public const int MaxAttempts = 8;
+
+    /// <summary>Aufbewahrungsdauer von Aufträgen in einem Endstatus.</summary>
+    public static readonly TimeSpan TerminalRetention = TimeSpan.FromDays(30);
+
+    /// <summary>Maximale Länge der persistierten Fehlerdiagnose.</summary>
+    public const int MaxErrorLength = 4000;
+
+    /// <summary>JSON-Konventionen der generischen SCM-Ereignisserialisierung.</summary>
+    public static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
+
+    private readonly StatusServerDbContext _db;
+    private readonly TimeProvider _timeProvider;
+
+    /// <summary>Erstellt den SCM-neutralen Auftragsspeicher.</summary>
+    /// <param name="db">Der StatusServer-Datenbankkontext.</param>
+    /// <param name="timeProvider">Die Zeitquelle.</param>
+    public ScmWorkOrderStore(StatusServerDbContext db, TimeProvider timeProvider)
+    {
+        ArgumentNullException.ThrowIfNull(db);
+        ArgumentNullException.ThrowIfNull(timeProvider);
+        _db = db;
+        _timeProvider = timeProvider;
+    }
+
+    /// <summary>Bildet den installationsbezogenen fachlichen Deduplizierungsschlüssel.</summary>
+    /// <param name="providerInstallationKey">Die opaque Installationsidentität.</param>
+    /// <param name="eventKey">Der inhalts- und versionsbewusste Ereignisschlüssel.</param>
+    /// <returns>Der eindeutige deduplizierende Auftragsschlüssel.</returns>
+    public static string CreateDeduplicationKey(string providerInstallationKey, string eventKey)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(providerInstallationKey);
+        ArgumentException.ThrowIfNullOrWhiteSpace(eventKey);
+        return providerInstallationKey.Trim() + "/" + eventKey.Trim();
+    }
+
+    /// <summary>Bildet den installationsbezogenen Versionsschlüssel ohne Body-Hash.
+    /// Er entspricht dem führenden identitäts- und revisionstragenden Teil des EventKeys
+    /// und ist die Reconciliation-Grenze für Erstellungsereignisse, deren Text zwischen
+    /// Webhook und API-Abgleich nachträglich bearbeitet worden sein kann.</summary>
+    /// <param name="providerInstallationKey">Die opaque Installationsidentität.</param>
+    /// <param name="observation">Die generische Beobachtung.</param>
+    /// <returns>Der eindeutige versionierte Auftragsidentitätsschlüssel ohne Inhaltshash.</returns>
+    public static string CreateEventVersionKey(string providerInstallationKey, ScmEventObservation observation)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(providerInstallationKey);
+        ArgumentNullException.ThrowIfNull(observation);
+        return providerInstallationKey.Trim()
+            + "/" + observation.ContentKey
+            + "/" + observation.Revision.ToUniversalTime().ToString("O", System.Globalization.CultureInfo.InvariantCulture);
+    }
+
+    /// <summary>Berechnet die gestufte Retry-Verzögerung inklusive begrenztem Jitter.</summary>
+    /// <param name="failedAttempts">Die Anzahl bisher fehlgeschlagener Versuche.</param>
+    /// <returns>Die Verzögerung bis zum nächsten Versuch.</returns>
+    public static TimeSpan RetryDelay(int failedAttempts)
+    {
+        var delay = failedAttempts switch
+        {
+            <= 1 => TimeSpan.FromSeconds(30),
+            2 => TimeSpan.FromMinutes(2),
+            3 => TimeSpan.FromMinutes(10),
+            _ => TimeSpan.FromMinutes(30),
+        };
+        return delay + TimeSpan.FromMilliseconds(Random.Shared.Next(0, 3000));
+    }
+
+    /// <summary>Erzeugt eine neue, noch nicht persistierte Pending-Auftragsentität.</summary>
+    /// <param name="input">Die SCM-neutrale Auftragseingabe.</param>
+    /// <returns>Die vollständig befüllte Auftragsentität.</returns>
+    public ScmWorkOrder CreatePendingEntity(ScmWorkOrderInput input)
+    {
+        ArgumentNullException.ThrowIfNull(input);
+        ArgumentNullException.ThrowIfNull(input.Observation);
+        ArgumentException.ThrowIfNullOrWhiteSpace(input.ProviderInstallationKey);
+        ArgumentException.ThrowIfNullOrWhiteSpace(input.EventType);
+        ArgumentException.ThrowIfNullOrWhiteSpace(input.ReferenceNodeId);
+
+        var observation = input.Observation;
+        var repository = observation.Reference.Repository;
+        var now = _timeProvider.GetUtcNow();
+        return new ScmWorkOrder
+        {
+            Id = Guid.NewGuid(),
+            ScmType = repository.ProviderPrefix,
+            ProviderInstallationKey = input.ProviderInstallationKey.Trim(),
+            Host = repository.Host,
+            RepositoryId = repository.RepositoryId,
+            NumericRepositoryId = repository.NumericRepositoryId,
+            RepositoryOwner = repository.Owner,
+            RepositoryName = repository.Name,
+            EventType = input.EventType.Trim(),
+            ReferenceKind = observation.Reference.Kind.ToString(),
+            ReferenceNumber = observation.Reference.Number,
+            ReferenceNodeId = input.ReferenceNodeId.Trim(),
+            ReferenceUrl = observation.Url,
+            EventTimestampUtc = observation.CreatedAt,
+            Status = ScmWorkOrderStatus.Pending,
+            EventJson = JsonSerializer.Serialize(observation, JsonOptions),
+            EventKey = observation.EventKey,
+            EventVersionKey = CreateEventVersionKey(input.ProviderInstallationKey, observation),
+            DeduplicationKey = CreateDeduplicationKey(input.ProviderInstallationKey, observation.EventKey),
+            SourceDeliveryKey = input.SourceDeliveryKey,
+            AttemptCount = 0,
+            CreatedUtc = now,
+            UpdatedUtc = now,
+        };
+    }
+
+    /// <summary>Prüft, ob bereits ein Auftrag mit demselben fachlichen Deduplizierungsschlüssel existiert.</summary>
+    /// <param name="deduplicationKey">Der fachliche Auftragsschlüssel.</param>
+    /// <param name="cancellationToken">Abbruchtoken.</param>
+    /// <returns><see langword="true"/>, wenn der Auftrag bereits existiert.</returns>
+    public Task<bool> ExistsByDeduplicationKeyAsync(string deduplicationKey, CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(deduplicationKey);
+        return _db.ScmWorkOrders.AsNoTracking().AnyAsync(o => o.DeduplicationKey == deduplicationKey, cancellationToken);
+    }
+
+    /// <summary>Fügt eine SCM-neutrale Auftragseingabe als Pending-Auftrag idempotent hinzu.
+    /// Die eindeutigen fachlichen Deduplizierungs- und Erstellungsereignis-Versionsschlüssel sind die authoritative Grenze;
+    /// ein gleichzeitig oder bereits eingestellter Auftrag bleibt die einzige
+    /// Verarbeitungseinheit und erzeugt keinen Fehler.</summary>
+    /// <param name="input">Die SCM-neutrale Auftragseingabe.</param>
+    /// <param name="cancellationToken">Abbruchtoken.</param>
+    /// <returns><see langword="true"/>, wenn ein neuer Auftrag persistiert wurde;
+    /// andernfalls <see langword="false"/> für einen fachlich vorhandenen Auftrag.</returns>
+    public async Task<bool> TryAddPendingIfAbsentAsync(
+        ScmWorkOrderInput input,
+        CancellationToken cancellationToken = default)
+    {
+        var workOrder = CreatePendingEntity(input);
+        if (await ExistsByDeduplicationKeyAsync(workOrder.DeduplicationKey, cancellationToken).ConfigureAwait(false)
+            || await _db.ScmWorkOrders.AsNoTracking().AnyAsync(
+                o => o.EventVersionKey == workOrder.EventVersionKey,
+                cancellationToken).ConfigureAwait(false))
+        {
+            return false;
+        }
+
+        _db.ScmWorkOrders.Add(workOrder);
+        try
+        {
+            await _db.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+            return true;
+        }
+        catch (DbUpdateException ex) when (IsDuplicateWorkOrderException(ex))
+        {
+            // Check-then-create kann bei zwei gleichzeitigen Reconciliation-/Webhook-Läufen
+            // verlieren. Der Unique-Index entscheidet; der Verlierer ist erfolgreich idempotent.
+            _db.Entry(workOrder).State = EntityState.Detached;
+            return false;
+        }
+    }
+
+    private static bool IsDuplicateWorkOrderException(DbUpdateException exception)
+        => exception.InnerException is SqliteException sqliteException
+            && sqliteException.SqliteErrorCode == 19
+            && (sqliteException.Message.Contains("ScmWorkOrders.DeduplicationKey", StringComparison.OrdinalIgnoreCase)
+                || sqliteException.Message.Contains("ScmWorkOrders.EventVersionKey", StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>Lädt einen einzelnen Auftrag ohne Änderungsverfolgung.</summary>
+    /// <param name="id">Die Auftrags-Id.</param>
+    /// <param name="cancellationToken">Abbruchtoken.</param>
+    /// <returns>Der Auftrag oder <see langword="null"/>, wenn er nicht existiert.</returns>
+    public Task<ScmWorkOrder?> GetByIdAsync(Guid id, CancellationToken cancellationToken = default)
+        => _db.ScmWorkOrders.AsNoTracking().FirstOrDefaultAsync(o => o.Id == id, cancellationToken);
+
+    /// <summary>Listet die aktuell fälligen, nicht aktiv reservierten Aufträge in Erstellungsreihenfolge.
+    /// Die Abfrage nutzt den vorhandenen Status/Fälligkeitsindex und bleibt bei Leerabrufen eine
+    /// einzelne begrenzte Indexabfrage ohne weitere Ressourcen.</summary>
+    /// <param name="maxCount">Die maximale Anzahl zurückgegebener Aufträge.</param>
+    /// <param name="cancellationToken">Abbruchtoken.</param>
+    /// <returns>Die abholbaren Aufträge ohne Änderungsverfolgung.</returns>
+    public async Task<IReadOnlyList<ScmWorkOrder>> ListAvailableAsync(int maxCount, CancellationToken cancellationToken = default)
+    {
+        if (maxCount <= 0)
+            throw new ArgumentOutOfRangeException(nameof(maxCount), "Die maximale Anzahl muss positiv sein.");
+
+        var now = _timeProvider.GetUtcNow();
+        return await _db.ScmWorkOrders.AsNoTracking()
+            .Where(o =>
+                (o.Status == ScmWorkOrderStatus.Pending && (o.NextAttemptUtc == null || o.NextAttemptUtc <= now))
+                || (o.Status == ScmWorkOrderStatus.Running && (o.LeaseUntilUtc == null || o.LeaseUntilUtc <= now)))
+            .OrderBy(o => o.CreatedUtc)
+            .Take(maxCount)
+            .ToListAsync(cancellationToken)
+            .ConfigureAwait(false);
+    }
+
+    /// <summary>Reserviert einen fälligen Auftrag atomar oder erneuert/übernimmt eine eigene
+    /// bzw. abgelaufene Reservierung. Das einzelne UPDATE ist die vorbereitete Grundlage
+    /// für die spätere HTTP-Abholschnittstelle und vermeidet Read-modify-write-Rennen.</summary>
+    /// <param name="id">Die Auftrags-Id.</param>
+    /// <param name="owner">Der eindeutige Reservierungsbesitzer.</param>
+    /// <param name="leaseDuration">Die Lease-Dauer.</param>
+    /// <param name="cancellationToken">Abbruchtoken.</param>
+    /// <returns><see langword="true"/>, wenn die Reservierung erworben wurde.</returns>
+    public async Task<bool> TryReserveAsync(Guid id, string owner, TimeSpan leaseDuration, CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(owner);
+        if (leaseDuration <= TimeSpan.Zero)
+            throw new ArgumentOutOfRangeException(nameof(leaseDuration), "Die Lease-Dauer muss positiv sein.");
+
+        var now = _timeProvider.GetUtcNow();
+        var nowMs = now.ToUnixTimeMilliseconds();
+        var leaseUntilMs = now.Add(leaseDuration).ToUnixTimeMilliseconds();
+        var ownerValue = owner.Trim();
+        var pendingStatus = ScmWorkOrderStatus.Pending.ToString();
+        var runningStatus = ScmWorkOrderStatus.Running.ToString();
+        var rows = await _db.Database.ExecuteSqlAsync($"""
+            UPDATE "ScmWorkOrders"
+            SET "Status" = {runningStatus},
+                "LeaseOwner" = {ownerValue},
+                "LeaseUntilUtc" = {leaseUntilMs},
+                "UpdatedUtc" = {nowMs}
+            WHERE "Id" = {id}
+              AND (
+                    ("Status" = {pendingStatus} AND ("NextAttemptUtc" IS NULL OR "NextAttemptUtc" <= {nowMs}))
+                 OR ("Status" = {runningStatus} AND ("LeaseOwner" = {ownerValue} OR "LeaseUntilUtc" IS NULL OR "LeaseUntilUtc" <= {nowMs}))
+              )
+            """, cancellationToken).ConfigureAwait(false);
+        return rows == 1;
+    }
+
+    /// <summary>Markiert einen owner-gebundenen laufenden Auftrag atomar als erfolgreich abgeschlossen.</summary>
+    /// <param name="id">Die Auftrags-Id.</param>
+    /// <param name="owner">Der Reservierungsbesitzer.</param>
+    /// <param name="cancellationToken">Abbruchtoken.</param>
+    /// <returns><see langword="true"/>, wenn die Endmeldung angenommen wurde.</returns>
+    public async Task<bool> MarkCompletedAsync(Guid id, string owner, CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(owner);
+        var nowMs = _timeProvider.GetUtcNow().ToUnixTimeMilliseconds();
+        var ownerValue = owner.Trim();
+        var runningStatus = ScmWorkOrderStatus.Running.ToString();
+        var completedStatus = ScmWorkOrderStatus.Completed.ToString();
+        var rows = await _db.Database.ExecuteSqlAsync($"""
+            UPDATE "ScmWorkOrders"
+            SET "Status" = {completedStatus},
+                "LeaseOwner" = NULL,
+                "LeaseUntilUtc" = NULL,
+                "NextAttemptUtc" = NULL,
+                "LastError" = NULL,
+                "CompletedUtc" = {nowMs},
+                "UpdatedUtc" = {nowMs}
+            WHERE "Id" = {id}
+              AND "Status" = {runningStatus}
+              AND "LeaseOwner" = {ownerValue}
+            """, cancellationToken).ConfigureAwait(false);
+        return rows == 1;
+    }
+
+    /// <summary>Gibt eine owner-gebundene laufende Reservierung atomar wieder für die allgemeine Abholung frei,
+    /// ohne einen Verarbeitungsversuch oder Endstatus zu registrieren.</summary>
+    /// <param name="id">Die Auftrags-Id.</param>
+    /// <param name="owner">Der Reservierungsbesitzer.</param>
+    /// <param name="cancellationToken">Abbruchtoken.</param>
+    /// <returns><see langword="true"/>, wenn die eigene Reservierung freigegeben wurde.</returns>
+    public async Task<bool> ReleaseAsync(Guid id, string owner, CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(owner);
+        var nowMs = _timeProvider.GetUtcNow().ToUnixTimeMilliseconds();
+        var ownerValue = owner.Trim();
+        var pendingStatus = ScmWorkOrderStatus.Pending.ToString();
+        var runningStatus = ScmWorkOrderStatus.Running.ToString();
+        var rows = await _db.Database.ExecuteSqlAsync($"""
+            UPDATE "ScmWorkOrders"
+            SET "Status" = {pendingStatus},
+                "LeaseOwner" = NULL,
+                "LeaseUntilUtc" = NULL,
+                "UpdatedUtc" = {nowMs}
+            WHERE "Id" = {id}
+              AND "Status" = {runningStatus}
+              AND "LeaseOwner" = {ownerValue}
+            """, cancellationToken).ConfigureAwait(false);
+        return rows == 1;
+    }
+
+    /// <summary>Registriert den Fehlschlag einer owner-gebundenen Verarbeitung und plant
+    /// entweder den nächsten Versuch oder markiert den Auftrag nach MaxAttempts dauerhaft als fehlgeschlagen.</summary>
+    /// <param name="id">Die Auftrags-Id.</param>
+    /// <param name="owner">Der Reservierungsbesitzer.</param>
+    /// <param name="diagnosis">Die providerneutrale Fehlerdiagnose.</param>
+    /// <param name="cancellationToken">Abbruchtoken.</param>
+    /// <returns><see langword="true"/>, wenn die Fehlermeldung angenommen wurde.</returns>
+    public async Task<bool> RecordFailureAsync(Guid id, string owner, string diagnosis, CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(owner);
+        ArgumentException.ThrowIfNullOrWhiteSpace(diagnosis);
+
+        // Die komplette Zustandsumschaltung erfolgt bewusst in einem einzigen UPDATE:
+        // Nur so bleibt die Endmeldung auch dann atomar owner-gebunden, wenn zeitgleich
+        // eine Completion eingeht oder eine abgelaufene Lease von einer anderen Instanz
+        // übernommen wird. Die möglichen nächsten Fälligkeiten werden vorab über dieselbe
+        // RetryDelay-Staffel bestimmt und als Parameter in das atomare Statement gegeben,
+        // damit die Staffel nicht an zwei Stellen gepflegt werden muss.
+        var ownerValue = owner.Trim();
+        var trimmedDiagnosis = diagnosis.Length <= MaxErrorLength ? diagnosis : diagnosis[..MaxErrorLength];
+        var now = _timeProvider.GetUtcNow();
+        var nowMs = now.ToUnixTimeMilliseconds();
+        var retry1Ms = now.Add(RetryDelay(1)).ToUnixTimeMilliseconds();
+        var retry2Ms = now.Add(RetryDelay(2)).ToUnixTimeMilliseconds();
+        var retry3Ms = now.Add(RetryDelay(3)).ToUnixTimeMilliseconds();
+        var retry4Ms = now.Add(RetryDelay(4)).ToUnixTimeMilliseconds();
+        var maxAttempts = MaxAttempts;
+        var pendingStatus = ScmWorkOrderStatus.Pending.ToString();
+        var runningStatus = ScmWorkOrderStatus.Running.ToString();
+        var failedStatus = ScmWorkOrderStatus.Failed.ToString();
+        var rows = await _db.Database.ExecuteSqlAsync($"""
+            UPDATE "ScmWorkOrders"
+            SET "AttemptCount" = "AttemptCount" + 1,
+                "LastError" = {trimmedDiagnosis},
+                "LeaseOwner" = NULL,
+                "LeaseUntilUtc" = NULL,
+                "UpdatedUtc" = {nowMs},
+                "Status" = CASE
+                    WHEN "AttemptCount" + 1 >= {maxAttempts} THEN {failedStatus}
+                    ELSE {pendingStatus}
+                END,
+                "NextAttemptUtc" = CASE
+                    WHEN "AttemptCount" + 1 >= {maxAttempts} THEN NULL
+                    WHEN "AttemptCount" + 1 <= 1 THEN {retry1Ms}
+                    WHEN "AttemptCount" + 1 = 2 THEN {retry2Ms}
+                    WHEN "AttemptCount" + 1 = 3 THEN {retry3Ms}
+                    ELSE {retry4Ms}
+                END,
+                "FailedUtc" = CASE
+                    WHEN "AttemptCount" + 1 >= {maxAttempts} THEN {nowMs}
+                    ELSE "FailedUtc"
+                END
+            WHERE "Id" = {id}
+              AND "Status" = {runningStatus}
+              AND "LeaseOwner" = {ownerValue}
+            """, cancellationToken).ConfigureAwait(false);
+        return rows == 1;
+    }
+
+    /// <summary>Entfernt Aufträge in einem Endstatus, deren Endzeitpunkt die Retention überschritten hat.</summary>
+    /// <param name="cancellationToken">Abbruchtoken.</param>
+    /// <returns>Die Anzahl entfernter Aufträge.</returns>
+    public async Task<int> CleanupRetainedAsync(CancellationToken cancellationToken = default)
+    {
+        var cutoff = _timeProvider.GetUtcNow().Subtract(TerminalRetention);
+        var stale = await _db.ScmWorkOrders
+            .Where(o =>
+                (o.Status == ScmWorkOrderStatus.Completed && o.CompletedUtc != null && o.CompletedUtc <= cutoff)
+                || (o.Status == ScmWorkOrderStatus.Failed && o.FailedUtc != null && o.FailedUtc <= cutoff))
+            .ToListAsync(cancellationToken)
+            .ConfigureAwait(false);
+        if (stale.Count == 0)
+            return 0;
+        _db.ScmWorkOrders.RemoveRange(stale);
+        await _db.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+        return stale.Count;
+    }
+}

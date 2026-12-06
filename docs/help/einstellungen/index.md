@@ -14,3 +14,4 @@ Ergänzend steuert ein Block in der Fußzeile der Seitenleiste das **automatisch
 - [Installation & Konfiguration](installation.md)
 - [Datenmodell](datenmodell.md)
 - [Remote-Übersicht](remote-uebersicht.md)
+- [GitHub-App vollständig einrichten](github-app-einrichten.md)
