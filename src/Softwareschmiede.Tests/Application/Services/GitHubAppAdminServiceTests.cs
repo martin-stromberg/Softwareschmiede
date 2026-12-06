@@ -99,10 +99,13 @@ public sealed class GitHubAppAdminServiceTests : IDisposable
         var result = await sut.SaveConnectionAsync(input, ct);
 
         result.Success.Should().BeTrue();
+        result.Value.Should().NotBeNull();
+        result.Value!.Connection.Id.Should().Be(new Guid(id));
+        result.Value.WebhookUrl.Should().Be(new Uri($"https://status.example.org/status/api/github-apps/{id}/webhook"));
         requests.Should().HaveCount(2);
         requests[0].Method.Should().Be("GET");
         requests[1].Method.Should().Be("PUT");
-        requests[1].Url.Should().Be($"https://status.example.org/api/admin/github-apps/{id}");
+        requests[1].Url.Should().Be($"https://status.example.org/status/api/admin/github-apps/{id}");
         requests[1].Body.Should().Contain("\"privateKey\":\"pem\"");
     }
 
@@ -153,7 +156,7 @@ public sealed class GitHubAppAdminServiceTests : IDisposable
     private async Task ConfigureRemoteConnectionAsync(CancellationToken ct)
     {
         await _settingService.SetRemoteStatusEnabledAsync(true, ct);
-        await _settingService.SetRemoteStatusUrlAsync("https://status.example.org", ct);
+        await _settingService.SetRemoteStatusUrlAsync("https://status.example.org/status", ct);
         _credentialStore.SetCredential(AppSettingService.RemoteStatusRelayTokenCredentialTarget, "relay-geheim");
     }
 

@@ -32,6 +32,13 @@ public sealed record GitHubAppAdminConnectionSummary(
     bool HasWebhookSecret,
     bool IsComplete);
 
+/// <summary>Ergebnis einer erfolgreich gespeicherten GitHub-App-Anbindung.</summary>
+/// <param name="Connection">Die gespeicherte Anbindung ohne Geheimnisse.</param>
+/// <param name="WebhookUrl">Die vollständige öffentliche Webhook-URL dieser Anbindung.</param>
+public sealed record GitHubAppAdminSavedConnection(
+    GitHubAppAdminConnectionSummary Connection,
+    Uri WebhookUrl);
+
 /// <summary>Aggregierter Vollständigkeitsstatus aller serverseitigen GitHub-App-Anbindungen.</summary>
 /// <param name="TotalCount">Anzahl aller Anbindungen.</param>
 /// <param name="CompleteCount">Anzahl vollständiger Anbindungen.</param>

@@ -19,8 +19,8 @@ public interface IGitHubAppAdminService
     /// andernfalls wird eine neue Anbindung angelegt.</summary>
     /// <param name="input">Name, App-ID und die beiden nur flüchtig gehaltenen Geheimnisse.</param>
     /// <param name="cancellationToken">Abbruchtoken.</param>
-    /// <returns>Die gespeicherte Anbindung ohne Geheimnisse oder ein verständlicher Fehler.</returns>
-    Task<GitHubAppAdminResult<GitHubAppAdminConnectionSummary>> SaveConnectionAsync(
+    /// <returns>Die gespeicherte Anbindung ohne Geheimnisse samt ihrer Webhook-URL oder ein verständlicher Fehler.</returns>
+    Task<GitHubAppAdminResult<GitHubAppAdminSavedConnection>> SaveConnectionAsync(
         GitHubAppAdminConnectionInput input,
         CancellationToken cancellationToken = default);
 }
@@ -55,19 +55,19 @@ public sealed class GitHubAppAdminService : IGitHubAppAdminService
     public Task<GitHubAppAdminResult<GitHubAppAdminConnectionsStatus>> GetStatusAsync(
         CancellationToken cancellationToken = default)
         => ExecuteAsync(
-            (apiBaseUrl, relayToken, ct) => _client.GetStatusAsync(apiBaseUrl, relayToken, ct),
+            (connection, ct) => _client.GetStatusAsync(connection.ApiBaseUrl, connection.RelayToken, ct),
             cancellationToken);
 
     /// <inheritdoc/>
-    public Task<GitHubAppAdminResult<GitHubAppAdminConnectionSummary>> SaveConnectionAsync(
+    public Task<GitHubAppAdminResult<GitHubAppAdminSavedConnection>> SaveConnectionAsync(
         GitHubAppAdminConnectionInput input,
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(input);
         return ExecuteAsync(
-            async (apiBaseUrl, relayToken, ct) =>
+            async (connection, ct) =>
             {
-                var connections = await _client.ListAsync(apiBaseUrl, relayToken, ct).ConfigureAwait(false);
+                var connections = await _client.ListAsync(connection.ApiBaseUrl, connection.RelayToken, ct).ConfigureAwait(false);
                 var trimmedName = input.Name.Trim();
                 var existing = connections.Length == 1
                     ? connections[0]
@@ -76,15 +76,19 @@ public sealed class GitHubAppAdminService : IGitHubAppAdminService
                         trimmedName,
                         StringComparison.OrdinalIgnoreCase));
 
-                return existing is null
-                    ? await _client.CreateAsync(apiBaseUrl, relayToken, input with { Name = trimmedName }, ct).ConfigureAwait(false)
-                    : await _client.UpdateAsync(apiBaseUrl, relayToken, existing.Id, input with { Name = trimmedName }, ct).ConfigureAwait(false);
+                var saved = existing is null
+                    ? await _client.CreateAsync(connection.ApiBaseUrl, connection.RelayToken, input with { Name = trimmedName }, ct).ConfigureAwait(false)
+                    : await _client.UpdateAsync(connection.ApiBaseUrl, connection.RelayToken, existing.Id, input with { Name = trimmedName }, ct).ConfigureAwait(false);
+                var webhookUrl = new Uri(
+                    connection.WebhookApiBaseUrl,
+                    $"{saved.Id:D}/webhook");
+                return new GitHubAppAdminSavedConnection(saved, webhookUrl);
             },
             cancellationToken);
     }
 
     private async Task<GitHubAppAdminResult<T>> ExecuteAsync<T>(
-        Func<Uri, string, CancellationToken, Task<T>> operation,
+        Func<ConnectionContext, CancellationToken, Task<T>> operation,
         CancellationToken cancellationToken)
     {
         var connection = await ResolveConnectionAsync(cancellationToken).ConfigureAwait(false);
@@ -95,7 +99,7 @@ public sealed class GitHubAppAdminService : IGitHubAppAdminService
         timeout.CancelAfter(RequestTimeout);
         try
         {
-            var value = await operation(connection.Value.ApiBaseUrl, connection.Value.RelayToken, timeout.Token)
+            var value = await operation(connection.Value, timeout.Token)
                 .ConfigureAwait(false);
             return GitHubAppAdminResult<T>.Ok(value);
         }
@@ -149,7 +153,15 @@ public sealed class GitHubAppAdminService : IGitHubAppAdminService
                 $"Die Server-URL der Remote-Übersicht ist ungültig: {urlError}");
         }
 
-        return GitHubAppAdminResult<ConnectionContext>.Ok(new ConnectionContext(apiBaseUrl, token));
+        if (!RemoteStatusUrlParser.TryCreateGitHubAppWebhookApiBaseUrl(url, out var webhookApiBaseUrl, out urlError)
+            || webhookApiBaseUrl is null)
+        {
+            return GitHubAppAdminResult<ConnectionContext>.Error(
+                GitHubAppAdminErrorKind.InvalidRemoteConnection,
+                $"Die Server-URL der Remote-Übersicht ist ungültig: {urlError}");
+        }
+
+        return GitHubAppAdminResult<ConnectionContext>.Ok(new ConnectionContext(apiBaseUrl, webhookApiBaseUrl, token));
     }
 
     private static GitHubAppAdminResult<T> ServerUnavailable<T>()
@@ -157,5 +169,5 @@ public sealed class GitHubAppAdminService : IGitHubAppAdminService
             GitHubAppAdminErrorKind.ServerUnavailable,
             "Der Status-Server ist nicht erreichbar. Prüfen Sie, ob der Server läuft und die Server-URL der Remote-Übersicht stimmt.");
 
-    private sealed record ConnectionContext(Uri ApiBaseUrl, string RelayToken);
+    private sealed record ConnectionContext(Uri ApiBaseUrl, Uri WebhookApiBaseUrl, string RelayToken);
 }

@@ -120,7 +120,10 @@ Der Server kann mehrere extern in GitHub registrierte GitHub Apps als Anbindunge
 verwalten. Er legt oder verändert dabei **keine** App-Objekte bei GitHub; verwaltet
 werden ausschließlich die lokal benötigten Anbindungsdaten Name, App-ID, Private Key
 und Webhook Secret. Eine allgemeine Server-Admin-UI dafür existiert bewusst nicht —
-der vorgesehene Nutzer ist später der Einrichtungs-Wizard der WPF-Anwendung.
+der vorgesehene Nutzer ist der Einrichtungs-Wizard der WPF-Anwendung. Nach dem
+Speichern zeigt dieser Wizard die vollständige öffentliche Webhook-URL der Anbindung
+zum Kopieren an. Die laienverständliche vollständige Einrichtungsanleitung liegt unter
+`docs/help/einstellungen/github-app-einrichten.md`.
 
 Alle Endpunkte unter `/api/admin/github-apps` verwenden dasselbe maschinelle
 Relay-Token-Verfahren wie `/relay`, jedoch ausschließlich als
@@ -142,6 +145,22 @@ Unbekannte oder widerrufene Tokens erhalten
 Die serverseitige `id` ist eine neu vergebene GUID und damit auch dann eindeutig,
 wenn dieselbe GitHub-App-ID mehrfach verwaltet wird (z. B. für mehrere Installationen
 derselben App). Die App-ID ist bewusst nicht eindeutig.
+
+### Benötigte GitHub-App-Rechte und Webhook-Ereignisse
+
+Für die bei GitHub registrierte App genügen lesende Repository-Berechtigungen:
+**Issues: Read-only**, **Pull requests: Read-only** sowie die von GitHub implizit
+vorgegebene **Metadata: Read-only**. Schreib-, Organisations- oder Kontorechte sind
+nicht erforderlich. Dieselben Leserechte decken die Reconciliation-Endpunkte für
+Repositories, Issues, Issue-Kommentare und Pull Requests ab.
+
+Unter **Subscribe to events** müssen **Issues**, **Issue comment** und
+**Pull request** ausgewählt werden; fachlich ausgewertet werden jeweils nur
+`opened` bzw. bei Kommentaren `created`. Die Ereignisse `installation` und
+`installation_repositories` sendet GitHub nach seiner Dokumentation bei jeder
+GitHub App automatisch; sie können nicht manuell abonniert werden. Der Webhook sollte
+als Content-Type `application/json` konfiguriert werden, damit der Server den Body
+als GitHub-JSON-Payload verarbeiten kann.
 
 ### Schutzform der Geheimnisse
 

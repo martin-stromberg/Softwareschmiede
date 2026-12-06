@@ -19,6 +19,7 @@ public sealed class GitHubAppSetupWizardViewModel : ViewModelBase
     private string _appIdText = string.Empty;
     private string _privateKey = string.Empty;
     private string _webhookSecret = string.Empty;
+    private string _webhookUrl = string.Empty;
     private string? _errorMessage;
 
     /// <summary>Wird ausgelöst, wenn der Wizard geschlossen werden soll. Der boolesche Wert
@@ -36,9 +37,10 @@ public sealed class GitHubAppSetupWizardViewModel : ViewModelBase
         BackCommand = new RelayCommand(() => CurrentStep = 0);
         CancelCommand = new RelayCommand(Cancel);
         SaveCommand = new AsyncRelayCommand(SaveAsync);
+        FinishCommand = new RelayCommand(() => CloseRequested?.Invoke(this, true));
     }
 
-    /// <summary>Aktueller Wizard-Schritt (0 = Voraussetzungen/Erklärung, 1 = Eingabe).</summary>
+    /// <summary>Aktueller Wizard-Schritt (0 = Voraussetzungen/Erklärung, 1 = Eingabe, 2 = Ergebnis).</summary>
     public int CurrentStep
     {
         get => _currentStep;
@@ -47,6 +49,8 @@ public sealed class GitHubAppSetupWizardViewModel : ViewModelBase
             if (!SetProperty(ref _currentStep, value)) return;
             OnPropertyChanged(nameof(IsIntroductionStep));
             OnPropertyChanged(nameof(IsInputStep));
+            OnPropertyChanged(nameof(IsResultStep));
+            OnPropertyChanged(nameof(IsEditingStep));
         }
     }
 
@@ -55,6 +59,12 @@ public sealed class GitHubAppSetupWizardViewModel : ViewModelBase
 
     /// <summary>Ob der Eingabeschritt angezeigt wird.</summary>
     public bool IsInputStep => CurrentStep == 1;
+
+    /// <summary>Ob der Ergebnisschritt nach erfolgreicher Übertragung angezeigt wird.</summary>
+    public bool IsResultStep => CurrentStep == 2;
+
+    /// <summary>Ob noch einer der beiden Bearbeitungsschritte angezeigt wird.</summary>
+    public bool IsEditingStep => CurrentStep is 0 or 1;
 
     /// <summary>Ob gerade geprüft oder übertragen wird.</summary>
     public bool IsBusy
@@ -116,6 +126,13 @@ public sealed class GitHubAppSetupWizardViewModel : ViewModelBase
         set => SetProperty(ref _webhookSecret, value);
     }
 
+    /// <summary>Die vollständige Webhook-URL der erfolgreich gespeicherten Anbindung.</summary>
+    public string WebhookUrl
+    {
+        get => _webhookUrl;
+        private set => SetProperty(ref _webhookUrl, value);
+    }
+
     /// <summary>Benutzerfreundliche Fehlermeldung des Wizards.</summary>
     public string? ErrorMessage
     {
@@ -134,6 +151,9 @@ public sealed class GitHubAppSetupWizardViewModel : ViewModelBase
 
     /// <summary>Überträgt die eingegebenen Anbindungsdaten an den Status-Server.</summary>
     public ICommand SaveCommand { get; }
+
+    /// <summary>Schließt den Wizard nach erfolgreicher Übertragung.</summary>
+    public ICommand FinishCommand { get; }
 
     /// <summary>Prüft die Remote-Status-Konfiguration und lädt nicht geheime Metadaten
     /// einer vorhandenen Anbindung zur Vorbefüllung von Name und App-ID.</summary>
@@ -211,7 +231,7 @@ public sealed class GitHubAppSetupWizardViewModel : ViewModelBase
                 PrivateKey.Trim(),
                 WebhookSecret.Trim());
             var result = await _adminService.SaveConnectionAsync(input, cancellationToken).ConfigureAwait(true);
-            if (!result.Success)
+            if (!result.Success || result.Value is null)
             {
                 ErrorMessage = result.ErrorMessage
                     ?? "Die GitHub-App-Anbindung konnte nicht gespeichert werden.";
@@ -219,7 +239,8 @@ public sealed class GitHubAppSetupWizardViewModel : ViewModelBase
             }
 
             ClearSecrets();
-            CloseRequested?.Invoke(this, true);
+            WebhookUrl = result.Value.WebhookUrl.AbsoluteUri;
+            CurrentStep = 2;
         }
         finally
         {

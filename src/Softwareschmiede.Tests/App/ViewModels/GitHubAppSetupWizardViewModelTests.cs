@@ -63,13 +63,14 @@ public sealed class GitHubAppSetupWizardViewModelTests
             Times.Never);
     }
 
-    /// <summary>Bei erfolgreicher Übertragung werden Name/App-ID übermittelt, beide Geheimnisse verworfen und der Wizard erfolgreich geschlossen.</summary>
+    /// <summary>Bei erfolgreicher Übertragung werden die Geheimnisse verworfen; der Wizard bleibt mit der Webhook-URL im Ergebnisschritt offen und schließt erst über „Fertig“.</summary>
     [Fact]
-    public async Task SaveCommand_Success_TransmitsOnceClearsSecretsAndCloses()
+    public async Task SaveCommand_Success_ShowsWebhookUrlAndClosesOnlyAfterFinish()
     {
         var service = new Mock<IGitHubAppAdminService>();
+        var saved = CreateSaved();
         service.Setup(s => s.SaveConnectionAsync(It.IsAny<GitHubAppAdminConnectionInput>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(GitHubAppAdminResult<GitHubAppAdminConnectionSummary>.Ok(CreateSummary()));
+            .ReturnsAsync(GitHubAppAdminResult<GitHubAppAdminSavedConnection>.Ok(saved));
         var sut = new GitHubAppSetupWizardViewModel(service.Object);
         var closeResults = new List<bool>();
         sut.CloseRequested += (_, result) => closeResults.Add(result);
@@ -91,6 +92,13 @@ public sealed class GitHubAppSetupWizardViewModelTests
             Times.Once);
         sut.PrivateKey.Should().BeEmpty();
         sut.WebhookSecret.Should().BeEmpty();
+        closeResults.Should().BeEmpty();
+        sut.IsResultStep.Should().BeTrue();
+        sut.IsEditingStep.Should().BeFalse();
+        sut.WebhookUrl.Should().Be(saved.WebhookUrl.AbsoluteUri);
+
+        sut.FinishCommand.Execute(null);
+
         closeResults.Should().Equal(true);
     }
 
@@ -100,7 +108,7 @@ public sealed class GitHubAppSetupWizardViewModelTests
     {
         var service = new Mock<IGitHubAppAdminService>();
         service.Setup(s => s.SaveConnectionAsync(It.IsAny<GitHubAppAdminConnectionInput>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(GitHubAppAdminResult<GitHubAppAdminConnectionSummary>.Error(
+            .ReturnsAsync(GitHubAppAdminResult<GitHubAppAdminSavedConnection>.Error(
                 GitHubAppAdminErrorKind.Validation,
                 "Der Status-Server hat die eingegebenen Daten abgelehnt."));
         var sut = new GitHubAppSetupWizardViewModel(service.Object);
@@ -115,16 +123,22 @@ public sealed class GitHubAppSetupWizardViewModelTests
 
         sut.ErrorMessage.Should().Contain("abgelehnt");
         closeRequested.Should().BeFalse();
+        sut.IsResultStep.Should().BeFalse();
     }
 
-    private static GitHubAppAdminConnectionSummary CreateSummary()
-        => new(
-            Guid.NewGuid(),
-            "Meine App",
-            42,
-            DateTimeOffset.UtcNow,
-            DateTimeOffset.UtcNow,
-            true,
-            true,
-            true);
+    private static GitHubAppAdminSavedConnection CreateSaved()
+    {
+        var id = new Guid("11111111-1111-1111-1111-111111111111");
+        return new GitHubAppAdminSavedConnection(
+            new GitHubAppAdminConnectionSummary(
+                id,
+                "Meine App",
+                42,
+                DateTimeOffset.UtcNow,
+                DateTimeOffset.UtcNow,
+                true,
+                true,
+                true),
+            new Uri($"https://status.example.org/status/api/github-apps/{id:D}/webhook"));
+    }
 }
