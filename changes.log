@@ -1,3 +1,12 @@
+## 2026-12-07 — Dauerhaft verfügbares Datei-Logging durch Größenrollierung (Issue #536)
+
+- **Größenrollierung statt stiller Logstopp:** Der Serilog-File-Sink setzt jetzt `rollOnFileSizeLimit: true` mit einem expliziten Limit von 100 MiB pro Datei — erreicht eine Logdatei das Limit, wird nahtlos in eine sequenznummerierte Folgedatei (`softwareschmiede-YYYYMMDD_001.log` usw.) rolliert, statt dass das Logging wie bisher am impliziten 1-GiB-Limit verstummt.
+- **Nachvollziehbare Retention:** Es werden höchstens 14 Dateien aufbewahrt — die Zählung umfasst jede Sequenzdatei einzeln, die Belegung des `logs`-Verzeichnisses ist damit hart auf ca. 1,4 GiB begrenzt. Es gibt bewusst keine Kalendertage-Garantie: Bei hoher Loglast mit mehreren Größenrollierungen pro Tag kann der kalenderzeitliche Rückblick deutlich kürzer als 14 Tage ausfallen.
+- **Rauschreduktion EF Core:** Enger `MinimumLevel`-Override der Kategorie `Microsoft.EntityFrameworkCore.Database.Command` auf `Warning` — die sehr gesprächigen `Executed DbCommand`-Meldungen auf `Information` entfallen im Standard-Log, EF-Core-Warnungen und -Fehler sowie alle übrigen Anwendungsmeldungen bleiben vollständig sichtbar.
+- **Temporärer Diagnoseschalter:** Detaillierte EF-Core-Command-Logs lassen sich für einen Diagnoselauf über die Umgebungsvariable `SOFTWARESCHMIEDE_EF_CORE_COMMAND_LOGGING=1` aktivieren (nur exakt der Wert `1`; Auswertung bei jedem Anwendungsstart); Entfernen der Variable stellt das Standardverhalten wieder her.
+- **Zentrale Logging-Fabrik:** Die Serilog-Konfiguration ist in die neue interne `AppLoggingConfiguration` ausgelagert, deren Grenzwerte testsweise übersteuerbar sind — ein automatisierter Test mit kleinem Größenlimit weist mehrfache Rollierung und Retention-Begrenzung nach.
+- **Dokumentation:** `docs/help/stabilitaet/` (technischer Ablauf, Architektur, Fehlerbehebung inkl. Aktivierung/Deaktivierung des Diagnoseschalters) angeglichen; `changes.log` fortgeschrieben.
+
 ## 2026-12-05 — Koexistenz, Deduplizierung und Modusauswahl für GitHub-Ereignisse (Issue #511, Schritt 9)
 
 - **Modusauswahl in den Einstellungen:** Neue persistente Auswahl „Beobachtungsweg für GitHub-Ereignisse" (Einstellungen → Automatisierung → Remote-Übersicht) zwischen dem bisherigen regelmäßigen Abruf (Standard, unverändertes Verhalten) und dem GitHub-App-Weg; ein zustandsabhängiger Hinweistext erklärt den wirksamen Zustand laienverständlich.
