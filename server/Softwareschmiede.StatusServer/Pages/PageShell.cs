@@ -13,13 +13,40 @@ internal static class PageShell
     /// <summary>Content-Type aller server-gerenderten HTML-Antworten.</summary>
     internal const string HtmlContentType = "text/html; charset=utf-8";
 
-    /// <summary>Konfigurierter <c>PathBase</c>-Praefix (z.B. <c>/softwareschmiede</c>) fuer den
-    /// Reverse-Proxy-Betrieb unter einem URL-Unterpfad; leer bei Betrieb auf dem Domain-Root.
-    /// Einmalig beim Start aus der Konfiguration gesetzt (<see cref="Program"/>) und von allen
-    /// server-gerenderten Links, Formular-Aktionen und Redirects als Praefix verwendet, da diese
-    /// als literale, root-absolute Pfade gebaut werden und nicht automatisch von
+    private static readonly AsyncLocal<string?> CurrentBasePath = new();
+
+    /// <summary><c>PathBase</c>-Praefix (z.B. <c>/softwareschmiede</c>) der aktuellen HTTP-Anfrage
+    /// fuer den Reverse-Proxy-Betrieb unter einem URL-Unterpfad; leer bei Betrieb auf dem Domain-Root.
+    /// Der Wert wird request-lokal per <see cref="AsyncLocal{T}"/> gefuehrt, damit sich parallele
+    /// Anfragen oder mehrere Test-Serverinstanzen im selben Prozess nicht gegenseitig ueberschreiben.
+    /// Er wird von allen server-gerenderten Links, Formular-Aktionen und Redirects als Praefix verwendet,
+    /// da diese als literale, root-absolute Pfade gebaut werden und nicht automatisch von
     /// <see cref="Microsoft.AspNetCore.Builder.UsePathBaseExtensions.UsePathBase"/> erfasst werden.</summary>
-    internal static string BasePath { get; set; } = string.Empty;
+    internal static string BasePath => CurrentBasePath.Value ?? string.Empty;
+
+    /// <summary>Setzt den PathBase-Praefix fuer den aktuellen asynchronen Kontext bis zur
+    /// Entsorgung des Rueckgabewerts.</summary>
+    /// <param name="basePath">Der effektive PathBase-Praefix der aktuellen Anfrage.</param>
+    /// <returns>Eine Kontextsicherung, die beim Entsorgen den vorherigen Wert wiederherstellt.</returns>
+    internal static IDisposable UseBasePath(string? basePath)
+    {
+        var previous = CurrentBasePath.Value;
+        CurrentBasePath.Value = string.IsNullOrWhiteSpace(basePath) ? null : basePath;
+        return new RestoreBasePathScope(previous);
+    }
+
+    private sealed class RestoreBasePathScope(string? previous) : IDisposable
+    {
+        private bool _disposed;
+
+        public void Dispose()
+        {
+            if (_disposed)
+                return;
+            CurrentBasePath.Value = previous;
+            _disposed = true;
+        }
+    }
 
     /// <summary>Theme-Variablen beider Farbschemata als CSS Custom Properties:
     /// Light-Palette („Precision Operations", Primary <c>#2563EB</c>) als

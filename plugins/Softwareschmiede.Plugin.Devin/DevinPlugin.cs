@@ -34,7 +34,7 @@ public sealed class DevinPlugin : CliAiPluginBase, IIssueTemplateTextGenerator
 
     /// <inheritdoc/>
     public override TerminalProviderCapabilities TerminalCapabilities =>
-        TerminalProviderCapabilities.RequiresPty | TerminalProviderCapabilities.SupportsPty;
+        TerminalProviderCapabilities.RequiresPty | TerminalProviderCapabilities.SupportsPty | TerminalProviderCapabilities.SupportsAcp;
 
     /// <summary>Empirisch ermittelte Verzögerung für den Devin-Submit: Die Devin CLI (v3000.11.x,
     /// crossterm/chisel-TUI) wertet ein <c>\r</c>, das im selben Eingabe-Read wie der Prompttext
@@ -81,7 +81,18 @@ public sealed class DevinPlugin : CliAiPluginBase, IIssueTemplateTextGenerator
                 Key: "CommandLineParameters",
                 Label: "Kommandozeilenparameter",
                 FieldType: PluginSettingFieldType.CommandLineParameters,
-                Description: "Zusaetzliche Parameter fuer den devin-CLI-Aufruf, z. B. --continue, --resume, --model oder --permission-mode.",
+                Description: "Zusaetzliche Parameter fuer den devin-CLI-Aufruf, z. B. --continue, --resume, --model oder --permission-mode. Im ACP-Modus werden nur die Optionen uebernommen, die der acp-Unterbefehl kennt (--model, --agent-type, --refusal-fallback, --process-model, --cloud); konsolenspezifische Optionen wie --permission-mode werden dort verworfen.",
+                IsRequired: false)
+        ]),
+        new PluginSettingGroup("Session",
+        [
+            new PluginSettingField(
+                Key: "SessionMode",
+                Label: "Session-Modus",
+                FieldType: PluginSettingFieldType.Enum,
+                EnumOptions: ["Konsole", "ACP"],
+                DefaultValue: "Konsole",
+                Description: "ACP zeigt die Arbeit von Devin als strukturierten Chat mit Nachrichten, Werkzeugen und Rückfragen. Konsole ist die bewährte bisherige Ansicht und bleibt der sichere Fallback. Die Auswahl wird nach dem Speichern beim nächsten Start der KI verwendet; bei Startproblemen mit ACP können Sie hier jederzeit auf Konsole zurückwechseln.",
                 IsRequired: false)
         ])
     ];
@@ -107,6 +118,106 @@ public sealed class DevinPlugin : CliAiPluginBase, IIssueTemplateTextGenerator
     {
         _logger.LogInformation("Pruefe Devin-CLI-Plugin-Health.");
         return await CheckHealthWithVersionCommandAsync(GetDevinCommand(), ct);
+    }
+
+    /// <inheritdoc/>
+    public override Task<AcpSessionSpec?> GetAcpSessionSpecAsync(string localRepoPath, string? parameters = null, CancellationToken ct = default)
+    {
+        var psi = new ProcessStartInfo
+        {
+            FileName = GetDevinCommand(),
+            Arguments = "acp",
+            WorkingDirectory = localRepoPath,
+            UseShellExecute = false,
+            CreateNoWindow = true,
+        };
+        AppendAcpCompatibleCommandLineParameters(psi);
+        return Task.FromResult<AcpSessionSpec?>(BuildAcpSessionSpec(psi, parameters));
+    }
+
+    /// <summary>Optionen des <c>devin acp</c>-Unterbefehls, die einen Wert erwarten
+    /// (Stand: devin.exe v3000.16, <c>devin acp --help</c>).</summary>
+    private static readonly ISet<string> AcpValueOptions = new HashSet<string>(StringComparer.Ordinal)
+    {
+        "--agent-type",
+        "--model",
+        "--refusal-fallback",
+        "--process-model",
+    };
+
+    /// <summary>Boolsche Optionen des <c>devin acp</c>-Unterbefehls ohne Wert.</summary>
+    private static readonly ISet<string> AcpBooleanOptions = new HashSet<string>(StringComparer.Ordinal)
+    {
+        "--cloud",
+    };
+
+    /// <summary>Hängt von den konfigurierten Kommandozeilenparametern nur die Optionen an, die der
+    /// <c>devin acp</c>-Unterbefehl kennt. Die übrigen Parameter gelten dem interaktiven Konsolen-Modus
+    /// (z. B. <c>--permission-mode</c>, <c>--respect-workspace-trust</c>, <c>--continue</c>) und lassen
+    /// den acp-Prozess sonst mit einem clap-Parsefehler (ExitCode 2) sofort wieder beenden — die
+    /// Berechtigungssteuerung läuft im ACP-Modus über das Protokoll, nicht über Startflags.
+    /// Nicht abwärts kompatible Whitelisting-Richtung ist bewusst fail-safe: Unbekanntes wird verworfen
+    /// (der Start gelingt) statt durchgereicht (der Start bricht).</summary>
+    private void AppendAcpCompatibleCommandLineParameters(ProcessStartInfo psi)
+    {
+        var commandLineParameters = _credentialStore.GetCredential($"{PluginPrefix}.CommandLineParameters");
+        if (string.IsNullOrWhiteSpace(commandLineParameters))
+            return;
+
+        var tokens = commandLineParameters.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        var kept = new List<string>();
+        var dropped = new List<string>();
+        var index = 0;
+        while (index < tokens.Length)
+        {
+            var token = tokens[index];
+            var isLongOption = token.StartsWith("--", StringComparison.Ordinal);
+            var flagName = isLongOption && token.Contains('=', StringComparison.Ordinal)
+                ? token[..token.IndexOf('=', StringComparison.Ordinal)]
+                : token;
+
+            if (isLongOption && (AcpValueOptions.Contains(flagName) || AcpBooleanOptions.Contains(flagName)))
+            {
+                kept.Add(token);
+                if (AcpValueOptions.Contains(flagName)
+                    && !token.Contains('=', StringComparison.Ordinal)
+                    && index + 1 < tokens.Length)
+                {
+                    kept.Add(tokens[index + 1]);
+                    index += 2;
+                    continue;
+                }
+                index++;
+                continue;
+            }
+
+            // Verworfene Option: Ein folgender Wert-Token ohne eigenes Minus-Präfix gehört
+            // erfahrungsgemäß zur Option und würde als verwaistes Positionsargument den clap-Parse
+            // genauso brechen (--permission-mode dangerous, --respect-workspace-trust false).
+            dropped.Add(token);
+            if (isLongOption
+                && !token.Contains('=', StringComparison.Ordinal)
+                && index + 1 < tokens.Length
+                && !tokens[index + 1].StartsWith('-'))
+            {
+                dropped.Add(tokens[index + 1]);
+                index += 2;
+                continue;
+            }
+            index++;
+        }
+
+        if (dropped.Count > 0)
+        {
+            _logger.LogWarning(
+                "Kommandozeilenparameter {DroppedParameters} sind mit 'devin acp' nicht kompatibel und werden im ACP-Modus verworfen.",
+                string.Join(" ", dropped));
+        }
+
+        if (kept.Count > 0)
+        {
+            psi.Arguments = $"{psi.Arguments} {string.Join(" ", kept)}";
+        }
     }
 
     /// <inheritdoc/>

@@ -41,6 +41,30 @@ public partial class End2EndTest : WpfTestBase
             CommandLineParameter_TextBoxSavesValueAndHelpDialogWorks_E2E(mainWindow);
         });
 
+    /// <summary>Prüft den konfigurierbaren Datenbankpfad in einem eigenen Startkontext (ohne Test-DB-Override) inkl. echter Selbst-Neustarts.</summary>
+    [Fact]
+    public Task General_DatabasePathSwitch_E2E()
+        => DatabasePathSwitch_FullChain_E2E();
+
+    /// <summary>Prüft den strukturierten ACP-Session-Modus gegen den kontrollierten Testserver in einem eigenen App-Lifecycle.</summary>
+    [Fact]
+    public async Task E2E_AcpSessionMode()
+    {
+        ConfigureDevinAcpTestServer();
+        var app = LaunchApp(true);
+        try
+        {
+            var mainWindow = WaitOnRealMainwindow(app);
+            AcpSessionMode_StructuredUiPermissionReattachAndTranscriptExport_E2E(mainWindow);
+            AcpSessionMode_StartErrorVisibleAndConsoleFallbackUsable_E2E(mainWindow);
+        }
+        finally
+        {
+            app.Close();
+            RestoreDevinAcpTestServerConfiguration();
+        }
+    }
+
     /// <summary>Prüft die Wiedergabeaufzeichnung isoliert, damit Hänger direkt zuordenbar bleiben.</summary>
     [Fact]
     public Task General_Konsolenwiedergabe_E2E()

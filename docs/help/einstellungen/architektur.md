@@ -20,6 +20,13 @@
 | `PluginSettingEntry` | Hilfsklasse | XAML-Bindungs-gerechtes Wrapper-Objekt für `PluginSettingField` mit aktuellem Wert |
 | `PluginSettingFieldTemplateSelector` | WPF ContentTemplateSelector | Wählt basierend auf `PluginSettingFieldType` die richtige DataTemplate aus |
 | `DarkTheme.xaml` / `LightTheme.xaml` | ResourceDictionaries | Theme-Definitionen mit Dark-Mode-Farben und Styles für alle Eingabekomponenten |
+| `DatabasePathConfigurationStore` | Statischer Gateway | Liest/schreibt die installationsbezogene JSON-Bootstrap-Konfiguration des Datenbankpfads atomar (vor dem Host-Aufbau nutzbar) |
+| `DatabasePathResolver` | Statische Auflösung | Ermittelt synchron den wirksamen Datenbankpfad (Priorität: Test-Override → `Custom`-Pfad → automatische Trennung nach Release-Art) |
+| `DatabasePathConfigurationService` (`IDatabasePathConfigurationService`) | Service | Injizierbarer UI-Zugriff auf den Bootstrap-Store inkl. `GetEffectiveDatabasePath` für die Anzeige „Wirksamer Pfad:" |
+| `DatabasePathSwitchService` (`IDatabasePathSwitchService`) | Service | Orchestriert den Wechsel: Zielvalidierung, Drei-Wege-Abfrage, atomares Speichern inkl. `PendingDatabaseCopy`-Eintrag |
+| `PendingDatabaseCopyProcessor` | Statischer Prozessor | Führt ausstehende Kopien beim Start vor jedem DbContext aus (SQLite-Backup-API, atomarer Move, Rollback bei jedem Fehlschlag) |
+| `DatabaseCopyDecisionDialog` | WPF-Dialog | Drei-Wege-Abfrage „Datenbankübernahme" (Übernehmen/Frisch starten/Abbrechen) via `WpfDialogService.ShowDatabaseCopyDecisionDialog` |
+| `WpfApplicationRestartService` (`IApplicationRestartService`) | Service | Selbst-Neustart: startet neue Instanz der eigenen exe und beendet die laufende geordnet |
 
 ## Abhängigkeiten
 

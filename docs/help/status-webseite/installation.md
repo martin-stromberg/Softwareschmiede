@@ -35,6 +35,8 @@
 | `GitHub:Token` | string? | `null` | Optionales PAT für höhere Rate-Limits |
 | `GitHub:CacheTtlSeconds` | int | 60 | Mindestabstand zwischen GitHub-Abrufen |
 | `Data:DatabasePath` | string? | `<ContentRoot>/data/statusserver.db` | Interner Override des SQLite-Pfads (primär Test-Isolation) |
+| `Data:SecretsDirectory` | string? | `<Verzeichnis der StatusServer-DB>/secrets` | Verzeichnis des verschlüsselten SecretStorage (`secrets.db`, ggf. `master.key`) |
+| `SecretStorage:MasterKey` | string? | `null` | Base64-kodierter 32-Byte-AES-256-Master-Schlüssel; **produktiv zwingend erforderlich** — ohne ihn scheitert der Serverstart außerhalb der Development-Umgebung. Nur im Entwicklungsmodus wird stattdessen `master.key` erzeugt/gelesen |
 | `PathBase` | string? | `null` | Optionaler URL-Unterpfad-Präfix für den Betrieb hinter einem pfadbasierten Reverse Proxy (z. B. `/softwareschmiede` statt eigener Subdomain/Domain-Root) |
 | `Update:Enabled` | bool | `false` | Master-Schalter des Update-Subsystems; der persistierte Admin-Modus überschreibt ihn (manuelle Aktionen laufen unabhängig davon) |
 | `Update:HostedServicesEnabled` | bool | `true` | Registriert die Bibliotheks-Hintergrunddienste (Prüf-/Installations-Scheduler) |
@@ -104,8 +106,8 @@ Details stehen in `server/README.md`, Abschnitt „Automatische Updates".
 ## Umgebungsvariablen
 
 Alle `appsettings`-Schlüssel sind wie üblich per
-`__`-Konvention übersteuerbar, z. B. `GitHub__Token` oder
-`Update__SourceType`. Die Sitzungsdauer ist **keine**
+`__`-Konvention übersteuerbar, z. B. `GitHub__Token`,
+`Update__SourceType` oder `SecretStorage__MasterKey`. Die Sitzungsdauer ist **keine**
 Konfigurationsdatei-Einstellung, sondern liegt in der Datenbank
 (`ServerSettings["SessionDurationMinutes"]`, nur über die Admin-UI änderbar,
 Default 480 Minuten, Bereich 5–43200) — ebenso der Update-Kanal, der
@@ -114,11 +116,24 @@ Automatisierungsmodus und die Installationsuhrzeit (`ServerSettings`-Schlüssel
 
 ## Datenablage und Recovery
 
-- Alle Zustände (Benutzer, Rollen, Sperren, Deaktivierungen, Token-Hashes,
-  Einstellungen) liegen in `data/statusserver.db`; das `data`-Verzeichnis gehört
-  in Sicherung und Monitoring. Der Update-Workspace `updates/` (`status.json`,
-  `update.log`, Locks, Pakete) ist ablaufbezogen und muss nicht gesichert
-  werden.
+- Alle regulären Zustände (Benutzer, Rollen, Sperren, Deaktivierungen,
+  Token-Hashes, Einstellungen, nicht geheime GitHub-App-Metadaten und durable
+  GitHub-Webhook-Eingangsbelege) liegen in
+  `data/statusserver.db`. Private Keys und Webhook Secrets der GitHub-App-
+  Anbindungen liegen dagegen AES-256-GCM-verschlüsselt in
+  `data/secrets/secrets.db`; der Master-Schlüssel liegt produktiv zwingend
+  außerhalb der Datenablage in `SecretStorage:MasterKey` (Konfiguration bzw.
+  Umgebungsvariable `SecretStorage__MasterKey`) — die frühere Alternative
+  `data/secrets/master.key` ist nur noch im Entwicklungsmodus zulässig und
+  wird produktiv selbst dann nicht verwendet, wenn die Datei noch existiert.
+  Der Schlüssel muss daher gesichert getrennt von der Datenablage verwahrt
+  werden (z. B. im Secret-Store des Deployments). Das `data`-Verzeichnis gehört in Sicherung
+  und Monitoring — ein Vollbackup enthält Geheimnisse nur verschlüsselt. Für
+  eine wiederherstellbare GitHub-App-Konfiguration müssen `secrets.db` und der
+  zugehörige Master-Schlüssel zusammen erhalten bleiben; bei Schlüsselverlust
+  müssen die Geheimnisse neu erfasst werden. Der Update-Workspace `updates/`
+  (`status.json`, `update.log`, Locks, Pakete) ist ablaufbezogen und muss nicht
+  gesichert werden.
 - **Recovery:** Es gibt bewusst keinen In-App-Recovery-Weg. Sind alle
   Administratoren ausgesperrt, das `data`-Verzeichnis löschen und den Server
   neu starten — der Setup-Lauf (`/register`) beginnt von vorn.
@@ -126,6 +141,9 @@ Automatisierungsmodus und die Installationsuhrzeit (`ServerSettings`-Schlüssel
 ## Überprüfung
 
 - `GET /` ohne Session → Redirect auf `/register` (Setup) bzw. `/login`.
+- Für GitHub-App-Webhooks lautet die externe Zieladresse je Anbindung
+  `/api/github-apps/{anbindungs-id}/webhook` (unter `PathBase` mit diesem
+  Präfix). Der Server beantwortet nur gültig HMAC-signierte Zustellungen mit 2xx.
 - Nach dem Setup: Anmeldung, Status-Seite sichtbar; Admin-Links nur bei Stufe
   `Administration`.
 - `data/statusserver.db` existiert und wächst mit angelegten Benutzern/Tokens.

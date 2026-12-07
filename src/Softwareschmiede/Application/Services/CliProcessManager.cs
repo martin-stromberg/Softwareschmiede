@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Softwareschmiede.Domain.Enums;
+using Softwareschmiede.Infrastructure;
 using Softwareschmiede.Infrastructure.Terminal;
 
 namespace Softwareschmiede.Application.Services;
@@ -51,7 +52,7 @@ public sealed class CliProcessManager : IDisposable
     // UnsubscribeRuntimeStatus). Ohne dieses Tracking müsste GetTerminalSession(aufgabeId) erneut
     // abgefragt werden — das Handle ist zu diesem Zeitpunkt aber bereits aus AiExecutionService._handles
     // entfernt (siehe HandleProcessExited), sodass die Session dort nicht mehr auffindbar wäre.
-    private readonly ConcurrentDictionary<Guid, (ITerminalSession Session, EventHandler<CliRuntimeStatusChangedEventArgs> Handler)> _runtimeStatusSubscriptions = new();
+    private readonly ConcurrentDictionary<Guid, (ICliSession Session, EventHandler<CliRuntimeStatusChangedEventArgs> Handler)> _runtimeStatusSubscriptions = new();
 
     // Ein Semaphore pro Aufgabe statt eines einzelnen klassenweiten Semaphores: verhindert nur das
     // Überlappen von Timer-Ticks derselben Aufgabe, ohne die Heartbeat-Updates unabhängiger Aufgaben
@@ -235,7 +236,7 @@ public sealed class CliProcessManager : IDisposable
     }
 
     /// <summary>
-    /// Abonniert <see cref="ITerminalSession.RuntimeStatusChanged"/> für die Terminal-Sitzung einer
+    /// Abonniert <see cref="ICliSession.RuntimeStatusChanged"/> für die Terminal-Sitzung einer
     /// Aufgabe (sofern vorhanden — beim klassischen, nicht-interaktiven Start existiert keine
     /// Sitzung), damit Wechsel zwischen "arbeitet" und "wartet auf Eingabe" über
     /// <see cref="EnsureRunDataAsync"/> → <see cref="WorkItemService.EnsureActiveRunAsync"/>
@@ -249,7 +250,7 @@ public sealed class CliProcessManager : IDisposable
     /// <param name="workItemId">ID der Aufgabe, für deren laufenden Prozess der Substatus beobachtet werden soll.</param>
     private void SubscribeRuntimeStatus(Guid workItemId)
     {
-        var session = _aiService.GetTerminalSession(workItemId);
+        var session = _aiService.GetCliSession(workItemId);
         if (session is null)
         {
             // Klassischer Start ohne ConPTY: keine Sitzung, also kein Laufzeit-Substatus verfügbar.
@@ -381,7 +382,7 @@ public sealed class CliProcessManager : IDisposable
             "Sicherstellen der Laufdaten",
             workItemService => workItemService.EnsureActiveRunAsync(
                 workItemId,
-                runStatusProvider: () => _aiService.GetTerminalSession(workItemId)?.RuntimeStatus.ToWorkItemRunStatus(),
+                runStatusProvider: () => _aiService.GetCliSession(workItemId)?.RuntimeStatus.ToWorkItemRunStatus(),
                 runningGuard: () => _aiService.IsRunning(workItemId))).ConfigureAwait(false);
     }
 

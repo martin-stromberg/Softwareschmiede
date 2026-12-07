@@ -106,3 +106,57 @@
 - Reines Schreiten ohne gestartete Schleife lässt `RuntimeStatus = Inactive` — es gibt keinen eigenen Schritt-Status.
 
 **Umsetzung:** `TerminalReplaySession.StepForward`/`StepBack`/`RebuildBufferAndParserFromPrefix`/`ApplyChunkUnderLock`, `RaiseExited(onlyAtEnd)` (atomare Positions-Prüfung + Signal unter `_renderLock`, Event-Invoke nach Lock-Freigabe), `ConsoleTestViewModel.StepForward`/`StepBack` (StatusText `„Einzelschritt — Chunk n/y angewendet."` / `„Schritt zurück — Chunk n/y zurückgenommen."`).
+
+## Session-Modus-Auflösung: Konsole ist der konservative Standard
+
+**Beschreibung:** Welcher Hosting-Modus (Konsole oder ACP) beim CLI-Start einer Aufgabe verwendet wird, ergibt sich aus der persistierten Plugin-Einstellung `SessionMode` — aber nur, wenn das Plugin die ACP-Fähigkeit auch deklariert. Jede Unsicherheit fällt auf Konsole zurück, nie umgekehrt.
+
+**Bedingungen:**
+- Plugin deklariert `TerminalProviderCapabilities.SupportsAcp` und die Einstellung ist lesbar mit Wert `ACP` → ACP-Modus.
+- Einstellung fehlt, ist nicht lesbar oder hat einen anderen Wert → Konsole.
+- Plugin deklariert `SupportsAcp` nicht → Konsole; die Modus-Auswahl wird in den Einstellungen nicht angeboten.
+- ACP gewählt, aber keine `IAcpSessionFactory` registriert oder Plugin liefert keine `AcpSessionSpec` → Konsole (mit Warnung im Protokoll).
+
+**Verhalten:**
+- Die Auflösung passiert bei jedem CLI-Start neu; ein Wechsel der Einstellung wirkt beim nächsten Start, nie an einer laufenden Session.
+
+**Umsetzung:** `AiExecutionService.ResolveSessionModeAsync` bzw. die ACP-Startstrecke in `AiExecutionService`.
+
+## ACP-Startfehler: sichtbar statt stiller Fallback
+
+**Beschreibung:** Schlägt ein konkret versuchter ACP-Start fehl (Executable nicht startbar, alte CLI-Version ohne `acp`, Handshake-Timeout/-Fehler), wird dies als Fehler in der Aufgabenansicht gemeldet — im Gegensatz zur Modus-Auflösung gibt es hier bewusst **keinen** automatischen Rückfall auf die Konsole, damit eine defekte Installation nicht als scheinbar erfolgreiche Session verschleiert wird.
+
+**Bedingungen:**
+- Exception mit `[Acp-Diagnose]`-Marker aus der ACP-Startstrecke.
+
+**Verhalten:**
+- Die Aufgabe wird nicht als laufend markiert; der Aufgabenzustand bleibt unverändert nutzbar.
+- Die Meldung nennt den nächsten Schritt: Installation/Aktualität der CLI prüfen oder Session-Modus auf „Konsole" zurückstellen.
+- Bereits gestartete Prozesse werden beim Handshake-Fehler beendet — keine Agenten-Waisen.
+
+**Umsetzung:** `AcpSessionService.StartAsync` (Diagnose-Marker, Prozessbereinigung), `TaskDetailViewModel.IsAcpStartError`/`FormatAcpStartErrorUserMessage` (laienverständliche Aufbereitung).
+
+## ACP-Transkript: bewusst flüchtig
+
+**Beschreibung:** Der ACP-Mitschnitt wird ausschließlich im Arbeitsspeicher gehalten und nicht wie die Konsolen-Artefakte persistiert — das Transkript enthält den vollständigen Protokollverkehr inklusive aller Prompts und Antwortinhalte und soll keine dauerhaften Kopien hinterlassen, die der Anwender nicht bewusst angelegt hat.
+
+**Bedingungen:**
+- Mitschnitt existiert nur während derselben Anwendungslaufzeit; Budget 8 MB, bei Überschreitung intaktes Präfix mit `IsComplete = false`.
+
+**Verhalten:**
+- Export nur über die bewusste Aktion **ACP-Transkript** als `.acptranscript`-JSONL.
+- Ein Moduswechsel oder Neustart der Anwendung lässt den Mitschnitt verfallen.
+- Im ACP-Modus entstehen keine `.raw`/`.clireplay`-Mitschnitte — die Export-Schaltflächen dafür deaktivieren sich.
+
+**Umsetzung:** `AcpTranscriptRecorder`, `AiExecutionService.GetAcpTranscript`, `CliAcpTranscriptExportService`, `TaskDetailViewModel.ExportCanAcpTranscript`/`ShowAcpTranscriptExport`.
+
+## Interaktionswarteschlange: keine unbeantwortbare Anfrage
+
+**Beschreibung:** Überlappende Berechtigungsanfragen des Agenten dürfen die gerade sichtbare Karte nicht ersetzen — sonst bliebe die erste Anfrage im Agenten offen, ohne dass der Anwender sie je gesehen hätte, und die Sitzung würde unerklärlich warten.
+
+**Verhalten:**
+- Pro Anfrage-ID existiert höchstens eine Karte (Deduplizierung).
+- Nach Beantwortung einer Karte erscheint sofort die nächste noch offene Anfrage.
+- Bei Session-Ende werden alle ausstehenden Anfragen verworfen.
+
+**Umsetzung:** `AcpSessionViewModel.EnqueueInteraction`/`ShowNextPendingInteraction`/`ClearPendingInteractions`.

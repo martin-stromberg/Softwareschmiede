@@ -73,6 +73,29 @@ bewusst ohne Migrationspfad oder Fallback.
 **Lösung:** Einträge entfernen; Zugriff über die Cookie-Anmeldung und
 datenbankgestützte Tokens einrichten.
 
+## GitHub-App-Status meldet unvollständige Anbindungen
+
+**Symptom:** `GET /api/admin/github-apps/status` meldet `isComplete=false` bzw.
+einzelne Anbindungen zeigen `hasPrivateKey=false` oder `hasWebhookSecret=false`.
+
+**Ursache:** Die Anbindung wurde noch nicht vollständig erfasst, der SecretStorage
+(`secrets.db`) fehlt/wurde nicht mitgesichert oder der aktuelle Master-Schlüssel
+(`SecretStorage:MasterKey`; im Entwicklungsmodus alternativ `master.key`) passt
+nicht mehr zu den verschlüsselten
+Einträgen. Der Status prüft bewusst die integritätsgesicherte Lesbarkeit statt nur
+die Existenz eines Datenbank-Eintrags.
+
+**Lösung:**
+
+1. Prüfen, ob das konfigurierte `Data:SecretsDirectory` und `secrets.db` vorhanden sind.
+2. Sicherstellen, dass derselbe Master-Schlüssel wie beim Erfassen verwendet wird;
+   bei Betrieb mit Konfigurationsschlüssel auch Umgebungsvariablen wie
+   `SecretStorage__MasterKey` prüfen.
+3. Ist der Master-Schlüssel verloren oder wurden die Geheimnisse nicht mitgesichert,
+   sind sie nicht wiederherstellbar: Die betroffenen Anbindungen über `PUT` mit den
+   originalen Private Keys/Webhook Secrets erneut vollständig erfassen oder über
+   `DELETE` entfernen. Metadaten wie Name und App-ID bleiben davon unberührt.
+
 ## „Formular abgelaufen" häufig bei lang geöffneten Seiten
 
 **Symptom:** POST-Formulare schlagen mit der 400-Seite „Formular abgelaufen"

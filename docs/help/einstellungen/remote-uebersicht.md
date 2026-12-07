@@ -7,6 +7,10 @@ diese App-Instanz an einen externen Status-Server an. Sobald der Schalter aktiv 
 die Konfiguration vollständig ist, sendet die App regelmäßig einen Status-Snapshot
 (laufende Aufgaben, wartende Anwenderaktionen, letzte SCM-Ereignisse) an den Server,
 der daraus eine öffentlich abrufbare, rein lesende Status-Webseite rendert.
+Dieselbe Server-URL, dasselbe Relay-Token und dieselbe Instanz-ID nutzt die App auch,
+um serverseitig gepufferte SCM-Arbeitsaufträge abzuholen und in ihre lokale
+SCM-Ereignisverarbeitung aufzunehmen. Ein eigener zusätzlicher Zugang ist dafür nicht
+erforderlich; die Abholung folgt dem vorhandenen Schalter der SCM-Ereignisüberwachung.
 
 ## Felder
 
@@ -31,6 +35,34 @@ der daraus eine öffentlich abrufbare, rein lesende Status-Webseite rendert.
 4. Aktivieren Sie den **Funktionsschalter** und klicken Sie **Speichern**.
 5. Der Verbindungsstatus meldet wenige Sekunden später „Verbunden"; auf der
    Status-Seite erscheint die Instanz mit ihrem Anzeigenamen.
+6. Sobald zusätzlich die SCM-Ereignisüberwachung aktiv ist, holt die Instanz
+   Arbeitsaufträge von signaturvalidierten GitHub-App-Webhooks im 60-Sekunden-
+   Rhythmus ab. Aufträge für Repositories dieser Instanz erscheinen anschließend in
+   der normalen SCM-Ereignisübersicht und werden dort wie andere SCM-Ereignisse
+   verarbeitet; Aufträge anderer Instanzen oder Repositories gibt sie wieder frei.
+
+## Beobachtungsweg für GitHub-Ereignisse
+
+Die Auswahl **„Beobachtungsweg für GitHub-Ereignisse"** im selben Abschnitt legt fest, wie GitHub-Ereignisse diese App erreichen:
+
+| Einstellung | Bedeutung |
+|-------------|-----------|
+| **„Bisheriger Abruf (diese App fragt GitHub regelmäßig ab)"** | Voreinstellung und bisheriges Verhalten: Die App beobachtet die registrierten Repositories selbst im Poll-Rhythmus. |
+| **„GitHub-App (GitHub meldet neue Ereignisse sofort)"** | GitHub meldet Ereignisse über die eingerichtete GitHub-App an den Status-Server; die App holt sie dort ab. |
+
+Die Umstellung ist bewusst abgesichert: Der regelmäßige Abruf für GitHub wird erst abgeschaltet, wenn der Status-Server die App-Einrichtung als vollständig bestätigt. Solange das nicht der Fall ist — oder der Server nicht erreichbar ist — bleibt der bisherige Abruf automatisch aktiv, und der Hinweistext unter der Auswahl warnt verständlich. Treffen Ereignisse in der Übergangszeit über beide Wege ein, werden sie automatisch nur einmal bearbeitet. BitBucket und andere Anbieter bleiben von der Auswahl unberührt; auch das Auslösen per Trigger-Keyword oder Erwähnung funktioniert in beiden Einstellungen gleich.
+
+## GitHub-App einrichten
+
+Wenn der Status-Server GitHub-Webhooks auswerten soll, kann die dazugehörige GitHub App direkt aus diesem Einstellungsabschnitt vorbereitet werden. Öffnen Sie dazu **„GitHub-App einrichten…“**. Der Wizard verwendet dieselbe Server-URL und dasselbe Relay-Token wie die Remote-Übersicht; beide müssen vorher eingegeben und gespeichert sein. Die vollständige Schritt-für-Schritt-Anleitung inklusive Registrierung bei GitHub, Berechtigungen und Fehlersuche steht unter [GitHub-App vollständig einrichten](github-app-einrichten.md).
+
+Der Wizard führt in drei Schritten:
+
+1. Er prüft die Remote-Status-Verbindung und meldet, ob auf dem Server bereits eine vollständige oder unvollständige GitHub-App-Anbindung existiert. Fehlt die Remote-Verbindung, erklärt er die nötige Vorbereitung, statt nur einen technischen Fehler anzuzeigen.
+2. Er überträgt **Name**, **App-ID**, **Private Key (PEM)** und **Webhook Secret** an die Admin-API des Status-Servers. Bereits vorhandene Daten werden dabei ersetzt.
+3. Nach erfolgreicher Übertragung zeigt er die fertige, kopierbare Webhook-Adresse mit der serverseitig vergebenen Anbindungs-ID. Diese Adresse muss bei GitHub in den App-Einstellungen als Webhook-URL eingetragen und der Webhook aktiviert werden; erst dann fließen Ereignisse. Bei einer bloßen Aktualisierung bleibt eine bereits eingetragene Adresse unverändert gültig.
+
+Private Key und Webhook Secret werden nur flüchtig für diese eine Übertragung verwendet und beim Schließen oder nach erfolgreicher Übertragung verworfen; sie werden nicht in den Einstellungen oder im Credential Store dieser App gespeichert. Das Ausrufezeichen neben **„GitHub-App-Einrichtung“** erscheint, wenn der Server noch keine vollständig eingerichtete GitHub-App meldet. Kann der Serverstatus nicht abgefragt werden, wird stattdessen der Grund verständlich angezeigt.
 
 ## Lokale Prüfung
 

@@ -104,10 +104,132 @@ der Anmeldung. Das Verhalten ist bewusst nicht an das
 **Umsetzung:** `StatusServerCookieEvents.ValidatePrincipal`,
 `UserAdminService.SetDeactivatedAsync`.
 
+## GitHub-Webhooks: Signatur ist die einzige Authentifizierung
+
+**Beschreibung:** Der öffentliche Webhook-Eingang hängt weder an der Cookie-
+Anmeldung noch am Relay-Token. Eine Zustellung ist genau dann authentisch, wenn
+`X-Hub-Signature-256` dem HMAC-SHA256 des exakten rohen Bodys mit dem Webhook
+Secret der adressierten Anbindung entspricht.
+
+**Verhalten:** Ungültige, fehlende oder malformed Signaturen werden mit 401
+verworfen und erzeugen keine Speicherung oder sonstige Verarbeitungswirkung.
+Die Zuordnung des Secrets erfolgt über die serverseitige Anbindungs-GUID in der
+Webhook-URL; dadurch bleiben mehrere Apps mit unterschiedlichen Secrets eindeutig
+getrennt.
+
+**Umsetzung:** `GitHubWebhookEndpoints`,
+`GitHubWebhookSignatureValidator`, `GitHubAppConnectionService.GetWebhookSecretAsync`.
+
+## GitHub-Webhooks: Erst dauerhaft speichern, dann 2xx
+
+**Beschreibung:** Eine validierte Zustellung wird erst mit 202 quittiert, nachdem
+ihr Eingangsbeleg dauerhaft gespeichert ist. Kann keine durable Speicherung
+erfolgen, antwortet der Server mit 5xx, damit GitHub die Zustellung erneut
+versucht.
+
+**Bedingungen:** `X-GitHub-Delivery` und `X-GitHub-Event` sind Pflichtheader.
+Dieselbe Delivery-Kennung wird über einen eindeutigen Datenbankindex dedupliziert;
+die Wiederholung erhält zwar ebenfalls 202 (`duplicate`), aber keine zweite Zeile
+und keine zweite Verarbeitungswirkung.
+
+**Umsetzung:** `GitHubWebhookIngestionService`, Unique-Index
+`IX_GitHubWebhookDeliveries_DeliveryId`.
+
+## SCM-Arbeitsaufträge: Installation ist Teil der Identität
+
+**Beschreibung:** Unterstützte GitHub-Webhooks werden in das generische
+SCM-Ereignismodell transformiert und als SCM-neutraler Transport-Arbeitsauftrag
+gepuffert. Die fachliche Auftragsidentität enthält neben dem inhalts- und
+versionsbewussten `EventKey` immer die opaque Provider-Installation
+(`ProviderInstallationKey`). Überlappende Repositories mehrerer Apps oder
+Installationen werden deshalb niemals zu einem Auftrag zusammengefasst.
+
+**Bedingungen:** Nur `issues.opened`, `issue_comment.created` und
+`pull_request.opened` erzeugen Aufträge. Der serverseitige Weg lädt keine
+GitHub-Ressourcen nach; ohne bekannte Installation↔Repository-Zuordnung schlägt
+die Annahme vor der durable Speicherung fehl. Rohbeleg und Auftrag entstehen
+atomar. Fachlich identische Inhaltsversionen erzeugen über den eindeutigen
+`DeduplicationKey` keinen zweiten Auftrag.
+
+**Umsetzung:** `GitHubWebhookEventTransformer`, `ScmWorkOrderStore`,
+Unique-Index `IX_ScmWorkOrders_DeduplicationKey`.
+
+## SCM-Arbeitsaufträge: grober Transportstatus statt App-Fachzustand
+
+**Beschreibung:** Der StatusServer puffert SCM-Ereignisse ohne verbundene
+Softwareschmiede-Instanz und kennt nur die Transportzustände `Pending`,
+`Running`, `Completed` und `Failed`. Feinere app-interne Verarbeitungszustände
+werden bewusst nicht abgebildet.
+
+**Bedingungen:** Reservierungen sind owner- und lease-gebunden und werden als
+atomares SQL-UPDATE ausgeführt. Fehlgeschlagene Verarbeitungen werden nach
+30 s/2 min/10 min/30 min plus begrenztem Jitter erneut fällig; nach acht
+Fehlversuchen ist der Auftrag dauerhaft `Failed` und behält eine gekürzte
+Diagnose. Aufträge in einem Endstatus werden 30 Tage nach ihrem Endzeitpunkt
+entfernt.
+
+**Umsetzung:** `ScmWorkOrderStore`, `ScmWorkOrderRetentionBackgroundService`.
+
+## SCM-Arbeitsaufträge: Pull-Lease schützt vor paralleler Bearbeitung
+
+**Beschreibung:** Die Abholung ist ein HTTP-Pull der Softwareschmiede; der
+StatusServer initiiert niemals eine Verbindung zur App. Ein gelisteter Auftrag
+ist noch nicht reserviert — erst der Claim ist die atomare Übergabe. Zwei
+parallele Claims desselben Auftrags haben deshalb unabhängig von der Zahl der
+App-Instanzen genau einen Gewinner. Der Verlierer erhält 409 ohne Auftragsdaten.
+
+**Bedingungen:**
+- Alle Pull-Operationen verlangen ein gültiges, nicht widerrufenes Relay-Token;
+  das Identity-Cookie der Statuswebseite ist für diese Maschinenschnittstelle
+  nicht relevant.
+- Eine Lease besitzt eine begrenzte Laufzeit. Nach ihrem Ablauf darf eine andere
+  Instanz denselben Auftrag übernehmen; der bisherige Besitzer verliert damit
+  das Recht auf Freigabe oder Endmeldung.
+- Derselbe Claim-Endpunkt erneuert die Lease des aktuellen Besitzers. Ein
+  explizites Release stellt den Auftrag ohne Versuchszähler wieder auf
+  `Pending`.
+- Endmeldungen sind owner- und zustandsgebunden. `Failed` benötigt eine
+  Diagnose; der Server entscheidet nach der Retry-Staffel, ob der Auftrag
+  erneut fällig wird oder dauerhaft fehlschlägt.
+- Die übertragenen Auftragsdaten sind das versionierte geteilte Vertragsmodell
+  mit generischer `ScmEventObservation`; GitHub-spezifische Rohpayloads werden
+  nicht ausgeliefert.
+
+**Umsetzung:** `ScmWorkOrderEndpoints`, `ScmWorkOrderStore.TryReserveAsync`,
+`ReleaseAsync`, `MarkCompletedAsync`, `RecordFailureAsync`,
+`src/Softwareschmiede.StatusContracts/ScmWorkOrderPullContracts.cs`.
+
+## Clientseitige Auftragsverarbeitung ohne Schattenpipeline
+
+**Beschreibung:** Die Softwareschmiede nutzt die Pull-API als zusätzlichen
+Eingang in denselben generischen SCM-Ereigniskern wie die bisherige lokale
+Ereignisüberwachung. Die Server-Lease entscheidet über den Verarbeitungsbesitzer;
+der Client führt kein zweites persistentes Auftragsmodell.
+
+**Bedingungen:**
+- Die Abholung ist nur bei aktivierter SCM-Ereignisüberwachung und vollständig
+  konfigurierter Remote-Übersicht aktiv; Server-URL, Relay-Token und Instanz-ID
+  werden aus genau dieser vorhandenen Konfiguration verwendet.
+- Lokale Zuständigkeit verlangt ein aktives Projekt-Repository desselben Providers
+  mit derselben stabilen Repository-Identität. Owner-/Name-Ähnlichkeit allein
+  genügt bei abweichender Repository-Node-ID nicht.
+- Trigger-Prüfung, Aufgabenzuordnung, Deduplizierung, Direktiven, Zustellung,
+  Outbox und Abschlussüberwachung bleiben die bestehenden Kernmechanismen.
+- Ein Auftrag ohne lokalen Trigger gilt nach vollständiger Filterprüfung als
+  erfolgreich abgeschlossen; ein auslösender Auftrag ohne eindeutig zuordenbare
+  lokale Aufgabe wird als `Failed` gemeldet, damit er nicht verloren geht.
+- Fremde oder unbekannte Repositories werden released; Absturz oder Verbindungsverlust
+  überlässt die Wiederholung dem Lease-Ablauf des Servers.
+
+**Umsetzung:** `ScmWorkOrderPullService`, `ScmWorkOrderPullClient`,
+`ScmWorkOrderEventIngestionService`, `ScmEventStore.AcceptPushedObservationAsync`,
+`ScmEventOrchestrator.DispatchDueEventsAsync`.
+
 ## Relay-Token: Klartext einmal, Hash immer
 
 **Beschreibung:** Ein Relay-Token berechtigt bis zum Widerruf zum
-Verbindungsaufbau auf `/relay`; gespeichert wird ausschließlich der
+Verbindungsaufbau auf `/relay` sowie zur Nutzung der maschinellen GitHub-App-
+Admin- und SCM-Arbeitsauftrags-Pull-APIs; gespeichert wird ausschließlich der
 SHA-256-Hash.
 
 **Bedingungen:**
@@ -316,3 +438,20 @@ korrigiert den persistierten Status (`IsLocked=false`,
 
 **Umsetzung:** `StatusServerUpdateService.ResetLockAsync` über
 `IAutoUpdatePackageStore` + `AutoUpdateStatusService`.
+
+## Reconciliation: GitHub-Wiederzustellung primär, API-Abgleich ergänzend
+
+**Beschreibung:** Kein valides Erstellungsereignis eines installierten Repositories
+soll dauerhaft verloren gehen, nur weil der StatusServer zeitweise ausgefallen war
+oder eine Delivery wegen fehlender Zuordnung verworfen werden musste. Primär nutzt
+der Server die GitHub-Wiederzustellung; ergänzend gleicht der periodische
+Installationsabgleich repository-bezogene Erstellungsaktivität über die GitHub-App-API
+mit dem Auftragsbestand ab.
+
+**Bedingungen:** Der API-Abgleich verwendet denselben Transformer und denselben
+SCM-neutralen Store. Checkpoints werden je Anbindung/Installation/Repository erst
+nach vollständigem Scan fortgeschrieben. Die erste Prüfung beginnt am serverseitigen
+Erkennungszeitpunkt der Zuordnung; Scanfenster überlappen fünf Minuten.
+Doppelbearbeitung wird durch Delivery-/Auftragsdeduplizierung und den eindeutigen
+body-unabhängigen `EventVersionKey` verhindert. Clientseitig nimmt jeder Start- und
+Periodikdurchlauf den sichtbaren Server-Puffer batchweise vollständig auf.

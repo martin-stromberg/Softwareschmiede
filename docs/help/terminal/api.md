@@ -935,3 +935,45 @@ ViewModel und Fenster des Konsolentestfensters (`Softwareschmiede.App.ViewModels
 || `ErrorMessage` | Fehlertext des Dialogs |
 
 **Hilfsklassen der Quell-Ansicht:** `CliChunkSourceTextFormatter.Format(ReadOnlySpan<byte>)` (statisch, `Softwareschmiede.App.Services`) dekodiert UTF-8 und macht Steuerzeichen sichtbar (`ESC` → `␛`, `CR` → `\r`, `LF` → `\n`, `TAB` → `\t`, übrige Steuerbytes/DEL → `\xNN`); `CliChunkDisplayEntry` (`Softwareschmiede.App.ViewModels`) ist das Zeilenmodell.
+
+## ACP-Session-Schnittstellen
+
+### `IAcpSession` (`Softwareschmiede.Infrastructure.Acp`)
+
+Session-Vertrag einer als ACP-Server gehosteten KI-CLI; erbt von der modusunabhängigen Basis `ICliSession` (Lebenszyklus, Laufzeitstatus, `Exited`/`Failed`).
+
+|| Member | Beschreibung |
+||--------|--------------|
+|| `SessionId` | Vom Agenten vergebene ACP-Sitzungs-ID |
+|| `AgentName` / `AgentVersion` | Name/Version des Agents aus der `initialize`-Antwort |
+|| `ProtocolVersion` | Ausgehandelte ACP-Protokollversion |
+|| `EventLog` | Geordnetes, budgetiertes Ereignisprotokoll für die UI-Neuanbindung |
+|| `PendingInteractions` / `PendingInteraction` | Ausstehende Berechtigungs-/Interaktionsanfragen in Eingangsreihenfolge |
+|| `SendPromptAsync(prompt, ct)` | Sendet einen Benutzerprompt als `session/prompt`-Request |
+|| `CancelTurnAsync(ct)` | Bricht den aktiven Turn per `session/cancel`-Notification ab |
+|| `RespondToInteractionAsync(requestId, optionId, ct)` | Beantwortet eine ausstehende Interaktion mit einer angebotenen Option |
+|| `SessionUpdate` (Event) | Feuert pro neu normalisiertem `AcpSessionEvent` |
+|| `InteractionRequested` (Event) | Feuert bei neu eingegangener Interaktionsanfrage |
+
+`AcpSessionEvent` trägt `Sequence`, `Kind` (`AgentMessage`, `Thought`, `UserMessage`, `ToolCall`, `Plan`, `Notice`, `Error`), `Text`, `Title`, `Status`, `ToolCallId` und `PlanEntries`.
+
+### `IAcpSessionFactory` / `AcpSessionService`
+
+`StartAsync(workItemId, spec, previousSessionId?, transcriptSink?, healthCheck?, ct)` startet den Agenten aus einer `AcpSessionSpec` (Executable-Auflösung über `TerminalExecutableResolver`, stdio-Umleitung), führt `initialize` → bedingtes `authenticate` → `session/new`/`session/load` mit 15-s-Handshake-Timeout aus und liefert `AcpSessionStartResult(Process, Session)`. Fehler werden als `InvalidOperationException` mit `[Acp-Diagnose]`-Marker inkl. stderr-Anhang gemeldet.
+
+### `IAiPlugin.GetAcpSessionSpecAsync` (Plugin-Vertrag)
+
+Liefert die `AcpSessionSpec` des Plugins (`FileName`, `Arguments`, `WorkingDirectory`, `EnvironmentVariables`, `PluginName`); `null` bedeutet: kein ACP-Angebot, Konsolenpfad wird verwendet. Die Capability `TerminalProviderCapabilities.SupportsAcp` deklariert die ACP-Fähigkeit.
+
+### `ICliAcpTranscriptExportService` (`Softwareschmiede.App.Services`)
+
+|| Methode | Beschreibung |
+||--------|--------------|
+|| `ExportAcpTranscriptAsync(workItemId, targetPath, ct)` | Schreibt den flüchtigen Mitschnitt als JSONL (Felder `timestampUtc`, `direction`, `type`, `payload`); wirft `InvalidOperationException`, wenn kein Mitschnitt vorliegt |
+|| `HasRecording(workItemId)` | Vorab-Prüfung, ob ein ACP-Mitschnitt im Arbeitsspeicher vorliegt |
+
+Die Quelle ist `AiExecutionService.GetAcpTranscript(workItemId)` — der `AcpTranscriptRecorder` hält den budgetierten Frame-Mitschnitt (Default-Budget 8 MB, intaktes Präfix bei Überschreitung, `IsComplete`-Flag).
+
+### `ScmAcpPromptSessionAdapter`
+
+`IScmPromptSessionAdapter`-Implementierung für den ACP-Modus: Prompt-Zustellung über `session/prompt`, Bereitschaft aus dem Protokollzustand, CLI-Erkennung über `AgentName`/`AgentVersion`; dateibasierter Antwortkanal unverändert.

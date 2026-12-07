@@ -54,6 +54,15 @@ Im **SeparatesKonto** gilt ein abweichender Validierungsvertrag: Der Trigger ist
 
 **Konto-konsistenter Aufbereitungs-Snapshot:** Zwar enumeriert der Entdeckungszyklus der Issue-Aufbereitung kanonisch unter `UserAccount`, doch bevor die Beschreibung eines neu entdeckten Issues gelesen und das Aufbereitungsereignis eingereiht wird, löst der Zyklus das Repository einmal unter dem konfigurierten Ausführungskonto neu auf (`ScmIssuePreparationMonitoringService`). Das interne Ereignis persistiert damit einen in sich konsistenten `ScmEventRepository`-Snapshot — Viewer-Identität, Schreibrecht und numerische Repository-ID stammen aus demselben Konto wie das `Account`-Flag, unter dem später alle Remote-Aktionen (Beschreibungs-Update, Kommentar) und der Marker-Abgleich laufen. Stimmt die `RepositoryId` der Ausführungskonto-Auflösung nicht mit der Entdeckungs-Auflösung überein oder schlägt sie fehl (fehlender Zugriff des separaten Kontos), endet die Auswertung des betroffenen Issues mit ehrlichem Checkpoint-Fehler — der Identitätsschutz der Antwortausführung bleibt in jedem Fall vollständig scharf.
 
+## Serverseitig gepufferte SCM-Arbeitsaufträge
+
+- Die Abholung vom StatusServer ist ein zusätzlicher Eingang und kein eigener Verarbeitungsmodus: Trigger-/Owner-Prüfung, Aufgabenzuordnung, Deduplizierung, Zustellung und Outbox bleiben die bestehenden Regeln.
+- Aktiv ist sie nur bei eingeschalteter SCM-Ereignisüberwachung und vollständig konfigurierter Remote-Übersicht. Instanz-ID und Relay-Token dieser Verbindung bestimmen den Lease-Owner.
+- Der atomare Server-Claim hat genau einen Gewinner. Verlierer und Instanzen ohne passendes aktives lokales Repository verarbeiten den Auftrag nicht; nicht zuständige Instanzen geben ihn wieder frei.
+- Die Repository-Zuständigkeit wird über Provider, Host, normalisierte Adresse und stabile Repository-Node-ID entschieden. Lokale Viewer-, Konto- und Schreibrechtsdaten ersetzen die Server-Sicht nur in nicht schlüsseltragenden Feldern.
+- Triggerlose Aufträge werden nach vollständiger Filterprüfung als erfolgreich abgeschlossen gemeldet. Auslösende Aufträge ohne eindeutig zuordenbare lokale Aufgabe werden mit Diagnose als fehlgeschlagen gemeldet, damit der Server sie nicht irrtümlich abschließt.
+- Clientseitige Claims sind flüchtig. Bei Absturz oder Verbindungsverlust übernimmt der Lease-Ablauf des Servers; es gibt keine lokale Schattenpipeline.
+
 ## Prompt-Anhänge je Ereignisart
 
 Unter **Einstellungen → Automatisierung → Aufgaben ausführen** lassen sich fünf freie Texte hinterlegen, die bei der Zustellung an den Ereignisprompt angehängt werden: **Allgemein** (`scm.prompt.append.general`, gilt für jede Ereignisart), **Issue** (`scm.prompt.append.issue`), **Issue-Kommentar** (`scm.prompt.append.issuecomment`), **Pull Request** (`scm.prompt.append.pr`) und **Pull-Request-Kommentar** (`scm.prompt.append.prcomment`). Die Zuordnung richtet sich nach Referenzart und Beobachtungsart: Der Referenztext selbst (Beschreibung bzw. PR-Text, `ScmContentKind.Description`) wählt den Issue-/PR-Anhang; alle übrigen Beobachtungsarten — Kommentare, PR-Zeilenkommentare und veröffentlichte PR-Reviews — wählen den Kommentar-Anhang der Referenzart. Reviews fallen bewusst unter `prcomment`: Sie gehören zum laufenden Kommentar-/Review-Strom eines Pull Requests und sind kein „neuer PR"-Ereignistext. Sind allgemeiner und spezifischer Anhang gesetzt, werden beide angehängt — der allgemeine zuerst, dann mit einer Leerzeile getrennt der spezifische; ein leeres Feld hängt nichts an.
@@ -228,3 +237,15 @@ Beim Start einer CLI-Sitzung ergänzt der Host die vom Repository-SCM-Plugin ber
 ## Abbruch durch den Anwender
 
 Der Anwender kann jedes nicht abgeschlossene Ereignis in der SCM-Ereignisübersicht nach kurzer Bestätigung endgültig **abbrechen** (Endstatus `Abgebrochen`, gesetzt über `ScmEventOrchestrator.CancelAsync`). „Verarbeitet“ und „Abgebrochen“ sind die einzigen Endstatus; ein abgebrochenes Ereignis wird nie erneut eingelesen, zugestellt, geprüft oder abgeglichen — auch fällige Hostaktionen (Empfangsreaktion, Wartehinweis, KI-Antworten) werden nicht mehr remote ausgeführt. Ein abgebrochenes früheres Ereignis blockiert die Warteschlange seiner Aufgabe nicht weiter — wie jeder Status der Freigabeliste (final oder terminal ungeklärt, siehe „Ereignis-Stati und Blockwirkung") gibt der Abbruch Folgeereignisse frei. Der Abbruch beendet ausschließlich das Ereignis-Tracking: Eine bereits zugestellte, laufende CLI-Verarbeitung läuft regulär weiter und wird nicht abgebrochen. Tritt der Abbruch während eines laufenden Zustell- oder Abgleichversuchs ein, gewinnt der persistierte Endstatus an den Prüfpunkten des Dispatchers; ein in diesem Moment bereits gesendeter Prompt bleibt zugestellt, ohne den Endstatus zu überschreiben. Nach einem erfolgreichen Abbruch fordert der Orchestrator außerdem die ereignisgesteuerte Startprüfung an (`ScmStartCheckTrigger`) — eine dabei zurückgestufte Direktiven-Pause kann einen Ausführungsplatz freigeben oder spätere Ereignisse derselben Aufgabe entsperren, ohne auf den nächsten Poll zu warten. Der Eintrag bleibt mit Endstatus sichtbar (Filter „Abgebrochen“/„Alle“) und zählt nicht mehr zur Anzahl wartender Ereignisse.
+
+## Serverseitige GitHub-App-Reconciliation
+
+Für den GitHub-App-Eingang des StatusServers gilt: Nicht durable verarbeitete
+Deliveries bleiben mit 5xx für GitHub wiederzustellbar. Ergänzend scannt der
+periodische serverseitige Installationsabgleich die Erstellungsaktivität zugeordneter
+Repositories über die GitHub-App-API und zieht fehlende SCM-Arbeitsaufträge
+checkpoint-gestützt nach. Webhook- und API-Weg nutzen denselben Transformer sowie
+dieselbe SCM-Ereignisdienste-Pipeline; fachliche Duplikate werden über die
+EventKey-/EventVersionKey-Grenze unterdrückt. Die Softwareschmiede startet ihren
+Pull sofort beim Start und nimmt den sichtbaren Server-Puffer batchweise vollständig
+auf.

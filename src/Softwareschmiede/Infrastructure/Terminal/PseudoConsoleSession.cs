@@ -646,31 +646,6 @@ public sealed class PseudoConsoleSession : ITerminalSession
     }
 }
 
-/// <summary>Laufzeitstatus einer aktiven CLI-Sitzung.</summary>
-public enum CliRuntimeStatus
-{
-    /// <summary>Kein laufender CLI-Prozess ist aktiv.</summary>
-    Inactive,
-    /// <summary>Die CLI laeuft und hat kuerzlich Ausgabe oder Eingabe verarbeitet.</summary>
-    Running,
-    /// <summary>Die CLI laeuft, erzeugt aber seit laengerer Zeit keine Ausgabe und wartet vermutlich auf Benutzereingabe.</summary>
-    WaitingForInput
-}
-
-/// <summary>Argumente fuer Aenderungen des CLI-Laufzeitstatus.</summary>
-public sealed class CliRuntimeStatusChangedEventArgs : EventArgs
-{
-    /// <summary>Neuer Laufzeitstatus.</summary>
-    public CliRuntimeStatus Status { get; }
-
-    /// <summary>Erstellt neue Ereignisargumente.</summary>
-    /// <param name="status">Neuer Laufzeitstatus.</param>
-    public CliRuntimeStatusChangedEventArgs(CliRuntimeStatus status)
-    {
-        Status = status;
-    }
-}
-
 /// <summary>Ermittelt den CLI-Laufzeitstatus aus Prozess- und I/O-Aktivitaet.</summary>
 public static class CliRuntimeStatusEvaluator
 {

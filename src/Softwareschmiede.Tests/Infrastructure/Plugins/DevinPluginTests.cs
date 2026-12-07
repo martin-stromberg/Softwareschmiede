@@ -33,9 +33,10 @@ public sealed class DevinPluginTests
         _sut.PluginType.Should().Be(PluginType.DevelopmentAutomation);
 
         var settings = _sut.GetSettingGroups();
-        settings.Should().HaveCount(2);
+        settings.Should().HaveCount(3);
         settings.Should().Contain(group => group.GroupName == "Ausfuehrung");
         settings.Should().Contain(group => group.GroupName == "CLI-Konfiguration");
+        settings.Should().Contain(group => group.GroupName == "Session");
         settings.SelectMany(g => g.Fields).Should().Contain(f => f.Key == "ExecutablePath");
         settings.SelectMany(g => g.Fields).Should().Contain(f => f.Key == "CommandLineParameters");
         settings.SelectMany(g => g.Fields).Should().NotContain(f =>
@@ -219,5 +220,93 @@ public sealed class DevinPluginTests
         var invocation = _sut.BuildIssueTemplateFillInvocation("template", null);
 
         invocation.ProcessStartInfo.ArgumentList.Should().ContainInOrder("--model", "sonnet", "--permission-mode", "plan");
+    }
+
+    /// <summary>Das SessionMode-Feld ist als Enum deklariert und bleibt aus Kompatibilitätsgründen standardmäßig auf Konsole.</summary>
+    [Fact]
+    public void GetSettingGroups_DeclaresSessionModeEnumWithKonsoleDefault()
+    {
+        var field = _sut.GetSettingGroups().SelectMany(group => group.Fields).Single(field => field.Key == "SessionMode");
+
+        field.FieldType.Should().Be(PluginSettingFieldType.Enum);
+        field.EnumOptions.Should().Equal("Konsole", "ACP");
+        field.DefaultValue.Should().Be("Konsole");
+    }
+
+    /// <summary>Devin deklariert neben dem PTY-Pfad auch die ACP-Hosting-Fähigkeit.</summary>
+    [Fact]
+    public void TerminalCapabilities_IncludesSupportsAcp()
+    {
+        _sut.TerminalCapabilities.Should().HaveFlag(TerminalProviderCapabilities.SupportsAcp);
+        _sut.TerminalCapabilities.Should().HaveFlag(TerminalProviderCapabilities.SupportsPty);
+        _sut.TerminalCapabilities.Should().HaveFlag(TerminalProviderCapabilities.RequiresPty);
+    }
+
+    /// <summary>Die ACP-Startspec startet dieselbe Devin-Executable mit dem acp-Unterbefehl im Repository.</summary>
+    [Fact]
+    public async Task GetAcpSessionSpecAsync_BuildsDevinAcpSpec()
+    {
+        _credentialStoreMock.Setup(store => store.GetCredential("Softwareschmiede.Devin.ExecutablePath"))
+            .Returns(@"C:\tools\devin.exe");
+
+        var spec = await _sut.GetAcpSessionSpecAsync("/repo", ct: TestContext.Current.CancellationToken);
+
+        spec.Should().NotBeNull();
+        spec!.FileName.Should().Be(@"C:\tools\devin.exe");
+        spec.Arguments.Should().Be("acp");
+        spec.WorkingDirectory.Should().Be("/repo");
+        spec.PluginName.Should().Be("Devin CLI");
+    }
+
+    /// <summary>Gespeicherte Kommandozeilenparameter werden auch an den ACP-Unterbefehl angehängt.</summary>
+    [Fact]
+    public async Task GetAcpSessionSpecAsync_AppendsCommandLineParameters()
+    {
+        _credentialStoreMock.Setup(store => store.GetCredential("Softwareschmiede.Devin.CommandLineParameters"))
+            .Returns("--model sonnet");
+
+        var spec = await _sut.GetAcpSessionSpecAsync("/repo", ct: TestContext.Current.CancellationToken);
+
+        spec!.Arguments.Should().Be("acp --model sonnet");
+    }
+
+    /// <summary>Konsolenspezifische Optionen dürfen nicht an den acp-Unterbefehl durchgereicht werden:
+    /// clap beendet den Prozess bei unbekannten Optionen sofort mit ExitCode 2, bevor irgendein
+    /// ACP-Frame gewechselt wurde (produktiv mit --permission-mode und --respect-workspace-trust
+    /// beobachtet). Der zur Option gehörende Wert-Token muss mitverworfen werden, sonst bricht er
+    /// den clap-Parse als verwaistes Positionsargument.</summary>
+    [Fact]
+    public async Task GetAcpSessionSpecAsync_DropsConsoleOnlyCommandLineParameters()
+    {
+        _credentialStoreMock.Setup(store => store.GetCredential("Softwareschmiede.Devin.CommandLineParameters"))
+            .Returns("--permission-mode dangerous --respect-workspace-trust false");
+
+        var spec = await _sut.GetAcpSessionSpecAsync("/repo", ct: TestContext.Current.CancellationToken);
+
+        spec!.Arguments.Should().Be("acp");
+    }
+
+    /// <summary>Acp-kompatible Optionen bleiben im gemischten Fall erhalten, inkompatible werden verworfen.</summary>
+    [Fact]
+    public async Task GetAcpSessionSpecAsync_KeepsAcpCompatibleOptionsAndDropsIncompatible()
+    {
+        _credentialStoreMock.Setup(store => store.GetCredential("Softwareschmiede.Devin.CommandLineParameters"))
+            .Returns("--permission-mode dangerous --model sonnet --continue");
+
+        var spec = await _sut.GetAcpSessionSpecAsync("/repo", ct: TestContext.Current.CancellationToken);
+
+        spec!.Arguments.Should().Be("acp --model sonnet");
+    }
+
+    /// <summary>Die Gleichheitsform (--model=sonnet) und boolsche acp-Optionen bleiben ebenfalls erhalten.</summary>
+    [Fact]
+    public async Task GetAcpSessionSpecAsync_KeepsEqualsFormAndBooleanOptions()
+    {
+        _credentialStoreMock.Setup(store => store.GetCredential("Softwareschmiede.Devin.CommandLineParameters"))
+            .Returns("--model=sonnet --cloud");
+
+        var spec = await _sut.GetAcpSessionSpecAsync("/repo", ct: TestContext.Current.CancellationToken);
+
+        spec!.Arguments.Should().Be("acp --model=sonnet --cloud");
     }
 }

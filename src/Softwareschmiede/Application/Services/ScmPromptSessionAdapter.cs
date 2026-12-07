@@ -1,6 +1,7 @@
 using System.Text;
 using System.Text.RegularExpressions;
 using Softwareschmiede.Domain.ValueObjects;
+using Softwareschmiede.Infrastructure;
 using Softwareschmiede.Infrastructure.Terminal;
 
 namespace Softwareschmiede.Application.Services;
@@ -29,8 +30,8 @@ public interface IScmPromptSessionAdapter
     string WorkingDirectory { get; }
     /// <summary>Beim Start gewähltes Plugin.</summary>
     string PluginPrefix { get; }
-    /// <summary>Gebundene Terminalsession.</summary>
-    ITerminalSession Session { get; }
+    /// <summary>Gebundene CLI-Session (Konsolen- oder ACP-Modus).</summary>
+    ICliSession Session { get; }
     /// <summary>Prozess und Session leben noch.</summary>
     bool IsAlive { get; }
     /// <summary>Eine Eingabe darf einen beschäftigten Turn nicht unterbrechen.</summary>
@@ -80,6 +81,7 @@ public sealed class ScmPromptSessionAdapter : IScmPromptSessionAdapter, IDisposa
         "do you trust the contents of this directory",
         "do you trust the authors of this directory",
     ];
+    private readonly ITerminalSession _session;
     private readonly Guid _taskId;
     private readonly ScmExchangeAccess _access;
     private readonly IReadOnlyList<ScmCliConfigurationFile> _files;
@@ -109,7 +111,7 @@ public sealed class ScmPromptSessionAdapter : IScmPromptSessionAdapter, IDisposa
         _taskId = taskId;
         CliRunId = runId;
         PluginPrefix = pluginPrefix;
-        Session = session;
+        _session = session;
         WorkingDirectory = string.IsNullOrWhiteSpace(spec.WorkingDirectory) ? string.Empty : Path.GetFullPath(spec.WorkingDirectory);
         _files = files;
         _isCurrent = isCurrent;
@@ -132,13 +134,13 @@ public sealed class ScmPromptSessionAdapter : IScmPromptSessionAdapter, IDisposa
     /// <inheritdoc/>
     public string PluginPrefix { get; }
     /// <inheritdoc/>
-    public ITerminalSession Session { get; }
+    public ICliSession Session => _session;
     /// <inheritdoc/>
     public bool IsAlive
     {
         get
         {
-            try { return _isCurrent() && Session.Failure is null && Session.ExitCode is null && !Session.Process.HasExited; }
+            try { return _isCurrent() && _session.Failure is null && _session.ExitCode is null && !_session.Process.HasExited; }
             catch (InvalidOperationException) { return false; }
         }
     }
@@ -250,7 +252,7 @@ public sealed class ScmPromptSessionAdapter : IScmPromptSessionAdapter, IDisposa
     {
         MarkInputStarted();
         // Vor dem Nachweis wird kein Ereignistext, keine Ereignisbestätigung und keine externe Aktion gesendet.
-        await Session.WritePromptAsync(ScmEventExchangeProtocol.BuildAccessProbePrompt(_accessProbe!, _sessionName), ct).ConfigureAwait(false);
+        await _session.WritePromptAsync(ScmEventExchangeProtocol.BuildAccessProbePrompt(_accessProbe!, _sessionName), ct).ConfigureAwait(false);
         _accessProbeSends++;
         _accessProbeSentUtc = _time.GetUtcNow();
     }
@@ -296,7 +298,7 @@ public sealed class ScmPromptSessionAdapter : IScmPromptSessionAdapter, IDisposa
             if (!IsAlive || ReadyStatus != ScmPromptReadyStatus.Ready)
                 throw new InvalidOperationException("CLI ist nicht mehr am bestätigten Eingabeprompt.");
             MarkInputStarted();
-            await Session.WritePromptAsync(prompt, ct).ConfigureAwait(false);
+            await _session.WritePromptAsync(prompt, ct).ConfigureAwait(false);
         }, ct);
 
     private void OnOutput(object? sender, TerminalOutputChunkEventArgs args)
@@ -347,8 +349,8 @@ public sealed class ScmPromptSessionAdapter : IScmPromptSessionAdapter, IDisposa
     {
         lock (_sync)
         {
-            if (Session.Buffer is null || Session.Buffer.Rows == 0) return;
-            var lines = Enumerable.Range(0, Session.Buffer.Rows).Select(row => new string(Session.Buffer.GetRow(row).Select(cell => cell.Character).ToArray()).TrimEnd()).ToArray();
+            if (_session.Buffer is null || _session.Buffer.Rows == 0) return;
+            var lines = Enumerable.Range(0, _session.Buffer.Rows).Select(row => new string(_session.Buffer.GetRow(row).Select(cell => cell.Character).ToArray()).TrimEnd()).ToArray();
             var screen = string.Join('\n', lines);
             RecognizeStartup(screen);
             // Ein bestätigtes Out-of-Range-Format behält die reguläre Prompt/Busy-Auswertung bei,
@@ -357,7 +359,7 @@ public sealed class ScmPromptSessionAdapter : IScmPromptSessionAdapter, IDisposa
             if (_cliRecognition.State != ScmCliRecognitionState.Supported && !_formatUserConfirmed) return;
             if (_manuallyConfirmed) return;
             if (_inputRevision == _outputRevision) return;
-            var prompt = lines[Math.Clamp(Session.Buffer.CursorRow, 0, lines.Length - 1)].Trim();
+            var prompt = lines[Math.Clamp(_session.Buffer.CursorRow, 0, lines.Length - 1)].Trim();
             var busy = screen.Contains("esc to interrupt", StringComparison.OrdinalIgnoreCase) ||
                 screen.Contains("Esc to cancel", StringComparison.OrdinalIgnoreCase) ||
                 screen.Contains("esc twice to interrupt", StringComparison.OrdinalIgnoreCase) ||
@@ -405,9 +407,9 @@ public sealed class ScmPromptSessionAdapter : IScmPromptSessionAdapter, IDisposa
     /// <inheritdoc/>
     public void Dispose()
     {
-        Session.OutputChunk -= OnOutput;
-        Session.BufferChanged -= OnBufferChanged;
-        Session.Exited -= OnExited;
-        Session.Failed -= OnFailed;
+        _session.OutputChunk -= OnOutput;
+        _session.BufferChanged -= OnBufferChanged;
+        _session.Exited -= OnExited;
+        _session.Failed -= OnFailed;
     }
 }

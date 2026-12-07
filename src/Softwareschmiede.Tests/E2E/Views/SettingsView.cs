@@ -140,6 +140,24 @@ public sealed class SettingsView : BaseWindowView
         return this;
     }
 
+    /// <summary>Liest den aktuell ausgewählten Wert eines Enum-Pluginfeldes (z. B. "SessionMode").</summary>
+    /// <param name="fieldKey">Der technische Schlüssel des Plugin-Feldes.</param>
+    /// <returns>Das sichtbar ausgewählte Enum-Label.</returns>
+    public string GetPluginEnumValue(string fieldKey)
+        => WaitForElement(Window, cf => cf.ByName(fieldKey).And(cf.ByControlType(ControlType.ComboBox)), Short).AsComboBox().SelectedItem?.Name ?? string.Empty;
+
+    /// <summary>Wählt einen Wert eines Enum-Pluginfeldes über die sichtbare ComboBox aus und wartet die Übernahme ab.</summary>
+    /// <param name="fieldKey">Der technische Schlüssel des Plugin-Feldes.</param>
+    /// <param name="value">Der auszuwählende sichtbare Wert.</param>
+    /// <returns>Diese Instanz.</returns>
+    public SettingsView SetPluginEnumValue(string fieldKey, string value)
+    {
+        var box = WaitForElement(Window, cf => cf.ByName(fieldKey).And(cf.ByControlType(ControlType.ComboBox)), Short);
+        SelectComboBoxItemByClick(box, value, Short);
+        ElementWaitHelper.WaitForSelectedComboBoxItem(box, value, Short);
+        return this;
+    }
+
     /// <returns>Der aktuelle Wert des "CommandLineParameters"-Felds.</returns>
     public string GetCommandLineParameter() => WaitForElement(Window, cf => cf.ByName("CommandLineParameters"), Short).AsTextBox().Text;
 
@@ -302,6 +320,42 @@ public sealed class SettingsView : BaseWindowView
         var box = WaitForElement(Window, cf => cf.ByName("DesignMode"), Short);
         SelectComboBoxItemByClick(box, value, Short);
         ElementWaitHelper.WaitForSelectedComboBoxItem(box, value, Short);
+        return this;
+    }
+
+    /// <summary>Liest den in der Gruppe „Datenbank" angezeigten wirksamen Datenbankpfad
+    /// (HelpText des DatabaseEffectivePath-Elements — sein Name ist der AutomationName).</summary>
+    /// <returns>Der angezeigte wirksame Pfad.</returns>
+    public string GetEffectiveDatabasePath()
+        => GetHelpTextOrName(WaitForElement(Window, cf => cf.ByName("DatabaseEffectivePath"), Short));
+
+    /// <summary>Wählt einen Modus in der „DatabasePathMode"-ComboBox der Gruppe „Datenbank" aus.</summary>
+    /// <param name="label">Das sichtbare Label der Option (z. B. „Eigener Speicherort").</param>
+    /// <returns>Diese Instanz.</returns>
+    public SettingsView SetDatabasePathMode(string label)
+    {
+        var box = WaitForElement(Window, cf => cf.ByName("DatabasePathMode"), Short);
+        SelectComboBoxItemByClick(box, label, Short);
+        ElementWaitHelper.WaitForSelectedComboBoxItem(box, label, Short);
+        return this;
+    }
+
+    /// <summary>Setzt den Text der „DatabaseCustomPath"-TextBox der Gruppe „Datenbank".</summary>
+    /// <param name="value">Der zu setzende Pfad.</param>
+    /// <returns>Diese Instanz.</returns>
+    public SettingsView SetCustomDatabasePath(string value)
+    {
+        WaitForElement(Window, cf => cf.ByName("DatabaseCustomPath"), Short).AsTextBox().Text = value;
+        return this;
+    }
+
+    /// <summary>Klickt den „Speichern"-Button ohne auf eine Erfolgsmeldung zu warten —
+    /// für Speicherflüsse, in denen zunächst ein Dialog (Datenbankübernahme, Neustart-Hinweis)
+    /// oder eine Fehlermeldung erscheint.</summary>
+    /// <returns>Diese Instanz.</returns>
+    public SettingsView ClickSaveWithoutWaiting()
+    {
+        WaitForElement(Window, cf => cf.ByName("Save"), Short).AsButton().ClickInForeground();
         return this;
     }
 
@@ -501,6 +555,36 @@ public sealed class SettingsView : BaseWindowView
     /// <returns>Der angezeigte Verbindungsstatus-Text.</returns>
     public string GetRemoteStatusConnectionText()
         => WaitForElement(Window, cf => cf.ByName("RemoteStatusConnectionText"), Short).HelpText;
+
+    /// <returns><c>true</c>, wenn das Ausrufezeichen der unvollständigen GitHub-App-Einrichtung sichtbar ist.</returns>
+    public bool IsGitHubAppSetupWarningVisible() => IsAreaVisible("GitHubAppSetupWarningIcon");
+
+    /// <returns>Der aktuell in der Beobachtungsmodus-ComboBox ausgewählte Eintrag (sichtbarer Text).</returns>
+    public string GetScmObservationMode()
+        => WaitForElement(Window, cf => cf.ByName("ScmObservationMode"), Short).AsComboBox().SelectedItem?.Name ?? string.Empty;
+
+    /// <summary>Wählt einen Beobachtungsmodus über die sichtbare ComboBox aus.</summary>
+    /// <param name="label">Der sichtbare Anzeigetext der Option.</param>
+    /// <returns>Diese Instanz.</returns>
+    public SettingsView SelectScmObservationMode(string label)
+    {
+        var box = WaitForElement(Window, cf => cf.ByName("ScmObservationMode"), Short);
+        SelectComboBoxItemByClick(box, label, Short);
+        ElementWaitHelper.WaitForSelectedComboBoxItem(box, label, Short);
+        return this;
+    }
+
+    /// <returns>Der erklärende Hinweistext unter der Beobachtungsmodus-Auswahl.</returns>
+    public string GetScmObservationModeHint()
+        => WaitForElement(Window, cf => cf.ByName("ScmObservationModeHint"), Short).HelpText;
+
+    /// <summary>Öffnet den Wizard zur GitHub-App-Einrichtung aus dem Remote-Übersichts-Expander.</summary>
+    /// <returns>Die Dialog-View des geöffneten Wizards.</returns>
+    public GitHubAppSetupWizardDialogView OpenGitHubAppSetupWizard()
+    {
+        WaitForElement(Window, cf => cf.ByName("OpenGitHubAppSetupWizard"), Short).AsButton().ClickInForeground();
+        return (GitHubAppSetupWizardDialogView)new GitHubAppSetupWizardDialogView(Window).ForceShow();
+    }
 
     /// <summary>Klappt den benannten Expander im "Automatisierung"-Tab auf (no-op, wenn er
     /// bereits geöffnet ist) und wartet kurz auf den Aufbau des Inhalts.</summary>

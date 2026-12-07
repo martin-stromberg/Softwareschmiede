@@ -35,6 +35,14 @@ public partial class End2EndTest
         WaitForElement(mainWindow, cf => cf.ByName("RemoteStatusInstanceId"), Short);
         WaitForElement(mainWindow, cf => cf.ByName("RemoteStatusConnectionText"), Short);
         Assert.False(string.IsNullOrWhiteSpace(settings.GetRemoteStatusConnectionText()));
+
+        // Der GitHub-App-Wizard ist auch ohne aktive Remote-Verbindung erreichbar und führt
+        // verständlich zur fehlenden Status-Webseiten-Konfiguration, statt technisch zu scheitern.
+        var disabledWizard = settings.OpenGitHubAppSetupWizard();
+        Assert.Contains("Status-Webseite", disabledWizard.GetConnectionStatusText());
+        disabledWizard.Cancel();
+        Assert.False(settings.IsGitHubAppSetupWarningVisible());
+
         settings.CollapseRemoteStatus();
         Assert.Equal("deaktiviert", settings.GetRemoteStatusStatus());
 
@@ -70,6 +78,45 @@ public partial class End2EndTest
         settingsRestored.OpenRemoteStatus();
         Assert.False(settingsRestored.IsRemoteStatusEnabledChecked());
 
-        settingsRestored.Menu.NavigateToDashboard();
+        // Beobachtungsmodus (Schritt 9, Issue #511): Die Auswahl ist im selben Expander sichtbar,
+        // standardmäßig steht der bisherige Abruf mit neutralem Erklärtext. Ohne erreichbare
+        // GitHub-App-Einrichtung warnt der Hinweis verständlich, dass der Abruf aktiv bleibt;
+        // die Auswahl ist persistent über Speichern und Neuöffnen und wird abschließend
+        // wieder auf den Ursprungszustand zurückgesetzt.
+        Assert.Equal(Softwareschmiede.App.ViewModels.ScmObservationModeText.InboxPull, settingsRestored.GetScmObservationMode());
+        Assert.Contains("regelmäßig selbst ab", settingsRestored.GetScmObservationModeHint());
+
+        settingsRestored.SelectScmObservationMode(Softwareschmiede.App.ViewModels.ScmObservationModeText.GitHubApp);
+        var warningHint = settingsRestored.GetScmObservationModeHint();
+        Assert.Contains("noch nicht bestätigt", warningHint);
+        Assert.Contains("bleibt", warningHint);
+
+        // Geometrische Assertion: Der Hinweistext läuft nicht über die Fenstergrenzen hinaus.
+        var hintElement = WaitForElement(mainWindow, cf => cf.ByName("ScmObservationModeHint"), Short);
+        var hintBounds = hintElement.BoundingRectangle;
+        var windowBounds = mainWindow.BoundingRectangle;
+        Assert.True(hintBounds.Width > 0 && hintBounds.Height > 0, "Der Modus-Hinweistext muss sichtbar sein.");
+        Assert.True(hintBounds.Left >= windowBounds.Left && hintBounds.Right <= windowBounds.Right,
+            "Der Modus-Hinweistext darf horizontal nicht aus dem Fenster herauslaufen.");
+
+        // Visueller Nachweis der Modusauswahl samt Warnhinweis (nur bei gesetztem
+        // SOFTWARESCHMIEDE_E2E_SCREENSHOT_DIR, siehe CaptureEvidence).
+        CaptureEvidence(mainWindow, "scm-observation-mode-github-app-warning.png");
+
+        settingsRestored.SaveSettings();
+        var settingsModeReopened = settingsRestored.Menu.NavigateToSettings();
+        settingsModeReopened.OpenRemoteStatus();
+        Assert.Equal(Softwareschmiede.App.ViewModels.ScmObservationModeText.GitHubApp, settingsModeReopened.GetScmObservationMode());
+        Assert.Contains("noch nicht bestätigt", settingsModeReopened.GetScmObservationModeHint());
+
+        // Ursprungszustand wiederherstellen: bisheriger Abruf, speichern, Persistenz prüfen.
+        settingsModeReopened.SelectScmObservationMode(Softwareschmiede.App.ViewModels.ScmObservationModeText.InboxPull);
+        Assert.Contains("regelmäßig selbst ab", settingsModeReopened.GetScmObservationModeHint());
+        settingsModeReopened.SaveSettings();
+        var settingsModeRestored = settingsModeReopened.Menu.NavigateToSettings();
+        settingsModeRestored.OpenRemoteStatus();
+        Assert.Equal(Softwareschmiede.App.ViewModels.ScmObservationModeText.InboxPull, settingsModeRestored.GetScmObservationMode());
+
+        settingsModeRestored.Menu.NavigateToDashboard();
     }
 }

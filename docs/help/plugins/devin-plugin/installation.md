@@ -50,6 +50,16 @@ Oeffne in der Softwareschmiede **Einstellungen -> Plugins** und waehle **Devin C
 |------|----------------|--------------|
 | Devin CLI Pfad | `Softwareschmiede.Devin.ExecutablePath` | Optionaler absoluter Pfad zur `devin`-Executable. Leer bedeutet: `devin` wird ueber `PATH` aufgeloest. |
 | Kommandozeilenparameter | `Softwareschmiede.Devin.CommandLineParameters` | Optionale Zusatzparameter fuer jeden Devin-Aufruf. |
+| Session-Modus | `Softwareschmiede.Devin.SessionMode` | Auswahl `Konsole` (Standard) oder `ACP`. ACP zeigt die Arbeit von Devin als strukturierten Chat mit Nachrichten, Werkzeugen und Rueckfragen statt als Terminal. Wirkt beim naechsten Start der KI; bei Startproblemen mit ACP jederzeit auf `Konsole` zurueckstellbar. |
+
+## Session-Modus (Konsole oder ACP)
+
+Das Devin-Plugin kann die CLI auf zwei Arten hosten:
+
+- **Konsole** (Voreinstellung): Die bewaehrte Terminalansicht — Devin laeuft in der eingebetteten Konsole wie bisher.
+- **ACP**: Devin wird als Agent-Client-Protocol-Server (`devin acp`) gestartet; die Aufgabenansicht zeigt die Sitzung als strukturierten Verlauf mit Nachrichten, Denkspur, Werkzeugaufrufen mit Status, Plaenen und per Klick beantwortbaren Berechtigungsanfragen. Ein fluechtiger Mitschnitt des Sitzungsverlaufs laesst sich ueber die Schaltflaeche **ACP-Transkript** in der Aufgabenansicht als `.acptranscript`-Datei exportieren — er steht nur bis zum Ende der laufenden Anwendung zur Verfuegung.
+
+Voraussetzung fuer den ACP-Modus ist eine aktuelle Devin-Version, die das `acp`-Subkommando beherrscht. Schlaegt der Start fehl, erscheint eine verstaendliche Fehlermeldung mit dem Hinweis auf die Installation bzw. den Rueckfall auf `Konsole`; die Aufgabe wird nicht als laufend markiert. Details zur Bedienung der ACP-Ansicht stehen in der [Terminal-Integration](../../terminal/index.md).
 
 Der `ExecutablePath` ist nur noetig, wenn `devin` nicht ueber `PATH` gefunden wird oder bewusst eine bestimmte Installation verwendet werden soll.
 

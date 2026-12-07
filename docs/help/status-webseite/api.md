@@ -5,9 +5,11 @@
 ## Übersicht
 
 Der Status-Server exponiert die HTML-Status-Seite, eine JSON-Sicht, den
-SignalR-Relay-Hub für App-Instanzen sowie die serverseitig gerenderten
-Authentifizierungs- und Verwaltungs-Endpunkte. Es gibt keine separates
-REST-API für die Benutzerverwaltung — Verwaltungsaktionen laufen über
+SignalR-Relay-Hub für App-Instanzen, die serverseitig gerenderten
+Authentifizierungs- und Verwaltungs-Endpunkte, eine schlanke maschinelle
+JSON-Admin-API für GitHub-App-Anbindungen sowie die versionierte HTTP-Pull-
+Abholschnittstelle für SCM-Arbeitsaufträge. Für die Benutzerverwaltung gibt es
+weiterhin keine separate REST-API — diese Verwaltungsaktionen laufen über
 HTML-Formulare.
 
 ## Authentifizierung
@@ -16,6 +18,9 @@ HTML-Formulare.
 |---------|-------------|
 | `/`, `/status.json`, `/profile`, `/logout`, `/admin/*` | Identity-Anwendungs-Cookie (Policy `PageAccess` = Rollen `Administration` oder `Ueberwacher`; `/admin/*` zusätzlich Policy `AdminOnly`) |
 | `/relay` (SignalR-Hub) | Relay-Token im Query-Parameter `access_token`, bei Nicht-WebSocket-Transporten als `Authorization: Bearer <token>` — geprüft gegen die Datenbank (SHA-256-Hash, nicht widerrufen) |
+| `/api/admin/github-apps` | Relay-Token ausschließlich als `Authorization: Bearer <token>` — gleiche Hash-/Widerrufsprüfung; Query-Tokens werden hier nicht akzeptiert |
+| `/api/scm/work-orders/v1/*` | Relay-Token als `Authorization: Bearer <token>` oder wie am Relay als `access_token`-Query — gleiche Hash-/Widerrufsprüfung, kein Identity-Cookie und kein Antiforgery |
+| `POST /api/github-apps/{id}/webhook` | anonym, ausschließlich GitHub-HMAC-SHA256-Signatur `X-Hub-Signature-256` mit dem Webhook Secret dieser Anbindung |
 | `/register`, `/login`, `/access-denied` | anonym |
 
 Nicht authentifizierte Aufrufe geschützter Seiten werden auf `/login`
@@ -71,6 +76,131 @@ Validierung durch `RelayTokenValidator.IsValidAsync` gegen `RelayTokens`
 
 **Fehler:** Ungültiges/widerrufenes Token → Verbindung wird im
 `OnConnectedAsync` abgebrochen (`Context.Abort()`), Warn-Log.
+
+### GitHub-App-Admin-API (`/api/admin/github-apps`)
+
+**Beschreibung:** Maschinelle Verwaltung extern in GitHub registrierter
+GitHub-App-Anbindungen. Gespeichert werden Name, numerische App-ID, Private Key
+und Webhook Secret; die API legt oder verändert keine GitHub-App-Objekte bei
+GitHub. Jede Anbindung erhält eine serverseitige GUID, sodass auch mehrere
+Anbindungen mit derselben App-ID eindeutig unterscheidbar bleiben. Antworten
+enthalten niemals `privateKey` oder `webhookSecret`.
+
+**Authentifizierung:** `Authorization: Bearer <relay-token>`. Fehlende,
+unbekannte oder widerrufene Tokens erhalten `401 Unauthorized` mit
+`WWW-Authenticate: Bearer`.
+
+| Methode/Pfad | Zweck | Erfolg |
+|--------------|-------|--------|
+| `GET /api/admin/github-apps` | Alle Anbindungen mit Metadaten und Vollständigkeitsflags listen | 200 JSON-Array |
+| `POST /api/admin/github-apps` | Anbindung anlegen | 201 JSON der Anbindung |
+| `GET /api/admin/github-apps/{id}` | Eine Anbindung lesen | 200 JSON oder 404 |
+| `PUT /api/admin/github-apps/{id}` | Anbindung vollständig ersetzen; beide Geheimnisse müssen erneut übergeben werden | 200 JSON oder 404 |
+| `DELETE /api/admin/github-apps/{id}` | Anbindung und ihre Geheimnisse entfernen | 204 oder 404 |
+| `GET /api/admin/github-apps/status` | Gesamtstatus samt Einzelstatus lesen | 200 JSON |
+| `GET /api/admin/github-apps/{id}/status` | Einzelstatus lesen | 200 JSON oder 404 |
+
+**JSON-Eingabe (`POST`/`PUT`):**
+
+| Name | Typ | Pflicht | Beschreibung |
+|------|-----|---------|--------------|
+| `name` | string | Ja | 1–200 Zeichen |
+| `appId` | number | Ja | positive numerische GitHub-App-ID |
+| `privateKey` | string | Ja | PEM-kodierter RSA-Private-Key, maximal 20000 Zeichen |
+| `webhookSecret` | string | Ja | 1–500 Zeichen |
+
+**Rückgabe je Anbindung:** `id`, `name`, `appId`, `createdUtc`, `updatedUtc`,
+`hasPrivateKey`, `hasWebhookSecret`, `isComplete`. Der Gesamtstatus enthält
+zusätzlich `totalCount`, `completeCount`, `incompleteCount` und `isComplete`.
+`hasPrivateKey`/`hasWebhookSecret` werden nur dann `true`, wenn der Eintrag im
+SecretStorage vorhanden und mit dem aktuellen Master-Schlüssel integritätsgesichert
+lesbar ist.
+
+**Fehler:** Validierungsfehler (leere Felder, ungültige App-ID, nicht parsebarer
+RSA-PEM-Key) → 400 mit ProblemDetails; unbekannte `id` → 404.
+
+### `POST /api/github-apps/{id}/webhook`
+
+**Beschreibung:** Öffentlicher GitHub-Webhook-Eingang einer konkreten
+GitHub-App-Anbindung. Die GUID `{id}` ist die serverseitige Anbindungs-ID aus
+der Admin-API; dadurch wird bei mehreren Apps eindeutig das zugehörige Webhook
+Secret ausgewählt. Der Endpunkt ist auch im `PathBase`-Betrieb unter dem
+konfigurierten URL-Unterpfad erreichbar und hängt nicht an der menschlichen
+Cookie-Anmeldung.
+
+**Pflichtheader:**
+
+| Header | Bedeutung |
+|--------|-----------|
+| `X-Hub-Signature-256` | `sha256=`-Hexdigest des HMAC-SHA256 über den exakten rohen Request-Body |
+| `X-GitHub-Delivery` | eindeutige GitHub-Zustellkennung für Idempotenz |
+| `X-GitHub-Event` | GitHub-Ereignistyp (z. B. `issues`) |
+
+**Erfolg:** `202 Accepted` mit JSON `{ "status": "accepted" }`, wenn die
+Signatur gültig ist und die Zustellung dauerhaft gespeichert wurde. Bereits
+bekannte Delivery-Kennungen erhalten `{ "status": "duplicate" }` ebenfalls mit
+202, werden aber nicht erneut gespeichert und erzeugen keine zweite Wirkung.
+
+**Fehler:** fehlende/malformed/falsche Signatur → 401 ohne Speicherung;
+fehlende Pflichtheader → 400; unbekannte Anbindung → 404; Payload über 32 MiB
+→ 413; unlesbares Webhook Secret → 503; Fehler bei der dauerhaften Speicherung
+→ 500, damit GitHub erneut zustellen kann.
+
+**Persistenz/Wirkung:** Erfolgreich validierte Eingänge werden vor der Antwort
+als roher Eingangsbeleg in `GitHubWebhookDeliveries` gespeichert (Anbindung,
+Delivery-Kennung, Eventtyp, Raw-Payload, SHA-256, Empfangszeit). Bei den drei
+freigegebenen Ereignissen `issues.opened`, `issue_comment.created` und
+`pull_request.opened` entsteht atomar derselben Transaktion zusätzlich ein
+`Pending`-Auftrag in `ScmWorkOrders`, dessen `EventJson` eine generische
+`ScmEventObservation` enthält. Andere Aktionen erzeugen bewusst nur den Rohbeleg.
+Fehlende Installation↔Repository-Zuordnungen oder unvollständige unterstützte
+Payloads verhindern die durable Annahme und führen zu 500/Neuzustellung.
+
+### SCM-Arbeitsauftrags-Pull-API (`/api/scm/work-orders/v1`)
+
+**Beschreibung:** Maschinen-zu-Maschinen-Abholschnittstelle für Softwareschmiede-
+Instanzen. Die Richtung ist ausschließlich Pull durch die App; der Server muss die
+App nie aktiv erreichen. Die API ist über die Pfadversion `v1` sowie das in
+Antworten mitgeführte `protocolVersion` (`ScmWorkOrderPullProtocolVersion.Current`,
+aktuell `1`) versioniert. Auftragsinhalte werden typisiert als generische
+`ScmEventObservation` aus dem geteilten SCM-Modell übertragen — nicht als
+GitHub-spezifische Rohpayload und nicht als serverseitiger Entitätstyp.
+
+**Authentifizierung:** Relay-Token als `Authorization: Bearer <token>` oder
+`access_token`-Query. Fehlende, unbekannte oder widerrufene Tokens erhalten
+`401 Unauthorized`. Ein Identity-Cookie der Statuswebseite berechtigt nicht;
+Antiforgery ist für diese JSON-Maschinenschnittstelle nicht vorgesehen.
+
+| Methode/Pfad | Zweck | Erfolg | Konflikt/Fehler |
+|--------------|-------|--------|-----------------|
+| `GET /api/scm/work-orders/v1/pending?maxCount={n}` | Fällige, nicht aktiv reservierte Aufträge listen; abgelaufene Running-Leases gelten wieder als abholbar | 200 `ScmWorkOrderPendingResponse` mit `protocolVersion` und `orders`; ohne Aufträge leere Liste | 401 ohne gültiges Token; `maxCount` wird serverseitig auf 1–50 begrenzt (Default 10) |
+| `POST /api/scm/work-orders/v1/{orderId}/claims` | Auftrag atomar reservieren oder die eigene Lease verlängern | 200 `ScmWorkOrderClaimResponse` mit `claimed=true`, vollständigem Auftrag und `leaseUntilUtc` | 404 bei unbekannter Id; 409 mit `claimed=false` und ohne Auftrag bei aktiver fremder Lease oder noch nicht fälligem Retry; 400 bei ungültiger `instanceId`/Lease-Dauer |
+| `POST /api/scm/work-orders/v1/{orderId}/claims/release` | Eigene Reservierung ohne Endstatus wieder freigeben | 200 `ScmWorkOrderReleaseResponse` mit `released=true` | 409 bei fremder/fehlender Lease; 400 bei ungültiger `instanceId` |
+| `POST /api/scm/work-orders/v1/{orderId}/completion` | Endmeldung `Completed` oder `Failed` der reservierenden Instanz übermitteln | 200 `ScmWorkOrderCompletionResponse` mit `accepted=true` und resultierendem `orderStatus` | 409 bei fremder/fehlender Lease oder nicht mehr laufendem Auftrag; 400 bei ungültiger Anfrage, bei `Failed` ohne `error` |
+
+**Claim-Request:** `{ "instanceId": "instanz-id", "leaseDurationSeconds": 60 }`.
+`instanceId` ist die eindeutige Instanzkennung der Softwareschmiede (1–200
+Zeichen); die Lease-Dauer muss zwischen 1 und 86400 Sekunden liegen. Das clientseitige
+Abrufintervall liegt im bestätigten Bereich von 30–60 Sekunden (die Softwareschmiede
+verwendet ihr vorhandenes 60-Sekunden-Pollintervall) und wird serverseitig nicht erzwungen.
+
+**Completion-Request:** `{ "instanceId": "instanz-id", "status": "Completed", "error": null }`
+bzw. `{ "instanceId": "instanz-id", "status": "Failed", "error": "Diagnose" }`.
+`status` wird als JSON-String übertragen. Bei `Failed` ist `error` Pflicht; der
+Server entscheidet anhand der bestehenden Retry-Staffel, ob der Auftrag erneut
+`Pending` wird oder nach der Maximalversuchszahl dauerhaft `Failed` endet.
+
+**Atomarität:** Die Reservierung und die Endstatus-/Retry-Umschaltungen laufen als
+einzelne owner-gebundene SQL-Updates. Zwei parallele Claims desselben Auftrags —
+auch aus unterschiedlichen Softwareschmiede-Instanzen — haben daher genau einen
+Gewinner; der Verlierer erhält 409 ohne Auftragsdaten. Nach Lease-Ablauf darf eine
+andere Instanz übernehmen; danach sind Rückmeldungen des früheren Besitzers
+wirkungslos.
+
+**Leerabruf:** Ein Poll ohne offene Aufträge ist eine einzelne begrenzte,
+indexgestützte SQLite-Abfrage und erzeugt keine Hintergrundarbeit, keine
+Writes und keine zusätzlichen Server-Ressourcen je Auftrag.
+
 
 ### `GET`/`POST /register`
 

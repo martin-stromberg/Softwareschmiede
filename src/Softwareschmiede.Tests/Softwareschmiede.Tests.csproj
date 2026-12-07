@@ -1,4 +1,4 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
     <TargetFramework>net11.0-windows10.0.17763.0</TargetFramework>
@@ -53,6 +53,7 @@
     <ProjectReference Include="..\..\plugins\Softwareschmiede.Plugin.Codex\Softwareschmiede.Plugin.Codex.csproj" />
     <ProjectReference Include="..\..\plugins\Softwareschmiede.Plugin.Devin\Softwareschmiede.Plugin.Devin.csproj" />
     <ProjectReference Include="..\..\plugins\Softwareschmiede.Plugin.KiSimulator\Softwareschmiede.Plugin.KiSimulator.csproj" />
+    <ProjectReference Include="..\Softwareschmiede.AcpTestServer\Softwareschmiede.AcpTestServer.csproj" />
     <ProjectReference Include="..\Softwareschmiede.Plugin.Contracts\Softwareschmiede.Plugin.Contracts.csproj" />
     <ProjectReference Include="..\Softwareschmiede\Softwareschmiede.csproj" />
     <ProjectReference Include="..\Softwareschmiede.App\Softwareschmiede.App.csproj" />

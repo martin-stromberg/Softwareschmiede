@@ -308,7 +308,7 @@ public sealed class ScmEventOrchestrator(
                 if (adapter?.IsAlive == true && explicitPluginPrefix is not null &&
                     !string.Equals(adapter.PluginPrefix, explicitPluginPrefix, StringComparison.OrdinalIgnoreCase))
                 { await WaitAsync(item, "Inzwischen läuft eine andere CLI. Bitte die laufende Sitzung bestätigen oder die CLI über die Aufgabe regulär wechseln.", ct); return; }
-                if (adapter is null && cli.GetTerminalSession(task.Id) is not null)
+                if (adapter is null && cli.GetCliSession(task.Id) is not null)
                 { await WaitWithCommentAsync(item, observation, responder, "Antwortkanal für diese CLI nicht verfügbar: Sitzung ohne geprüften Startvertrag.", ct); return; }
                 if (adapter is null || !adapter.IsAlive)
                 {
@@ -806,7 +806,7 @@ public sealed class ScmEventOrchestrator(
             if (adapter?.IsAlive == true && explicitPluginPrefix is not null &&
                 !string.Equals(adapter.PluginPrefix, explicitPluginPrefix, StringComparison.OrdinalIgnoreCase))
             { await WaitAsync(item, "Inzwischen läuft eine andere CLI. Bitte die laufende Sitzung bestätigen oder die CLI über die Aufgabe regulär wechseln.", ct); return; }
-            if (adapter is null && cli.GetTerminalSession(task.Id) is not null)
+            if (adapter is null && cli.GetCliSession(task.Id) is not null)
             { await WaitAsync(item, "Antwortkanal für diese CLI nicht verfügbar: Sitzung ohne geprüften Startvertrag.", ct); return; }
             if (adapter is null || !adapter.IsAlive)
             {

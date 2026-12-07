@@ -82,6 +82,32 @@ public abstract class CliAiPluginBase : IAiPlugin
         };
     }
 
+    /// <inheritdoc/>
+    public virtual Task<AcpSessionSpec?> GetAcpSessionSpecAsync(string localRepoPath, string? parameters = null, CancellationToken ct = default)
+        => Task.FromResult<AcpSessionSpec?>(null);
+
+    /// <summary>Mappt eine <see cref="ProcessStartInfo"/> auf eine <see cref="AcpSessionSpec"/> (analog
+    /// <see cref="BuildTerminalStartSpec"/>, ohne Terminal-Capabilities und Submit-Heuristiken).</summary>
+    /// <param name="psi">Die Startinformation des ACP-Prozesses.</param>
+    /// <param name="parameters">Optionale Parameter (z.B. Session-ID für Fortsetzung).</param>
+    /// <returns>Die Startbeschreibung für den ACP-Pfad.</returns>
+    protected virtual AcpSessionSpec BuildAcpSessionSpec(ProcessStartInfo psi, string? parameters)
+    {
+        if (string.IsNullOrWhiteSpace(psi.FileName))
+            throw new InvalidOperationException(
+                $"Das Plugin '{PluginName}' lieferte ein leeres FileName — AcpSessionSpec.FileName darf nicht leer sein.");
+
+        return new AcpSessionSpec
+        {
+            FileName = psi.FileName,
+            Arguments = psi.Arguments,
+            WorkingDirectory = psi.WorkingDirectory,
+            EnvironmentVariables = GetEnvironmentVariables(psi),
+            PluginName = PluginName,
+            OptionalParameters = parameters,
+        };
+    }
+
     private static IReadOnlyDictionary<string, string?> GetEnvironmentVariables(ProcessStartInfo psi)
     {
         var result = new Dictionary<string, string?>();

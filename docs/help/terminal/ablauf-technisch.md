@@ -430,3 +430,61 @@ sequenceDiagram
 || Ungültige `TimeLapseThreshold`-Eingabe im Konsolentestfenster | `TimelapseThresholdText`-Validierung → `ErrorMessage`; die zuletzt gültige Schwelle bleibt wirksam |
 || Fehler in der Wiedergabe-Schleife von `TerminalReplaySession` | `catch (Exception)` → `LogWarning`, Wiedergabe endet (`RaiseExited(onlyAtEnd: false)` signalisiert das Ende trotz Fehler einmalig); bei Abbruch (`Dispose`/Cancellation) wird kein `Exited` gefeuert |
 || `StepForward`/`StepBack` an Positionsgrenze (Ende bzw. Position 0) oder nach `Dispose` | Rückgabewert `false` — No-Op ohne Events; UI-seitig sind die Buttons in diesen Zuständen zusätzlich per CanExecute deaktiviert |
+
+## ACP-Session-Modus (Agent Client Protocol)
+
+### Übersicht
+
+Neben dem Terminalpfad existiert ein zweiter Hosting-Modus: Die KI-CLI wird als ACP-Server (JSON-RPC über stdio) gestartet, die Anwendung agiert als ACP-Client. Der Modus wird pro Plugin über das Enum-Einstellungsfeld `SessionMode` (Schlüssel `<PluginPrefix>.SessionMode`, z. B. `Softwareschmiede.Devin.SessionMode`) gewählt; der `AiExecutionService` löst ihn beim CLI-Start auf und wählt den Pfad.
+
+### Ablauf
+
+#### 1. Modus-Auflösung
+
+`AiExecutionService.ResolveSessionModeAsync` liest die persistierte Plugin-Einstellung über `PluginSettingsService`/`ICredentialStore` und prüft die Capability `TerminalProviderCapabilities.SupportsAcp`. Fehlt die Einstellung, ist sie nicht lesbar oder deklariert das Plugin keine ACP-Fähigkeit, gilt konservativ `CliSessionMode.Konsole`.
+
+Beteiligte Komponenten:
+- `AiExecutionService.ResolveSessionModeAsync` — Modus-Auflösung mit Konsolen-Fallback
+- `CliSessionMode` (`Softwareschmiede.Plugin.Contracts/Domain/Enums`) — `Konsole = 0` (Default), `Acp = 1`
+- `TerminalProviderCapabilities.SupportsAcp` — Capability-Flag des Plugins
+- `CliAiPluginBase.GetAcpSessionSpecAsync` / `DevinPlugin.GetAcpSessionSpecAsync` — liefert die `AcpSessionSpec` (Executable, Argumente `acp` + `CommandLineParameters`, Arbeitsverzeichnis, Umgebungsvariablen)
+
+#### 2. Session-Start und Handshake
+
+`AcpSessionService.StartAsync` (implementiert `IAcpSessionFactory`) löst die Executable über denselben `TerminalExecutableResolver` wie der Terminalpfad auf (inkl. `.cmd`/`.bat`-Normalisierung), startet den Prozess mit umgeleitetem stdio und führt den Handshake mit 15-s-Timeout aus: `initialize` (inkl. Protokollversionsprüfung gegen `AcpProtocol.SupportedProtocolVersion`), bei Bedarf `authenticate`, danach `session/new` — oder `session/load` mit einer früheren Session-ID, wenn der Agent die Capability deklariert (Session-Fortsetzung). Die `AcpJsonRpcConnection` bildet das JSON-RPC-Framing über stdin/stdout; stderr wird parallel diagnostisch mitgeschrieben. Schlägt der Start fehl, wird der bereits gestartete Prozess wieder beendet, damit keine Agenten-Waise zurückbleibt.
+
+Beteiligte Komponenten:
+- `AcpSessionService.StartAsync` — Prozessstart, Executable-Auflösung, Handshake-Sequenz
+- `AcpJsonRpcConnection.SendRequestAsync` — JSON-RPC-Request/Response mit optionaler Transkript-Senke
+- `AcpProtocol.InitializeParams` — Handshake-Parameter der unterstützten Protokollversion
+- `AcpTranscriptRecorder` — flüchtiger, budgetierter Frame-Mitschnitt (Default 8 MB, intaktes Präfix)
+
+#### 3. Laufzeit: Event-Normalisierung und Interaktionen
+
+`AcpSession` (implementiert `IAcpSession` über der modusunabhängigen Basis `ICliSession`) dispatcht eingehende `session/update`-Notifications und normalisiert sie zu `AcpSessionEvent`-Einträgen (`AgentMessage`, `Thought`, `UserMessage`, `ToolCall`, `Plan`, `Notice`, `Error`) in einem geordneten, budgetierten `EventLog` — das ist das Pendant zum `TerminalReplayBuffer` für die UI-Neuanbindung. Eingehende `session/request_permission`-Requests des Agenten werden als `AcpPendingInteraction` mit Optionsliste vorgehalten (`PendingInteractions`, Event `InteractionRequested`) und per `RespondToInteractionAsync(requestId, optionId)` beantwortet. Prompts gehen als `session/prompt`-Request, der Turn-Abbruch als `session/cancel`-Notification. Der Laufzeitstatus (`CliRuntimeStatus`) ergibt sich aus dem Protokollzustand — ausstehende Interaktionen bedeuten „wartet auf Eingabe" — statt aus der I/O-Ruhe-Heuristik des PTY-Pfads.
+
+#### 4. Strukturierte Darstellung
+
+`TaskDetailViewModel` erkennt über `AiExecutionService.GetAcpSession` den Modus und schaltet die CLI-Ansicht um (`IsAcpCliViewSelected` statt `IsTerminalCliViewSelected`); `AcpSessionStarted` bindet die Session an das `AcpSessionControl`. Das `AcpSessionViewModel` hydratisiert den Verlauf aus dem `EventLog`-Snapshot (erst Events abonnieren, dann lesen; Sequenz-Deduplizierung glättet die Überlappung), mergest ununterbrochene Chunks derselben Sprecherart zu wachsenden Karten und führt `tool_call_update`-Deltas in-place mit dem ursprünglichen Tool-Call zusammen. Interaktionen werden seriell aus einer internen Warteschlange abgearbeitet, damit überlappende Requests die sichtbare Karte nicht überschreiben. `AcpSessionControl` scrollt automatisch ans Ende, solange die Ansicht am Verlaufsende steht.
+
+#### 5. SCM-Ereignisverarbeitung
+
+Im ACP-Modus bindet `AiExecutionService` den `ScmAcpPromptSessionAdapter` an den `ScmEventOrchestrator`: Bereitschaft (`ScmPromptReadyStatus`) und `WritePromptAsync` laufen über den Protokollzustand bzw. `session/prompt` statt über Screen-Scraping/Tasten-Simulation; die CLI-Erkennung nutzt `AgentName`/`AgentVersion` aus dem Handshake. Der dateibasierte Antwortkanal (`ScmEventExchangeProtocol`: `accepted.json`, `actions/`, `results/`, `complete.json` inkl. `pullRequestNumber`, Attachments) und die Kanalprobe sind unverändert.
+
+#### 6. Transkript und Export
+
+Der `AcpTranscriptRecorder` hängt an der JSON-RPC-Verbindung und zeichnet alle Frames (`in`/`out`/`event` mit UTC-Zeitstempel, Methode und Original-Payload) ausschließlich im Arbeitsspeicher auf. `AiExecutionService.GetAcpTranscript` liefert den flüchtigen Mitschnitt; `CliAcpTranscriptExportService.ExportAcpTranscriptAsync` schreibt ihn als JSONL-Datei mit der Endung `.acptranscript`. Die Konsolen-Mitschnitte `.raw`/`.clireplay` entstehen im ACP-Modus nicht — die Export-Schaltflächen `ExportCanCliRaw`/`ExportCanCliReplay` deaktivieren sich entsprechend, dafür wird `ExportCanAcpTranscript` aktiv.
+
+### Fehlerbehandlung
+
+| Situation | Verhalten |
+|-----------|-----------|
+| Executable nicht startbar (`NotFound`/`NotExecutable` nach `TerminalExecutableResolver`) | `InvalidOperationException` mit `[Acp-Diagnose]`-Marker; UI zeigt laienverständliche Meldung mit Konsolen-Fallback-Hinweis |
+| `initialize`-/`authenticate`-/`session/new`-Timeout (15 s) oder -Fehler | `CreateHandshakeFailure` inkl. stderr-Anhang; Prozess wird beendet, keine Waise |
+| `session/new` ohne `sessionId` in der Antwort | Handshake-Fehler wie oben |
+| Protokollversion der `initialize`-Antwort ≠ unterstützte Version | Handshake-Fehler — vermutlich veraltete CLI-Installation |
+| Plugin liefert keine `AcpSessionSpec` oder keine `IAcpSessionFactory` registriert | Konservativer Rückfall auf den Konsolenpfad mit `LogWarning` |
+| ACP-Startfehler im UI-Pfad (`TaskDetailViewModel`) | `IsAcpStartError` erkennt den `[Acp-Diagnose]`-Marker und ersetzt die Meldung durch „Devin konnte im ACP-Modus nicht gestartet werden. Prüfen Sie, ob Devin installiert und aktuell ist, oder stellen Sie den Session-Modus … auf „Konsole" …" — die Aufgabe wird nicht als laufend markiert |
+| Prompt-/Interaktionszustellung schlägt fehl | Der Eingabetext bleibt erhalten bzw. die Berechtigungskarte geöffnet; `ErrorMessage` nennt den Grund und erlaubt einen erneuten Versuch |
+| Session endet mit ausstehenden Interaktionen | Die Anfragen werden verworfen (`ClearPendingInteractions`); die Ansicht zeigt den Endhinweis, die Eingabe wird gesperrt |
+| Transkript-Budget überschritten | Aufnahme stoppt, intaktes Präfix bleibt, `IsComplete = false` — analog `CliOutputRecorder` |

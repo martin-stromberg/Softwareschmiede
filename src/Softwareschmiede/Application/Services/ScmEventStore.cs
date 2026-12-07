@@ -63,17 +63,94 @@ public sealed class ScmEventStore(SoftwareschmiedeDbContext db, ScmEventChangeNo
     /// gehoben; bei mehrdeutiger Zuordnung bleibt <see cref="AmbiguousAssignmentDiagnostic"/>
     /// führend.</param>
     /// <param name="ct">Abbruchtoken.</param>
-    public async Task AcceptBatchAsync(Guid? workItemId, string sourceKey, ScmEventBatch batch,
+    public Task AcceptBatchAsync(Guid? workItemId, string sourceKey, ScmEventBatch batch,
         bool unassigned = false, string? triggerKeyword = null, string? delayKeyword = null,
         Func<ScmEventObservation, string?>? unassignedRejection = null, CancellationToken ct = default)
+        => AcceptBatchCoreAsync(workItemId, sourceKey, batch, unassigned, triggerKeyword, delayKeyword,
+            unassignedRejection, updateCheckpoint: true, ct);
+
+    /// <summary>Nimmt eine einzelne serverseitig gepufferte, bereits generisch transformierte
+    /// Beobachtung in denselben Ereigniskern auf. Im Gegensatz zum Pull-Eingang wird kein
+    /// Quellen-Checkpoint/Watermark geschrieben: Der Auftrag ist bereits ein einzelnes Ereignis
+    /// und nicht die vollständig gelesene Remote-Quelle.</summary>
+    /// <param name="workItemId">Die aufgelöste lokale Aufgabe oder <see langword="null"/>.</param>
+    /// <param name="observation">Die generische Beobachtung; keine provider-spezifische Payload.</param>
+    /// <param name="unassigned">Kennzeichnet eine nicht zuordenbare Referenz.</param>
+    /// <param name="triggerKeyword">Das konfigurierte Trigger-Keyword.</param>
+    /// <param name="delayKeyword">Das konfigurierte Verzögerungs-Keyword.</param>
+    /// <param name="ct">Abbruchtoken.</param>
+    /// <returns>Die Id des vorhandenen oder neu aufgenommenen Kernereignisses; <see langword="null"/>,
+    /// wenn Validierung/Zuordnung die Beobachtung ohne Ereignis verworfen haben.</returns>
+    public async Task<Guid?> AcceptPushedObservationAsync(Guid? workItemId, ScmEventObservation observation,
+        bool unassigned = false, string? triggerKeyword = null, string? delayKeyword = null,
+        CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(observation);
+        var batch = new ScmEventBatch(
+            new ScmEventReadRequest(observation.Reference, observation.ContentKind, null, time.GetUtcNow()),
+            [observation]);
+        // Der sourceKey ist ohne Checkpoint nur Parametervertrag der gemeinsamen Aufnahme.
+        // Die inhaltliche Dedup- und Snapshot-Identität entsteht ausschließlich aus den
+        // pull-konsistenten ContentKey-/EventKey-Feldern der Beobachtung.
+        try
+        {
+            await AcceptBatchCoreAsync(workItemId, "scm-work-order", batch, unassigned,
+                triggerKeyword, delayKeyword, unassignedRejection: null, updateCheckpoint: false, ct);
+        }
+        catch (DbUpdateException ex) when (IsUniqueConstraintViolation(ex))
+        {
+            // Koexistenz-Rennlauf (Schritt 9): Ein paralleler Eingangsweg hat denselben EventKey
+            // zeitgleich aufgenommen; der eindeutige Index ist die authoritative Grenze der
+            // „zuerst gewinnt"-Regel. Nur wenn das Ereignis tatsächlich (vom Gewinner) vorhanden
+            // ist, gilt die Aufnahme als dedupliziert — jede andere Verletzung bleibt ein Fehler.
+            // Die gescheiterte Aufnahme hinterlässt keine vergifteten Nachverfolgungsreste im
+            // zyklusweit geteilten Kontext (die Aufnahme ist je Beobachtung eine abgeschlossene
+            // Arbeitseinheit — ausstehende Fremdänderungen existieren hier nicht).
+            db.ChangeTracker.Clear();
+            var existing = await db.ScmIncomingEvents.AsNoTracking()
+                .Where(x => x.EventKey == observation.EventKey)
+                .Select(x => (Guid?)x.Id)
+                .FirstOrDefaultAsync(ct);
+            if (existing is not null)
+                return existing;
+            throw;
+        }
+        return await db.ScmIncomingEvents.AsNoTracking()
+            .Where(x => x.EventKey == observation.EventKey)
+            .Select(x => (Guid?)x.Id)
+            .FirstOrDefaultAsync(ct);
+    }
+
+    private static bool IsUniqueConstraintViolation(DbUpdateException ex)
+    {
+        for (Exception? current = ex; current is not null; current = current.InnerException)
+        {
+            // SQLITE_CONSTRAINT (primärer Fehlercode 19) deckt Unique-/PK-Verletzungen ab;
+            // die fachliche Prüfung, ob der eigene EventKey tatsächlich vorhanden ist,
+            // erfolgt anschließend am Aufruferstandort.
+            if (current is Microsoft.Data.Sqlite.SqliteException sqlite
+                && sqlite.SqliteErrorCode == 19)
+                return true;
+        }
+        return false;
+    }
+
+    private async Task AcceptBatchCoreAsync(Guid? workItemId, string sourceKey, ScmEventBatch batch,
+        bool unassigned, string? triggerKeyword, string? delayKeyword,
+        Func<ScmEventObservation, string?>? unassignedRejection, bool updateCheckpoint, CancellationToken ct)
     {
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
-        var checkpoint = await db.ScmObservationCheckpoints.FindAsync([sourceKey], ct);
-        var visibleChange = checkpoint?.Diagnostic is not null;
-        if (checkpoint is null)
+        ScmObservationCheckpoint? checkpoint = null;
+        var visibleChange = false;
+        if (updateCheckpoint)
         {
-            checkpoint = new ScmObservationCheckpoint { SourceKey = sourceKey };
-            db.Add(checkpoint);
+            checkpoint = await db.ScmObservationCheckpoints.FindAsync([sourceKey], ct);
+            visibleChange = checkpoint?.Diagnostic is not null;
+            if (checkpoint is null)
+            {
+                checkpoint = new ScmObservationCheckpoint { SourceKey = sourceKey };
+                db.Add(checkpoint);
+            }
         }
         var reference = batch.Request.Reference;
         var contentPrefix = string.Join('/', new[] { reference.Repository.ProviderPrefix.ToLowerInvariant(),
@@ -135,26 +212,29 @@ public sealed class ScmEventStore(SoftwareschmiedeDbContext db, ScmEventChangeNo
             db.Add(item);
             visibleChange = true;
         }
-        checkpoint.WatermarkUtc = batch.Request.WatermarkUtc.ToUnixTimeMilliseconds();
-        checkpoint.Failures = 0;
-        checkpoint.NextAttemptUtc = null;
-        checkpoint.ErrorCode = null;
-        // Assign-Ablehnungen werden zusätzlich als Inbox:-Diagnose auf den Quellen-Checkpoint
-        // gehoben: die Snapshot-Diagnose allein hätte keine Sichtbarkeit in den
-        // Integrationshinweisen. Ein leerer Batch trägt keine verwertbare Beschreibung
-        // (Textstand nach dem Watermark — eine remote nicht lesbare Beschreibung wird
-        // pluginseitig zum Permanent-Fehler, nicht zum leeren Batch); ohne konkrete
-        // Ablehnung bleibt die Unzugeordnet-Diagnose. Mehrdeutigkeit bleibt führend.
-        checkpoint.Diagnostic = workItemId is null
-            ? unassigned && unassignedRejection is not null
-                ? InboxDiscardDiagnosticPrefix + " " + (firstRejection ?? (batch.Observations.Count == 0
-                    ? EmptyDescriptionBatchDiagnostic : UnassignedDiagnostic))
-                : unassignedDiagnostic
-            : sourceSnapshots.Any(x => x.Diagnostic == AmbiguousAssignmentDiagnostic) ? AmbiguousAssignmentDiagnostic
-            : sourceSnapshots.Any(x => x.Diagnostic == UnassignedDiagnostic) ? UnassignedDiagnostic : null;
+        if (checkpoint is not null)
+        {
+            checkpoint.WatermarkUtc = batch.Request.WatermarkUtc.ToUnixTimeMilliseconds();
+            checkpoint.Failures = 0;
+            checkpoint.NextAttemptUtc = null;
+            checkpoint.ErrorCode = null;
+            // Assign-Ablehnungen werden zusätzlich als Inbox:-Diagnose auf den Quellen-Checkpoint
+            // gehoben: die Snapshot-Diagnose allein hätte keine Sichtbarkeit in den
+            // Integrationshinweisen. Ein leerer Batch trägt keine verwertbare Beschreibung
+            // (Textstand nach dem Watermark — eine remote nicht lesbare Beschreibung wird
+            // pluginseitig zum Permanent-Fehler, nicht zum leeren Batch); ohne konkrete
+            // Ablehnung bleibt die Unzugeordnet-Diagnose. Mehrdeutigkeit bleibt führend.
+            checkpoint.Diagnostic = workItemId is null
+                ? unassigned && unassignedRejection is not null
+                    ? InboxDiscardDiagnosticPrefix + " " + (firstRejection ?? (batch.Observations.Count == 0
+                        ? EmptyDescriptionBatchDiagnostic : UnassignedDiagnostic))
+                    : unassignedDiagnostic
+                : sourceSnapshots.Any(x => x.Diagnostic == AmbiguousAssignmentDiagnostic) ? AmbiguousAssignmentDiagnostic
+                : sourceSnapshots.Any(x => x.Diagnostic == UnassignedDiagnostic) ? UnassignedDiagnostic : null;
+        }
         await db.SaveChangesAsync(ct);
         await transaction.CommitAsync(ct);
-        if (visibleChange || checkpoint.Diagnostic is not null) notifier.Notify();
+        if (visibleChange || checkpoint?.Diagnostic is not null) notifier.Notify();
         // Pausen-Setzpfad der SCM-Startprüfung: erst nach dem Commit auslösen, damit die
         // Prüfung den persistierten Pausenzustand sieht.
         if (pauseSet) startCheckTrigger?.RequestStartCheck();
