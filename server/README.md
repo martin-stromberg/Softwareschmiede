@@ -12,7 +12,7 @@ Identity + SQLite).
 | Endpunkt | Zweck | Zugriff |
 |----------|-------|---------|
 | `GET /` | Server-gerenderte Status-Seite (HTML, Meta-Refresh `Page:RefreshSeconds`) | Anmeldung (Stufen `Administration` oder `Ueberwacher`) |
-| `GET /status.json` | Maschinelle Sicht (JSON: `GeneratedUtc`, `Instances`, `GitHub`) | Anmeldung (beide Stufen) |
+| `GET /status.json` | Maschinelle Sicht (JSON: `generatedUtc`, `instances`, `gitHub`; bei aktiver Repository-Erkennung zusätzlich `gitHubDiscovery`) | Anmeldung (beide Stufen) |
 | `POST /relay` | SignalR-Hub für die App-Instanzen (`RegisterInstance`, `PushSnapshot`) | Relay-Token aus der Datenbank (`access_token`-Query oder Bearer-Header) |
 | `GET`/`POST /register` | Erst-Registrierung (nur solange kein Benutzer existiert) | anonym |
 | `GET`/`POST /login` | Anmeldung (3 Fehlversuche → Sperrung für 1 Stunde) | anonym |
@@ -98,8 +98,17 @@ erzeugt (kein Dev-Fallback mehr).
 |---------|-----------|-----------|
 | `App` | `StaleAfterSeconds` | Ab wann ein verbundener Snapshot als veraltet gilt (Default 300 s) |
 | `GitHub` | `Repositories` | `["owner/repo", …]` — Repos für PR-/Release-/Issue-Sektionen |
-| `GitHub` | `Token` | Optionales PAT für höhere Rate-Limits (nur `public_repo`-Scope nötig) |
+| `GitHub` | `Token` | Optionales PAT für höhere Rate-Limits (siehe Token-Scopes im Abschnitt „Automatische Repository-Erkennung") |
 | `GitHub` | `CacheTtlSeconds` | Mindestabstand zwischen GitHub-Abrufen; ETag/304 wird zusätzlich genutzt |
+| `GitHub` | `AutoDiscover` | Opt-in-Schalter der automatischen Repository-Erkennung (Default `false`) |
+| `GitHub` | `AutoDiscoverAffiliation` | Kommagetrennte Affiliation für `/user/repos` (Default `owner`) |
+| `GitHub` | `AutoDiscoverVisibility` | `public` (Default), `all` oder `private` |
+| `GitHub` | `AutoDiscoverSort` | `created`, `updated`, `pushed` oder `full_name` (Default `full_name`) |
+| `GitHub` | `AutoDiscoverSortDirection` | Optional `asc`/`desc`; leer = `asc` bei `full_name`, sonst `desc` |
+| `GitHub` | `AutoDiscoverMaxRepositories` | Obergrenze zusätzlich erkannter Repositories; `0` (Default) = unbegrenzt |
+| `GitHub` | `AutoDiscoverIncludeArchived` | Archivierte Repositories einbeziehen (Default `false`) |
+| `GitHub` | `AutoDiscoverIncludeForks` | Forks einbeziehen (Default `false`) |
+| `GitHub` | `AutoDiscoverPublicOwner` | Owner für die tokenlose öffentliche Erkennung über `/users/{owner}/repos` |
 | `Page` | `RefreshSeconds` | Meta-Refresh-Intervall der HTML-Seite |
 | `Data` | `DatabasePath` | Interner Override für den SQLite-Pfad (Default `<ContentRoot>/data/statusserver.db`); primär für Tests gedacht |
 | `Data` | `SecretsDirectory` | Verzeichnis des verschlüsselten SecretStorage (Default `<Verzeichnis der StatusServer-DB>/secrets`, also regulär `<ContentRoot>/data/secrets`) |
@@ -113,6 +122,51 @@ nicht; alte Einträge werden ignoriert.
 
 Das optionale `GitHub:Token` nicht ins Repo einchecken — per Umgebungsvariable
 oder User-Secrets setzen, z. B. `export GitHub__Token="github_pat_..."`.
+
+### Automatische Repository-Erkennung (`GitHub:AutoDiscover`)
+
+Bei `AutoDiscover=true` ermittelt der Server die anzuzeigenden Repositories
+zusätzlich automatisch: Mit gesetztem benutzerbezogenem Token vollständig
+paginiert über `GET /user/repos`, ohne Token als öffentlicher Fallback über
+`GET /users/{owner}/repos` (erfordert `AutoDiscoverPublicOwner` und die
+Sichtbarkeit `public`). Explizit konfigurierte `GitHub:Repositories` bleiben
+immer erhalten und stehen in der Anzeige zuerst; Überschneidungen werden
+case-insensitiv dedupliziert. Bei `AutoDiscover=false` (Default) ändert sich
+nichts — weder Aufrufe noch HTML- oder JSON-Ausgabe.
+
+- **Token-Scopes:** Für öffentliche Repositories genügt bei einem klassischen
+  PAT der Scope `public_repo`; für private Repositories ist der breitere
+  `repo`-Scope erforderlich. Empfohlen ist ein fine-grained PAT mit
+  Repository-Zugriff auf die gewünschten Repositories: Für rein öffentliche
+  Repositories genügt die automatisch enthaltene `Metadata:read`-Berechtigung;
+  für private Repositories sind zusätzlich read-only `Issues`,
+  `Pull requests` und `Contents` (für Releases) erforderlich.
+  GitHub-App-Installations-Tokens (`ghs_…`) und Refresh-Tokens (`ghr_…`)
+  werden von `/user/repos` nicht unterstützt und werden als
+  Konfigurationsfehler gemeldet, ohne dass ein HTTP-Aufruf erfolgt.
+- **Tokenloser Fallback:** Ohne Token wird nur dann `/users/{owner}/repos`
+  verwendet, wenn `AutoDiscoverPublicOwner` gültig konfiguriert ist und die
+  Sichtbarkeit `public` verlangt; sonst erscheint ein sichtbarer
+  Konfigurationsfehler auf der Status-Seite und in `status.json`
+  (`gitHubDiscovery.error`). Der anonyme Endpunkt hat ein deutlich niedrigeres
+  Rate-Limit und liefert ausschließlich öffentliche Repositories. Ein
+  gesetztes Token hat immer Vorrang — der Fallback kaschiert keine
+  Token-Fehler.
+- **Sichtbarkeitshinweis:** Bei `AutoDiscoverVisibility=all` oder `private`
+  sind die Namen privater Repositories für alle berechtigten Nutzer der
+  Status-Seite (Rollen `Administration` und `Ueberwacher`) sichtbar. Der
+  Default `public` blendet private Repositories zusätzlich serverseitig aus.
+- **Kappung und Fehleranzeige:** `AutoDiscoverMaxRepositories > 0` begrenzt
+  nur die zusätzlich erkannten Repositories; die Kappung wird in HTML und
+  unter `gitHubDiscovery` (`isTruncated`, `maxRepositories`) sichtbar.
+  Discovery-Fehler, veraltete (stale) Erkennungsdaten und leere Ergebnisse
+  erscheinen als kompakter Abschnitt „GitHub Repository-Erkennung" auf der
+  Status-Seite; explizit konfigurierte Repositories bleiben bei
+  Discovery-Fehlern immer sichtbar.
+- **Rate-Limit:** Jedes effektiv angezeigte Repository erzeugt drei weitere
+  API-Abrufe (Pull Requests, Releases, Issues). Der TTL-/ETag-Cache begrenzt
+  Folgeaufrufe; bei vielen erkannten Repositories ist
+  `AutoDiscoverMaxRepositories` die empfohlene Betriebsbegrenzung.
 
 ## GitHub-App-Anbindungen (Admin-API und SecretStorage)
 

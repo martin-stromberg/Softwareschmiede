@@ -501,6 +501,82 @@ Beteiligte Komponenten:
   `UpdateAutomationMode`, `UpdateInstallTime` (Defaults `stable`,
   `off`, `03:00`)
 
+### 8. Automatische GitHub-Repository-Erkennung (`GitHub:AutoDiscover`)
+
+Bei deaktivierter Erkennung (Default `false`) verarbeitet
+`GitHubStatusService.GetRepositoryStatusOverviewAsync` ausschließlich die
+explizite `GitHub:Repositories`-Liste in konfigurierter Reihenfolge
+(`ParseExplicitRepositories`, ungültige Einträge mit Warn-Log übersprungen),
+und `Discovery` bleibt `null` — Aufrufe, HTML und `status.json` sind dann
+exakt wie vor Einführung der Erkennung.
+
+Bei aktivierter Erkennung läuft vor der Repository-Aggregation
+`DiscoverRepositoriesAsync`:
+
+1. **Moduswahl:** Ist ein normalisiertes `GitHub:Token` vorhanden, gilt der
+   Modus `user-token` (`GET /user/repos`); sonst der tokenlose Fallback
+   `public-owner` (`GET /users/{owner}/repos`). Ein gesetztes Token hat
+   immer Vorrang — der Fallback kaschiert keine Token-Fehler.
+2. **Konfigurationsvalidierung** (`ValidateDiscoveryConfiguration`):
+   `AutoDiscoverAffiliation` (kommagetrennt `owner`/`collaborator`/
+   `organization_member`), `AutoDiscoverVisibility` (`public`/`all`/
+   `private`), `AutoDiscoverSort` (`created`/`updated`/`pushed`/`full_name`),
+   `AutoDiscoverSortDirection` (leer oder `asc`/`desc`) und
+   `AutoDiscoverMaxRepositories` (`>= 0`) werden geprüft. Tokens mit den
+   Präfixen `ghs_`/`ghr_` werden als nicht-benutzerbezogen ohne HTTP-Aufruf
+   abgelehnt. Ohne Token ist ein gültiger `AutoDiscoverPublicOwner`
+   (GitHub-Login-Form: Buchstaben/Ziffern/Bindestrich, kein führender/finaler
+   Bindestrich, maximal 39 Zeichen) erforderlich und die Sichtbarkeit muss
+   `public` sein. Jeder Verstoß erzeugt einen sichtbaren
+   Konfigurationsfehler im Discovery-Status — ohne GitHub-Aufruf.
+3. **Paginierung:** `BuildDiscoveryRelativeUrl` baut Seiten der Form
+   `user/repos?affiliation=…&visibility=…&sort=…&direction=…&per_page=100&page=N`
+   bzw. `users/{owner}/repos?type=owner&sort=…&direction=…&per_page=100&page=N`
+   (im Fallback ohne `affiliation`/`visibility`, weil GitHub sie dort nicht
+   unterstützt). Jede Seite läuft einzeln durch denselben TTL-/ETag-Cache
+   `GetCachedJsonAsync<GitHubDiscoveredRepositoryResponse[]>` wie die
+   bestehenden Endpunkte — inklusive `If-None-Match`/304 und
+   Stale-Payload-Nutzung. Die Paginierung endet, sobald eine Seite weniger
+   als 100 Einträge liefert.
+4. **Fehlersemantik der Seiten:** Liefert eine Seite weder aktuelle noch
+   verwertbare veraltete Daten, gilt die gesamte Erkennung als fehlgeschlagen
+   — es wird keine unvollständige Erkennungsmenge angezeigt, wohl aber die
+   explizit konfigurierten Repositories. Bei Stale-Nutzung werden die Daten
+   weiterverwendet und `UsesStaleData=true` plus `Error`/`ErrorUtc` gesetzt;
+   `FetchedUtc` meldet konservativ den ältesten Datenstand aller Seiten.
+   `DescribeDiscoveryError` ergänzt bei 403/429 modusabhängig Hinweise auf
+   das benutzerbezogene Token bzw. das niedrigere anonyme Rate-Limit.
+5. **Filter, Mapping, Sortierung, Kappung:**
+   `FilterAndMapDiscoveredRepositories` blendet Archive und Forks aus (je
+   über `AutoDiscoverIncludeArchived`/`AutoDiscoverIncludeForks`
+   einblendbar), filtert die Sichtbarkeit serverseitig defensiv nach
+   (`public` = nur öffentliche, `private` = nur private, `all` = alle),
+   zerlegt `full_name` über `GitHubRepositoryOptions.TryParse` (unleserliche
+   Zeilen mit Warn-Log übersprungen) und dedupliziert case-insensitiv —
+   bereits explizit konfigurierte Repositories fallen aus der
+   Erkennungsmenge heraus und zählen nicht gegen die Obergrenze.
+   `SortDiscoveredRepositories` ordnet nach dem konfigurierten Feld, der
+   aufgelösten Richtung (`asc` bei `full_name`, sonst `desc`, sofern nicht
+   konfiguriert) und `full_name` als Tie-Breaker;
+   `LimitDiscoveredRepositories` kappt bei positiver Obergrenze und setzt
+   `IsTruncated=true`.
+6. **Union und Aggregation:** `MergeRepositories` bildet die effektive Menge
+   — zuerst die expliziten Einträge in Originalreihenfolge, danach die
+   zusätzlich erkannten. Für jedes effektive Repository läuft unverändert
+   `GetRepositoryStatusAsync` (Pull Requests, Releases, Issues).
+7. **Ausgabe:** `GET /` übergibt `overview.Discovery` an
+   `StatusPageComposer.Render`; `RenderGitHubDiscovery` rendert den Abschnitt
+   „GitHub Repository-Erkennung" nur bei Fehler (`err-card` mit
+   „Erneut prüfen"-Link), Stale-Nutzung, Kappung oder leerem Ergebnis.
+   `GET /status.json` serialisiert `gitHubDiscovery` nur, wenn `Discovery`
+   nicht `null` ist. Die alte Signatur `GetRepositoryStatusesAsync` bleibt
+   bestehen und delegiert intern an `GetRepositoryStatusOverviewAsync`.
+
+Beteiligte Komponenten: `GitHubStatusService` (`DiscoveryMode`,
+`GitHubDiscoveryResult`), `GitHubRepositoryStatusOverview`,
+`GitHubRepositoryDiscoveryStatus`, `GitHubDiscoveredRepositoryResponse`,
+`GitHubOptions`, `GitHubRepositoryOptions`, `StatusPageComposer`, `Program`.
+
 ## Diagramm
 
 ```mermaid

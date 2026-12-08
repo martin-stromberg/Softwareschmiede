@@ -216,3 +216,89 @@ dauerhaft gesperrte Dateien). Der Fehlversuch hinterlässt den Marker
 3. Bei Windows-Dienstbetrieb `Update:ServiceName` bzw. bei direktem Start
    `Update:ExecutablePath` korrekt setzen; unter IIS die automatische
    Erkennung wirken lassen.
+
+## „Die Konfiguration 'GitHub:AutoDiscover…' ist ungültig"
+
+**Symptom:** Der Abschnitt „GitHub Repository-Erkennung" auf der Status-Seite
+zeigt eine Fehlerkarte mit einem Konfigurationsfehler; in `status.json`
+steht der Text unter `gitHubDiscovery.error`. Es findet kein GitHub-Aufruf
+der Erkennung statt.
+
+**Ursache:** Mindestens ein `AutoDiscover*`-Wert verletzt die
+Validierungsregeln: unbekannte Affiliation (erlaubt: `owner`,
+`collaborator`, `organization_member` — kommagetrennt), unbekannte
+Sichtbarkeit (erlaubt: `public`, `all`, `private`), unbekanntes Sortierfeld
+(erlaubt: `created`, `updated`, `pushed`, `full_name`), ungültige
+Sortierrichtung (erlaubt: leer, `asc`, `desc`) oder eine negative
+Obergrenze.
+
+**Lösung:**
+
+1. Den im Fehlertext benannten Schlüssel in `appsettings.json` bzw. der
+   Umgebungsvariable (`GitHub__AutoDiscover…`) korrigieren — die erlaubten
+   Werte stehen im Fehlertext.
+2. Server neu starten; die Erkennung läuft beim nächsten Seitenaufruf erneut.
+
+## „Das konfigurierte GitHub-Token ist kein benutzerbezogenes Token"
+
+**Symptom:** Die Erkennung meldet ohne jeglichen GitHub-Aufruf, das Token
+sei nicht benutzerbezogen.
+
+**Ursache:** Das Token trägt das Präfix `ghs_` (GitHub-App-Installations-Token)
+oder `ghr_` (Refresh-Token). Diese Tokenformen unterstützen den Endpunkt
+`/user/repos` nicht — das ist eine GitHub-Plattformgrenze, keine
+Server-Einschränkung.
+
+**Lösung:**
+
+1. Ein benutzerbezogenes PAT hinterlegen (klassisch mit `public_repo` bzw.
+   `repo` für private Repositories, oder fine-grained mit den in
+   [Installation und Konfiguration](installation.md) genannten
+   Berechtigungen).
+2. Alternativ den tokenlosen Betrieb nutzen: `GitHub:Token` entfernen und
+   `GitHub:AutoDiscoverPublicOwner` auf den öffentlichen Owner setzen —
+   dann sind allerdings nur öffentliche Repositories erkennbar.
+
+## „Die automatische Repository-Erkennung benötigt ohne Token einen gültigen … Owner"
+
+**Symptom:** Die Erkennung meldet einen Konfigurationsfehler zum fehlenden
+oder ungültigen öffentlichen Owner.
+
+**Ursache:** `GitHub:AutoDiscover=true` ist gesetzt, aber es existiert kein
+`GitHub:Token`, und `GitHub:AutoDiscoverPublicOwner` ist leer oder verletzt
+die GitHub-Login-Form (nur Buchstaben, Ziffern, Bindestrich; kein führender
+oder finaler Bindestrich; maximal 39 Zeichen). Ebenso scheitert der
+tokenlose Fallback, wenn `AutoDiscoverVisibility` nicht `public` ist —
+der anonyme Endpunkt kann keine privaten Repositories liefern.
+
+**Lösung:**
+
+1. Entweder ein benutzerbezogenes `GitHub:Token` hinterlegen (empfohlen)
+   oder
+2. `GitHub:AutoDiscoverPublicOwner` auf den gewünschten GitHub-Owner setzen
+   und `GitHub:AutoDiscoverVisibility` auf `public` belassen.
+
+## Erkennung schlägt mit 403/429 fehl oder Daten sind dauerhaft veraltet
+
+**Symptom:** Die Fehlerkarte nennt eine Anfragengrenze (Rate-Limit) bzw.
+„Die Erkennungsdaten sind veraltet" mit altem Datenstand; in `status.json`
+sind `usesStaleData` und `error` gesetzt.
+
+**Ursache:** Bei großen Konten erzeugt die Erkennung viele API-Abrufe:
+die paginierten Erkennungsaufrufe plus drei Abrufe (Pull Requests,
+Releases, Issues) je effektiv angezeigtem Repository. Der TTL-/ETag-Cache
+(`GitHub:CacheTtlSeconds`) begrenzt Folgeaufrufe, der erste Lauf kann das
+Kontingent trotzdem aufbrauchen — im tokenlosen Fallback gilt das deutlich
+niedrigere anonyme GitHub-Rate-Limit. Auch ein Token ohne ausreichende
+Berechtigung (z. B. fehlender `repo`-Scope für private Repositories) führt
+zu 403.
+
+**Lösung:**
+
+1. Ein benutzerbezogenes Token mit den passenden Scopes hinterlegen bzw.
+   die Berechtigungen erweitern.
+2. `GitHub:AutoDiscoverMaxRepositories` als Betriebsbegrenzung setzen —
+   die Kappung wird in HTML und `status.json` (`isTruncated`) sichtbar.
+3. Die Affiliation auf `owner` belassen statt
+   `owner,collaborator,organization_member`, wenn Fremd- und
+   Organisations-Repositories nicht benötigt werden.

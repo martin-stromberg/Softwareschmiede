@@ -86,6 +86,39 @@ legt die Administration an.
   (5–43200, voreingestellt 480) sowie die Sektion **Updates** für die
   automatische Aktualisierung des Servers.
 
+### GitHub-Bereiche und automatische Repository-Erkennung
+
+Für GitHub-Repositories zeigt die Status-Seite je Repository einen eigenen
+**GitHub**-Bereich mit den letzten Releases, den offenen Pull Requests und
+der Zahl offener Issues. Welche Repositories erscheinen, legt der
+Server-Betreiber fest: entweder als ausdrücklich benannte Liste oder — wenn
+die **automatische Repository-Erkennung** eingeschaltet ist — ergänzend alle
+passenden Repositories des hinterlegten GitHub-Kontos, ohne dass sie einzeln
+gepflegt werden müssten. Archivierte Repositories und Forks bleiben dabei
+normalerweise ausgeblendet.
+
+Die Erkennung macht sich auf der Seite nur bemerkbar, wenn etwas Beachtenswertes
+vorliegt — dann erscheint über den GitHub-Bereichen der Abschnitt
+**GitHub Repository-Erkennung**:
+
+- **„Die automatische Repository-Erkennung ist fehlgeschlagen"**: Die
+  Erkennung konnte nicht ausgeführt werden (z. B. eine unpassende oder
+  fehlende Server-Einstellung oder ein GitHub-Zugriffsproblem). Die
+  ausdrücklich benannten Repositories bleiben davon unberührt sichtbar; über
+  **Erneut prüfen** lässt sich die Seite aktualisieren.
+- **„Die Erkennungsdaten sind veraltet"**: Die angezeigten erkannten
+  Repositories stammen aus einem älteren, noch verwertbaren Stand, weil die
+  Aktualisierung gerade scheitert — inklusive Angabe des Datenstands.
+- **Hinweis auf eine Begrenzung**: Der Betreiber hat die Zahl zusätzlich
+  erkannter Repositories begrenzt; weitere erkannte Repositories werden nicht
+  angezeigt.
+- **Keine zusätzlichen Repositories gefunden**: Die Erkennung lief erfolgreich,
+  fand aber nichts Neues — Filter wie die Ausblendung von Forks und Archiven
+  können die Erkennungsmenge einschränken.
+
+Im störungsfreien Normalfall bleibt die Seite ohne diesen Abschnitt — die
+erkannten Repositories sind dann einfach als weitere GitHub-Bereiche sichtbar.
+
 ### GitHub-App-Anbindungen (maschinelle Admin-API)
 
 Zusätzlich zur Status-Anzeige kann der Server die Zugangsdaten extern in GitHub

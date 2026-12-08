@@ -28,17 +28,27 @@ builder.Services.AddSingleton(sp =>
         TimeSpan.FromSeconds(Math.Max(10, options.App.StaleAfterSeconds)));
 });
 builder.Services.AddSingleton<StatusPageComposer>();
-builder.Services.AddHttpClient<GitHubStatusService>((sp, client) =>
+// Der TTL-/ETag-Cache des GitHubStatusService ist bewusst request-übergreifend:
+// Ein typed HttpClient wäre transient und der In-Memory-Cache würde keinen Request
+// überleben (Stale-Fallback und 304-Revalidierung wären in Produktion wirkungslos).
+// Daher Singleton — der Dienst ist dafür thread-sicher ausgelegt (Semaphore-geschützter Cache).
+builder.Services.AddHttpClient("github-status", (sp, client) =>
 {
     var options = sp.GetRequiredService<IOptions<StatusServerOptions>>().Value;
     client.BaseAddress = new Uri("https://api.github.com/");
     client.DefaultRequestHeaders.UserAgent.ParseAdd("softwareschmiede-status-server/1.0");
     client.DefaultRequestHeaders.Accept.ParseAdd("application/vnd.github+json");
     client.Timeout = TimeSpan.FromSeconds(20);
-    if (!string.IsNullOrEmpty(options.GitHub.Token))
+    var gitHubToken = GitHubTokenNormalizer.Normalize(options.GitHub.Token);
+    if (gitHubToken is not null)
         client.DefaultRequestHeaders.Authorization =
-            new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", options.GitHub.Token);
+            new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", gitHubToken);
 });
+builder.Services.AddSingleton(sp => new GitHubStatusService(
+    sp.GetRequiredService<IHttpClientFactory>().CreateClient("github-status"),
+    sp.GetRequiredService<IOptions<StatusServerOptions>>(),
+    sp.GetRequiredService<TimeProvider>(),
+    sp.GetRequiredService<ILogger<GitHubStatusService>>()));
 
 // Self-Update über msTools.Updater: Quelle, Orchestrierung und die beiden
 // Bibliotheks-Hintergrunddienste (periodische Prüfung/Download im Zeitfenster,
@@ -59,9 +69,10 @@ builder.Services.AddHttpClient(StatusServerUpdateSourceFactory.HttpClientName, (
     client.BaseAddress = new Uri("https://api.github.com/");
     client.DefaultRequestHeaders.UserAgent.ParseAdd("softwareschmiede-status-server/1.0");
     client.DefaultRequestHeaders.Accept.ParseAdd("application/vnd.github+json");
-    if (!string.IsNullOrEmpty(options.GitHub.Token))
+    var gitHubToken = GitHubTokenNormalizer.Normalize(options.GitHub.Token);
+    if (gitHubToken is not null)
         client.DefaultRequestHeaders.Authorization =
-            new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", options.GitHub.Token);
+            new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", gitHubToken);
 });
 builder.Services.AddSingleton<StatusServerUpdateSourceFactory>();
 builder.Services.AddSingleton<UpdateStatusMapper>();
@@ -223,11 +234,12 @@ app.MapGet("/", async (
     IAntiforgery antiforgery,
     CancellationToken cancellationToken) =>
 {
-    var repositories = await gitHub.GetRepositoryStatusesAsync(cancellationToken).ConfigureAwait(false);
+    var overview = await gitHub.GetRepositoryStatusOverviewAsync(cancellationToken).ConfigureAwait(false);
     var user = await EndpointSecurityExtensions
         .BuildUserContextAsync(httpContext, userManager, antiforgery)
         .ConfigureAwait(false);
-    var html = composer.Render(cache.GetAll(), repositories, options.Value.Page.RefreshSeconds, user);
+    var html = composer.Render(cache.GetAll(), overview.Repositories, options.Value.Page.RefreshSeconds, user,
+        overview.Discovery);
     return Results.Content(html, PageShell.HtmlContentType);
 }).RequireAuthorization(StatusRoles.PageAccessPolicy);
 
@@ -237,12 +249,24 @@ app.MapGet("/status.json", async (
     TimeProvider timeProvider,
     CancellationToken cancellationToken) =>
 {
-    var repositories = await gitHub.GetRepositoryStatusesAsync(cancellationToken).ConfigureAwait(false);
+    var overview = await gitHub.GetRepositoryStatusOverviewAsync(cancellationToken).ConfigureAwait(false);
+    // Bei deaktivierter Discovery exakt die bisherige JSON-Form ohne gitHubDiscovery-Feld.
+    if (overview.Discovery is null)
+    {
+        return Results.Json(new
+        {
+            GeneratedUtc = timeProvider.GetUtcNow(),
+            Instances = cache.GetAll(),
+            GitHub = overview.Repositories,
+        });
+    }
+
     return Results.Json(new
     {
         GeneratedUtc = timeProvider.GetUtcNow(),
         Instances = cache.GetAll(),
-        GitHub = repositories,
+        GitHub = overview.Repositories,
+        GitHubDiscovery = overview.Discovery,
     });
 }).RequireAuthorization(StatusRoles.PageAccessPolicy);
 

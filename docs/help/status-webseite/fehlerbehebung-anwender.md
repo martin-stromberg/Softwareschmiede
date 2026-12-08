@@ -113,6 +113,29 @@ nur, wenn sich diese Systemeinstellung ändert.
 3. Seiten ohne Anmeldung (z. B. die Anmeldung selbst) folgen immer der
    Systemeinstellung — dort gibt es keine manuelle Auswahl.
 
+## „Die automatische Repository-Erkennung ist fehlgeschlagen"
+
+**Symptom:** Über den GitHub-Bereichen erscheint der Abschnitt **GitHub
+Repository-Erkennung** mit einer Fehlerkarte und einem Zeitpunkt.
+
+**Ursache:** Der Server kann die Repositories des hinterlegten GitHub-Kontos
+gerade nicht automatisch ermitteln — häufig eine unpassende Server-Einstellung
+(z. B. ein nicht geeignetes Zugangstoken) oder eine vorübergehende
+GitHub-Störung bzw. eine Anfragengrenze bei GitHub. Die ausdrücklich benannten
+Repositories sind davon nicht betroffen und bleiben sichtbar.
+
+**Lösung:**
+
+1. Über **Erneut prüfen** die Seite aktualisieren — vorübergehende Störungen
+   lösen sich oft von selbst.
+2. Hinweise wie **„Die Erkennungsdaten sind veraltet"** bedeuten, dass ein
+   älterer, noch verwertbarer Datenstand angezeigt wird — keine akute
+   Handlungsbedarf seitens des Betrachters.
+3. Bleibt die Fehlerkarte bestehen, die Administration bzw. den
+   Server-Betreiber informieren — die Ursache liegt in der
+   Server-Konfiguration und kann nur dort behoben werden (siehe
+   [Fehlerbehebung für Betreiber](troubleshooting.md)).
+
 ## Wann Hilfe nötig ist
 
 - **Passwort vergessen:** Die Administration kann das Konto löschen und neu

@@ -560,4 +560,77 @@ public sealed class StatusPageComposerTests
         html.Should().Contain("server-gerendert");
         html.Should().Contain("class=\"reload\" href=\"\"");
     }
+
+    /// <summary>Discovery-Fehler erscheinen als repository-übergreifende Fehlerkarte
+    /// mit Zeitpunkt und Reload-Link.</summary>
+    [Fact]
+    public void Render_GitHubDiscoveryError_ShowsGlobalErrorCard()
+    {
+        var time = new TestTimeProvider();
+        var discovery = new GitHubRepositoryDiscoveryStatus(
+            "user-token", 0, false, null, false, null,
+            "HTTP 403 – Zugriff verweigert.", new DateTimeOffset(2026, 1, 1, 11, 59, 0, TimeSpan.Zero));
+        var html = CreateSut(time).Render([OnlineInstance()], GitHubRepos(), 15, UserContext(), discovery);
+
+        html.Should().Contain("GitHub Repository-Erkennung");
+        html.Should().Contain("class=\"err-card\"");
+        html.Should().Contain("Die automatische Repository-Erkennung ist fehlgeschlagen");
+        html.Should().Contain("HTTP 403");
+        html.Should().Contain("11:59:00");
+        html.Should().Contain("Erneut prüfen");
+    }
+
+    /// <summary>Kappung wird verständlich als Hinweis gerendert.</summary>
+    [Fact]
+    public void Render_GitHubDiscoveryTruncated_ShowsWarning()
+    {
+        var time = new TestTimeProvider();
+        var discovery = new GitHubRepositoryDiscoveryStatus(
+            "user-token", 1, true, 1, false, new DateTimeOffset(2026, 1, 1, 11, 59, 0, TimeSpan.Zero), null, null);
+        var html = CreateSut(time).Render([OnlineInstance()], GitHubRepos(), 15, UserContext(), discovery);
+
+        html.Should().Contain("GitHub Repository-Erkennung");
+        html.Should().Contain("class=\"card-warn\"");
+        html.Should().Contain("AutoDiscoverMaxRepositories");
+        html.Should().Contain("weitere erkannte Repositories werden nicht angezeigt");
+    }
+
+    /// <summary>Ein erfolgreiches, aber leeres Discovery-Ergebnis erzeugt einen
+    /// erklärenden statt still leeren Zustand.</summary>
+    [Fact]
+    public void Render_GitHubDiscoveryEmpty_ShowsExplanation()
+    {
+        var time = new TestTimeProvider();
+        var discovery = new GitHubRepositoryDiscoveryStatus(
+            "public-owner", 0, false, null, false, new DateTimeOffset(2026, 1, 1, 11, 59, 0, TimeSpan.Zero), null, null);
+        var html = CreateSut(time).Render([OnlineInstance()], GitHubRepos(), 15, UserContext(), discovery);
+
+        html.Should().Contain("GitHub Repository-Erkennung");
+        html.Should().Contain("keine zusätzlichen Repositories gefunden");
+    }
+
+    /// <summary>Ohne Discovery-Objekt bleibt das bisherige HTML ohne Discovery-Abschnitt.</summary>
+    [Fact]
+    public void Render_NoDiscovery_DoesNotRenderDiscoverySection()
+    {
+        var time = new TestTimeProvider();
+        var html = CreateSut(time).Render([OnlineInstance()], GitHubRepos(), 15, UserContext());
+
+        html.Should().NotContain("GitHub Repository-Erkennung");
+    }
+
+    /// <summary>Bei Stale-Nutzung wird der veraltete Datenstand mit Zeitpunkt erkennbar.</summary>
+    [Fact]
+    public void Render_GitHubDiscoveryStale_ShowsStaleHint()
+    {
+        var time = new TestTimeProvider();
+        var discovery = new GitHubRepositoryDiscoveryStatus(
+            "user-token", 2, false, null, true, new DateTimeOffset(2026, 1, 1, 11, 30, 0, TimeSpan.Zero),
+            "HTTP 500 – GitHub-Abruf fehlgeschlagen.", new DateTimeOffset(2026, 1, 1, 11, 59, 0, TimeSpan.Zero));
+        var html = CreateSut(time).Render([OnlineInstance()], GitHubRepos(), 15, UserContext(), discovery);
+
+        html.Should().Contain("GitHub Repository-Erkennung");
+        html.Should().Contain("Erkennungsdaten sind veraltet");
+        html.Should().Contain("Datenstand");
+    }
 }
