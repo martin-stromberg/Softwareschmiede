@@ -29,12 +29,15 @@ public sealed class StatusPageComposer
     /// <param name="gitHub">Die aggregierten GitHub-Repository-Stati.</param>
     /// <param name="refreshSeconds">Das Meta-Refresh-Intervall der Seite.</param>
     /// <param name="user">Der Benutzerkontext für die Navigationszeile (Abmelden, Admin-Links).</param>
+    /// <param name="discovery">Optionaler repository-übergreifender Discovery-Status;
+    /// bei <see langword="null"/> bleibt das HTML unverändert.</param>
     /// <returns>Das vollständige HTML-Dokument.</returns>
     public string Render(
         IReadOnlyList<InstanceSnapshotView> instances,
         IReadOnlyList<GitHubRepositoryStatus> gitHub,
         int refreshSeconds,
-        PageUserContext user)
+        PageUserContext user,
+        GitHubRepositoryDiscoveryStatus? discovery = null)
     {
         var now = _timeProvider.GetUtcNow();
         var sb = new StringBuilder(16_000);
@@ -80,6 +83,9 @@ public sealed class StatusPageComposer
             RenderTasksTable(sb, instances, now, refreshSeconds);
             RenderScmFeed(sb, instances, now);
         }
+
+        if (discovery is not null)
+            RenderGitHubDiscovery(sb, discovery, now);
 
         foreach (var repo in gitHub)
             RenderGitHubRepository(sb, repo, now);
@@ -278,6 +284,56 @@ public sealed class StatusPageComposer
         return idx > 0
             ? (trimmed[..idx], trimmed[(idx + 1)..])
             : (null, trimmed);
+    }
+
+    /// <summary>Rendert den repository-übergreifenden Discovery-Abschnitt — nur bei
+    /// Fehler, Stale-Nutzung, Kappung oder leerem Ergebnis; im störungsfreien Normalfall
+    /// mit erkannten Repositories bleibt die Seite frei von zusätzlichem Noise.</summary>
+    private static void RenderGitHubDiscovery(StringBuilder sb, GitHubRepositoryDiscoveryStatus discovery,
+        DateTimeOffset now)
+    {
+        var hasError = discovery.Error is not null;
+        var isEmpty = discovery.RepositoryCount == 0 && !hasError;
+        if (!hasError && !discovery.UsesStaleData && !discovery.IsTruncated && !isEmpty)
+            return;
+
+        sb.Append("<section><h2>GitHub Repository-Erkennung ")
+            .Append("<span class=\"src gh\">GitHub · ").Append(E(discovery.Mode)).Append("</span></h2>");
+
+        if (hasError)
+        {
+            sb.Append("<div class=\"err-card\"><h3>Die automatische Repository-Erkennung ist fehlgeschlagen</h3><p>")
+                .Append(E(discovery.Error));
+            if (discovery.ErrorUtc is { } errUtc)
+                sb.Append(" (").Append(FmtTime(errUtc, now)).Append(" UTC)");
+            sb.Append("</p><a class=\"reload\" href=\"\">Erneut prüfen</a></div>");
+        }
+
+        if (discovery.UsesStaleData)
+        {
+            sb.Append("<div class=\"card-warn\">Die Erkennungsdaten sind veraltet");
+            if (discovery.FetchedUtc is { } fetched)
+                sb.Append(" — Datenstand ").Append(FmtTime(fetched, now)).Append(" UTC");
+            sb.Append(".</div>");
+        }
+
+        if (discovery.IsTruncated)
+        {
+            sb.Append("<div class=\"card-warn\">Die Erkennung wurde auf ")
+                .Append(discovery.MaxRepositories)
+                .Append(discovery.MaxRepositories == 1
+                    ? " zusätzliches Repository begrenzt"
+                    : " zusätzliche Repositories begrenzt")
+                .Append(" (GitHub:AutoDiscoverMaxRepositories); weitere erkannte Repositories werden nicht angezeigt.</div>");
+        }
+
+        if (isEmpty)
+        {
+            sb.Append("<div class=\"empty\">Die automatische Erkennung hat keine zusätzlichen Repositories gefunden. ")
+                .Append("Filtereinstellungen (Forks, Archive, Sichtbarkeit) können die Erkennungsmenge einschränken.</div>");
+        }
+
+        sb.Append("</section>");
     }
 
     private static void RenderGitHubRepository(StringBuilder sb, GitHubRepositoryStatus repo, DateTimeOffset now)

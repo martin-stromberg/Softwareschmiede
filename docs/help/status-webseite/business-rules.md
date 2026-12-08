@@ -455,3 +455,44 @@ Erkennungszeitpunkt der Zuordnung; Scanfenster überlappen fünf Minuten.
 Doppelbearbeitung wird durch Delivery-/Auftragsdeduplizierung und den eindeutigen
 body-unabhängigen `EventVersionKey` verhindert. Clientseitig nimmt jeder Start- und
 Periodikdurchlauf den sichtbaren Server-Puffer batchweise vollständig auf.
+
+## Repository-Erkennung: Union mit Vorrang der expliziten Liste, konservative Defaults
+
+**Beschreibung:** Bei aktivierter automatischer Repository-Erkennung
+(`GitHub:AutoDiscover=true`) wird die effektiv angezeigte Repository-Menge
+als Union aus der expliziten Konfiguration und der Erkennung gebildet. Die
+Regeln verhindern, dass manuelle Einträge verloren gehen, Repositories
+doppelt abgefragt werden oder private Repository-Namen unbeabsichtigt
+offengelegt werden.
+
+**Bedingungen:**
+- Erkennung aktiv heißt: `AutoDiscover=true` und gültige
+  Discovery-Konfiguration (Tokenform, Affiliation, Sichtbarkeit, Sortierung,
+  Obergrenze, ggf. `AutoDiscoverPublicOwner`).
+- GitHub-Repository-Namen sind case-insensitiv.
+
+**Verhalten:**
+- Explizit konfigurierte Repositories stehen in konfigurierter Reihenfolge
+  immer zuerst; zusätzlich erkannte folgen in deterministischer
+  Discovery-Sortierung (`full_name` aufsteigend im Default).
+- Überschneidungen werden ordinal-ignore-case dedupliziert; der explizite
+  Eintrag gewinnt Position und Abruf. Bereits explizit konfigurierte
+  Repositories zählen nicht gegen `AutoDiscoverMaxRepositories`.
+- Sichtbarkeit `public` (Default) blendet private Repositories zusätzlich
+  serverseitig defensiv aus — selbst wenn die GitHub-Antwort sie enthielte;
+  bei `all` oder `private` sind private Namen für alle seitenberechtigten
+  Rollen sichtbar.
+- Forks und Archive sind im Default ausgeschlossen und nur über die
+  jeweiligen Include-Schalter einblendbar.
+- Schlägt die Erkennung ohne verwertbaren Cache-Stand fehl, wird keine
+  unvollständige Erkennungsmenge angezeigt — die expliziten Repositories
+  bleiben aber immer sichtbar.
+- Bei `AutoDiscover=false` gelten keine dieser Regeln: Die explizite Liste
+  wird unverändert verarbeitet, inklusive etwaiger doppelt konfigurierter
+  Einträge.
+
+**Umsetzung:** `GitHubStatusService.MergeRepositories` (Union, explizite
+Einträge zuerst), `GitHubStatusService.FilterAndMapDiscoveredRepositories`
+(Filter/Deduplizierung) — die Entscheidung für Vorrang der expliziten Liste
+stellt sicher, dass Betreiber eine Erkennung ergänzend aktivieren können,
+ohne die bestehende Anzeigereihenfolge zu verlieren.

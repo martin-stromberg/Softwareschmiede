@@ -10,12 +10,16 @@ using Softwareschmiede.StatusServer.Tests.TestSupport;
 namespace Softwareschmiede.StatusServer.Tests.GitHub;
 
 /// <summary>Tests für <see cref="GitHubStatusService"/> inkl. ETag-/TTL-Cache und Fehlerpfad.</summary>
-public sealed class GitHubStatusServiceTests
+public sealed partial class GitHubStatusServiceTests
 {
+    /// <summary>Aufgezeichneter HTTP-Aufruf des <see cref="FakeHandler"/> (URI und If-None-Match-Tags).</summary>
+    private sealed record RecordedRequest(string Uri, IReadOnlyList<string> IfNoneMatch);
+
     private sealed class FakeHandler : HttpMessageHandler
     {
         private readonly Func<HttpRequestMessage, HttpResponseMessage> _responder;
         public int CallCount { get; private set; }
+        public List<RecordedRequest> RecordedRequests { get; } = [];
 
         public FakeHandler(Func<HttpRequestMessage, HttpResponseMessage> responder) => _responder = responder;
 
@@ -23,6 +27,9 @@ public sealed class GitHubStatusServiceTests
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
             CallCount++;
+            RecordedRequests.Add(new RecordedRequest(
+                request.RequestUri!.AbsoluteUri,
+                request.Headers.IfNoneMatch.Select(e => e.Tag).ToList()));
             return Task.FromResult(_responder(request));
         }
     }
@@ -31,15 +38,18 @@ public sealed class GitHubStatusServiceTests
         HttpMessageHandler handler,
         TestTimeProvider time,
         IEnumerable<string>? repositories = null,
-        int cacheTtlSeconds = 60)
+        int cacheTtlSeconds = 60,
+        Action<GitHubOptions>? configureGitHub = null)
     {
+        var gitHub = new GitHubOptions
+        {
+            Repositories = repositories?.ToList() ?? ["owner/repo"],
+            CacheTtlSeconds = cacheTtlSeconds,
+        };
+        configureGitHub?.Invoke(gitHub);
         var options = Microsoft.Extensions.Options.Options.Create(new StatusServerOptions
         {
-            GitHub = new GitHubOptions
-            {
-                Repositories = repositories?.ToList() ?? ["owner/repo"],
-                CacheTtlSeconds = cacheTtlSeconds,
-            },
+            GitHub = gitHub,
         });
         var httpClient = new HttpClient(handler)
         {
@@ -47,6 +57,35 @@ public sealed class GitHubStatusServiceTests
         };
         return new GitHubStatusService(httpClient, options, time, NullLogger<GitHubStatusService>.Instance);
     }
+
+    /// <summary>Erzeugt eine kontrollierte JSON-Zeile für <c>/user/repos</c> bzw.
+    /// <c>/users/{owner}/repos</c> inklusive Fork-/Archive-/Private-Flags und Zeitstempeln.</summary>
+    private static string DiscoveryRepoJson(
+        string fullName,
+        bool fork = false,
+        bool archived = false,
+        bool isPrivate = false,
+        string? createdAt = "2025-01-01T00:00:00Z",
+        string? updatedAt = "2025-06-01T00:00:00Z",
+        string? pushedAt = "2025-06-01T00:00:00Z")
+        => "{\"full_name\":\"" + fullName + "\""
+            + ",\"fork\":" + (fork ? "true" : "false")
+            + ",\"archived\":" + (archived ? "true" : "false")
+            + ",\"private\":" + (isPrivate ? "true" : "false")
+            + ",\"created_at\":" + JsonStringOrNull(createdAt)
+            + ",\"updated_at\":" + JsonStringOrNull(updatedAt)
+            + ",\"pushed_at\":" + JsonStringOrNull(pushedAt) + "}";
+
+    private static string JsonStringOrNull(string? value)
+        => value is null ? "null" : "\"" + value + "\"";
+
+    /// <summary>Erzeugt eine Discovery-Page (JSON-Array) aus einzelnen Zeilen.</summary>
+    private static string DiscoveryPageJson(params string[] entries)
+        => "[" + string.Join(",", entries) + "]";
+
+    /// <summary>Standard-Antwort der drei repository-bezogenen Endpunkte (pulls/releases/issues):
+    /// jeweils ein leeres JSON-Array.</summary>
+    private static HttpResponseMessage EmptyRepoEndpointResponse() => Json("[]");
 
     private static HttpResponseMessage Json(string content, string? etag = null)
     {

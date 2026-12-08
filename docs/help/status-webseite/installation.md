@@ -32,8 +32,17 @@
 | `Page:RefreshSeconds` | int | 15 | Meta-Refresh-Intervall der Status-Seite |
 | `App:StaleAfterSeconds` | int | 300 | Veraltungsschwelle verbundener Snapshots |
 | `GitHub:Repositories` | Liste | `[]` | Repos für die GitHub-Sektionen (`owner/repo`) |
-| `GitHub:Token` | string? | `null` | Optionales PAT für höhere Rate-Limits |
+| `GitHub:Token` | string? | `null` | Optionales PAT für höhere Rate-Limits (Scopes siehe Abschnitt zur Repository-Erkennung) |
 | `GitHub:CacheTtlSeconds` | int | 60 | Mindestabstand zwischen GitHub-Abrufen |
+| `GitHub:AutoDiscover` | bool | `false` | Opt-in-Schalter der automatischen Repository-Erkennung |
+| `GitHub:AutoDiscoverAffiliation` | string | `owner` | Kommagetrennte Affiliation für `/user/repos` (`owner`, `collaborator`, `organization_member`) |
+| `GitHub:AutoDiscoverVisibility` | string | `public` | `public`, `all` oder `private` |
+| `GitHub:AutoDiscoverSort` | string | `full_name` | `created`, `updated`, `pushed` oder `full_name` |
+| `GitHub:AutoDiscoverSortDirection` | string? | `null` | `asc`/`desc`; leer = `asc` bei `full_name`, sonst `desc` |
+| `GitHub:AutoDiscoverMaxRepositories` | int | 0 | Obergrenze zusätzlich erkannter Repositories; `0` = unbegrenzt |
+| `GitHub:AutoDiscoverIncludeArchived` | bool | `false` | Archivierte Repositories einbeziehen |
+| `GitHub:AutoDiscoverIncludeForks` | bool | `false` | Forks einbeziehen |
+| `GitHub:AutoDiscoverPublicOwner` | string? | `null` | Owner für die tokenlose öffentliche Erkennung über `/users/{owner}/repos` |
 | `Data:DatabasePath` | string? | `<ContentRoot>/data/statusserver.db` | Interner Override des SQLite-Pfads (primär Test-Isolation) |
 | `Data:SecretsDirectory` | string? | `<Verzeichnis der StatusServer-DB>/secrets` | Verzeichnis des verschlüsselten SecretStorage (`secrets.db`, ggf. `master.key`) |
 | `SecretStorage:MasterKey` | string? | `null` | Base64-kodierter 32-Byte-AES-256-Master-Schlüssel; **produktiv zwingend erforderlich** — ohne ihn scheitert der Serverstart außerhalb der Development-Umgebung. Nur im Entwicklungsmodus wird stattdessen `master.key` erzeugt/gelesen |
@@ -102,6 +111,54 @@ das Manifest verifiziert.
   Pakete aus der aktuellen Release-Pipeline sind update-fähig.
 
 Details stehen in `server/README.md`, Abschnitt „Automatische Updates".
+
+## Automatische Repository-Erkennung
+
+Mit `GitHub:AutoDiscover=true` (Opt-in) erkennt der Server die anzuzeigenden
+Repositories zusätzlich zur expliziten Liste `GitHub:Repositories`
+automatisch. Bei deaktivierter Erkennung (Default) ändert sich nichts an
+Aufrufen, HTML oder `status.json`.
+
+- **Modi:** Mit benutzerbezogenem Token vollständig paginiert über
+  `GET /user/repos` (`mode=user-token`); ohne Token als öffentlicher Fallback
+  über `GET /users/{owner}/repos` (`mode=public-owner`) — letzterer erfordert
+  `GitHub:AutoDiscoverPublicOwner` und die Sichtbarkeit `public`. Ein
+  gesetztes Token hat immer Vorrang; der Fallback kaschiert keine
+  Token-Fehler.
+- **Token-Scopes:** Für öffentliche Repositories genügt bei einem klassischen
+  PAT `public_repo`; für private Repositories ist der breitere `repo`-Scope
+  erforderlich. Empfohlen ist ein fine-grained PAT mit Repository-Zugriff:
+  Für rein öffentliche Repositories genügt die automatisch enthaltene
+  `Metadata:read`-Berechtigung; für private Repositories sind zusätzlich
+  read-only `Issues`, `Pull requests` und `Contents` (für Releases)
+  erforderlich. GitHub-App-Installations-Tokens (`ghs_…`) und Refresh-Tokens
+  (`ghr_…`) unterstützen `/user/repos` nicht und werden ohne HTTP-Aufruf als
+  Konfigurationsfehler gemeldet.
+- **Sichtbarkeit:** Bei `AutoDiscoverVisibility=all` oder `private` sind
+  Namen privater Repositories für alle berechtigten Status-Seiten-Nutzer
+  (Rollen `Administration` und `Ueberwacher`) sichtbar. Der Default `public`
+  blendet private Repositories zusätzlich serverseitig aus.
+- **Zusammenführung und Reihenfolge:** Explizit konfigurierte
+  `GitHub:Repositories` bleiben immer erhalten und stehen in der Anzeige
+  zuerst; die erkannten Repositories folgen danach in der konfigurierten
+  Sortierung. Überschneidungen werden case-insensitiv dedupliziert — ein
+  bereits explizit konfiguriertes Repository erzeugt keinen zweiten Eintrag
+  und zählt nicht gegen die Obergrenze.
+- **Validierung:** Ungültige Werte in den `AutoDiscover*`-Schlüsseln
+  (z. B. eine unbekannte Affiliation, eine negative Obergrenze oder ein
+  ungültiger `AutoDiscoverPublicOwner`) führen nicht zu einem stillen
+  Fallback, sondern zu einem sichtbaren Konfigurationsfehler auf der
+  Status-Seite und in `status.json` — ohne dass ein GitHub-Aufruf erfolgt.
+- **Kappung, Fehler und veraltete Daten:** `AutoDiscoverMaxRepositories > 0`
+  begrenzt nur zusätzlich erkannte Repositories. Kappung, Discovery-Fehler
+  und die Nutzung veralteter (stale) Erkennungsdaten werden auf der
+  Status-Seite im Abschnitt „GitHub Repository-Erkennung" sowie in
+  `status.json` unter `gitHubDiscovery` angezeigt; explizit konfigurierte
+  Repositories bleiben auch bei Discovery-Fehlern sichtbar. Der tokenlose
+  Fallback hat ein niedriges anonymes Rate-Limit; da jedes effektiv
+  angezeigte Repository drei weitere API-Abrufe (Pull Requests, Releases,
+  Issues) erzeugt, ist bei vielen erkannten Repositories die Obergrenze die
+  empfohlene Betriebsbegrenzung.
 
 ## Umgebungsvariablen
 

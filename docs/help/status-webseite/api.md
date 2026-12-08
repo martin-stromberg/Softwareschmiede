@@ -45,7 +45,14 @@ Heartbeat), der instanzübergreifende Feed **Letzte SCM-Ereignisse**
 (neueste zuerst, mit Status-Kennzeichen, Ereignis-Typ, verlinkter Referenz
 und Quell-Instanz) sowie je konfiguriertem Repository ein **GitHub**-Bereich
 (Letzte Releases, Offene Pull Requests; bei Abruffehlern eine Fehlerkarte
-mit Zeitpunkt und „Erneut prüfen"-Link). Ohne registrierte Instanzen zeigt
+mit Zeitpunkt und „Erneut prüfen"-Link). Bei aktivierter automatischer
+Repository-Erkennung (`GitHub:AutoDiscover`) erscheinen zusätzlich erkannte
+Repositories als eigene GitHub-Bereiche, und vor ihnen kann ein kompakter
+Abschnitt **GitHub Repository-Erkennung** stehen — aber nur, wenn ein
+Erkennungsfehler, veraltete Erkennungsdaten, eine Kappung durch die
+konfigurierte Obergrenze oder ein leeres Erkennungsergebnis vorliegt; im
+störungsfreien Normalfall bleibt die Seite ohne diesen Abschnitt. Ohne
+registrierte Instanzen zeigt
 der Bereich eine geführte Onboarding-Karte (Token erstellen → Token
 hinterlegen → Verbindung prüfen); der Link in die Token-Verwaltung erscheint
 nur für die Stufe Administration.
@@ -61,7 +68,24 @@ nur für die Stufe Administration.
 
 **Authentifizierung:** Cookie, Policy `PageAccess`.
 
-**Rückgabe:** `application/json` — `{ GeneratedUtc, Instances, GitHub }`.
+**Rückgabe:** `application/json` — `{ generatedUtc, instances, gitHub }`.
+`gitHub` bleibt immer ein Array der Repository-Stati. Nur bei aktivierter
+automatischer Repository-Erkennung (`GitHub:AutoDiscover=true`) kommt das
+additive Feld `gitHubDiscovery` hinzu; bei deaktivierter Erkennung wird
+exakt die bisherige Form ohne dieses Feld zurückgegeben.
+
+**`gitHubDiscovery` (nur bei aktiver Erkennung, read-only, rein informativ):**
+
+| Feld | Typ und Null-Semantik | Bedeutung |
+|------|-----------------------|-----------|
+| `mode` | string, nie `null` | `user-token` (benutzerbezogenes Token, `/user/repos`) oder `public-owner` (tokenloser Fallback, `/users/{owner}/repos`) |
+| `repositoryCount` | int ≥ 0 | Anzahl der zusätzlich durch die Erkennung übernommenen Repositories nach Filterung, Deduplizierung gegen die explizite Liste und Kappung; `0` bedeutet konkret kein zusätzliches Repository |
+| `isTruncated` | bool | `true`, wenn wegen positiver Obergrenze verwertbare Repositories weggelassen wurden |
+| `maxRepositories` | int? | Positive konfigurierte Obergrenze; `null` = unbegrenzt (Konfiguration `0`) |
+| `usesStaleData` | bool | `true`, wenn mindestens eine Erkennungs-Seite wegen eines aktuellen Fehlers aus einem früheren Cache-Stand stammt |
+| `fetchedUtc` | ISO-8601-UTC oder `null` | Konservativ ältester Datenstand aller verwendeten Erkennungs-Seiten; `null`, wenn noch nie eine Seite erfolgreich war |
+| `error` | string? | Verständlicher deutscher Fehler-/Konfigurationstext; `null` = kein aktueller Fehler. Kann trotz verwendeter (veralteter) Daten gesetzt sein |
+| `errorUtc` | ISO-8601-UTC oder `null` | Zeitpunkt des letzten Erkennungsfehlers; `null`, wenn `error` `null` ist |
 
 ### `POST /relay` (SignalR-Hub `StatusRelayHub`)
 
