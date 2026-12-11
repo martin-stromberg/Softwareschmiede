@@ -58,6 +58,9 @@ var authMethods = string.Equals(Environment.GetEnvironmentVariable("ACP_TEST_AUT
     ? new object[] { new { id = "test-auth", name = "Testanmeldung" } }
     : Array.Empty<object>();
 var authenticated = false;
+var authenticationDelayMilliseconds = int.TryParse(Environment.GetEnvironmentVariable("ACP_TEST_AUTH_DELAY_MS"), out var configuredAuthenticationDelay)
+    ? configuredAuthenticationDelay
+    : 0;
 
 using var rawInput = Console.OpenStandardInput();
 using var output = Console.OpenStandardOutput();
@@ -200,6 +203,8 @@ while (await reader.ReadLineAsync() is { } line)
                 });
                 break;
             case "authenticate":
+                if (authenticationDelayMilliseconds > 0)
+                    await Task.Delay(authenticationDelayMilliseconds);
                 authenticated = true;
                 await RespondAsync(idElement, new { });
                 break;

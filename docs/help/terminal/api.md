@@ -959,7 +959,7 @@ Session-Vertrag einer als ACP-Server gehosteten KI-CLI; erbt von der modusunabh�
 
 ### `IAcpSessionFactory` / `AcpSessionService`
 
-`StartAsync(workItemId, spec, previousSessionId?, transcriptSink?, healthCheck?, ct)` startet den Agenten aus einer `AcpSessionSpec` (Executable-Auflösung über `TerminalExecutableResolver`, stdio-Umleitung), führt `initialize` → bedingtes `authenticate` → `session/new`/`session/load` mit 15-s-Handshake-Timeout aus und liefert `AcpSessionStartResult(Process, Session)`. Fehler werden als `InvalidOperationException` mit `[Acp-Diagnose]`-Marker inkl. stderr-Anhang gemeldet.
+`StartAsync(workItemId, spec, previousSessionId?, transcriptSink?, healthCheck?, ct)` startet den Agenten aus einer `AcpSessionSpec` (Executable-Auflösung über `TerminalExecutableResolver`, stdio-Umleitung), führt `initialize` → `session/new`/`session/load` mit je 15-s-Timeout aus und ruft `authenticate` erst nach einem `auth_required`-Fehler auf. Für die dann mögliche interaktive Browser-/Code-Anmeldung gilt ein eigenes 5-min-Timeout; danach wird die Session-Erzeugung einmal wiederholt. Ergebnis ist `AcpSessionStartResult(Process, Session)`. Fehler werden als `InvalidOperationException` mit `[Acp-Diagnose]`-Marker inkl. stderr-Anhang gemeldet.
 
 ### `IAiPlugin.GetAcpSessionSpecAsync` (Plugin-Vertrag)
 

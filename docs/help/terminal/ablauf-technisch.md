@@ -451,7 +451,7 @@ Beteiligte Komponenten:
 
 #### 2. Session-Start und Handshake
 
-`AcpSessionService.StartAsync` (implementiert `IAcpSessionFactory`) löst die Executable über denselben `TerminalExecutableResolver` wie der Terminalpfad auf (inkl. `.cmd`/`.bat`-Normalisierung), startet den Prozess mit umgeleitetem stdio und führt den Handshake mit 15-s-Timeout aus: `initialize` (inkl. Protokollversionsprüfung gegen `AcpProtocol.SupportedProtocolVersion`), bei Bedarf `authenticate`, danach `session/new` — oder `session/load` mit einer früheren Session-ID, wenn der Agent die Capability deklariert (Session-Fortsetzung). Die `AcpJsonRpcConnection` bildet das JSON-RPC-Framing über stdin/stdout; stderr wird parallel diagnostisch mitgeschrieben. Schlägt der Start fehl, wird der bereits gestartete Prozess wieder beendet, damit keine Agenten-Waise zurückbleibt.
+`AcpSessionService.StartAsync` (implementiert `IAcpSessionFactory`) löst die Executable über denselben `TerminalExecutableResolver` wie der Terminalpfad auf (inkl. `.cmd`/`.bat`-Normalisierung), startet den Prozess mit umgeleitetem stdio und führt den Handshake aus: `initialize` (inkl. Protokollversionsprüfung gegen `AcpProtocol.SupportedProtocolVersion`) und danach zunächst direkt `session/new` — oder `session/load` mit einer früheren Session-ID, wenn der Agent die Capability deklariert (Session-Fortsetzung). Die technischen Protokollschritte haben jeweils ein 15-s-Timeout. `authenticate` wird erst ausgeführt, wenn die Session-Erzeugung mit `auth_required` abgelehnt wird; weil Agenten dabei interaktive Browser-/Code-Anmeldungen starten können, gilt dafür ein eigenes 5-min-Timeout. Nach erfolgreicher Authentifizierung wird die Session-Erzeugung einmal wiederholt. Die `AcpJsonRpcConnection` bildet das JSON-RPC-Framing über stdin/stdout; stderr wird parallel diagnostisch mitgeschrieben. Schlägt der Start fehl, wird der bereits gestartete Prozess wieder beendet, damit keine Agenten-Waise zurückbleibt.
 
 Beteiligte Komponenten:
 - `AcpSessionService.StartAsync` — Prozessstart, Executable-Auflösung, Handshake-Sequenz
@@ -480,7 +480,7 @@ Der `AcpTranscriptRecorder` hängt an der JSON-RPC-Verbindung und zeichnet alle 
 | Situation | Verhalten |
 |-----------|-----------|
 | Executable nicht startbar (`NotFound`/`NotExecutable` nach `TerminalExecutableResolver`) | `InvalidOperationException` mit `[Acp-Diagnose]`-Marker; UI zeigt laienverständliche Meldung mit Konsolen-Fallback-Hinweis |
-| `initialize`-/`authenticate`-/`session/new`-Timeout (15 s) oder -Fehler | `CreateHandshakeFailure` inkl. stderr-Anhang; Prozess wird beendet, keine Waise |
+| `initialize`-/`session/new`-Timeout (je 15 s), `authenticate`-Timeout (5 min) oder -Fehler | `CreateHandshakeFailure` inkl. stderr-Anhang; Prozess wird beendet, keine Waise |
 | `session/new` ohne `sessionId` in der Antwort | Handshake-Fehler wie oben |
 | Protokollversion der `initialize`-Antwort ≠ unterstützte Version | Handshake-Fehler — vermutlich veraltete CLI-Installation |
 | Plugin liefert keine `AcpSessionSpec` oder keine `IAcpSessionFactory` registriert | Konservativer Rückfall auf den Konsolenpfad mit `LogWarning` |

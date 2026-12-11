@@ -47,17 +47,28 @@ public interface IAcpSessionFactory
 /// <c>initialize</c>, bedingtes <c>authenticate</c> sowie <c>session/new</c>/<c>session/load</c> aus.</summary>
 public sealed class AcpSessionService : IAcpSessionFactory
 {
-    private static readonly TimeSpan HandshakeTimeout = TimeSpan.FromSeconds(15);
+    private static readonly TimeSpan DefaultHandshakeTimeout = TimeSpan.FromSeconds(15);
+    private static readonly TimeSpan DefaultAuthenticationTimeout = TimeSpan.FromMinutes(5);
     private readonly ILogger<AcpSessionService> _logger;
     private readonly TimeProvider _timeProvider;
+    private readonly TimeSpan _handshakeTimeout;
+    private readonly TimeSpan _authenticationTimeout;
 
     /// <summary>Erstellt einen neuen ACP-Session-Service.</summary>
     /// <param name="logger">Optionaler Logger.</param>
     /// <param name="timeProvider">Zeitquelle für die Session-Ereignisse.</param>
     public AcpSessionService(ILogger<AcpSessionService>? logger = null, TimeProvider? timeProvider = null)
+        : this(logger, timeProvider, DefaultHandshakeTimeout, DefaultAuthenticationTimeout)
+    {
+    }
+
+    internal AcpSessionService(ILogger<AcpSessionService>? logger, TimeProvider? timeProvider,
+        TimeSpan handshakeTimeout, TimeSpan authenticationTimeout)
     {
         _logger = logger ?? NullLogger<AcpSessionService>.Instance;
         _timeProvider = timeProvider ?? TimeProvider.System;
+        _handshakeTimeout = handshakeTimeout;
+        _authenticationTimeout = authenticationTimeout;
     }
 
     /// <inheritdoc/>
@@ -98,13 +109,11 @@ public sealed class AcpSessionService : IAcpSessionFactory
             AttachTranscript(connection, transcriptSink);
             try
             {
-                using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-                timeoutCts.CancelAfter(HandshakeTimeout);
-                var handshakeCt = timeoutCts.Token;
                 JsonElement initializeResult;
                 try
                 {
-                    initializeResult = await connection.SendRequestAsync("initialize", AcpProtocol.InitializeParams(), handshakeCt).ConfigureAwait(false);
+                    using var initializeTimeout = CreateOperationTimeout(ct, _handshakeTimeout);
+                    initializeResult = await connection.SendRequestAsync("initialize", AcpProtocol.InitializeParams(), initializeTimeout.Token).ConfigureAwait(false);
                 }
                 catch (OperationCanceledException) when (!ct.IsCancellationRequested)
                 {
@@ -153,11 +162,18 @@ public sealed class AcpSessionService : IAcpSessionFactory
 
                     try
                     {
-                        await connection.SendRequestAsync("authenticate", AcpProtocol.AuthenticateParams(authMethodId), handshakeCt).ConfigureAwait(false);
+                        using var authenticateTimeout = CreateOperationTimeout(ct, _authenticationTimeout);
+                        _logger.LogInformation(
+                            "ACP-Session für Aufgabe {AufgabeId} erfordert Authentifizierung mit Methode {AuthMethod}; die Softwareschmiede wartet bis zu {AuthenticationTimeout} auf den interaktiven Abschluss.",
+                            workItemId, authMethodId, _authenticationTimeout);
+                        await connection.SendRequestAsync("authenticate", AcpProtocol.AuthenticateParams(authMethodId), authenticateTimeout.Token).ConfigureAwait(false);
                     }
                     catch (OperationCanceledException) when (!ct.IsCancellationRequested)
                     {
-                        throw CreateHandshakeFailure($"authenticate mit Methode '{authMethodId}' hat das Zeitlimit überschritten", process, stderr);
+                        throw CreateHandshakeFailure(
+                            $"authenticate mit Methode '{authMethodId}' hat das Zeitlimit von {FormatTimeout(_authenticationTimeout)} überschritten; die interaktive Anmeldung wurde nicht rechtzeitig abgeschlossen",
+                            process,
+                            stderr);
                     }
                     catch (Exception authException) when (authException is not OperationCanceledException)
                     {
@@ -181,12 +197,13 @@ public sealed class AcpSessionService : IAcpSessionFactory
                 {
                     try
                     {
+                        using var sessionCreateTimeout = CreateOperationTimeout(ct, _handshakeTimeout);
                         return await connection.SendRequestAsync(
                             sessionOperation,
                             useLoad
                                 ? AcpProtocol.SessionLoadParams(previousSessionId!, normalizedSpec.WorkingDirectory)
                                 : AcpProtocol.SessionNewParams(normalizedSpec.WorkingDirectory),
-                            handshakeCt).ConfigureAwait(false);
+                            sessionCreateTimeout.Token).ConfigureAwait(false);
                     }
                     catch (OperationCanceledException) when (!ct.IsCancellationRequested)
                     {
@@ -329,6 +346,19 @@ public sealed class AcpSessionService : IAcpSessionFactory
         {
         }
     }
+
+
+    private static CancellationTokenSource CreateOperationTimeout(CancellationToken ct, TimeSpan timeout)
+    {
+        var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeoutCts.CancelAfter(timeout);
+        return timeoutCts;
+    }
+
+    private static string FormatTimeout(TimeSpan timeout)
+        => timeout.TotalMinutes >= 1
+            ? $"{timeout.TotalMinutes:0.#} Minuten"
+            : $"{timeout.TotalSeconds:0.#} Sekunden";
 
     private static Process CreateProcess(AcpSessionSpec spec)
     {

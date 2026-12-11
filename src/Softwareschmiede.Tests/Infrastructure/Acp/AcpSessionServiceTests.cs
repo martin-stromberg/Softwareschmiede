@@ -155,6 +155,46 @@ public sealed class AcpSessionServiceTests
         }
     }
 
+    /// <summary>Eine langsame interaktive Anmeldung darf nicht am kurzen Timeout der technischen Handshake-Schritte scheitern.</summary>
+    [OsInterfaceFact]
+    public async Task StartAsync_SlowAuthentication_IsNotLimitedByHandshakeTimeout()
+    {
+        var service = new AcpSessionService(null, null, TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(6));
+        var transcript = new AcpTranscriptRecorder(Guid.NewGuid(), "Test");
+        var result = await service.StartAsync(Guid.NewGuid(), CreateSpec("auth-required", new Dictionary<string, string?>
+        {
+            ["ACP_TEST_AUTH_DELAY_MS"] = "2500",
+        }), transcriptSink: transcript, ct: TestContext.Current.CancellationToken);
+
+        try
+        {
+            result.Session.SessionId.Should().Be("acp-test-session-1");
+            transcript.GetRecording().Entries.Where(e => e.Direction == "out").Select(e => e.MethodOrType)
+                .Should().ContainInOrder("initialize", "session/new", "authenticate", "session/new");
+        }
+        finally
+        {
+            KillAndDispose(result);
+        }
+    }
+
+    /// <summary>Eine nicht abgeschlossene interaktive Anmeldung muss nach dem eigenen Auth-Timeout diagnostiziert scheitern.</summary>
+    [OsInterfaceFact]
+    public async Task StartAsync_AuthenticationTimeout_FailsWithDiagnostics()
+    {
+        var service = new AcpSessionService(null, null, TimeSpan.FromSeconds(2), TimeSpan.FromMilliseconds(500));
+        var act = async () => await service.StartAsync(Guid.NewGuid(), CreateSpec("auth-required", new Dictionary<string, string?>
+        {
+            ["ACP_TEST_AUTH_DELAY_MS"] = "1500",
+        }), ct: TestContext.Current.CancellationToken);
+
+        var assertion = await act.Should().ThrowAsync<InvalidOperationException>();
+        assertion.Which.Message.Should().Contain("[Acp-Diagnose]");
+        assertion.Which.Message.Should().Contain("authenticate");
+        assertion.Which.Message.Should().Contain("Zeitlimit");
+        assertion.Which.Message.Should().Contain("interaktive Anmeldung");
+    }
+
     /// <summary>Eine nicht unterstützte Protokollversion muss den Start diagnostiziert ablehnen.</summary>
     [OsInterfaceFact]
     public async Task StartAsync_ProtocolVersionMismatch_FailsWithDiagnostics()
