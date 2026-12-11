@@ -126,11 +126,31 @@ public sealed class AcpSessionService : IAcpSessionFactory
                 }
 
                 var authMethodId = initialize?.AuthMethods?
+                    .Where(method => method.IsProtocolDriven)
                     .Select(method => method.EffectiveId)
                     .FirstOrDefault(id => !string.IsNullOrWhiteSpace(id))
-                    ?? GetFirstAuthMethodId(initializeResult);
-                if (!string.IsNullOrWhiteSpace(authMethodId))
+                    ?? GetFirstProtocolDrivenAuthMethodId(initializeResult);
+                var agentName = initialize?.AgentInfo?.EffectiveName;
+                var agentVersion = initialize?.AgentInfo?.Version;
+                var canLoad = initialize?.AgentCapabilities?.LoadSession == true;
+                var useLoad = canLoad && !string.IsNullOrWhiteSpace(previousSessionId);
+                var sessionOperation = useLoad ? "session/load" : "session/new";
+
+                JsonElement sessionResult;
+                try
                 {
+                    sessionResult = await SendSessionCreateAsync().ConfigureAwait(false);
+                }
+                catch (AcpJsonRpcException ex) when (IsAuthenticationRequired(ex))
+                {
+                    if (string.IsNullOrWhiteSpace(authMethodId))
+                    {
+                        throw CreateHandshakeFailure(
+                            $"{sessionOperation} erfordert Authentifizierung, der Agent deklariert aber keine authenticate-fähige Methode",
+                            process,
+                            stderr);
+                    }
+
                     try
                     {
                         await connection.SendRequestAsync("authenticate", AcpProtocol.AuthenticateParams(authMethodId), handshakeCt).ConfigureAwait(false);
@@ -139,34 +159,43 @@ public sealed class AcpSessionService : IAcpSessionFactory
                     {
                         throw CreateHandshakeFailure($"authenticate mit Methode '{authMethodId}' hat das Zeitlimit überschritten", process, stderr);
                     }
-                    catch (Exception ex) when (ex is not OperationCanceledException)
+                    catch (Exception authException) when (authException is not OperationCanceledException)
                     {
-                        throw CreateHandshakeFailure($"authenticate mit Methode '{authMethodId}' fehlgeschlagen: {ex.Message}", process, stderr);
+                        throw CreateHandshakeFailure($"authenticate mit Methode '{authMethodId}' fehlgeschlagen: {authException.Message}", process, stderr);
+                    }
+
+                    try
+                    {
+                        sessionResult = await SendSessionCreateAsync().ConfigureAwait(false);
+                    }
+                    catch (AcpJsonRpcException retryException) when (IsAuthenticationRequired(retryException))
+                    {
+                        throw CreateHandshakeFailure(
+                            $"{sessionOperation} erfordert auch nach authenticate mit Methode '{authMethodId}' weiterhin Authentifizierung",
+                            process,
+                            stderr);
                     }
                 }
 
-                var agentName = initialize?.AgentInfo?.EffectiveName;
-                var agentVersion = initialize?.AgentInfo?.Version;
-                var canLoad = initialize?.AgentCapabilities?.LoadSession == true;
-                var useLoad = canLoad && !string.IsNullOrWhiteSpace(previousSessionId);
-
-                JsonElement sessionResult;
-                try
+                async Task<JsonElement> SendSessionCreateAsync()
                 {
-                    sessionResult = await connection.SendRequestAsync(
-                        useLoad ? "session/load" : "session/new",
-                        useLoad
-                            ? AcpProtocol.SessionLoadParams(previousSessionId!, normalizedSpec.WorkingDirectory)
-                            : AcpProtocol.SessionNewParams(normalizedSpec.WorkingDirectory),
-                        handshakeCt).ConfigureAwait(false);
-                }
-                catch (OperationCanceledException) when (!ct.IsCancellationRequested)
-                {
-                    throw CreateHandshakeFailure($"{(useLoad ? "session/load" : "session/new")} hat das Zeitlimit überschritten", process, stderr);
-                }
-                catch (Exception ex) when (ex is not OperationCanceledException)
-                {
-                    throw CreateHandshakeFailure($"{(useLoad ? "session/load" : "session/new")} fehlgeschlagen: {ex.Message}", process, stderr);
+                    try
+                    {
+                        return await connection.SendRequestAsync(
+                            sessionOperation,
+                            useLoad
+                                ? AcpProtocol.SessionLoadParams(previousSessionId!, normalizedSpec.WorkingDirectory)
+                                : AcpProtocol.SessionNewParams(normalizedSpec.WorkingDirectory),
+                            handshakeCt).ConfigureAwait(false);
+                    }
+                    catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+                    {
+                        throw CreateHandshakeFailure($"{sessionOperation} hat das Zeitlimit überschritten", process, stderr);
+                    }
+                    catch (Exception ex) when (ex is not OperationCanceledException && !IsAuthenticationRequired(ex))
+                    {
+                        throw CreateHandshakeFailure($"{sessionOperation} fehlgeschlagen: {ex.Message}", process, stderr);
+                    }
                 }
 
                 AcpProtocol.TryDeserialize<AcpSessionCreateResult>(sessionResult, out var sessionCreate);
@@ -242,7 +271,11 @@ public sealed class AcpSessionService : IAcpSessionFactory
         return $" | stderr: {text}";
     }
 
-    private static string? GetFirstAuthMethodId(JsonElement initializeResult)
+    private static bool IsAuthenticationRequired(Exception ex)
+        => ex is AcpJsonRpcException rpcException
+            && (rpcException.ErrorCode == -32000 || rpcException.Message.Contains("auth_required", StringComparison.OrdinalIgnoreCase));
+
+    private static string? GetFirstProtocolDrivenAuthMethodId(JsonElement initializeResult)
     {
         if (initializeResult.ValueKind != JsonValueKind.Object
             || !initializeResult.TryGetProperty("authMethods", out var methods)
@@ -255,6 +288,9 @@ public sealed class AcpSessionService : IAcpSessionFactory
         {
             if (method.ValueKind == JsonValueKind.String)
                 return method.GetString();
+            var type = AcpProtocol.GetString(method, "type");
+            if (!string.IsNullOrWhiteSpace(type) && !string.Equals(type, "agent", StringComparison.Ordinal))
+                continue;
             var id = AcpProtocol.GetString(method, "id", "methodId", "authMethodId");
             if (!string.IsNullOrWhiteSpace(id))
                 return id;
