@@ -496,3 +496,247 @@ Einträge zuerst), `GitHubStatusService.FilterAndMapDiscoveredRepositories`
 (Filter/Deduplizierung) — die Entscheidung für Vorrang der expliziten Liste
 stellt sicher, dass Betreiber eine Erkennung ergänzend aktivieren können,
 ohne die bestehende Anzeigereihenfolge zu verlieren.
+
+## Statistik-Adressierung über die numerische GitHub-Repository-Id
+
+**Beschreibung:** Die Statistikseite eines Repositories ist ausschließlich
+über die numerische GitHub-Repository-Id adressiert
+(`GET /repositories/{id}/statistics`, `id` als `long` geroutet). Owner und
+Name sind veränderliche Anzeige-Metadaten; bei einer Umbenennung entscheidet
+allein die numerische Id — die Route bleibt stabil.
+
+**Verhalten:**
+- `owner/repo`-Angaben aus der Konfiguration werden einmalig numerisch
+  aufgelöst; positive und negative Auflösungsergebnisse werden je 15 Minuten
+  gecacht (positive bewusst nicht länger, weil ein frei gewordener Name
+  später einem anderen Repository mit neuer Id gehören kann).
+- Unbekannte oder nicht auflösbare Ids erzeugen eine verständliche HTML-404 —
+  kein technischer Fehler und kein unzuverlässiger Link. Bereits bekannte
+  Repositories bleiben über ihre numerische Route erreichbar, auch wenn das
+  Repository auf GitHub inzwischen umbenannt oder entfernt wurde.
+
+**Umsetzung:** `RepositoryStatisticsEndpoints` (`{id:long}`-Constraint),
+`GitHubRepositoryIdentityResolver`,
+`GitHubRepositoryIdentityResolutionCache`.
+
+## Repository-Katalog: kumulativ-historisch, dedupliziert über die numerische Id
+
+**Beschreibung:** Als bekannt gilt jedes Repository, das über mindestens eine
+der sechs Erkennungsquellen eindeutig erkannt wurde: Konfiguration
+(`Configured`), automatische Erkennung (`AutoDiscovered`),
+GitHub-App-Installation (`AppInstallation`), signaturvalidiertes
+Webhook-Ereignis (`Webhook`), SCM-Ereignis (`ScmEvent`) oder App-Snapshot
+(`AppSnapshot`). „Einmal bekannt, immer bekannt" — der Katalog entfernt
+Einträge nicht automatisch.
+
+**Verhalten:**
+- Der Katalog upsertet atomar je numerischer `RepositoryId`: Die erste
+  Sichtung erzeugt den Eintrag, weitere Quellen setzen zusätzliche
+  Quellen-Flags (bitweise ODER) und aktualisieren den letzten
+  Sichtungszeitpunkt. Dieselbe numerische Id erscheint niemals doppelt —
+  auch nicht über unterschiedliche Erkennungswege oder alte/neue Namen nach
+  einer Umbenennung.
+- Kanonische Metadaten (vollständiger Name, URL, Erstellungszeitpunkt) werden
+  nur von vertrauenswürdigen API-/installationsbasierten Quellen übernommen.
+- Die Quellen-Flags bedeuten „über mindestens eine dieser Quellen jemals
+  eindeutig erkannt", nicht „aktuell von dieser Quelle getragen"; die UI
+  stellt sie als historische Erkennungsquellen dar.
+- Es gibt keine repositoryindividuelle ACL: Alle angemeldeten Benutzer beider
+  Stufen sehen alle erkannten Repositories. Nicht eindeutig zuordenbare
+  lokale Repository-Namen und nicht-`github.com`-Hosts erzeugen keinen
+  Katalogeintrag und damit keinen Statistik-Link.
+
+**Umsetzung:** `RepositoryCatalogService`, `GitHubRepositoryCatalogEntry`
+(`Sources`-Flags), `RepositoryCatalogBackgroundService` (einmaliger
+Webhook-Backfill plus 15-Minuten-Scan der Installations-/SCM-Bestände).
+
+## Pull-Request-Ausschluss aus allen Statistikgrößen
+
+**Beschreibung:** GitHub listet Pull Requests über die Issues-API mit; sie
+dürfen in keiner Statistikgröße als Issue mitgezählt werden.
+
+**Verhalten:** Einträge mit `pull_request`-Objekt in der REST-Antwort werden
+vor jeder Verarbeitung ausgeschlossen — sie verändern weder Issue-Stammdaten
+noch Kennzahlen, Monatswerte, Altersstruktur oder Trend. Im Fortschritt der
+Synchronisation werden sie als „übersprungene Pull Requests" separat
+ausgewiesen. Die Rohzählung der Paginierung erfolgt vor diesem Filter, damit
+eine volle Seite mit PR-Anteil nicht fälschlich als letzte Seite gilt.
+
+**Umsetzung:** `RepositoryStatisticsSyncRunner` (PR-Filter,
+`SkippedPullRequestCount`), abgesichert durch Tests.
+
+## Backlog als dokumentierte Näherung ohne exakte Wiedereröffnungen
+
+**Beschreibung:** Der Backlog wird aus den synchronisierten Stammdaten
+angenähert: `Backlog(t) = Anzahl Issues mit created_at ≤ t − Anzahl Issues
+mit closed_at ≤ t`.
+
+**Verhalten:**
+- Wiedereröffnungen sind in dieser Berechnung nicht exakt abbildbar: Ein
+  Issue, das zwischenzeitlich geschlossen und später wiedereröffnet wurde,
+  zählt rückblickend so, als wäre es seit seiner Erstellung durchgehend offen
+  gewesen (bis zu seiner letzten Schließung). Der historische Backlog kann
+  dadurch zu hoch ausfallen. Diese
+  Einschränkung ist eine bewusste, auf der Seite erkennbar gemachte
+  Näherung.
+- Negative Backlog-Werte zeigen unvollständig synchronisierte historische
+  Daten an, keine Berechnungsfehler.
+- Die Persistenz pflegt zusätzlich ereignisbasierte Zeilen (`opened`/`closed`,
+  als rekonstruiert markiert), damit eine spätere exakte ereignisbasierte
+  Berechnung ohne Neuentwurf möglich wird — die Berechnung selbst nutzt in
+  dieser Version weiterhin den Näherungsansatz.
+
+**Umsetzung:** `RepositoryStatisticsCalculator`,
+`GitHubRepositoryIssueEvent` (`IsReconstructed`).
+
+## Trendregel: rollierender 30-Tage-Vergleich mit 5-%-Schwelle und Mindestschwelle
+
+**Beschreibung:** Der Backlog-Trend vergleicht in lokaler Serverzeit:
+`delta = Backlog(heute) − Backlog(vor 30 Tagen)`;
+`Schwelle = max(1, aufgerundet(5 % des Backlogs vor 30 Tagen))`.
+
+**Verhalten:**
+- `delta ≥ Schwelle` → wachsend (rot), `delta ≤ −Schwelle` → schrumpfend
+  (grün), dazwischen → stabil (orange). Die Zustände sind zusätzlich textlich
+  („▲ Wachsend", „▼ Schrumpfend", „■ Stabil") unterscheidbar — Farbe ist nie
+  das einzige Merkmal.
+- Liegen weniger als 30, aber mindestens 7 Tage Historie vor, wird der
+  früheste vorhandene Stützpunkt verwendet und die verkürzte Historie
+  deutlich gekennzeichnet; die Trendwerte sind dann mit Vorsicht zu lesen.
+- Bei weniger als 7 Tagen Historie wird kein Trend berechnet, sondern ein
+  Hinweis angezeigt („Der Trend wird ab einer Historie von 7 Tagen
+  berechnet.").
+
+**Umsetzung:** `RepositoryStatisticsCalculator` mit injizierbarer Zeitquelle
+(deterministisch testbar), Darstellung in `RepositoryStatisticsPageComposer`.
+
+## Zeitbasis: lokale Serverzeit, zwölfmonatiges Kalenderfenster
+
+**Beschreibung:** Aggregationen, Monatsgrenzen, Altersklassen und
+Beschriftungen der Statistikseite gelten in lokaler Serverzeit; die Zeitzone
+bzw. der lokale Zeitwert ist auf der Seite erkennbar.
+
+**Verhalten:**
+- Die Aufgabenentwicklung umfasst die letzten zwölf Kalendermonate inklusive
+  des aktuellen, der als laufend/unvollständig gekennzeichnet ist.
+- Die Altersstruktur nutzt vier überschneidungsfreie Klassen: 0–7 Tage,
+  8–30 Tage, 31–90 Tage, älter als 90 Tage.
+- Interne Scan-Zeitmarken liegen dagegen in der GitHub-Zeitdomäne (HTTP-`Date`-
+  Header der GitHub-Metadatenantwort), damit eine falsche Serveruhr das
+  Scanfenster nicht verfälscht — diese technische Zeitbasis betrifft nur die
+  Synchronisation, nicht die Anzeige.
+
+**Umsetzung:** `RepositoryStatisticsCalculator` (lokale Monatsgrenzen),
+`RepositoryStatisticsSyncRunner` (`ScanThroughUtc` aus GitHub-`Date` bzw.
+konservativem lokalem Fallback).
+
+## Frischefenster und bedarfsgesteuerte Aktualisierung
+
+**Beschreibung:** Es gibt keinen Timer, der Repositories unaufgefordert
+durchsucht. Ein Seitenaufruf löst die Synchronisation nur aus, wenn kein
+erfolgreicher Stand vorliegt oder der letzte Datenstand älter ist als das
+Frischefenster (`RepositoryStatistics:FreshnessMinutes`, Default 60 Minuten).
+
+**Verhalten:**
+- Bei frischem Datenstand verursacht ein Seitenaufruf keinen einzigen
+  GitHub-Abruf.
+- Bei fehlendem oder veraltetem Stand wird genau ein fachlich passender Scan
+  angestoßen — typischerweise ein inkrementeller; ein vollständiger Scan
+  erfolgt als Erstscan und beim fälligen Bestandsabgleich.
+- Die manuelle Aktualisierung (POST über **Jetzt aktualisieren**) startet
+  denselben fachlich passenden Scan, bleibt serialisiert und respektiert den
+  Wiederanlaufzeitpunkt nach Drosselung.
+
+**Umsetzung:** `RepositoryStatisticsSyncRequestService`,
+`RepositoryStatisticsEndpoints`.
+
+## Serialisierung: genau ein Scan je Repository
+
+**Beschreibung:** Parallele oder mehrfache Aktualisierungen desselben
+Repositories werden verhindert — die SQLite-Sync-Tabelle ist die einzige
+maßgebliche Warteschlange, eine atomare befristete Lease serialisiert die
+Verarbeitung.
+
+**Verhalten:**
+- Beliebig viele parallele Seitenaufrufe und manuelle Aktualisierungen
+  erzeugen genau einen Hintergrundlauf; ein manueller Refresh während eines
+  Laufs meldet verständlich „bereits aktiv".
+- Die Verarbeitung verschiedener Repositories erfolgt sequenziell durch einen
+  einzelnen Hintergrund-Worker — bewusst einfach serialisiert, um
+  Rate-Limits und die SQLite-Datenbank zu schonen.
+- Unterbricht ein Seiten- oder Zeitbudget den Lauf (kein Fehler), wird er
+  kontrolliert wieder eingereiht und später fortgesetzt; ein Server-Neustart
+  verliert keine Daten, weil jede verarbeitete Seite einzeln dauerhaft
+  gespeichert ist und die Fortsetzung sich an der letzten gespeicherten
+  Position neu verankert statt blind die alte Seitenzahl zu verwenden.
+
+**Umsetzung:** `RepositoryStatisticsSyncBackgroundService`,
+`GitHubRepositoryStatisticsSyncState` (Lease, Fortschrittsmarken),
+`RepositoryStatisticsSyncRunner` (Neuverankerung über `ResumeAnchorUtc`).
+
+## Retry und Backoff: persistenter Wiederanlaufzeitpunkt
+
+**Beschreibung:** Vorübergehende Fehler führen zu automatischen Wiederholungen
+mit exponentiellem Backoff (`RetryBaseSeconds` 60 bis `RetryMaxSeconds` 3600);
+Rate-Limits zu einem von GitHub vorgegebenen Wiederanlaufzeitpunkt.
+
+**Verhalten:**
+- Bei Rate-Limit-Antworten gewinnen `Retry-After`/`X-RateLimit-Reset` (plus
+  Sicherheitsabstand) gegenüber dem exponentiellen Backoff. Vor dem
+  persistierten Wiederanlaufzeitpunkt startet **kein** GitHub-Request —
+  auch nicht durch die manuelle Aktualisierung; die Schaltfläche ist dann
+  gesperrt und nennt den frühestmöglichen Zeitpunkt.
+- Authentifizierungs- und Nicht-gefunden-Fehler sind terminal: Die
+  Aktualisierung wird nicht automatisch wiederholt, die Seite verlangt einen
+  manuellen neuen Versuch.
+- Läufe ohne jeden Fortschritt werden nach `MaxNoProgressFailures` (Default 8)
+  als endgültig fehlgeschlagen markiert; jede erfolgreich verarbeitete Seite
+  setzt diesen Zähler zurück.
+- Bereits synchronisierte Daten gehen bei keinem Fehler verloren — Fehler,
+  Wiederanlauf und Fortschritt werden auf der Seite in deutschen,
+  tokenfreien Texten dargestellt; Tokens, Authorization-Header und
+  Response-Bodies erscheinen niemals in HTML, Logs oder Fehlermeldungen.
+
+**Umsetzung:** `RepositoryStatisticsSyncRunner` (Fehlerklassifikation),
+`GitHubRepositoryStatisticsSyncState` (`NextRetryUtc`, `LastError`).
+
+## Löschung nur nach direkter Einzelverifikation
+
+**Beschreibung:** Lokale Issue-Stammdaten werden niemals allein deshalb
+gelöscht, weil sie in einer Scan-Seite fehlen — Scan-Lücken durch mutierende
+Paginierung sind kein Löschbeweis.
+
+**Verhalten:** Am Ende eines vollständigen Scans werden Löschkandidaten
+einzeln direkt bei GitHub geprüft: HTTP 200 erhält den Datensatz, nur ein
+eindeutiges 404/410 entfernt ihn; 403/429 oder eine fehlgeschlagene
+Repository-Metadatenprüfung zählen nicht als Löschbeweis. Das
+Verifikationsbudget je Full-Scan ist begrenzt
+(`MaxDeletionVerificationsPerFullScan`, Default 50).
+
+**Umsetzung:** `RepositoryStatisticsSyncRunner` (Einzelverifikation über
+`GetIssueByNumberAsync`), `GitHubRepositoryStatisticsApiClient`.
+
+## Credential-Auswahl: Installation → PAT → anonym, fest je Scan
+
+**Beschreibung:** Der GitHub-Zugriff der Statistik wählt zu Scanbeginn
+einmalig eine Zugangsdaten-Identität: zuerst GitHub-App-Installationen mit
+bekannter Repository-Zuordnung (sortiert nach Anbindung/Installation), dann
+das konfigurierte `GitHub:Token` (PAT), zuletzt anonymer öffentlicher Zugriff.
+
+**Verhalten:**
+- Ein Kandidat gilt erst als verwendbar, wenn sowohl die Repository-Metadaten
+  lesbar sind als auch eine leichte Issues-Endpunkt-Probe erfolgreich
+  antwortet — eine App-Installation kann Metadaten ohne `Issues:read` lesen
+  und wäre sonst falsch gewählt.
+- Während eines Scans wird die Credential-Identität nicht gewechselt; ein
+  kurz vor Ablauf stehendes Installations-Token wird innerhalb derselben
+  Installation erneuert statt auf PAT/anonym zu fallen.
+- Anonyme Aufrufe enthalten nachweislich keinen Authorization-Header.
+- Für private Repositories ist eine GitHub-App-Installation mit `Issues:read`
+  oder ein PAT mit passendem Scope erforderlich; öffentliche Repositories
+  funktionieren auch anonym mit den bekannten engen Rate-Limits.
+
+**Umsetzung:** `GitHubStatisticsAccessService` (Credential-Matrix),
+`GitHubRepositoryStatisticsApiClient` (explizite Authorization je Request,
+kein statischer Default im `github-statistics`-HttpClient),
+`GitHubInstallationTokenCache`.

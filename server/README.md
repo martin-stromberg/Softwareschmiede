@@ -23,6 +23,8 @@ Identity + SQLite).
 | `/api/admin/github-apps` | Maschinelle Verwaltung der GitHub-App-Anbindungen (CRUD + Status, JSON; keine Server-UI) | Relay-Token (`Authorization: Bearer …`) |
 | `POST /api/github-apps/{id}/webhook` | Öffentlicher Empfang von GitHub-Webhooks einer konkreten Anbindung | anonym, ausschließlich HMAC-Signatur `X-Hub-Signature-256` |
 | `/api/scm/work-orders/v1` | Versionierte HTTP-Pull-Abholung und Statusrückmeldung von SCM-Arbeitsaufträgen | Relay-Token (`Authorization: Bearer …` oder `access_token`-Query) |
+| `GET /repositories/{id}/statistics` | HTML-Statistikseite eines GitHub-Repositories (Kennzahlen, Trend, Aufgabenentwicklung und Altersstruktur als inline SVG); `{id}` ist die numerische GitHub-Repository-Id; unbekannte Ids liefern eine verständliche HTML-404 | Anmeldung (beide Stufen) |
+| `POST /repositories/{id}/statistics/refresh` | Manuelle Aktualisierung der Repository-Statistik (PRG-Redirect zurück auf die Statistikseite; überbrückt das Frischefenster, erzwingt aber keinen Full-Scan und respektiert Serialisierung sowie den persistierten Wiederanlaufzeitpunkt nach Rate-Limits/Fehlern) | Anmeldung (beide Stufen) + Antiforgery |
 
 ## Erststart (Setup)
 
@@ -113,6 +115,16 @@ erzeugt (kein Dev-Fallback mehr).
 | `Data` | `DatabasePath` | Interner Override für den SQLite-Pfad (Default `<ContentRoot>/data/statusserver.db`); primär für Tests gedacht |
 | `Data` | `SecretsDirectory` | Verzeichnis des verschlüsselten SecretStorage (Default `<Verzeichnis der StatusServer-DB>/secrets`, also regulär `<ContentRoot>/data/secrets`) |
 | `SecretStorage` | `MasterKey` | Base64-kodierter 32-Byte-AES-256-Schlüssel; **produktiv zwingend erforderlich** — ohne ihn scheitert der Serverstart. Nur in der Development-Umgebung darf stattdessen `master.key` im Secrets-Verzeichnis erzeugt/gelesen werden |
+| `RepositoryStatistics` | `FreshnessMinutes` | Frischefenster der On-Demand-Auslösung in Minuten (Default 60) |
+| `RepositoryStatistics` | `ScanOverlapMinutes` | Überlappung inkrementeller Scans gegen Uhren-/Leserennen (Default 5) |
+| `RepositoryStatistics` | `CatchUpMinIntervalMinutes` | Mindestabstand automatisch verketteter Catch-up-Läufe als API-Schutzventil (Default 15) |
+| `RepositoryStatistics` | `ClockSkewSafetySeconds` | Konservativer Sicherheitsabstand der Scan-Obergrenze ohne verwertbaren GitHub-`Date`-Header (Default 60) |
+| `RepositoryStatistics` | `FullReconciliationIntervalHours` | Rhythmus vollständiger Bestandsabgleiche bei anfallenden Aktualisierungen (Default 24) |
+| `RepositoryStatistics` | `PageSize`, `LeaseMinutes`, `WorkerPollSeconds`, `MaxPagesPerActivation`, `MaxActivationSeconds`, `MaxDeletionVerificationsPerFullScan`, `RetryBaseSeconds`, `RetryMaxSeconds`, `MaxNoProgressFailures` | Scan-/Lease-/Backoff-Budgets der Synchronisation (Defaults siehe `appsettings.json`) |
+| `RepositoryStatistics` | `CatalogHostedServiceEnabled` | Katalog-Backfill/Scan-Hintergrunddienst (Default `true`; Testabschaltung) |
+| `RepositoryStatistics` | `SyncWorkerEnabled` | Hintergrund-Sync-Worker (Default `true`; Testabschaltung) |
+| `RepositoryStatistics` | `ApiBaseUrl` | Interner Test-/Diagnose-Override der GitHub-API-Basisadresse des `github-statistics`-Clients; keine zugesicherte GitHub-Enterprise-Unterstützung |
+| `GitHub` | `ApiBaseUrl` | Interner Test-/Diagnose-Override nur für den read-only `github-status`-Client; keine zugesicherte GitHub-Enterprise-Unterstützung |
 | (top-level) | `PathBase` | Optionaler URL-Unterpfad-Präfix für den Betrieb hinter einem pfadbasierten Reverse Proxy (z. B. `/status` statt eigener Subdomain/Domain-Root); Default leer = unverändertes Verhalten. Siehe Abschnitt „PathBase-Betrieb" unten. |
 
 Die früheren Einträge `Relay:Tokens`, `Relay:DevToken`, `Page:Username` und
@@ -404,6 +416,83 @@ Speicher abrufbar — installationsbezogen (`GetInstallationsAsync`/
 3. Rotation: neues Token anlegen und in der App umstellen, danach das alte Token
    widerrufen. App-Instanzen, die weiterhin das widerrufene Token senden, werden
    vom Hub abgelehnt und melden den Fehler in den App-Einstellungen.
+
+## Repository-Issue-Statistiken
+
+Der Server erhebt auf Knopfdruck bzw. bedarfsgesteuert Issue-Statistiken je
+GitHub-Repository: offene/geschlossene Zähler, durchschnittliche und mediane
+Bearbeitungszeit, Backlog-Trend, die Aufgabenentwicklung der letzten zwölf Monate
+(neue/geschlossene Issues und Backlog-Verlauf) sowie die Altersstruktur offener
+Issues. Pull Requests werden anhand des `pull_request`-Objekts der REST-Antworten
+nachweislich aus allen Statistikgrößen ausgeschlossen.
+
+**Repository-Katalog.** Welche Repositories überhaupt eine Statistik besitzen,
+entscheidet der kumulativ-historische Repository-Katalog: einmal über eine der
+sechs Erkennungsquellen eindeutig bekannte Repositories bleiben dauerhaft bekannt
+(„einmal bekannt, immer bekannt"). Die Erkennungsquellen sind: statische
+Konfiguration, automatische Repository-Erkennung, GitHub-App-Installationen,
+signaturvalidierte Webhook-Ereignisse (inklusive einmaligem Backfill historischer
+Deliverys), SCM-Ereignisse mit `Host=github.com` und numerischer Repository-Id
+sowie eindeutige GitHub-URLs in den App-Snapshots. Bei Umbenennungen entscheidet
+ausschließlich die numerische GitHub-Repository-Id; die Statistik-Route
+`/repositories/{id}/statistics` bleibt dadurch stabil. Ein entferntes oder nicht
+mehr erkanntes Repository kann daher weiterhin mit Namen und letztem Datenstand
+sichtbar sein — die Erkennungsquellen werden in der UI als historische Angaben
+dargestellt. In Version 1 gibt es keine repositoryindividuelle ACL: alle
+angemeldeten Benutzer (beide Stufen) sehen alle erkannten Repositories.
+
+**On-Demand-Kostensemantik.** Es gibt keinen eigenständigen Timer, der
+Repositories unaufgefordert durchsucht. Die Erstbefüllung und Aktualisierungen
+werden durch den Seitenaufruf (bedarfsweise, mit Frischefenster) oder die
+manuelle Aktualisierung ausgelöst und laufen im Hintergrund-Worker — der erste
+Response der Statistikseite kommt daher regelmäßig vor Abschluss der Befüllung
+und zeigt den persistenten Fortschritt (Schritt, Seitenzahl, verarbeitete Issues,
+übersprungene Pull Requests, Löschprüfungszähler). Ein erneuter Seitenaufruf
+innerhalb der Frische verursacht keinen zusätzlichen GitHub-Abruf. Full-Scans
+(`sort=created`, ohne `since`) erfolgen als Erstscan und bei fälliger
+Reconciliation; alle übrigen Aktualisierungen sind inkrementell
+(`sort=updated` mit `since=Watermark−ScanOverlapMinutes`).
+
+**Korrektheitsgarantien der Synchronisation.** Die SQLite-Sync-Tabelle ist die
+einzige maßgebliche Queue; die atomare Lease serialisiert die Verarbeitung.
+Scans laufen mit fester zeitlicher Obergrenze in der GitHub-Zeitdomäne
+(HTTP-`Date`-Header der prüfenden Metadatenantwort), sind in Seitentransaktionen
+fortschreibend persistiert und werden nach Unterbrechungen über eine binäre
+Neuverankerung anhand des letzten committed Sortierschlüssels fortgesetzt.
+Lokale Issue-Zeilen werden niemals allein aufgrund von Scan-Lücken gelöscht —
+der einzige destruktive Pfad ist die direkte 404/410-Einzelverifikation am Ende
+eines Full-Scans, begrenzt durch das Verifikationsbudget. Rate-Limits führen zu
+einem persistenten Wiederanlaufzeitpunkt (`Retry-After`/`X-RateLimit-Reset` plus
+Sicherheitsabstand), Netzwerk-/Serverfehler zu exponentiellem Backoff;
+Authentifizierungs-/Nicht-gefunden-Fehler sind terminal. Vor dem
+Wiederanlaufzeitpunkt startet weder ein automatischer noch ein manueller
+Auslöser einen GitHub-Request. Lange Scans stoßen nach Abschluss automatisch
+eine inkrementelle Catch-up-Runde an.
+
+**Credential-Verhalten.** Die Credential-Auswahl erfolgt einmalig zu Scanbeginn:
+zuerst GitHub-App-Installationen mit bekannter Zuordnung (sortiert nach
+Connection/Installation), dann das normalisierte `GitHub:Token` (PAT), zuletzt
+anonymer öffentlicher Zugriff. Ein Kandidat gilt erst als verwendbar, wenn
+sowohl die Repository-Metadaten lesbar sind als auch eine leichte
+Issues-Endpunkt-Probe valides 200-JSON liefert — GitHub-App-Installationen
+können Metadaten über die implizite `Metadata:read`-Berechtigung ohne
+`Issues:read` lesen. Während eines Scans wird die Credential-Identität nicht
+gewechselt; Installationstokens werden bei drohendem Ablauf bzw. 401 innerhalb
+derselben Connection/Installation erneuert. Tokens, Authorization-Header und
+Response-Bodies erscheinen niemals in Exceptions, Logs oder HTML. Für private
+Repositories wird eine GitHub-App-Installation mit `Issues:read` oder ein PAT
+mit passendem Scope benötigt; öffentliche Repositories funktionieren auch anonym
+(mit den bekannten engen Rate-Limits).
+
+**Zeitbasis.** Alle Aggregationen, Monatsgrenzen, Altersklassen und Beschriftungen
+werden in lokaler Serverzeit berechnet (`TimeZoneInfo.Local` des
+Serverprozesses); Zeitzone und aktueller Offset sind auf der Statistikseite
+sichtbar eingeblendet. Betreiber, die eine bestimmte Zeitzone wünschen, steuern
+sie über die Zeitzonen-Einstellung des Serverprozesses (unter Linux z. B. über
+die Umgebungsvariable `TZ`).
+
+Die vertiefte Anwender- und Betreiberdokumentation (Beschreibung, Abläufe,
+Datenmodell, Fehlerbehebung) liegt unter `docs/help/status-webseite/`.
 
 ## Automatische Updates
 

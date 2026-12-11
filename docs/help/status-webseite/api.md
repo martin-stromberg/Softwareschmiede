@@ -16,7 +16,7 @@ HTML-Formulare.
 
 | Bereich | Mechanismus |
 |---------|-------------|
-| `/`, `/status.json`, `/profile`, `/logout`, `/admin/*` | Identity-Anwendungs-Cookie (Policy `PageAccess` = Rollen `Administration` oder `Ueberwacher`; `/admin/*` zusätzlich Policy `AdminOnly`) |
+| `/`, `/status.json`, `/profile`, `/logout`, `/admin/*`, `/repositories/{id}/statistics` | Identity-Anwendungs-Cookie (Policy `PageAccess` = Rollen `Administration` oder `Ueberwacher`; `/admin/*` zusätzlich Policy `AdminOnly`) |
 | `/relay` (SignalR-Hub) | Relay-Token im Query-Parameter `access_token`, bei Nicht-WebSocket-Transporten als `Authorization: Bearer <token>` — geprüft gegen die Datenbank (SHA-256-Hash, nicht widerrufen) |
 | `/api/admin/github-apps` | Relay-Token ausschließlich als `Authorization: Bearer <token>` — gleiche Hash-/Widerrufsprüfung; Query-Tokens werden hier nicht akzeptiert |
 | `/api/scm/work-orders/v1/*` | Relay-Token als `Authorization: Bearer <token>` oder wie am Relay als `access_token`-Query — gleiche Hash-/Widerrufsprüfung, kein Identity-Cookie und kein Antiforgery |
@@ -86,6 +86,71 @@ exakt die bisherige Form ohne dieses Feld zurückgegeben.
 | `fetchedUtc` | ISO-8601-UTC oder `null` | Konservativ ältester Datenstand aller verwendeten Erkennungs-Seiten; `null`, wenn noch nie eine Seite erfolgreich war |
 | `error` | string? | Verständlicher deutscher Fehler-/Konfigurationstext; `null` = kein aktueller Fehler. Kann trotz verwendeter (veralteter) Daten gesetzt sein |
 | `errorUtc` | ISO-8601-UTC oder `null` | Zeitpunkt des letzten Erkennungsfehlers; `null`, wenn `error` `null` ist |
+
+### `GET /repositories/{id}/statistics`
+
+**Beschreibung:** Server-gerenderte HTML-Statistikseite eines einzelnen
+GitHub-Repositories. `{id}` ist die **numerische GitHub-Repository-Id**
+(`long`-Routenconstraint), nicht `owner/name` — dadurch bleibt die Route bei
+Repository-Umbenennungen stabil. Die Seite enthält die fünf Kennzahlen
+(offene/geschlossene Issues, durchschnittliche und mediane Bearbeitungszeit,
+Backlog-Trend), die Diagramme Aufgabenentwicklung (zwölf Monate, laufender
+Monat gekennzeichnet) und Altersstruktur als inline eingebettetes SVG ohne
+JavaScript, den Datenstand (letzte erfolgreiche Aktualisierung, Stand der
+Issue-Daten, lokale Serverzeitzone), Hinweise auf veraltete/unvollständige
+Daten, Fehler- und Retry-Zustände mit frühestmöglichem Wiederanlaufzeitpunkt
+sowie während laufender Synchronisation den persistenten Fortschritt.
+Die Seite erneuert sich während eines aktiven Laufs selbst (Meta-Refresh
+ohne JavaScript) und bei einer Drosselungs-Pause einmalig zum frühesten
+Wiederanlaufzeitpunkt; nach Abschluss oder endgültigem Fehlschlag findet
+kein automatischer Refresh mehr statt. Pull Requests sind aus allen Größen
+ausgeschlossen.
+
+**Authentifizierung:** Cookie, Policy `PageAccess` (beide Stufen).
+Nicht authentifizierte Aufrufe werden wie bei den übrigen Seiten auf
+`/login` bzw. `/register` umgeleitet.
+
+**Nebenwirkung (On-Demand):** Liegt kein erfolgreicher Datenstand vor oder
+ist er älter als `RepositoryStatistics:FreshnessMinutes` (Default
+60 Minuten), reiht der Aufruf genau einen Hintergrund-Scan ein und antwortet
+sofort mit dem Fortschrittszustand — der erste Response wartet nicht auf die
+GitHub-Synchronisation. Bei frischem Stand verursacht der Aufruf keinen
+GitHub-Abruf.
+
+**Fehler:** Unbekannte oder nicht erreichbare numerische Ids liefern eine
+verständliche HTML-Seite mit Status **404** („Repository unbekannt") — kein
+500er. Vor der 404-Entscheidung wird der Katalog einmalig best-effort
+aufgefrischt; Fehler dieser Auffrischung führen nicht zu einem Fehlerstatus
+der Seite.
+
+### `POST /repositories/{id}/statistics/refresh`
+
+**Beschreibung:** Manuelle Aktualisierung derselben Repository-Statistik aus
+dem HTML-Formular **Jetzt aktualisieren**. Startet denselben fachlich
+passenden Scan (typischerweise inkrementell), bleibt gegenüber laufenden
+Läufen serialisiert und respektiert den persistierten
+Wiederanlaufzeitpunkt nach Drosselung — vor `NextRetryUtc` wird auch durch
+diesen Endpunkt kein GitHub-Request ausgelöst.
+
+**Authentifizierung:** Cookie, Policy `PageAccess`, zusätzlich
+**Antiforgery**-Validierung wie bei allen POST-Formularen; ungültige oder
+abgelaufene Formulare erhalten die bestehende verständliche 400-Seite, ohne
+dass etwas gestartet wird.
+
+**Rückgabe:** Post/Redirect/Get — Redirect auf
+`/repositories/{id}/statistics`, bei Ergebnis mit verständlichem
+Nachrichtenschlüssel in der Query (Aktualisierung eingereiht / bereits aktiv
+/ frühestens ab einem Zeitpunkt möglich). Bei unbekannter numerischer Id
+antwortet der Endpunkt mit der verständlichen HTML-404 statt eines
+kommentarlosen Redirects.
+
+### Keine öffentliche Statistik-API
+
+Es existiert bewusst **keine** maschinelle/öffentliche API für die
+Statistikdaten: `GET /status.json` bleibt unverändert ohne Statistikwerte,
+und es gibt weder JSON-Endpunkte noch einen Export der Kennzahlen, Diagramme
+oder Zeitreihen. Die Statistik ist ausschließlich die server-gerenderte
+HTML-Ansicht für angemeldete Benutzer.
 
 ### `POST /relay` (SignalR-Hub `StatusRelayHub`)
 

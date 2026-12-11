@@ -154,7 +154,75 @@ Der Status-Server kann sich aus den GitHub-Releases selbst aktualisieren.
 > die Update-Prüfung bleibt dann wirkungslos; einmal ein aktuelles Paket
 > installieren (siehe [Fehlerbehebung](troubleshooting.md)).
 
-### 10. Abmelden
+### 10. Repository-Statistik aufrufen und aktualisieren
+
+Die Issue-Statistik eines GitHub-Repositories erreichst du über einen
+Statistik-Link im Repository-Kontext — es gibt keinen eigenen
+Hauptnavigations-Eintrag:
+
+1. Öffne die Status-Übersicht. Im **GitHub**-Bereich eines Repositories
+   findest du den Link **Issue-Statistik**; im Abschnitt
+   **Repository-Statistiken** weiter unten sind alle bekannten Repositories
+   mit einem eigenen Statistik-Link gelistet. In der Aufgaben-Tabelle und im
+   SCM-Ereignis-Feed erscheinen außerdem kleine **Statistik**-Links, soweit
+   das betreffende Repository dort eindeutig erkannt ist.
+2. Folge dem Link. Die Adresse enthält die numerische GitHub-Repository-Id
+   (z. B. `/repositories/123456789/statistics`) und bleibt auch dann gültig,
+   wenn das Repository auf GitHub umbenannt wird.
+3. **Erste Befüllung:** Liegt noch kein Datenstand vor, startet der Server
+   die Synchronisation im Hintergrund. Die Seite zeigt den Fortschritt
+   (Schritt, verarbeitete Seiten und Issues, übersprungene Pull Requests)
+   und lädt sich selbst regelmäßig neu — du musst nichts weiter tun und
+   kannst die Seite auch zwischendurch verlassen; die Befüllung läuft auf
+   dem Server weiter. Bei großen Repositories kann die erste Befüllung
+   entsprechend dauern.
+4. Nach Abschluss zeigt dieselbe Seite die fünf **Kennzahlen** (offene
+   Issues, geschlossene Issues, durchschnittliche Bearbeitungszeit, Median
+   der Bearbeitungszeit, Backlog-Trend) sowie die beiden Diagramme
+   **Aufgabenentwicklung** (neue/geschlossene Issues und Backlog der
+   letzten zwölf Monate; der laufende Monat ist als unvollständig
+   gekennzeichnet) und **Altersstruktur offener Issues** (vier Altersklassen).
+   Pull Requests werden in allen Werten nicht mitgezählt.
+5. **Trend lesen:** Der Backlog-Trend vergleicht den heutigen Backlog mit
+   dem Stand vor 30 Tagen und ist farblich **und** als Text unterscheidbar:
+   „▲ Wachsend" (rot), „▼ Schrumpfend" (grün) oder „■ Stabil" (orange).
+   Kleinere Schwankungen unterhalb der angezeigten Schwelle gelten als
+   stabil. Liegen erst 7 bis 29 Tage Historie vor, ist die verkürzte
+   Historie ausdrücklich gekennzeichnet; darunter steht statt eines Trends
+   ein Hinweis.
+6. **Datenstand prüfen:** Über den Kennzahlen steht der Zeitpunkt der letzten
+   erfolgreichen Aktualisierung und der Stand der zugrunde liegenden
+   Issue-Daten; die verwendete Zeitzone (lokale Serverzeit) ist auf der Seite
+   genannt. Ein Hinweis meldet veraltete oder unvollständige Daten.
+7. **Manuell aktualisieren:** Klicke **Jetzt aktualisieren**, um die Daten
+   unabhängig vom automatischen Stundenrhythmus zu erneuern — die Seite
+   wird neu geladen und zeigt anschließend Fortschritt oder Ergebnis. Läuft
+   bereits eine Aktualisierung oder ist sie wegen einer GitHub-Drosselung
+   vorübergehend gesperrt, ist die Schaltfläche deaktiviert und nennt den
+   Grund bzw. den frühestmöglichen Zeitpunkt; ein erneuter Versuch vor
+   diesem Zeitpunkt ist nicht möglich.
+8. **Fehlerzustände einordnen:** Schlägt ein Versuch fehl, bleibt der letzte
+   erfolgreiche Datenstand sichtbar und die Seite nennt den Fehlerzeitpunkt.
+   Vorübergehende Fehler (Netzwerk, GitHub-Störung, Drosselung) wiederholt
+   der Server automatisch — „Sie müssen nichts weiter veranlassen". Erst
+   eine endgültig fehlgeschlagene Aktualisierung erfordert einen manuellen
+   neuen Versuch über **Jetzt aktualisieren**.
+
+> **Hinweis:** Der Backlog-Verlauf ist eine Näherung — **Wiedereröffnungen**
+> können nicht exakt abgebildet werden. Ein Issue, das zwischenzeitlich
+> geschlossen und später wiedereröffnet wurde, zählt in der Rückschau so,
+> als wäre es seit seiner Erstellung durchgehend offen gewesen. Die Seite
+> weist selbst auf diese Einschränkung hin.
+
+> **Hinweis:** Ein erneuter Seitenaufruf innerhalb von etwa einer Stunde
+> löst keine neue GitHub-Abfrage aus — die Statistik wird nur dann im
+> Hintergrund aktualisiert, wenn der vorhandene Datenstand fehlt oder
+> veraltet ist. Negative Backlog-Werte oder Sprünge direkt nach der
+> Erstbefüllung zeigen an, dass historische Daten noch nicht vollständig
+> synchronisiert sind; sie korrigieren sich mit den nächsten
+> Aktualisierungen.
+
+### 11. Abmelden
 
 Klicke in der Kopfzeile rechts auf **Abmelden** — die Anmeldung endet und die
 Anmeldeseite erscheint.

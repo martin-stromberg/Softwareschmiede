@@ -15,7 +15,7 @@ partial class StatusServerDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261205150426_ScmWorkOrderEventVersionKeys";
+    public override string LastMigrationId => "20261211080133_RepositoryIssueStatistics";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -349,6 +349,350 @@ partial class StatusServerDbContextModelSnapshot : ModelSnapshot
                 b.ToTable("GitHubReconciliationCheckpoints");
             });
 
+        modelBuilder.Entity("Softwareschmiede.StatusServer.Data.GitHubRepositoryCatalogEntry", b =>
+            {
+                b.Property<long>("RepositoryId")
+                    .HasColumnType("INTEGER");
+
+                b.Property<long>("FirstSeenUtc")
+                    .HasColumnType("INTEGER");
+
+                b.Property<string>("FullName")
+                    .IsRequired()
+                    .HasMaxLength(300)
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("FullNameNormalized")
+                    .IsRequired()
+                    .HasMaxLength(300)
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("HtmlUrl")
+                    .HasMaxLength(1000)
+                    .HasColumnType("TEXT");
+
+                b.Property<long>("LastSeenUtc")
+                    .HasColumnType("INTEGER");
+
+                b.Property<string>("Name")
+                    .IsRequired()
+                    .HasMaxLength(200)
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("Owner")
+                    .IsRequired()
+                    .HasMaxLength(200)
+                    .HasColumnType("TEXT");
+
+                b.Property<long?>("RepositoryCreatedUtc")
+                    .HasColumnType("INTEGER");
+
+                b.Property<int>("Sources")
+                    .HasColumnType("INTEGER");
+
+                b.Property<long>("UpdatedUtc")
+                    .HasColumnType("INTEGER");
+
+                b.HasKey("RepositoryId");
+
+                b.HasIndex("FullNameNormalized");
+
+                b.HasIndex("Sources");
+
+                b.ToTable("GitHubRepositoryCatalogEntries");
+            });
+
+        modelBuilder.Entity("Softwareschmiede.StatusServer.Data.GitHubRepositoryIssue", b =>
+            {
+                b.Property<long>("RepositoryId")
+                    .HasColumnType("INTEGER");
+
+                b.Property<long>("Number")
+                    .HasColumnType("INTEGER");
+
+                b.Property<long?>("ClosedUtc")
+                    .HasColumnType("INTEGER");
+
+                b.Property<long>("CreatedUtc")
+                    .HasColumnType("INTEGER");
+
+                b.Property<long>("FirstSeenUtc")
+                    .HasColumnType("INTEGER");
+
+                b.Property<long>("IssueId")
+                    .HasColumnType("INTEGER");
+
+                b.Property<long>("LastSeenUtc")
+                    .HasColumnType("INTEGER");
+
+                b.Property<string>("State")
+                    .IsRequired()
+                    .HasMaxLength(16)
+                    .HasColumnType("TEXT");
+
+                b.Property<long>("UpdatedUtc")
+                    .HasColumnType("INTEGER");
+
+                b.HasKey("RepositoryId", "Number");
+
+                b.HasIndex("RepositoryId", "ClosedUtc");
+
+                b.HasIndex("RepositoryId", "CreatedUtc");
+
+                b.HasIndex("RepositoryId", "IssueId")
+                    .IsUnique();
+
+                b.HasIndex("RepositoryId", "LastSeenUtc");
+
+                b.ToTable("GitHubRepositoryIssues");
+            });
+
+        modelBuilder.Entity("Softwareschmiede.StatusServer.Data.GitHubRepositoryIssueEvent", b =>
+            {
+                b.Property<Guid>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("EventType")
+                    .IsRequired()
+                    .HasMaxLength(30)
+                    .HasColumnType("TEXT");
+
+                b.Property<bool>("IsReconstructed")
+                    .HasColumnType("INTEGER");
+
+                b.Property<long>("IssueNumber")
+                    .HasColumnType("INTEGER");
+
+                b.Property<long>("OccurredUtc")
+                    .HasColumnType("INTEGER");
+
+                b.Property<long>("RepositoryId")
+                    .HasColumnType("INTEGER");
+
+                b.Property<string>("Source")
+                    .IsRequired()
+                    .HasMaxLength(30)
+                    .HasColumnType("TEXT");
+
+                b.HasKey("Id");
+
+                b.HasIndex("RepositoryId", "IssueNumber", "EventType", "OccurredUtc")
+                    .IsUnique();
+
+                b.ToTable("GitHubRepositoryIssueEvents");
+            });
+
+        modelBuilder.Entity("Softwareschmiede.StatusServer.Data.GitHubRepositoryStatisticsBacklogPoint", b =>
+            {
+                b.Property<long>("RepositoryId")
+                    .HasColumnType("INTEGER");
+
+                b.Property<string>("DateKey")
+                    .HasMaxLength(10)
+                    .HasColumnType("TEXT");
+
+                b.Property<int>("BacklogEnd")
+                    .HasColumnType("INTEGER");
+
+                b.HasKey("RepositoryId", "DateKey");
+
+                b.ToTable("GitHubRepositoryStatisticsBacklogPoints");
+            });
+
+        modelBuilder.Entity("Softwareschmiede.StatusServer.Data.GitHubRepositoryStatisticsMonthlyPoint", b =>
+            {
+                b.Property<long>("RepositoryId")
+                    .HasColumnType("INTEGER");
+
+                b.Property<string>("MonthKey")
+                    .HasMaxLength(7)
+                    .HasColumnType("TEXT");
+
+                b.Property<int>("BacklogEnd")
+                    .HasColumnType("INTEGER");
+
+                b.Property<int>("ClosedIssuesCount")
+                    .HasColumnType("INTEGER");
+
+                b.Property<long>("MonthEndUtc")
+                    .HasColumnType("INTEGER");
+
+                b.Property<long>("MonthStartUtc")
+                    .HasColumnType("INTEGER");
+
+                b.Property<int>("NewIssuesCount")
+                    .HasColumnType("INTEGER");
+
+                b.HasKey("RepositoryId", "MonthKey");
+
+                b.ToTable("GitHubRepositoryStatisticsMonthlyPoints");
+            });
+
+        modelBuilder.Entity("Softwareschmiede.StatusServer.Data.GitHubRepositoryStatisticsSnapshot", b =>
+            {
+                b.Property<long>("RepositoryId")
+                    .HasColumnType("INTEGER");
+
+                b.Property<int>("Age0To7Count")
+                    .HasColumnType("INTEGER");
+
+                b.Property<int>("Age31To90Count")
+                    .HasColumnType("INTEGER");
+
+                b.Property<int>("Age8To30Count")
+                    .HasColumnType("INTEGER");
+
+                b.Property<int>("AgeOver90Count")
+                    .HasColumnType("INTEGER");
+
+                b.Property<long?>("AverageResolutionTicks")
+                    .HasColumnType("INTEGER");
+
+                b.Property<int>("ClosedIssuesCount")
+                    .HasColumnType("INTEGER");
+
+                b.Property<long>("ComputedUtc")
+                    .HasColumnType("INTEGER");
+
+                b.Property<long>("DataThroughUtc")
+                    .HasColumnType("INTEGER");
+
+                b.Property<int>("HistoryDays")
+                    .HasColumnType("INTEGER");
+
+                b.Property<long?>("MedianResolutionTicks")
+                    .HasColumnType("INTEGER");
+
+                b.Property<int>("OpenIssuesCount")
+                    .HasColumnType("INTEGER");
+
+                b.Property<int?>("TrendDelta")
+                    .HasColumnType("INTEGER");
+
+                b.Property<string>("TrendState")
+                    .IsRequired()
+                    .HasMaxLength(32)
+                    .HasColumnType("TEXT");
+
+                b.Property<int?>("TrendThreshold")
+                    .HasColumnType("INTEGER");
+
+                b.Property<bool>("TrendUsesShortHistory")
+                    .HasColumnType("INTEGER");
+
+                b.HasKey("RepositoryId");
+
+                b.ToTable("GitHubRepositoryStatisticsSnapshots");
+            });
+
+        modelBuilder.Entity("Softwareschmiede.StatusServer.Data.GitHubRepositoryStatisticsSyncState", b =>
+            {
+                b.Property<long>("RepositoryId")
+                    .HasColumnType("INTEGER");
+
+                b.Property<long>("CreatedUtc")
+                    .HasColumnType("INTEGER");
+
+                b.Property<Guid?>("CredentialConnectionId")
+                    .HasColumnType("TEXT");
+
+                b.Property<long?>("CredentialInstallationId")
+                    .HasColumnType("INTEGER");
+
+                b.Property<string>("CredentialKind")
+                    .HasMaxLength(24)
+                    .HasColumnType("TEXT");
+
+                b.Property<int>("DeletionCandidateCount")
+                    .HasColumnType("INTEGER");
+
+                b.Property<int>("DeletionVerifiedCount")
+                    .HasColumnType("INTEGER");
+
+                b.Property<long?>("LastAttemptUtc")
+                    .HasColumnType("INTEGER");
+
+                b.Property<string>("LastError")
+                    .HasMaxLength(1000)
+                    .HasColumnType("TEXT");
+
+                b.Property<long?>("LastErrorUtc")
+                    .HasColumnType("INTEGER");
+
+                b.Property<long?>("LastFullScanUtc")
+                    .HasColumnType("INTEGER");
+
+                b.Property<long?>("LastSuccessUtc")
+                    .HasColumnType("INTEGER");
+
+                b.Property<string>("LeaseOwner")
+                    .HasMaxLength(200)
+                    .HasColumnType("TEXT");
+
+                b.Property<long?>("LeaseUntilUtc")
+                    .HasColumnType("INTEGER");
+
+                b.Property<int>("NextPage")
+                    .HasColumnType("INTEGER");
+
+                b.Property<long?>("NextRetryUtc")
+                    .HasColumnType("INTEGER");
+
+                b.Property<int>("NoProgressFailureCount")
+                    .HasColumnType("INTEGER");
+
+                b.Property<int>("ProcessedIssueCount")
+                    .HasColumnType("INTEGER");
+
+                b.Property<int>("ProcessedPages")
+                    .HasColumnType("INTEGER");
+
+                b.Property<long>("QueuedAtUtc")
+                    .HasColumnType("INTEGER");
+
+                b.Property<long?>("ResumeAnchorUtc")
+                    .HasColumnType("INTEGER");
+
+                b.Property<string>("ScanKind")
+                    .IsRequired()
+                    .HasMaxLength(20)
+                    .HasColumnType("TEXT");
+
+                b.Property<long?>("ScanSinceUtc")
+                    .HasColumnType("INTEGER");
+
+                b.Property<long?>("ScanStartedUtc")
+                    .HasColumnType("INTEGER");
+
+                b.Property<long?>("ScanThroughUtc")
+                    .HasColumnType("INTEGER");
+
+                b.Property<int>("SkippedPullRequestCount")
+                    .HasColumnType("INTEGER");
+
+                b.Property<string>("Stage")
+                    .HasMaxLength(64)
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("Status")
+                    .IsRequired()
+                    .HasMaxLength(24)
+                    .HasColumnType("TEXT");
+
+                b.Property<long>("UpdatedUtc")
+                    .HasColumnType("INTEGER");
+
+                b.Property<long?>("WatermarkUtc")
+                    .HasColumnType("INTEGER");
+
+                b.HasKey("RepositoryId");
+
+                b.HasIndex("Status", "NextRetryUtc", "LeaseUntilUtc");
+
+                b.ToTable("GitHubRepositoryStatisticsSyncStates");
+            });
+
         modelBuilder.Entity("Softwareschmiede.StatusServer.Data.GitHubWebhookDelivery", b =>
             {
                 b.Property<Guid>("Id")
@@ -572,6 +916,8 @@ partial class StatusServerDbContextModelSnapshot : ModelSnapshot
 
                 b.HasIndex("LeaseUntilUtc");
 
+                b.HasIndex("NumericRepositoryId");
+
                 b.HasIndex("ProviderInstallationKey");
 
                 b.HasIndex("Status", "NextAttemptUtc");
@@ -653,6 +999,60 @@ partial class StatusServerDbContextModelSnapshot : ModelSnapshot
                 b.HasOne("Softwareschmiede.StatusServer.Data.GitHubAppConnection", null)
                     .WithMany()
                     .HasForeignKey("ConnectionId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+            });
+
+        modelBuilder.Entity("Softwareschmiede.StatusServer.Data.GitHubRepositoryIssue", b =>
+            {
+                b.HasOne("Softwareschmiede.StatusServer.Data.GitHubRepositoryCatalogEntry", null)
+                    .WithMany()
+                    .HasForeignKey("RepositoryId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+            });
+
+        modelBuilder.Entity("Softwareschmiede.StatusServer.Data.GitHubRepositoryIssueEvent", b =>
+            {
+                b.HasOne("Softwareschmiede.StatusServer.Data.GitHubRepositoryIssue", null)
+                    .WithMany()
+                    .HasForeignKey("RepositoryId", "IssueNumber")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+            });
+
+        modelBuilder.Entity("Softwareschmiede.StatusServer.Data.GitHubRepositoryStatisticsBacklogPoint", b =>
+            {
+                b.HasOne("Softwareschmiede.StatusServer.Data.GitHubRepositoryCatalogEntry", null)
+                    .WithMany()
+                    .HasForeignKey("RepositoryId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+            });
+
+        modelBuilder.Entity("Softwareschmiede.StatusServer.Data.GitHubRepositoryStatisticsMonthlyPoint", b =>
+            {
+                b.HasOne("Softwareschmiede.StatusServer.Data.GitHubRepositoryCatalogEntry", null)
+                    .WithMany()
+                    .HasForeignKey("RepositoryId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+            });
+
+        modelBuilder.Entity("Softwareschmiede.StatusServer.Data.GitHubRepositoryStatisticsSnapshot", b =>
+            {
+                b.HasOne("Softwareschmiede.StatusServer.Data.GitHubRepositoryCatalogEntry", null)
+                    .WithMany()
+                    .HasForeignKey("RepositoryId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+            });
+
+        modelBuilder.Entity("Softwareschmiede.StatusServer.Data.GitHubRepositoryStatisticsSyncState", b =>
+            {
+                b.HasOne("Softwareschmiede.StatusServer.Data.GitHubRepositoryCatalogEntry", null)
+                    .WithMany()
+                    .HasForeignKey("RepositoryId")
                     .OnDelete(DeleteBehavior.Cascade)
                     .IsRequired();
             });

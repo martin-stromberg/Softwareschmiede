@@ -67,6 +67,15 @@ internal static class StatusMessages
     /// <summary>„Die Update-Sperre konnte nicht zurückgesetzt werden." (Fehlerschlüssel)</summary>
     public const string UpdateLockResetFailed = "update-lock-reset-failed";
 
+    /// <summary>„Die Aktualisierung wurde eingereiht und startet in Kürze."</summary>
+    public const string StatisticsRefreshQueued = "statistics-refresh-queued";
+
+    /// <summary>„Für dieses Repository läuft bereits eine Aktualisierung."</summary>
+    public const string StatisticsRefreshAlreadyActive = "statistics-refresh-already-active";
+
+    /// <summary>„Eine Aktualisierung ist vor dem frühesten Wiederanlaufzeitpunkt nicht möglich."</summary>
+    public const string StatisticsRefreshNotBefore = "statistics-refresh-not-before";
+
     private static readonly IReadOnlyDictionary<string, string> s_texts =
         new Dictionary<string, string>(StringComparer.Ordinal)
         {
@@ -89,6 +98,9 @@ internal static class StatusMessages
             [UpdateInstallFailed] = "Das Update konnte nicht gestartet werden — Details stehen in der Sektion „Updates“.",
             [UpdateInstallNotStarted] = "Die Installation wurde nicht gestartet — es liegt kein bereites Update vor oder der Vorgang wurde übersprungen bzw. abgebrochen.",
             [UpdateLockResetFailed] = "Die Update-Sperre konnte nicht zurückgesetzt werden (kein Lock vorhanden oder noch nicht verwaist).",
+            [StatisticsRefreshQueued] = "Die Aktualisierung wurde eingereiht und startet in Kürze.",
+            [StatisticsRefreshAlreadyActive] = "Für dieses Repository läuft bereits eine Aktualisierung.",
+            [StatisticsRefreshNotBefore] = "Eine Aktualisierung ist vor dem frühesten Wiederanlaufzeitpunkt nicht möglich; der Zeitpunkt steht in der Statusanzeige.",
         };
 
     /// <summary>Löst einen einzelnen <c>msg</c>-/<c>err</c>-Schlüssel auf.</summary>

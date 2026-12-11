@@ -30,6 +30,15 @@
 | `StatusServerUpdateSourceFactory` | Singleton | Baut `AutoUpdateOptions.Source` token- und kanalbewusst (`AutoUpdateGithubSource` via `IHttpClientFactory`-Client `StatusServerUpdate`, oder `AutoUpdateLocalFolderSource`) |
 | `StatusServerAutoUpdateOptionsMapper` / `UpdateStatusMapper` / `StatusServerUpdateSettingsCodec` | statisch / Singleton / statisch | Mapping persistierter Admin-Einstellungen auf `AutoUpdateOptions`; Snapshot→UI-DTO; String↔Enum-Konvertierung |
 | `AutoUpdateCheckerService` / `AutoUpdateSchedulerService` | Bibliotheks-`IHostedService` (msTools.Updater) | Tägliche Quellprüfung/Download im Zeitfenster; tägliche Installation zur `ScheduledInstallTime` |
+| `RepositoryStatisticsEndpoints` | Minimal-API-Endpunkte | HTML-Statistikseite `GET /repositories/{id}/statistics` und manueller Refresh `POST …/refresh` (PRG, Antiforgery), verständliche HTML-404 bei unbekannter Id |
+| `RepositoryCatalogService` / `GitHubRepositoryIdentityResolver` / `GitHubRepositoryObservationParser` | Scoped-Services | Kumulativer Repository-Katalog: atomare Upserts je numerischer Id, einmalige `owner/repo`→Id-Auflösung, sicheres Extrahieren von GitHub-Bezügen aus URLs und Webhook-JSON |
+| `RepositoryCatalogBackgroundService` | `BackgroundService` | Einmaliger Backfill historischer Webhook-Deliverys in Batches, danach 15-Minuten-Scan der kleinen indizierten Installations-/SCM-Bestände; per `RepositoryStatistics:CatalogHostedServiceEnabled` abschaltbar |
+| `RepositoryStatisticsSyncRequestService` / `RepositoryStatisticsSyncQueue` | Scoped / Singleton | Fachliche Scan-Anforderung (Frischefenster, Scan-Artwahl, Backoff-Respekt) und Wake-up-Kanal; die SQLite-Sync-Tabelle bleibt die einzige maßgebliche Queue |
+| `RepositoryStatisticsSyncBackgroundService` | `BackgroundService` | Sequenzieller Worker über die DB-Queue: polling-basierte Aufnahme wartender Läufe, atomare Lease-Vergabe, Recovery abgelaufener Leases; per `RepositoryStatistics:SyncWorkerEnabled` abschaltbar |
+| `RepositoryStatisticsSyncRunner` | Scoped-Service | Fachlicher Scanablauf: Credential-Wahl, festes Scanfenster in der GitHub-Zeitdomäne, seitenweise Transaktionen mit PR-Filter und Fortschrittsmarken, Neuverankerung nach Unterbrechung, verifizierter Bestandsabgleich, Snapshot-Berechnung, Catch-up-Verkettung |
+| `GitHubRepositoryStatisticsApiClient` / `GitHubStatisticsAccessService` / `GitHubInstallationTokenCache` | HttpClient-Service (`github-statistics`, kein statischer Authorization-Default) / Scoped / Singleton | GitHub-REST-Zugriff mit Pagination und Fallback-Pfaden; Credential-Matrix Installation → PAT → anonym inkl. Issues-Probe; Renewal-Cache der Installationstokens |
+| `RepositoryStatisticsCalculator` (`Statistics/Calculation/`) | reine Berechnungslogik | Deterministische Kennzahlen-, Backlog-, Trend-, Monats- und Altersklassen-Berechnung mit injizierbarer Zeitquelle, getrennt von Beschaffung und Darstellung |
+| `RepositoryStatisticsViewModelFactory` / `RepositoryStatisticsPageComposer` / `Statistics/Svg/*` | Scoped / statische Renderer / wiederverwendbare SVG-Komponenten | ViewModel-Aufbau, serverseitig gerenderte JS-freie Statistikseite (Fortschritt, Kennzahlen, inline SVG ohne externe Ressourcen, responsives Light/Dark-CSS) |
 
 ## Abhängigkeiten
 
@@ -103,6 +112,21 @@
    Start). Einstellungen fließen über `ServerSettingsService` ↔
    `ServerSettings` und `StatusServerAutoUpdateOptionsMapper` →
    `AutoUpdateOptions` (Singleton).
+8. **Repository-Statistiken:** `GET /` pflegt die erkannten Repositories
+   (Konfiguration, Discovery, Installationen, SCM, App-Snapshots) über den
+   `RepositoryCatalogService` in den kumulativen Katalog und übergibt die
+   deduplizierte Liste mit Statistik-Links an den `StatusPageComposer`.
+   `GET /repositories/{id}/statistics` → `RepositoryStatisticsViewModelFactory`
+   → bei fehlendem/veraltetem Stand `RepositoryStatisticsSyncRequestService`
+   (einreisen in die SQLite-Queue + Wake-up) → sofortige HTML-Antwort mit
+   persistentem Fortschritt. Im Hintergrund nimmt der
+   `RepositoryStatisticsSyncBackgroundService` den Lauf per Lease auf →
+   `RepositoryStatisticsSyncRunner` → `GitHubRepositoryStatisticsApiClient`
+   (Credential-Matrix, paginierte Issue-Scans) → seitenweise Transaktionen in
+   `GitHubRepositoryIssues`/`…IssueEvents` → Abschluss mit verifiziertem
+   Bestandsabgleich und `RepositoryStatisticsCalculator` → Snapshot,
+   Monats- und Backlog-Punkte. `POST …/statistics/refresh` (Antiforgery, PRG)
+   nutzt denselben Anforderungsdienst mit manueller Auslösung.
 
 ## Diagramm
 

@@ -38,7 +38,18 @@ public sealed record GitHubRepositoryStatus(
     int? OpenIssuesCount,
     DateTimeOffset? FetchedUtc,
     string? Error,
-    DateTimeOffset? ErrorUtc);
+    DateTimeOffset? ErrorUtc)
+{
+    /// <summary>Die numerische GitHub-Repository-Id, sofern eindeutig aufgelöst.
+    /// Interne Statistik-Metadaten; erscheinen bewusst nicht in <c>/status.json</c>.</summary>
+    [JsonIgnore]
+    internal long? RepositoryId { get; init; }
+
+    /// <summary>Gibt an, ob das Repository über die automatische Erkennung (statt der
+    /// expliziten Konfiguration) in der effektiven Menge steht. Interne Statistik-Metadaten.</summary>
+    [JsonIgnore]
+    internal bool IsAutoDiscovered { get; init; }
+}
 
 /// <summary>Ergebnis der Repository-Statusermittlung inklusive optionalem,
 /// repository-übergreifendem Discovery-Status (nur bei aktiver Auto-Discovery).</summary>
@@ -130,9 +141,31 @@ public sealed class GitHubStatusService
             ? explicitRepositories
             : MergeRepositories(explicitRepositories, discovery.Repositories);
 
+        var explicitNames = new HashSet<string>(
+            explicitRepositories.Select(r => r.DisplayName), StringComparer.OrdinalIgnoreCase);
         var result = new List<GitHubRepositoryStatus>();
         foreach (var repo in effectiveRepositories)
-            result.Add(await GetRepositoryStatusAsync(repo, cancellationToken).ConfigureAwait(false));
+        {
+            // Konfigurierte Duplikate gewinnen in der Statusaggregation; ein Eintrag gilt nur
+            // dann als auto-erkannt, wenn er nicht zugleich explizit konfiguriert ist.
+            var isAutoDiscovered = discovery is not null && !explicitNames.Contains(repo.DisplayName);
+            long? repositoryId = null;
+            if (isAutoDiscovered
+                && discovery!.RepositoryIds is not null
+                && discovery.RepositoryIds.TryGetValue(repo.DisplayName.ToLowerInvariant(), out var discoveredId))
+            {
+                repositoryId = discoveredId;
+            }
+
+            // Die Metadaten-Fallbackauflösung gilt nur für konfigurierte Repositories; auto-erkannte
+            // Repositories liefern ihre Id bereits in der Discovery-Antwort mit.
+            if (!isAutoDiscovered)
+            {
+                repositoryId ??= await TryResolveRepositoryIdAsync(repo, cancellationToken).ConfigureAwait(false);
+            }
+            var status = await GetRepositoryStatusAsync(repo, cancellationToken).ConfigureAwait(false);
+            result.Add(status with { RepositoryId = repositoryId, IsAutoDiscovered = isAutoDiscovered });
+        }
 
         return new GitHubRepositoryStatusOverview(result, discovery?.Status);
     }
@@ -214,7 +247,15 @@ public sealed class GitHubStatusService
         var limited = LimitDiscoveredRepositories(ordered, maxRepositories);
         var status = CreateDiscoveryStatus(
             modeName, limited.Repositories.Count, limited.IsTruncated, maxRepositories, pages);
-        return new GitHubDiscoveryResult(limited.Repositories.Select(i => i.Repository).ToList(), status);
+        var repositoryIds = new Dictionary<string, long>(StringComparer.Ordinal);
+        foreach (var item in limited.Repositories)
+        {
+            if (item.Row.Id > 0)
+                repositoryIds[item.Repository.DisplayName.ToLowerInvariant()] = item.Row.Id;
+        }
+
+        return new GitHubDiscoveryResult(
+            limited.Repositories.Select(i => i.Repository).ToList(), status, repositoryIds);
     }
 
     /// <summary>Lädt den modusabhängigen Discovery-Endpunkt vollständig paginiert und
@@ -512,6 +553,16 @@ public sealed class GitHubStatusService
         return baseText;
     }
 
+    /// <summary>Löst die numerische Repository-Id konfigurierter Repositories über den eigenen
+    /// gecachten Endpunkt <c>repos/{owner}/{repo}</c> auf. Ein Fehlschlag verschlechtert die
+    /// bisherige Statusanzeige nicht, sondern führt nur zu fehlender Id/keinem Statistik-Link.</summary>
+    private async Task<long?> TryResolveRepositoryIdAsync(GitHubRepositoryOptions repo, CancellationToken cancellationToken)
+    {
+        var metadata = await GetCachedJsonAsync<GitHubRepositoryMetadataResponse>(
+            $"repos/{repo.Owner}/{repo.Name}", cancellationToken).ConfigureAwait(false);
+        return metadata.Value is { Id: > 0 } row ? row.Id : null;
+    }
+
     private async Task<GitHubRepositoryStatus> GetRepositoryStatusAsync(
         GitHubRepositoryOptions repo, CancellationToken cancellationToken)
     {
@@ -736,11 +787,15 @@ public sealed class GitHubStatusService
     /// (bereits gefiltert, dedupliziert, sortiert und gekappt) und der aggregierte Status.</summary>
     private sealed record GitHubDiscoveryResult(
         IReadOnlyList<GitHubRepositoryOptions> Repositories,
-        GitHubRepositoryDiscoveryStatus Status);
+        GitHubRepositoryDiscoveryStatus Status,
+        IReadOnlyDictionary<string, long>? RepositoryIds = null);
 
     /// <summary>Typisierte Antwortzeile von <c>/user/repos</c> bzw. <c>/users/{owner}/repos</c>.</summary>
     private sealed class GitHubDiscoveredRepositoryResponse
     {
+        [JsonPropertyName("id")]
+        public long Id { get; set; }
+
         [JsonPropertyName("full_name")]
         public string? FullName { get; set; }
 
@@ -761,6 +816,13 @@ public sealed class GitHubStatusService
 
         [JsonPropertyName("pushed_at")]
         public DateTimeOffset? PushedAt { get; set; }
+    }
+
+    /// <summary>Typisierte Metadatenzeile von <c>repos/{owner}/{repo}</c> für die numerische Id-Auflösung.</summary>
+    private sealed class GitHubRepositoryMetadataResponse
+    {
+        [JsonPropertyName("id")]
+        public long Id { get; set; }
     }
 
     private sealed class GitHubPullRequestResponse
