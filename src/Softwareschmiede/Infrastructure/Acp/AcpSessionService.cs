@@ -223,6 +223,8 @@ public sealed class AcpSessionService : IAcpSessionFactory
                 if (string.IsNullOrWhiteSpace(sessionId))
                     throw CreateHandshakeFailure($"{(useLoad ? "session/load" : "session/new")} lieferte keine sessionId", process, stderr);
 
+                await ApplyRequestedSessionModeAsync(connection, spec, sessionId, sessionCreate?.Modes, process, stderr, ct).ConfigureAwait(false);
+
                 var session = new AcpSession(process, connection, sessionId, agentName, agentVersion, protocolVersion,
                     transcriptSink, _timeProvider);
                 _logger.LogInformation(
@@ -255,6 +257,68 @@ public sealed class AcpSessionService : IAcpSessionFactory
                 throw;
             throw new InvalidOperationException(
                 $"[Acp-Diagnose] ACP-Start von '{spec.FileName}' (Plugin '{spec.PluginName}') fehlgeschlagen: {ex.Message}{StderrSuffix(stderr)}", ex);
+        }
+    }
+
+    private async Task ApplyRequestedSessionModeAsync(
+        AcpJsonRpcConnection connection,
+        AcpSessionSpec spec,
+        string sessionId,
+        AcpSessionModeState? modes,
+        Process process,
+        StringBuilder stderr,
+        CancellationToken ct)
+    {
+        var requestedModeId = spec.RequestedSessionModeId?.Trim();
+        if (string.IsNullOrWhiteSpace(requestedModeId))
+            return;
+
+        var availableModes = modes?.AvailableModes ?? [];
+        var selectedModeId = requestedModeId;
+        if (availableModes.Length > 0)
+        {
+            var selectedMode = availableModes.FirstOrDefault(mode =>
+                !string.IsNullOrWhiteSpace(mode.Id)
+                && string.Equals(mode.Id, requestedModeId, StringComparison.OrdinalIgnoreCase));
+            if (selectedMode?.Id is not { Length: > 0 } advertisedModeId)
+            {
+                var availableText = $"verfügbar: {string.Join(", ", availableModes.Select(mode => mode.Id).Where(id => !string.IsNullOrWhiteSpace(id)))}";
+                throw CreateHandshakeFailure(
+                    $"Der konfigurierte ACP-Session-Modus '{requestedModeId}' kann nicht aktiviert werden ({availableText})",
+                    process,
+                    stderr);
+            }
+            selectedModeId = advertisedModeId;
+        }
+
+        if (string.Equals(modes?.CurrentModeId, selectedModeId, StringComparison.Ordinal))
+            return;
+
+        try
+        {
+            using var timeout = CreateOperationTimeout(ct, _handshakeTimeout);
+            await connection.SendRequestAsync(
+                "session/set_mode",
+                AcpProtocol.SessionSetModeParams(sessionId, selectedModeId),
+                timeout.Token).ConfigureAwait(false);
+            _logger.LogInformation(
+                "ACP-Session {SessionId} wurde in den konfigurierten Modus {ModeId} versetzt.",
+                sessionId,
+                selectedModeId);
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            throw CreateHandshakeFailure(
+                $"session/set_mode für Modus '{selectedModeId}' hat das Zeitlimit überschritten",
+                process,
+                stderr);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            throw CreateHandshakeFailure(
+                $"session/set_mode für Modus '{selectedModeId}' fehlgeschlagen: {ex.Message}",
+                process,
+                stderr);
         }
     }
 

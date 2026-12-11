@@ -22,4 +22,7 @@ public sealed record AcpSessionSpec
 
     /// <summary>Die beim Spec-Abruf übergebenen optionalen Parameter (für Diagnosezwecke).</summary>
     public string? OptionalParameters { get; init; }
+
+    /// <summary>Optionaler ACP-Session-Modus, der nach dem Session-Setup über <c>session/set_mode</c> aktiviert werden soll.</summary>
+    public string? RequestedSessionModeId { get; init; }
 }

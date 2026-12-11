@@ -41,6 +41,11 @@ public sealed record ScmCliPromptMatch(ScmCliPromptProfile Profile, Version? Ver
 public sealed record ScmCliPromptProfile(string PluginPrefix, string BannerAnchor, Regex? VersionPattern,
     IReadOnlyList<ScmCliVersionRange> SupportedRanges, string DisplayName, string? SupportedVersionsText)
 {
+    /// <summary>Zusätzliche exakte Agentennamen aus dem ACP-Handshake. Terminal-Banner und
+    /// ACP-Agentenidentität können sich unterscheiden; die Liste bleibt leer, wenn der
+    /// <see cref="BannerAnchor"/> auch im ACP-Handshake verwendet wird.</summary>
+    public IReadOnlyList<string> AcpAgentNames { get; init; } = [];
+
     private static readonly IReadOnlyDictionary<string, ScmCliPromptProfile> Profiles = new ScmCliPromptProfile[]
     {
         new("Softwareschmiede.Codex", "OpenAI Codex",
@@ -53,7 +58,12 @@ public sealed record ScmCliPromptProfile(string PluginPrefix, string BannerAncho
         // im Rohtranskript stehen zusätzlich ANSI-Farb-/Löschsequenzen um die Version.
         new("Softwareschmiede.Devin", "Devin CLI",
             new Regex(@"Devin CLI(?:[\s⠀-⣿]|\x1b\[[0-9;?]*[A-Za-z])+v(?<version>\d+\.\d+\.\d+)(?=[\s⠀-⣿\x1b]|$)", RegexOptions.CultureInvariant),
-            [new ScmCliVersionRange(new Version(3000, 0, 0), new Version(3001, 0, 0))], "Devin CLI", "v3000.x"),
+            [new ScmCliVersionRange(new Version(3000, 0, 0), new Version(3001, 0, 0))], "Devin CLI", "v3000.x")
+        {
+            // Der ACP-Handshake meldet die reale Devin-ACP-Implementierung nicht mit ihrem
+            // Terminal-Bannernamen, sondern mit dem internen Agentennamen "affogato".
+            AcpAgentNames = ["affogato"],
+        },
         new("Softwareschmiede.KiSimulator", "SCM_SIMULATOR_PROTOCOL_V1", null, [], "KI-Simulator", null),
     }.ToDictionary(profile => profile.PluginPrefix, StringComparer.Ordinal);
 

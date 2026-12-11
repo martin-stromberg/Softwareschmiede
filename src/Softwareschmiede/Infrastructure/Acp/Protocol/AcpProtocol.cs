@@ -27,6 +27,8 @@ internal static class AcpProtocol
 
     internal static AcpSessionCancelNotification SessionCancelParams(string sessionId) => new(sessionId);
 
+    internal static AcpSessionSetModeRequest SessionSetModeParams(string sessionId, string modeId) => new(sessionId, modeId);
+
     internal static AcpAuthenticateRequest AuthenticateParams(string methodId) => new(methodId);
 
     internal static AcpRequestPermissionResult PermissionSelectedOutcome(string optionId) => new(

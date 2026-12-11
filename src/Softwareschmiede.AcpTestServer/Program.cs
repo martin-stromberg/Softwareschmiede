@@ -54,6 +54,7 @@ var protocolVersion = int.TryParse(Environment.GetEnvironmentVariable("ACP_TEST_
     ? configuredProtocolVersion
     : 1;
 var requiresAuthentication = string.Equals(scenario, "auth-required", StringComparison.OrdinalIgnoreCase);
+var includeModes = string.Equals(Environment.GetEnvironmentVariable("ACP_TEST_MODES"), "1", StringComparison.Ordinal);
 var authMethods = string.Equals(Environment.GetEnvironmentVariable("ACP_TEST_AUTH"), "1", StringComparison.Ordinal) || requiresAuthentication
     ? new object[] { new { id = "test-auth", name = "Testanmeldung" } }
     : Array.Empty<object>();
@@ -104,6 +105,7 @@ using var reader = new StreamReader(input, Encoding.UTF8, false, 8192, leaveOpen
 await using var writer = new StreamWriter(output, new UTF8Encoding(false), 8192, leaveOpen: true) { AutoFlush = true, NewLine = "\n" };
 
 string? sessionId = null;
+var currentModeId = "accept-edits";
 JsonElement? pendingPromptId = null;
 string? pendingPromptText = null;
 var nextServerRequestId = 9000;
@@ -215,7 +217,35 @@ while (await reader.ReadLineAsync() is { } line)
                     break;
                 }
                 sessionId = "acp-test-session-1";
-                await RespondAsync(idElement, new { sessionId });
+                object sessionNewResult = includeModes
+                    ? new
+                    {
+                        sessionId,
+                        modes = new
+                        {
+                            currentModeId,
+                            availableModes = new object[]
+                            {
+                                new { id = "accept-edits", name = "Accept Edits" },
+                                new { id = "bypass", name = "Bypass" },
+                            },
+                        },
+                    }
+                    : new { sessionId };
+                await RespondAsync(idElement, sessionNewResult);
+                break;
+            case "session/set_mode":
+                var requestedModeId = parameters.ValueKind == JsonValueKind.Object && parameters.TryGetProperty("modeId", out var modeIdElement)
+                    ? modeIdElement.GetString()
+                    : null;
+                if (requestedModeId is not ("accept-edits" or "bypass"))
+                {
+                    await RespondErrorAsync(idElement, -32602, "unknown mode");
+                    break;
+                }
+                currentModeId = requestedModeId;
+                await RespondAsync(idElement, new { });
+                await SessionUpdateAsync(new { sessionUpdate = "current_mode_update", currentModeId });
                 break;
             case "session/load":
                 if (requiresAuthentication && !authenticated)
