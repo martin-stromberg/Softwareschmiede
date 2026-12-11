@@ -119,6 +119,80 @@ vorliegt — dann erscheint über den GitHub-Bereichen der Abschnitt
 Im störungsfreien Normalfall bleibt die Seite ohne diesen Abschnitt — die
 erkannten Repositories sind dann einfach als weitere GitHub-Bereiche sichtbar.
 
+### Repository-Issue-Statistiken
+
+Für jedes bekannte GitHub-Repository erhebt der Server eine **Issue-Statistik**,
+die den aktuellen Zustand und die zeitliche Entwicklung dieses einen
+Repositories zeigt — Arbeitsaufkommen, Durchsatz und Backlog — und damit
+unerwünschte Entwicklungen früh erkennbar macht, ohne dass auf GitHub manuell
+ausgewertet werden muss. Die Statistikseite ist über die **numerische
+GitHub-Repository-Id** adressiert (z. B. `/repositories/123456789/statistics`);
+dadurch bleibt die Adresse auch bei einer Umbenennung des Repositories stabil.
+
+Erreichbar ist die Seite über Statistik-Links im Repository-Kontext der
+Status-Übersicht: im **GitHub**-Bereich eines Repositories, im kompakten
+Abschnitt **Repository-Statistiken** (der alle bekannten Repositories mit ihren
+historischen Erkennungsquellen und dem Zeitpunkt der letzten Erkennung auflistet)
+sowie als kleine kontextuelle Links in der Aufgaben-Tabelle und im SCM-Feed,
+soweit das Repository dort eindeutig erkannt ist.
+
+Die Seite zeigt:
+
+- **Fünf Kennzahlen**: offene Issues, geschlossene Issues, durchschnittliche
+  Bearbeitungszeit, Median der Bearbeitungszeit und den Backlog-Trend —
+  jeweils ohne Pull Requests, die nachweislich nicht als Issues mitgezählt
+  werden.
+- **Aufgabenentwicklung**: ein kombiniertes Balken-/Liniendiagramm mit neuen
+  und geschlossenen Issues sowie dem Backlog am Monatsende für den aktuellen
+  und die elf vorangegangenen Monate; der laufende Monat ist als unvollständig
+  gekennzeichnet.
+- **Altersstruktur offener Issues** in vier Klassen: 0–7 Tage, 8–30 Tage,
+  31–90 Tage und älter als 90 Tage.
+
+Welche Repositories überhaupt eine Statistik besitzen, entscheidet ein
+**kumulativer Repository-Katalog**: Ein Repository gilt als bekannt, sobald es
+über mindestens eine Erkennungsquelle eindeutig erkannt wurde — die
+Konfiguration des Betreibers, die automatische Repository-Erkennung,
+GitHub-App-Installationen, signaturvalidierte Webhook-Ereignisse,
+SCM-Ereignisse oder eindeutige GitHub-Bezüge in den App-Snapshots. Doppelt
+erkannte Repositories werden über die numerische GitHub-Repository-Id
+zusammengeführt; einmal bekannte Repositories bleiben bekannt, auch wenn die
+erkennende Quelle später wegfällt — die Quellenangaben auf der Seite sind
+deshalb als historische Angaben zu lesen.
+
+Die Aktualisierung erfolgt **bedarfsgesteuert**: Es gibt keinen Timer, der
+Repositories unaufgefordert durchsucht. Ein Seitenaufruf stößt die
+Synchronisation nur an, wenn noch kein verwertbarer Datenstand vorliegt oder
+der letzte Stand älter als etwa eine Stunde ist; zusätzlich gibt es die
+Schaltfläche **Jetzt aktualisieren**. Die eigentliche Befüllung läuft im
+Hintergrund — die Seite zeigt währenddessen einen Fortschritt und aktualisiert
+sich selbst. Der **Datenstand** ist auf der Seite erkennbar: Zeitpunkt der
+letzten erfolgreichen Aktualisierung, der Stand der zugrunde liegenden
+Issue-Daten, ein Hinweis bei veralteten Daten sowie ein Fehlerhinweis, wenn
+der letzte Versuch fehlgeschlagen ist und ein älterer Stand angezeigt wird.
+Alle Alters- und Zeitangaben gelten in **lokaler Serverzeit**, deren
+Zeitzone auf der Seite genannt ist.
+
+Beide Berechtigungsstufen dürfen die Statistikseiten lesen; es gibt keine
+repositoryindividuelle Freigabe — jeder angemeldete Benutzer sieht alle
+bekannten Repositories.
+
+**Wichtige fachliche Einschränkung:** Der Backlog-Verlauf ist eine Näherung.
+Er wird aus den Erstellungs- und Abschlusszeitpunkten der synchronisierten
+Issues berechnet; **Wiedereröffnungen** (ein geschlossenes Issue wird erneut
+geöffnet) können darin nicht exakt abgebildet werden — ein Issue, das
+zwischenzeitlich geschlossen und später wiedereröffnet wurde, zählt in der
+Rückschau so, als wäre es seit seiner Erstellung durchgehend offen gewesen
+(bis zu seiner letzten Schließung). In Repositories mit häufigen
+Wiedereröffnungen kann der historische Backlog dadurch zu hoch ausfallen.
+Die Seite macht diese Näherung erkennbar.
+
+Umfang der Statistik sind ausschließlich issuebezogene Auswertungen eines
+einzelnen Repositories. Es gibt bewusst **keine** Pull-Request-Statistiken,
+keine repositoryübergreifenden Auswertungen, keinen Export und keine
+maschinelle Statistik-API — die Seite ist eine reine HTML-Ansicht für
+angemeldete Benutzer.
+
 ### GitHub-App-Anbindungen (maschinelle Admin-API)
 
 Zusätzlich zur Status-Anzeige kann der Server die Zugangsdaten extern in GitHub

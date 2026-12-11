@@ -302,3 +302,98 @@ zu 403.
 3. Die Affiliation auf `owner` belassen statt
    `owner,collaborator,organization_member`, wenn Fremd- und
    Organisations-Repositories nicht benötigt werden.
+
+## Statistik-Synchronisation pausiert dauerhaft wegen Rate-Limits
+
+**Symptom:** Statistikseiten zeigen wiederholt „GitHub hat die Abfrage
+vorübergehend gedrosselt" mit weit in der Zukunft liegendem
+Wiederanlaufzeitpunkt; die `GitHubRepositoryStatisticsSyncStates`-Zeile des
+Repositories steht auf `WaitingForRetry`.
+
+**Ursache:** Anonyme GitHub-Aufrufe haben ein enges Rate-Limit. Große
+Erstscans vieler Repositories (100 Issues je Seite plus Probe- und
+Metadatenaufrufe) erschöpfen es schnell. Der Server hält sich strikt an den
+persistierten Wiederanlaufzeitpunkt (`Retry-After`/`X-RateLimit-Reset` plus
+Sicherheitsabstand) — das ist gewollt und kein Fehler.
+
+**Lösung:**
+
+1. Ein benutzerbezogenes `GitHub:Token` mit passenden Scopes hinterlegen
+   (siehe Abschnitt zur Repository-Erkennung) oder eine GitHub-App-
+   Installation mit `Issues:read` für die betroffenen Repositories — die
+   Credential-Auswahl bevorzugt Installationen vor dem PAT vor anonym.
+2. Keine manuellen Eingriffe in die Sync-Tabelle nötig: Nach Ablauf von
+   `NextRetryUtc` setzt der Worker den Lauf automatisch fort; bereits
+   synchronisierte Seiten bleiben erhalten.
+3. Viele große Repositories gleichzeitig erstbefüllen vermeiden — die
+   Verarbeitung ist bewusst sequenziell und budgetiert, die Erstbefüllung
+   holt Catch-up-Runden automatisch nach.
+
+## Statistik endet mit Authentifizierungs- oder Nicht-gefunden-Fehler
+
+**Symptom:** Die Statistikseite eines Repositories meldet eine endgültig
+fehlgeschlagene Aktualisierung; `LastError` kategorisiert den Fehler als
+Authentifizierung bzw. „nicht gefunden".
+
+**Ursache:** Terminal-Fehler dieser Art werden bewusst nicht automatisch
+wiederholt. Typische Gründe: privates Repository ohne ausreichende
+Credential; Installationstoken ohne `Issues:read` (die implizite
+`Metadata:read`-Berechtigung reicht nur für die Metadaten — der Server
+erkennt das an der Issues-Probe und wählt dann den nächsten Kandidaten,
+findet aber keinen besseren); entzogene Berechtigungen; auf GitHub gelöschtes
+oder transferiertes Repository.
+
+**Lösung:**
+
+1. Zugang bereitstellen: GitHub-App-Installation mit `Issues:read` auf dem
+   Repository oder PAT mit `repo` (klassisch) bzw. read-only `Issues`
+   (fine-grained) in `GitHub:Token`.
+2. Danach auf der Statistikseite **Jetzt aktualisieren** auslösen — der
+   manuelle Auslöser startet einen neuen Scan mit erneuter Credential-Wahl.
+3. Ist das Repository bei GitHub endgültig entfernt, ist der Fehlerzustand
+   die korrekte kontrollierte Darstellung; der letzte Datenstand bleibt
+   historisch einsehbar („einmal bekannt, immer bekannt").
+
+## Statistik wird trotz Seitenaufruf nie synchronisiert
+
+**Symptom:** Die Statistikseite zeigt dauerhaft „wartet auf Start" bzw. den
+eingereihten Zustand, ohne dass je ein Scan beginnt.
+
+**Ursache:** Der Hintergrund-Worker ist deaktiviert
+(`RepositoryStatistics:SyncWorkerEnabled=false` — eine primär für Tests
+gedachte Abschaltung) oder der Serverprozess wurde zwischen Einreihung und
+Aufnahme beendet; nach einem Neustart nimmt das Worker-Polling wartende
+Läufe automatisch wieder auf.
+
+**Lösung:**
+
+1. `RepositoryStatistics:SyncWorkerEnabled` in der `appsettings.json` prüfen
+   und auf `true` belassen (Default).
+2. Server-Protokoll auf Fehler des
+   `RepositoryStatisticsSyncBackgroundService` prüfen.
+3. Server neu starten — eingereihte Läufe (`Queued`) werden über das Polling
+   wieder aufgenommen, keine Daten gehen verloren.
+
+## Neue Repositories erscheinen nicht im Abschnitt „Repository-Statistiken"
+
+**Symptom:** Ein per Konfiguration, Installation oder Webhook erkennbares
+Repository fehlt im Katalogabschnitt der Status-Übersicht und besitzt keinen
+Statistik-Link.
+
+**Ursache:** Der Katalog wird aus sechs Erkennungsquellen kumulativ befüllt.
+Konfigurationseinträge werden einmalig numerisch aufgelöst — schlägt diese
+Auflösung fehl (unbekanntes Repository, fehlende Berechtigung, Rate-Limit),
+entsteht vorerst kein Katalogeintrag; negative Ergebnisse werden 15 Minuten
+gecacht. Der Backfill-/Scan-Dienst
+(`RepositoryCatalogBackgroundService`) kann per
+`RepositoryStatistics:CatalogHostedServiceEnabled=false` abgeschaltet sein.
+
+**Lösung:**
+
+1. Schreibweise und Erreichbarkeit des Repositories prüfen; bei privaten
+   Repositories Zugang wie oben bereitstellen.
+2. `RepositoryStatistics:CatalogHostedServiceEnabled` auf `true` belassen.
+3. Bis zu 15 Minuten abwarten (Cache negativer Auflösungen bzw. Scan-Intervall)
+   und die Übersicht neu laden; alternativ die numerische Statistik-Route
+   direkt aufrufen — vor der 404-Entscheidung frischt der Endpunkt den
+   Katalog gezielt auf.

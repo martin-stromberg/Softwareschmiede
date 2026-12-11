@@ -68,7 +68,8 @@ public sealed partial class GitHubStatusServiceTests
         string? createdAt = "2025-01-01T00:00:00Z",
         string? updatedAt = "2025-06-01T00:00:00Z",
         string? pushedAt = "2025-06-01T00:00:00Z")
-        => "{\"full_name\":\"" + fullName + "\""
+        => "{\"id\":" + (long)(fullName.GetHashCode(StringComparison.Ordinal) & 0x7FFFFFFF)
+            + ",\"full_name\":\"" + fullName + "\""
             + ",\"fork\":" + (fork ? "true" : "false")
             + ",\"archived\":" + (archived ? "true" : "false")
             + ",\"private\":" + (isPrivate ? "true" : "false")
@@ -112,6 +113,8 @@ public sealed partial class GitHubStatusServiceTests
                 return Json("""[{"name":"Rel","tag_name":"v1.0","html_url":"https://github.com/owner/repo/releases/v1.0","published_at":"2026-01-01T00:00:00Z"}]""");
             if (path.Contains("/issues", StringComparison.Ordinal))
                 return Json("""[{"number":1},{"number":2,"pull_request":{}}]""");
+            if (request.RequestUri.AbsolutePath == "/repos/owner/repo")
+                return Json("""{"id":123456}""");
             return new HttpResponseMessage(HttpStatusCode.NotFound);
         });
         var sut = CreateSut(handler, time);
@@ -124,8 +127,10 @@ public sealed partial class GitHubStatusServiceTests
         status.Releases.Should().ContainSingle().Which.TagName.Should().Be("v1.0");
         status.OpenIssuesCount.Should().Be(1);
         status.Error.Should().BeNull();
+        status.RepositoryId.Should().Be(123456, "die numerische Id wird über den Metadaten-Endpunkt aufgelöst");
+        status.IsAutoDiscovered.Should().BeFalse();
         status.FetchedUtc.Should().Be(time.Now);
-        handler.CallCount.Should().Be(3);
+        handler.CallCount.Should().Be(4, "zusätzlich zur Statusaggregation wird der Metadaten-Endpunkt zur Id-Auflösung abgefragt");
     }
 
     /// <summary>Innerhalb der TTL werden Ergebnisse aus dem Cache geliefert, ohne neue HTTP-Aufrufe.</summary>
@@ -140,7 +145,7 @@ public sealed partial class GitHubStatusServiceTests
         time.Advance(TimeSpan.FromSeconds(30));
         await sut.GetRepositoryStatusesAsync(TestContext.Current.CancellationToken);
 
-        handler.CallCount.Should().Be(3);
+        handler.CallCount.Should().Be(4, "der Metadaten-Endpunkt wird zusätzlich zu den drei Status-Endpunkten gecacht");
     }
 
     /// <summary>Nach Ablauf der TTL wird mit If-None-Match erneut abgefragt; 304 nutzt den Cache-Payload.</summary>
@@ -152,8 +157,12 @@ public sealed partial class GitHubStatusServiceTests
         var handler = new FakeHandler(request =>
         {
             call++;
-            if (call <= 3)
-                return Json("""[{"number":7,"title":"PR","html_url":"u"}]""", etag: "\"e7\"");
+            if (call <= 4)
+            {
+                return request.RequestUri!.AbsolutePath == "/repos/owner/repo"
+                    ? Json("""{"id":7}""", etag: "\"e7\"")
+                    : Json("""[{"number":7,"title":"PR","html_url":"u"}]""", etag: "\"e7\"");
+            }
             request.Headers.IfNoneMatch.Should().Contain(e => e.Tag == "\"e7\"");
             return new HttpResponseMessage(HttpStatusCode.NotModified);
         });
@@ -163,7 +172,7 @@ public sealed partial class GitHubStatusServiceTests
         time.Advance(TimeSpan.FromSeconds(11));
         var result = await sut.GetRepositoryStatusesAsync(TestContext.Current.CancellationToken);
 
-        handler.CallCount.Should().Be(6);
+        handler.CallCount.Should().Be(8, "vier Endpunkte (inkl. Metadaten) werden je Runde abgefragt");
         result.Single().OpenPullRequests.Should().ContainSingle().Which.Number.Should().Be(7);
         result.Single().Error.Should().BeNull();
     }
@@ -195,6 +204,6 @@ public sealed partial class GitHubStatusServiceTests
         var result = await sut.GetRepositoryStatusesAsync(TestContext.Current.CancellationToken);
 
         result.Should().ContainSingle().Which.DisplayName.Should().Be("owner/repo");
-        handler.CallCount.Should().Be(3);
+        handler.CallCount.Should().Be(4);
     }
 }

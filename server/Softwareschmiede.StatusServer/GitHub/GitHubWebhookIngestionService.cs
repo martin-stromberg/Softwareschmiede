@@ -3,6 +3,7 @@ using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Softwareschmiede.StatusServer.Data;
 using Softwareschmiede.StatusServer.Scm;
+using Softwareschmiede.StatusServer.Statistics;
 
 namespace Softwareschmiede.StatusServer.GitHub;
 
@@ -38,26 +39,31 @@ public sealed class GitHubWebhookIngestionService : IGitHubWebhookIngestionServi
     private readonly TimeProvider _timeProvider;
     private readonly GitHubWebhookEventTransformer _transformer;
     private readonly ScmWorkOrderStore _workOrders;
+    private readonly RepositoryCatalogService _repositoryCatalog;
 
     /// <summary>Erstellt den Entgegennahme-Service.</summary>
     /// <param name="db">Der StatusServer-Datenbankkontext.</param>
     /// <param name="timeProvider">Die Zeitquelle.</param>
     /// <param name="transformer">Der GitHub-spezifische Ereignis-Transformer.</param>
     /// <param name="workOrders">Der SCM-neutrale Auftragsspeicher.</param>
+    /// <param name="repositoryCatalog">Der Repository-Katalog für Beobachtungs-Upserts.</param>
     public GitHubWebhookIngestionService(
         StatusServerDbContext db,
         TimeProvider timeProvider,
         GitHubWebhookEventTransformer transformer,
-        ScmWorkOrderStore workOrders)
+        ScmWorkOrderStore workOrders,
+        RepositoryCatalogService repositoryCatalog)
     {
         ArgumentNullException.ThrowIfNull(db);
         ArgumentNullException.ThrowIfNull(timeProvider);
         ArgumentNullException.ThrowIfNull(transformer);
         ArgumentNullException.ThrowIfNull(workOrders);
+        ArgumentNullException.ThrowIfNull(repositoryCatalog);
         _db = db;
         _timeProvider = timeProvider;
         _transformer = transformer;
         _workOrders = workOrders;
+        _repositoryCatalog = repositoryCatalog;
     }
 
     /// <inheritdoc/>
@@ -148,6 +154,11 @@ public sealed class GitHubWebhookIngestionService : IGitHubWebhookIngestionServi
                 _db.Entry(workOrder).State = EntityState.Detached;
             }
         }
+
+        // Nach erfolgreicher Signaturverarbeitung werden repository.id/full_name aus der
+        // validierten Payload in derselben Transaktion in den Repository-Katalog übernommen.
+        // Die Beobachtung löst selbst keine Issue-Synchronisation aus; Payloads werden nicht geloggt.
+        await _repositoryCatalog.IngestWebhookRepositoryAsync(rawPayload, cancellationToken).ConfigureAwait(false);
 
         await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
         return new GitHubWebhookIngestionResult(entity.Id, receivedUtc, IsDuplicate: false);

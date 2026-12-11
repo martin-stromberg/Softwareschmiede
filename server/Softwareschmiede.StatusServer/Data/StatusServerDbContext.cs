@@ -47,6 +47,27 @@ public sealed class StatusServerDbContext : IdentityDbContext<ApplicationUser, I
     /// <summary>Persistente Fortschritte der repository-bezogenen GitHub-Reconciliation.</summary>
     public DbSet<GitHubReconciliationCheckpoint> GitHubReconciliationCheckpoints => Set<GitHubReconciliationCheckpoint>();
 
+    /// <summary>Kumulativ-historischer Katalog eindeutig erkannter GitHub-Repositories.</summary>
+    public DbSet<GitHubRepositoryCatalogEntry> GitHubRepositoryCatalogEntries => Set<GitHubRepositoryCatalogEntry>();
+
+    /// <summary>Lokal persistierte Stammdaten echter GitHub-Issues.</summary>
+    public DbSet<GitHubRepositoryIssue> GitHubRepositoryIssues => Set<GitHubRepositoryIssue>();
+
+    /// <summary>Ereigniszeilen zu Issues (rekonstruiert oder echt beobachtet).</summary>
+    public DbSet<GitHubRepositoryIssueEvent> GitHubRepositoryIssueEvents => Set<GitHubRepositoryIssueEvent>();
+
+    /// <summary>Persistente Sync-Zustände und authoritative Queue der Issue-Statistik.</summary>
+    public DbSet<GitHubRepositoryStatisticsSyncState> GitHubRepositoryStatisticsSyncStates => Set<GitHubRepositoryStatisticsSyncState>();
+
+    /// <summary>Vorberechnete Statistik-Snapshots der Repositories.</summary>
+    public DbSet<GitHubRepositoryStatisticsSnapshot> GitHubRepositoryStatisticsSnapshots => Set<GitHubRepositoryStatisticsSnapshot>();
+
+    /// <summary>Persistierte Monatszeilen der Issue-Aktivität.</summary>
+    public DbSet<GitHubRepositoryStatisticsMonthlyPoint> GitHubRepositoryStatisticsMonthlyPoints => Set<GitHubRepositoryStatisticsMonthlyPoint>();
+
+    /// <summary>Persistierte tägliche Backlog-Stützstellen.</summary>
+    public DbSet<GitHubRepositoryStatisticsBacklogPoint> GitHubRepositoryStatisticsBacklogPoints => Set<GitHubRepositoryStatisticsBacklogPoint>();
+
     /// <inheritdoc/>
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -154,6 +175,7 @@ public sealed class StatusServerDbContext : IdentityDbContext<ApplicationUser, I
             e.HasIndex(o => o.LeaseUntilUtc);
             e.HasIndex(o => o.CompletedUtc);
             e.HasIndex(o => o.FailedUtc);
+            e.HasIndex(o => o.NumericRepositoryId);
             e.Property(o => o.EventTimestampUtc).HasConversion(UnixMillisConverter);
             e.Property(o => o.NextAttemptUtc).HasConversion(NullableUnixMillisConverter);
             e.Property(o => o.LeaseUntilUtc).HasConversion(NullableUnixMillisConverter);
@@ -174,6 +196,121 @@ public sealed class StatusServerDbContext : IdentityDbContext<ApplicationUser, I
             e.HasOne<GitHubAppInstallation>()
                 .WithMany(i => i.Repositories)
                 .HasForeignKey(r => r.InstallationRowId)
+                .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        modelBuilder.Entity<GitHubRepositoryCatalogEntry>(e =>
+        {
+            e.HasKey(c => c.RepositoryId);
+            // Die numerische Id wird extern von GitHub vergeben und immer explizit
+            // eingefügt — kein Autoincrement auf einem fremdvergebenen Primärschlüssel.
+            e.Property(c => c.RepositoryId).ValueGeneratedNever();
+            e.Property(c => c.Owner).HasMaxLength(200);
+            e.Property(c => c.Name).HasMaxLength(200);
+            e.Property(c => c.FullName).HasMaxLength(300);
+            e.Property(c => c.FullNameNormalized).HasMaxLength(300);
+            e.Property(c => c.HtmlUrl).HasMaxLength(1000);
+            e.HasIndex(c => c.FullNameNormalized);
+            e.HasIndex(c => c.Sources);
+            e.Property(c => c.RepositoryCreatedUtc).HasConversion(NullableUnixMillisConverter);
+            e.Property(c => c.FirstSeenUtc).HasConversion(UnixMillisConverter);
+            e.Property(c => c.LastSeenUtc).HasConversion(UnixMillisConverter);
+            e.Property(c => c.UpdatedUtc).HasConversion(UnixMillisConverter);
+        });
+
+        modelBuilder.Entity<GitHubRepositoryIssue>(e =>
+        {
+            e.HasKey(i => new { i.RepositoryId, i.Number });
+            e.Property(i => i.State).HasMaxLength(16);
+            e.HasIndex(i => new { i.RepositoryId, i.IssueId }).IsUnique();
+            e.HasIndex(i => new { i.RepositoryId, i.CreatedUtc });
+            e.HasIndex(i => new { i.RepositoryId, i.ClosedUtc });
+            e.HasIndex(i => new { i.RepositoryId, i.LastSeenUtc });
+            e.Property(i => i.CreatedUtc).HasConversion(UnixMillisConverter);
+            e.Property(i => i.UpdatedUtc).HasConversion(UnixMillisConverter);
+            e.Property(i => i.ClosedUtc).HasConversion(NullableUnixMillisConverter);
+            e.Property(i => i.FirstSeenUtc).HasConversion(UnixMillisConverter);
+            e.Property(i => i.LastSeenUtc).HasConversion(UnixMillisConverter);
+            e.HasOne<GitHubRepositoryCatalogEntry>()
+                .WithMany()
+                .HasForeignKey(i => i.RepositoryId)
+                .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        modelBuilder.Entity<GitHubRepositoryIssueEvent>(e =>
+        {
+            e.HasKey(v => v.Id);
+            e.Property(v => v.EventType).HasMaxLength(30);
+            e.Property(v => v.Source).HasMaxLength(30);
+            e.HasIndex(v => new { v.RepositoryId, v.IssueNumber, v.EventType, v.OccurredUtc }).IsUnique();
+            e.Property(v => v.OccurredUtc).HasConversion(UnixMillisConverter);
+            e.HasOne<GitHubRepositoryIssue>()
+                .WithMany()
+                .HasForeignKey(v => new { v.RepositoryId, v.IssueNumber })
+                .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        modelBuilder.Entity<GitHubRepositoryStatisticsSyncState>(e =>
+        {
+            e.HasKey(s => s.RepositoryId);
+            e.Property(s => s.Status).HasConversion<string>().HasMaxLength(24);
+            e.Property(s => s.Stage).HasMaxLength(64);
+            e.Property(s => s.ScanKind).HasConversion<string>().HasMaxLength(20);
+            e.Property(s => s.LastError).HasMaxLength(1000);
+            e.Property(s => s.LeaseOwner).HasMaxLength(200);
+            e.Property(s => s.CredentialKind).HasConversion<string?>().HasMaxLength(24);
+            e.HasIndex(s => new { s.Status, s.NextRetryUtc, s.LeaseUntilUtc });
+            e.Property(s => s.ScanStartedUtc).HasConversion(NullableUnixMillisConverter);
+            e.Property(s => s.ScanSinceUtc).HasConversion(NullableUnixMillisConverter);
+            e.Property(s => s.ScanThroughUtc).HasConversion(NullableUnixMillisConverter);
+            e.Property(s => s.ResumeAnchorUtc).HasConversion(NullableUnixMillisConverter);
+            e.Property(s => s.WatermarkUtc).HasConversion(NullableUnixMillisConverter);
+            e.Property(s => s.LastFullScanUtc).HasConversion(NullableUnixMillisConverter);
+            e.Property(s => s.LastSuccessUtc).HasConversion(NullableUnixMillisConverter);
+            e.Property(s => s.LastAttemptUtc).HasConversion(NullableUnixMillisConverter);
+            e.Property(s => s.LastErrorUtc).HasConversion(NullableUnixMillisConverter);
+            e.Property(s => s.NextRetryUtc).HasConversion(NullableUnixMillisConverter);
+            e.Property(s => s.LeaseUntilUtc).HasConversion(NullableUnixMillisConverter);
+            e.Property(s => s.QueuedAtUtc).HasConversion(UnixMillisConverter);
+            e.Property(s => s.CreatedUtc).HasConversion(UnixMillisConverter);
+            e.Property(s => s.UpdatedUtc).HasConversion(UnixMillisConverter);
+            e.HasOne<GitHubRepositoryCatalogEntry>()
+                .WithMany()
+                .HasForeignKey(s => s.RepositoryId)
+                .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        modelBuilder.Entity<GitHubRepositoryStatisticsSnapshot>(e =>
+        {
+            e.HasKey(s => s.RepositoryId);
+            e.Property(s => s.TrendState).HasConversion<string>().HasMaxLength(32);
+            e.Property(s => s.ComputedUtc).HasConversion(UnixMillisConverter);
+            e.Property(s => s.DataThroughUtc).HasConversion(UnixMillisConverter);
+            e.HasOne<GitHubRepositoryCatalogEntry>()
+                .WithMany()
+                .HasForeignKey(s => s.RepositoryId)
+                .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        modelBuilder.Entity<GitHubRepositoryStatisticsMonthlyPoint>(e =>
+        {
+            e.HasKey(p => new { p.RepositoryId, p.MonthKey });
+            e.Property(p => p.MonthKey).HasMaxLength(7);
+            e.Property(p => p.MonthStartUtc).HasConversion(UnixMillisConverter);
+            e.Property(p => p.MonthEndUtc).HasConversion(UnixMillisConverter);
+            e.HasOne<GitHubRepositoryCatalogEntry>()
+                .WithMany()
+                .HasForeignKey(p => p.RepositoryId)
+                .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        modelBuilder.Entity<GitHubRepositoryStatisticsBacklogPoint>(e =>
+        {
+            e.HasKey(p => new { p.RepositoryId, p.DateKey });
+            e.Property(p => p.DateKey).HasMaxLength(10);
+            e.HasOne<GitHubRepositoryCatalogEntry>()
+                .WithMany()
+                .HasForeignKey(p => p.RepositoryId)
                 .OnDelete(DeleteBehavior.Cascade);
         });
     }

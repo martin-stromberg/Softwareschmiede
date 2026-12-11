@@ -24,4 +24,8 @@
     <PackageReference Include="msTools.Updater" Version="0.11.0-rc.8" />
   </ItemGroup>
 
+  <ItemGroup>
+    <InternalsVisibleTo Include="Softwareschmiede.StatusServer.Tests" />
+  </ItemGroup>
+
 </Project>

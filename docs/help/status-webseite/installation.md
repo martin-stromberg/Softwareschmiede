@@ -43,6 +43,23 @@
 | `GitHub:AutoDiscoverIncludeArchived` | bool | `false` | Archivierte Repositories einbeziehen |
 | `GitHub:AutoDiscoverIncludeForks` | bool | `false` | Forks einbeziehen |
 | `GitHub:AutoDiscoverPublicOwner` | string? | `null` | Owner für die tokenlose öffentliche Erkennung über `/users/{owner}/repos` |
+| `GitHub:ApiBaseUrl` | string | `https://api.github.com/` | Interner Test-/Diagnose-Override nur für den read-only `github-status`-Client; keine zugesicherte GitHub-Enterprise-Unterstützung |
+| `RepositoryStatistics:FreshnessMinutes` | int | 60 | Frischefenster der On-Demand-Auslösung: Seitenaufrufe mit jüngerem Datenstand lösen keinen GitHub-Abruf aus |
+| `RepositoryStatistics:ScanOverlapMinutes` | int | 5 | Überlappung inkrementeller Scans gegen Uhren-/Leserennen |
+| `RepositoryStatistics:CatchUpMinIntervalMinutes` | int | 15 | Mindestabstand automatisch verketteter Catch-up-Läufe (API-Schutzventil) |
+| `RepositoryStatistics:ClockSkewSafetySeconds` | int | 60 | Sicherheitsabstand der Scan-Obergrenze ohne verwertbaren GitHub-`Date`-Header |
+| `RepositoryStatistics:FullReconciliationIntervalHours` | int | 24 | Rhythmus vollständiger Bestandsabgleiche bei anfallenden Aktualisierungen |
+| `RepositoryStatistics:PageSize` | int | 100 | Seitengröße der GitHub-Issues-Abfragen |
+| `RepositoryStatistics:LeaseMinutes` | int | 2 | Dauer der persistierten Worker-Lease |
+| `RepositoryStatistics:WorkerPollSeconds` | int | 15 | Abfrageintervall des Hintergrund-Workers auf die SQLite-Queue |
+| `RepositoryStatistics:MaxPagesPerActivation` | int | 100 | Hartes Seitenbudget je Lease-Aktivierung |
+| `RepositoryStatistics:MaxActivationSeconds` | int | 90 | Hartes Zeitbudget je Lease-Aktivierung |
+| `RepositoryStatistics:MaxDeletionVerificationsPerFullScan` | int | 50 | API-Budget der direkten Löschprüfung je Full-Scan |
+| `RepositoryStatistics:RetryBaseSeconds` / `RepositoryStatistics:RetryMaxSeconds` | int | 60 / 3600 | Basis und Obergrenze des exponentiellen Backoffs |
+| `RepositoryStatistics:MaxNoProgressFailures` | int | 8 | Fehlversuche ohne Fortschritt, ab denen ein Lauf endgültig als fehlgeschlagen gilt |
+| `RepositoryStatistics:CatalogHostedServiceEnabled` | bool | `true` | Katalog-Backfill/-Scan-Hintergrunddienst (primär Testabschaltung) |
+| `RepositoryStatistics:SyncWorkerEnabled` | bool | `true` | Hintergrund-Sync-Worker (primär Testabschaltung — bei `false` werden eingereihte Scans nicht ausgeführt) |
+| `RepositoryStatistics:ApiBaseUrl` | string | `https://api.github.com/` | Interner Test-/Diagnose-Override der API-Basisadresse des `github-statistics`-Clients; keine zugesicherte GitHub-Enterprise-Unterstützung |
 | `Data:DatabasePath` | string? | `<ContentRoot>/data/statusserver.db` | Interner Override des SQLite-Pfads (primär Test-Isolation) |
 | `Data:SecretsDirectory` | string? | `<Verzeichnis der StatusServer-DB>/secrets` | Verzeichnis des verschlüsselten SecretStorage (`secrets.db`, ggf. `master.key`) |
 | `SecretStorage:MasterKey` | string? | `null` | Base64-kodierter 32-Byte-AES-256-Master-Schlüssel; **produktiv zwingend erforderlich** — ohne ihn scheitert der Serverstart außerhalb der Development-Umgebung. Nur im Entwicklungsmodus wird stattdessen `master.key` erzeugt/gelesen |
@@ -159,6 +176,43 @@ Aufrufen, HTML oder `status.json`.
   angezeigte Repository drei weitere API-Abrufe (Pull Requests, Releases,
   Issues) erzeugt, ist bei vielen erkannten Repositories die Obergrenze die
   empfohlene Betriebsbegrenzung.
+
+## Repository-Issue-Statistiken: Zugangsdaten und Betrieb
+
+Die Statistik-Synchronisation benötigt keine eigene Konfiguration — sie nutzt
+die vorhandenen GitHub-Zugänge des Servers in fester Reihenfolge:
+
+1. **GitHub-App-Installationen** mit bekannter Repository-Zuordnung (aus den
+   verwalteten Anbindungen). Die App benötigt die Berechtigung **Issues:
+   read** — die implizite `Metadata:read`-Berechtigung allein reicht nicht,
+   der Server erkennt das an einer Probe und wählt dann den nächsten
+   Kandidaten.
+2. **`GitHub:Token` (PAT)** — für private Repositories mit demselben Scope-
+   Bedarf wie bei der Repository-Erkennung (`repo` bei klassischen Tokens,
+   read-only `Issues` bei fine-grained Tokens).
+3. **Anonymer öffentlicher Zugriff** — genügt für öffentliche Repositories,
+   unterliegt aber dem engen anonymen Rate-Limit; bei vielen oder großen
+   Repositories ist ein Token bzw. eine App-Installation empfohlen.
+
+Die Auswahl erfolgt einmalig je Scan; Tokens werden niemals in HTML, Logs
+oder Fehlermeldungen ausgegeben. Erkennt der Server das Repository nur anonym
+und ist es privat (oder wurden die Berechtigungen entzogen), endet die
+Aktualisierung mit einem verständlichen Authentifizierungs-/Nicht-gefunden-
+Fehler, der nicht automatisch wiederholt wird — nach dem Hinterlegen eines
+passenden Zugangs genügt die manuelle Aktualisierung auf der Statistikseite.
+
+Betriebshinweise:
+
+- Die Synchronisation läuft ausschließlich bedarfsgesteuert (Seitenaufruf
+  mit Frischefenster bzw. manuelle Aktualisierung); es gibt keinen
+  Hintergrund-Timer, der Repositories unaufgefordert abfragt.
+- Statistikdaten (Issue-Stammdaten ohne Titel/Texte, Sync-Zustand,
+  vorberechnete Kennzahlen) liegen in `data/statusserver.db` und werden beim
+  Update-Dateiaustausch wie die übrige Datenbank gesichert und restauriert.
+  Sie wachsen mit Zahl und Größe der bekannten Repositories.
+- Bei GitHub-Drosselung pausiert die Synchronisation bis zum persistierten
+  Wiederanlaufzeitpunkt — das ist normal und selbstheilend, siehe
+  [Fehlerbehebung](troubleshooting.md).
 
 ## Umgebungsvariablen
 

@@ -92,8 +92,9 @@ public sealed partial class GitHubStatusServiceTests
 
         result.Select(r => r.DisplayName).Should().Equal("b/repo2", "a/repo1", "b/repo2");
         handler.RecordedRequests.Should().NotContain(r => IsDiscoveryRequest(r.Uri));
-        // Der doppelte Eintrag erzeugt keine neuen HTTP-Aufrufe (TTL-Cache) — nur 2 × 3 Endpunkte.
-        handler.CallCount.Should().Be(6);
+        // Der doppelte Eintrag erzeugt keine neuen HTTP-Aufrufe (TTL-Cache) — nur 2 × 4 Endpunkte
+        // (inkl. Metadaten-Endpunkt zur numerischen Id-Auflösung).
+        handler.CallCount.Should().Be(8);
     }
 
     /// <summary>Zwei Pages (voll + partiell) werden mit per_page=100 und aufsteigender page abgerufen.</summary>

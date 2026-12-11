@@ -9,8 +9,11 @@ Alle Entitäten liegen in der SQLite-Datenbank `data/statusserver.db` unter dem
 Migrationen `20261127095016_InitialCreate`, `20261128095408_UserTheme`,
 `20261205075817_GitHubAppConnections`,
 `20261205102027_GitHubWebhookDeliveries`,
-`20261205105730_GitHubAppInstallations` sowie
-`20261205120735_ScmWorkOrders`).
+`20261205105730_GitHubAppInstallations`,
+`20261205120735_ScmWorkOrders`,
+`20261205145807_GitHubReconciliationCheckpoints`,
+`20261205150426_ScmWorkOrderEventVersionKeys` sowie
+`20261211080133_RepositoryIssueStatistics`).
 `DateTimeOffset`-Spalten werden als Unix-Millisekunden (`long`) persistiert,
 damit SQLite-Sortierungen stimmen (Konvention des `SoftwareschmiedeDbContext`).
 
@@ -124,6 +127,88 @@ schlüssel- und abfragebezogene Felder separat gespeichert.
 | `LastError` | string? | gekürzte Diagnose des letzten Fehlschlags |
 | `CreatedUtc` / `UpdatedUtc` / `CompletedUtc` / `FailedUtc` | DateTimeOffset (Unix-ms) | Lebenszyklus- und Retention-Zeitpunkte |
 
+### `GitHubRepositoryCatalogEntry` (Tabelle `GitHubRepositoryCatalogEntries`)
+
+Kumulativ-historischer Katalog aller eindeutig erkannten GitHub-Repositories —
+die fachliche Grundlage dafür, welche Repositories eine Issue-Statistik besitzen.
+
+| Eigenschaft | Typ | Beschreibung |
+|-------------|-----|--------------|
+| `RepositoryId` | long (PK) | numerische GitHub-Repository-Id — alleinige Identität, stabil bei Umbenennung |
+| `Owner` / `Name` | string (max. 200) | veränderliche Anzeige-Metadaten |
+| `FullName` / `FullNameNormalized` | string (max. 300) | `owner/name`; normalisierte Form mit nicht-eindeutigem Index |
+| `HtmlUrl` | string? (max. 1000) | GitHub-Webadresse |
+| `RepositoryCreatedUtc` | DateTimeOffset? (Unix-ms) | Erstellungszeitpunkt des Repositories bei GitHub |
+| `Sources` | int (Flags, Index) | bitweise ODER-verknüpfte historische Erkennungsquellen (`Configured` 1, `AutoDiscovered` 2, `AppInstallation` 4, `Webhook` 8, `ScmEvent` 16, `AppSnapshot` 32) |
+| `FirstSeenUtc` / `LastSeenUtc` / `UpdatedUtc` | DateTimeOffset (Unix-ms) | erste/letzte Sichtung über irgendeine Quelle |
+
+### `GitHubRepositoryIssue` (Tabelle `GitHubRepositoryIssues`)
+
+Synchronisierte Issue-Stammdaten je Repository. Bewusst ohne Titel, Texte und
+Kommentare — die Statistik benötigt sie nicht und vermeidet unnötig
+persistierte Fremdinhalte.
+
+| Eigenschaft | Typ | Beschreibung |
+|-------------|-----|--------------|
+| `RepositoryId` / `Number` | long (zusammengesetzter PK, FK → Katalog, Cascade) | Issue-Nummer innerhalb des Repositories |
+| `IssueId` | long, Unique-Index mit `RepositoryId` | numerische GitHub-Issue-Id |
+| `State` | string (max. 16) | `open`/`closed` |
+| `CreatedUtc` / `UpdatedUtc` / `ClosedUtc` | DateTimeOffset? (Unix-ms, Indizes auf `CreatedUtc`/`ClosedUtc` je mit `RepositoryId`) | GitHub-Zeitstempel des Issues |
+| `FirstSeenUtc` / `LastSeenUtc` | DateTimeOffset (Unix-ms) | Sichtungszeitpunkte der Synchronisation |
+
+### `GitHubRepositoryIssueEvent` (Tabelle `GitHubRepositoryIssueEvents`)
+
+Aus den Stammdaten rekonstruierte Ereigniszeilen (`opened`/`closed`,
+`IsReconstructed = true`), idempotent über den Unique-Index
+`(RepositoryId, IssueNumber, EventType, OccurredUtc)` gepflegt. Die
+Backlog-Berechnung nutzt weiterhin den dokumentierten Näherungsansatz; die
+Tabelle erlaubt eine spätere exakte ereignisbasierte Berechnung (inkl.
+`reopened`) ohne Neuentwurf.
+
+### `GitHubRepositoryStatisticsSyncState` (Tabelle `GitHubRepositoryStatisticsSyncStates`)
+
+Synchronisationszustand und zugleich einzige maßgebliche Warteschlange je
+Repository (`RepositoryId` als PK/FK). Wesentliche Felder:
+
+| Eigenschaft | Typ | Beschreibung |
+|-------------|-----|--------------|
+| `Status` | enum (als string max. 24 persistiert) | `Queued`/`Running`/`WaitingForRetry`/`Succeeded`/`Failed` |
+| `Stage` | string? (max. 64) | fachlicher Schritt (Metadaten, Issues, Löschprüfung, Berechnung) |
+| `ScanKind` | enum (als string max. 20 persistiert) | `Full` oder `Incremental` |
+| `ScanStartedUtc` / `ScanSinceUtc` / `ScanThroughUtc` | DateTimeOffset? | festes, über Fortsetzungen unverändertes Scanfenster |
+| `ResumeAnchorUtc` | DateTimeOffset? | letzter committed Roh-Sortierschlüssel (`created_at` bei Full, `updated_at` bei Incremental) zur Neuverankerung nach Unterbrechung |
+| `ProcessedPages` / `ProcessedIssueCount` / `SkippedPullRequestCount` | int | persistenter Fortschritt inkl. PR-Skip-Zähler |
+| `DeletionCandidateCount` / `DeletionVerifiedCount` | int | Zähler der verifizierten Löschprüfung |
+| `WatermarkUtc` / `LastFullScanUtc` / `LastSuccessUtc` / `LastAttemptUtc` / `LastErrorUtc` | DateTimeOffset? | Erfolgs-/Versuchszeitpunkte; Watermark = Ende des letzten erfolgreichen Scanfensters |
+| `NextRetryUtc` | DateTimeOffset? | persistenter Wiederanlaufzeitpunkt (Backoff bzw. Rate-Limit) |
+| `LastError` | string? (max. 1000) | kategorisierter, tokenfreier deutscher Fehlertext |
+| `LeaseOwner` / `LeaseUntilUtc` | string? / DateTimeOffset? | atomare befristete Worker-Lease |
+| `AttemptCount` / `NoProgressFailureCount` | int | Versuchs- und Fortschrittslos-Fehlerzähler |
+| `CredentialKind` / `CredentialConnectionId` / `CredentialInstallationId` | enum? / Guid? / long? | beim Scan gewählte Credential-Identität (`Installation`/`Pat`/`Anonymous`) — niemals Tokenmaterial |
+
+Index `(Status, NextRetryUtc, LeaseUntilUtc)` für Worker-Polling und Recovery.
+
+### `GitHubRepositoryStatisticsSnapshot` (Tabelle `GitHubRepositoryStatisticsSnapshots`)
+
+Zuletzt erfolgreich berechneter Statistikstand je Repository (`RepositoryId`
+als PK/FK): `OpenIssuesCount`, `ClosedIssuesCount`, `AverageResolutionTicks`/
+`MedianResolutionTicks` (nullable), die vier Altersklassen (`Age0To7Count`,
+`Age8To30Count`, `Age31To90Count`, `AgeOver90Count`), Trend (`TrendState`
+`Growing`/`Shrinking`/`Stable`/`InsufficientHistory`, `TrendDelta`,
+`TrendThreshold`, `TrendUsesShortHistory`, `HistoryDays`) sowie `ComputedUtc`
+und `DataThroughUtc` (Stand der zugrunde liegenden Issue-Daten).
+
+### `GitHubRepositoryStatisticsMonthlyPoint` (Tabelle `GitHubRepositoryStatisticsMonthlyPoints`)
+
+Vorberechnete Monatsaggregation: zusammengesetzter PK `(RepositoryId, MonthKey)`
+mit `MonthKey` im Format `yyyy-MM`; je Zeile `MonthStartUtc`/`MonthEndUtc`,
+`NewIssuesCount`, `ClosedIssuesCount` und `BacklogEnd` (Backlog am Monatsende).
+
+### `GitHubRepositoryStatisticsBacklogPoint` (Tabelle `GitHubRepositoryStatisticsBacklogPoints`)
+
+Tägliche Backlog-Stützstellen für die Trendregel: zusammengesetzter PK
+`(RepositoryId, DateKey)` mit `DateKey` im Format `yyyy-MM-dd` und `BacklogEnd`.
+
 ### SecretStorage (separate Datei `data/secrets/secrets.db`)
 
 Geheimnisse der GitHub-App-Anbindungen liegen nicht in `statusserver.db`,
@@ -156,6 +241,12 @@ feature-eigenen Felder.
 - `ScmWorkOrder` ist bewusst fremdschlüsselfrei und SCM-neutral; die Zugehörigkeit
   zu einer Provider-Installation ist eine opaque Zeichenfolge.
 - `RelayToken` und `ServerSetting` sind unabhängige Tabellen ohne Fremdschlüssel.
+- `GitHubRepositoryIssue`, `GitHubRepositoryIssueEvent`,
+  `GitHubRepositoryStatisticsSyncState`, `GitHubRepositoryStatisticsSnapshot`,
+  `GitHubRepositoryStatisticsMonthlyPoint` und
+  `GitHubRepositoryStatisticsBacklogPoint` hängen cascade-löschbar am
+  `GitHubRepositoryCatalogEntry` — die numerische `RepositoryId` ist dabei
+  jeweils Primär- bzw. Teil des zusammengesetzten Primärschlüssels.
 
 ## Diagramm
 
@@ -230,5 +321,54 @@ erDiagram
         long NextAttemptUtc_unix_ms
         string LeaseOwner
         long LeaseUntilUtc_unix_ms
+    }
+    GitHubRepositoryCatalogEntries ||--o{ GitHubRepositoryIssues : "besitzt"
+    GitHubRepositoryCatalogEntries ||--o{ GitHubRepositoryIssueEvents : "besitzt"
+    GitHubRepositoryCatalogEntries ||--|| GitHubRepositoryStatisticsSyncStates : "synchronisiert"
+    GitHubRepositoryCatalogEntries ||--|| GitHubRepositoryStatisticsSnapshots : "hat"
+    GitHubRepositoryCatalogEntries ||--o{ GitHubRepositoryStatisticsMonthlyPoints : "hat"
+    GitHubRepositoryCatalogEntries ||--o{ GitHubRepositoryStatisticsBacklogPoints : "hat"
+    GitHubRepositoryCatalogEntries {
+        long RepositoryId PK
+        string FullName
+        int Sources
+        long LastSeenUtc_unix_ms
+    }
+    GitHubRepositoryIssues {
+        long RepositoryId PK, FK
+        long Number PK
+        long IssueId
+        string State
+        long CreatedUtc_unix_ms
+        long ClosedUtc_unix_ms
+    }
+    GitHubRepositoryStatisticsSyncStates {
+        long RepositoryId PK, FK
+        string Status
+        string ScanKind
+        long ScanThroughUtc_unix_ms
+        long NextRetryUtc_unix_ms
+        string LeaseOwner
+        long LeaseUntilUtc_unix_ms
+    }
+    GitHubRepositoryStatisticsSnapshots {
+        long RepositoryId PK, FK
+        int OpenIssuesCount
+        int ClosedIssuesCount
+        string TrendState
+        long ComputedUtc_unix_ms
+        long DataThroughUtc_unix_ms
+    }
+    GitHubRepositoryStatisticsMonthlyPoints {
+        long RepositoryId PK, FK
+        string MonthKey PK
+        int NewIssuesCount
+        int ClosedIssuesCount
+        int BacklogEnd
+    }
+    GitHubRepositoryStatisticsBacklogPoints {
+        long RepositoryId PK, FK
+        string DateKey PK
+        int BacklogEnd
     }
 ```

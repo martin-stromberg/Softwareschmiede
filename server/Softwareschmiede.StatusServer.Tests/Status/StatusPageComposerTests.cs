@@ -633,4 +633,105 @@ public sealed class StatusPageComposerTests
         html.Should().Contain("Erkennungsdaten sind veraltet");
         html.Should().Contain("Datenstand");
     }
+    /// <summary>Kontextuelle Statistik-Links erscheinen in Aufgabenzeilen (per exaktem
+    /// Vollnamen) und im SCM-Feed (per URL-Präfix), sobald das Repository im Katalog bekannt ist.</summary>
+    [Fact]
+    public void Render_KontextLinksInAufgabenUndScmFeedBeiBekanntemRepository()
+    {
+        var time = new TestTimeProvider();
+        var instance = OnlineInstance() with
+        {
+            Snapshot = new StatusSnapshot
+            {
+                InstanceId = "inst-1234567890",
+                InstanceName = "Martin-PC",
+                CreatedUtc = new DateTimeOffset(2026, 1, 1, 11, 59, 0, TimeSpan.Zero),
+                ProtocolVersion = RelayProtocolVersion.Current,
+                WorkItems =
+                [
+                    new StatusSnapshotWorkItem
+                    {
+                        Title = "Aufgabe",
+                        Status = "Started",
+                        RunStatus = "Running",
+                        RepositoryName = "o/r",
+                        HasActiveRun = true,
+                    },
+                ],
+                ScmEvents =
+                [
+                    new StatusSnapshotScmEvent
+                    {
+                        Status = "Verarbeitet",
+                        Reason = "Run gestartet",
+                        ReceivedUtc = new DateTimeOffset(2026, 1, 1, 11, 58, 0, TimeSpan.Zero),
+                        ReferenceDisplay = "IssueComment #478",
+                        Url = "https://github.com/o/r/issues/478",
+                    },
+                ],
+            },
+        };
+        var catalog = new[]
+        {
+            new GitHubRepositoryCatalogEntry
+            {
+                RepositoryId = 777,
+                Owner = "o",
+                Name = "r",
+                FullName = "o/r",
+                FullNameNormalized = "o/r",
+                HtmlUrl = "https://github.com/o/r",
+                Sources = (int)RepositoryDiscoverySource.Configured,
+                FirstSeenUtc = time.GetUtcNow(),
+                LastSeenUtc = time.GetUtcNow(),
+                UpdatedUtc = time.GetUtcNow(),
+            },
+        };
+
+        var html = CreateSut(time).Render([instance], [], 60, UserContext(), catalogEntries: catalog);
+
+        var occurrences = System.Text.RegularExpressions.Regex.Matches(html, "/repositories/777/statistics").Count;
+        occurrences.Should().BeGreaterThanOrEqualTo(3,
+            "Katalogabschnitt, Aufgabenzeile und SCM-Feed verlinken jeweils auf dieselbe Statistikseite");
+    }
+
+    /// <summary>Unbekannte Repositories erzeugen keine geratenen Statistik-Links.</summary>
+    [Fact]
+    public void Render_UnbekanntesRepositoryErzeugtKeinenKontextLink()
+    {
+        var time = new TestTimeProvider();
+        var instance = OnlineInstance();
+        var html = CreateSut(time).Render([instance], GitHubRepos(), 60, UserContext(), catalogEntries: []);
+        html.Should().NotContain("/statistics");
+        html.Should().Contain("numerische Repository-ID wird noch aufgelöst",
+            "der Grund eines fehlenden Statistik-Links ist sichtbar und nicht nur im Tooltip versteckt");
+    }
+
+    /// <summary>U5: Die Statistik-Einstiege der Statusübersicht sind über das eingebettete
+    /// CSS mit Padding und einer komfortablen Mindesthöhe als Touch-Ziele ausgelegt.</summary>
+    [Fact]
+    public void Render_StatistikLinksHabenTouchGeeignetesPadding()
+    {
+        var time = new TestTimeProvider();
+        var html = CreateSut(time).Render([OnlineInstance()], GitHubRepos(), 15, UserContext());
+
+        html.Should().Contain(".stat-link { display: inline-block; padding:",
+            "die Statistik-Einstiege erhalten Touch-geeignetes Padding");
+        html.Should().Contain("min-height: 24px",
+            "die Statistik-Einstiege erreichen die komfortable Mindesthöhe");
+    }
+
+    /// <summary>U8: Die Statistik-Links der Statusübersicht tragen eine dauerhafte
+    /// Unterstreichung, damit sie unabhängig von der Farbe (insbesondere im Dark Theme
+    /// mit nur ca. 1,8:1 Link-/Textkontrast) als interaktiv erkennbar sind.</summary>
+    [Fact]
+    public void Render_StatistikLinksSindFarbunabhaengigUnterstrichen()
+    {
+        var time = new TestTimeProvider();
+        var html = CreateSut(time).Render([OnlineInstance()], GitHubRepos(), 15, UserContext());
+
+        html.Should().Contain(".stat-link { display: inline-block; padding: 6px 7px; margin: -6px -4px; min-height: 24px; text-decoration: underline",
+            "die Statistik-Einstiege erhalten eine dauerhafte nichtfarbliche Interaktionsmarkierung");
+    }
+
 }

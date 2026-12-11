@@ -12,6 +12,7 @@ using Softwareschmiede.StatusServer.Pages;
 using Softwareschmiede.StatusServer.Relay;
 using Softwareschmiede.StatusServer.Scm;
 using Softwareschmiede.StatusServer.Security;
+using Softwareschmiede.StatusServer.Statistics;
 using Softwareschmiede.StatusServer.Status;
 using Softwareschmiede.StatusServer.Update;
 
@@ -35,7 +36,8 @@ builder.Services.AddSingleton<StatusPageComposer>();
 builder.Services.AddHttpClient("github-status", (sp, client) =>
 {
     var options = sp.GetRequiredService<IOptions<StatusServerOptions>>().Value;
-    client.BaseAddress = new Uri("https://api.github.com/");
+    var apiBaseUrl = string.IsNullOrWhiteSpace(options.GitHub.ApiBaseUrl) ? "https://api.github.com/" : options.GitHub.ApiBaseUrl;
+    client.BaseAddress = new Uri(apiBaseUrl, UriKind.Absolute);
     client.DefaultRequestHeaders.UserAgent.ParseAdd("softwareschmiede-status-server/1.0");
     client.DefaultRequestHeaders.Accept.ParseAdd("application/vnd.github+json");
     client.Timeout = TimeSpan.FromSeconds(20);
@@ -135,6 +137,36 @@ builder.Services.AddHttpClient<GitHubReconciliationApiClient>(client =>
 });
 builder.Services.AddHostedService<GitHubAppInstallationSyncBackgroundService>();
 
+// Repositorybezogene Issue-Statistik: Der named Client "github-statistics" trägt
+// bewusst KEIN statisches DefaultRequestHeaders.Authorization — jede Anfrage setzt
+// Authorization explizit pro Credential oder lässt den Header beim anonymen
+// Kandidaten nachweislich leer. ApiBaseUrl ist nur ein interner Test-/Diagnose-Override.
+builder.Services.Configure<RepositoryStatisticsOptions>(
+    builder.Configuration.GetSection(RepositoryStatisticsOptions.SectionName));
+builder.Services.AddHttpClient(GitHubRepositoryStatisticsApiClient.HttpClientName, (sp, client) =>
+{
+    var options = sp.GetRequiredService<IOptions<RepositoryStatisticsOptions>>().Value;
+    var baseUrl = string.IsNullOrWhiteSpace(options.ApiBaseUrl) ? "https://api.github.com/" : options.ApiBaseUrl;
+    client.BaseAddress = new Uri(baseUrl, UriKind.Absolute);
+    client.DefaultRequestHeaders.UserAgent.ParseAdd("softwareschmiede-status-server/1.0");
+    client.DefaultRequestHeaders.Accept.ParseAdd("application/vnd.github+json");
+    client.Timeout = TimeSpan.FromSeconds(30);
+});
+builder.Services.AddSingleton<GitHubInstallationTokenCache>();
+builder.Services.AddSingleton<GitHubRepositoryIdentityResolutionCache>();
+builder.Services.AddScoped<GitHubRepositoryStatisticsApiClient>();
+builder.Services.AddScoped<GitHubStatisticsAccessService>();
+builder.Services.AddScoped<GitHubRepositoryIdentityResolver>();
+builder.Services.AddScoped<RepositoryStatisticsStore>();
+builder.Services.AddScoped<RepositoryCatalogService>();
+builder.Services.AddHostedService<RepositoryCatalogBackgroundService>();
+builder.Services.AddSingleton<RepositoryStatisticsSyncQueue>();
+builder.Services.AddScoped<RepositoryStatisticsSyncRequestService>();
+builder.Services.AddScoped<RepositoryStatisticsSyncRunner>();
+builder.Services.AddHostedService<RepositoryStatisticsSyncBackgroundService>();
+builder.Services.AddScoped<RepositoryStatisticsViewModelFactory>();
+builder.Services.AddSingleton<RepositoryStatisticsPageComposer>();
+
 builder.Services
     .AddIdentity<ApplicationUser, IdentityRole>(options =>
     {
@@ -223,6 +255,7 @@ app.MapAdminEndpoints();
 app.MapGitHubAppAdminEndpoints();
 app.MapGitHubWebhookEndpoints();
 app.MapScmWorkOrderEndpoints();
+app.MapRepositoryStatisticsEndpoints();
 
 app.MapGet("/", async (
     HttpContext httpContext,
@@ -232,14 +265,35 @@ app.MapGet("/", async (
     IOptions<StatusServerOptions> options,
     UserManager<ApplicationUser> userManager,
     IAntiforgery antiforgery,
+    RepositoryCatalogService repositoryCatalog,
+    ILoggerFactory loggerFactory,
     CancellationToken cancellationToken) =>
 {
     var overview = await gitHub.GetRepositoryStatusOverviewAsync(cancellationToken).ConfigureAwait(false);
+    var instances = cache.GetAll();
+
+    // Katalog-Upserts in der geplanten Reihenfolge: konfigurierte/discovered Repositories,
+    // indizierte Systemquellen, dann die aktuellen App-Snapshots. Fehler der kumulativen
+    // Katalogpflege dürfen die Statusseite selbst nicht verschlechtern.
+    var catalogLogger = loggerFactory.CreateLogger("Softwareschmiede.StatusServer.Statistics.RepositoryCatalogIngestion");
+    IReadOnlyList<Softwareschmiede.StatusServer.Data.GitHubRepositoryCatalogEntry> catalogEntries = [];
+    try
+    {
+        await repositoryCatalog.UpsertFromStatusRepositoriesAsync(overview.Repositories, cancellationToken).ConfigureAwait(false);
+        await repositoryCatalog.EnsureSystemSourcesAsync(cancellationToken).ConfigureAwait(false);
+        await repositoryCatalog.AnalyzeAppSnapshotsAsync(instances, cancellationToken).ConfigureAwait(false);
+        catalogEntries = await repositoryCatalog.ListEntriesAsync(cancellationToken).ConfigureAwait(false);
+    }
+    catch (Exception ex) when (ex is not OperationCanceledException)
+    {
+        catalogLogger.LogWarning(ex, "Repository-Katalog-Pflege beim Rendern der Statusseite fehlgeschlagen.");
+    }
+
     var user = await EndpointSecurityExtensions
         .BuildUserContextAsync(httpContext, userManager, antiforgery)
         .ConfigureAwait(false);
-    var html = composer.Render(cache.GetAll(), overview.Repositories, options.Value.Page.RefreshSeconds, user,
-        overview.Discovery);
+    var html = composer.Render(instances, overview.Repositories, options.Value.Page.RefreshSeconds, user,
+        overview.Discovery, catalogEntries);
     return Results.Content(html, PageShell.HtmlContentType);
 }).RequireAuthorization(StatusRoles.PageAccessPolicy);
 

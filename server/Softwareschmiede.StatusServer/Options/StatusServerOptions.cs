@@ -64,6 +64,12 @@ public sealed class GitHubOptions
 
     /// <summary>Owner für die tokenlose öffentliche Repository-Erkennung über <c>/users/{owner}/repos</c> (Standard: <see langword="null"/>).</summary>
     public string? AutoDiscoverPublicOwner { get; set; }
+
+    /// <summary>Interner Test-/Diagnose-Override der API-Basisadresse ausschließlich für den
+    /// read-only named Client <c>github-status</c> (hermetische Test-/Abnahmeinfrastruktur;
+    /// keine zugesicherte GitHub-Enterprise-Unterstützung). Update-, App-Auth-, Installations-
+    /// und Reconciliation-Clients bleiben unverändert auf <c>api.github.com</c> fixiert.</summary>
+    public string ApiBaseUrl { get; set; } = "https://api.github.com/";
 }
 
 /// <summary>Aktualisierung der Status-Seite (Sektion <c>Page</c>).</summary>
