@@ -107,9 +107,9 @@ public sealed class AcpSessionServiceTests
         }
     }
 
-    /// <summary>Deklarierte authMethods müssen vor session/new zu einem authenticate-Handshake führen.</summary>
+    /// <summary>Deklarierte authMethods allein dürfen keinen vorsorglichen authenticate-Handshake auslösen.</summary>
     [OsInterfaceFact]
-    public async Task StartAsync_AuthMethods_ExecutesAuthenticateBeforeSessionNew()
+    public async Task StartAsync_AuthMethods_DoesNotAuthenticateBeforeSessionNew()
     {
         var service = new AcpSessionService();
         var transcript = new AcpTranscriptRecorder(Guid.NewGuid(), "Test");
@@ -121,8 +121,33 @@ public sealed class AcpSessionServiceTests
         try
         {
             var entries = transcript.GetRecording().Entries;
-            entries.Should().Contain(e => e.MethodOrType == "authenticate");
-            entries.Select(e => e.MethodOrType).Should().ContainInOrder("initialize", "authenticate", "session/new");
+            entries.Where(e => e.Direction == "out").Should().NotContain(e => e.MethodOrType == "authenticate");
+            entries.Where(e => e.Direction == "out").Select(e => e.MethodOrType).Should().ContainInOrder("initialize", "session/new");
+        }
+        finally
+        {
+            KillAndDispose(result);
+        }
+    }
+
+    /// <summary>Ein auth_required-Fehler von session/new muss zu authenticate und genau einem erneuten session/new führen.</summary>
+    [OsInterfaceFact]
+    public async Task StartAsync_AuthRequired_AuthenticatesAndRetriesSessionNew()
+    {
+        var service = new AcpSessionService();
+        var transcript = new AcpTranscriptRecorder(Guid.NewGuid(), "Test");
+        var result = await service.StartAsync(Guid.NewGuid(), CreateSpec("auth-required"), transcriptSink: transcript, ct: TestContext.Current.CancellationToken);
+
+        try
+        {
+            result.Session.SessionId.Should().Be("acp-test-session-1");
+            var methods = transcript.GetRecording().Entries
+                .Where(e => e.Direction == "out")
+                .Select(e => e.MethodOrType)
+                .ToArray();
+            methods.Should().ContainInOrder("initialize", "session/new", "authenticate", "session/new");
+            methods.Count(method => method == "session/new").Should().Be(2);
+            methods.Count(method => method == "authenticate").Should().Be(1);
         }
         finally
         {

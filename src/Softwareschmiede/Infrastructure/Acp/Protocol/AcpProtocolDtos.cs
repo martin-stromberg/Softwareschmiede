@@ -23,10 +23,13 @@ internal sealed record AcpAgentInfo(string? Name, string? Title, string? Version
 internal sealed record AcpAgentCapabilities(bool LoadSession);
 
 /// <summary>Authentifizierungsmethode aus der initialize-Antwort.</summary>
-internal sealed record AcpAuthMethod(string? Id, string? MethodId, string? AuthMethodId)
+internal sealed record AcpAuthMethod(string? Id, string? MethodId, string? AuthMethodId, string? Type = null)
 {
     /// <summary>Erste nicht-leere bekannte Methoden-ID.</summary>
     public string? EffectiveId => Id ?? MethodId ?? AuthMethodId;
+
+    /// <summary>Gibt an, ob die Methode den protokollgesteuerten authenticate-Flow verwendet.</summary>
+    public bool IsProtocolDriven => string.IsNullOrWhiteSpace(Type) || string.Equals(Type, "agent", StringComparison.Ordinal);
 }
 
 /// <summary>Antwort des initialize-Handshakes.</summary>

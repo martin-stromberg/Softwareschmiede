@@ -17,7 +17,7 @@ if (args.Length > 0 && args[0] is "--help" or "-h")
 // ACP-Argumente gelangen) fallen auf das Standardszenario "permission" zurück, statt stillschweigend
 // den Berechtigungsfluss zu deaktivieren.
 static bool IsKnownScenario(string? token)
-    => token is "exit" or "stderr-exit" or "handshake-error" or "no-permission" or "permission" or "happy";
+    => token is "exit" or "stderr-exit" or "handshake-error" or "no-permission" or "permission" or "happy" or "auth-required";
 
 // Szenario-Datei (%TEMP%\acp-testserver-scenario.txt): Steuerkanal für E2E-Tests, die den Server
 // über die echte Plugin-Kette starten. Positionsargumente und unbekannte Optionen werden seit der
@@ -53,9 +53,11 @@ var loadSessionCapability = !string.Equals(Environment.GetEnvironmentVariable("A
 var protocolVersion = int.TryParse(Environment.GetEnvironmentVariable("ACP_TEST_PROTOCOL_VERSION"), out var configuredProtocolVersion)
     ? configuredProtocolVersion
     : 1;
-var authMethods = string.Equals(Environment.GetEnvironmentVariable("ACP_TEST_AUTH"), "1", StringComparison.Ordinal)
+var requiresAuthentication = string.Equals(scenario, "auth-required", StringComparison.OrdinalIgnoreCase);
+var authMethods = string.Equals(Environment.GetEnvironmentVariable("ACP_TEST_AUTH"), "1", StringComparison.Ordinal) || requiresAuthentication
     ? new object[] { new { id = "test-auth", name = "Testanmeldung" } }
     : Array.Empty<object>();
+var authenticated = false;
 
 using var rawInput = Console.OpenStandardInput();
 using var output = Console.OpenStandardOutput();
@@ -198,13 +200,24 @@ while (await reader.ReadLineAsync() is { } line)
                 });
                 break;
             case "authenticate":
+                authenticated = true;
                 await RespondAsync(idElement, new { });
                 break;
             case "session/new":
+                if (requiresAuthentication && !authenticated)
+                {
+                    await RespondErrorAsync(idElement, -32000, "auth_required");
+                    break;
+                }
                 sessionId = "acp-test-session-1";
                 await RespondAsync(idElement, new { sessionId });
                 break;
             case "session/load":
+                if (requiresAuthentication && !authenticated)
+                {
+                    await RespondErrorAsync(idElement, -32000, "auth_required");
+                    break;
+                }
                 sessionId = parameters.ValueKind == JsonValueKind.Object && parameters.TryGetProperty("sessionId", out var requestedId)
                     ? requestedId.GetString() ?? "acp-test-session-1"
                     : "acp-test-session-1";
