@@ -86,6 +86,158 @@ legt die Administration an.
   (5–43200, voreingestellt 480) sowie die Sektion **Updates** für die
   automatische Aktualisierung des Servers.
 
+### GitHub-Bereiche und automatische Repository-Erkennung
+
+Für GitHub-Repositories zeigt die Status-Seite je Repository einen eigenen
+**GitHub**-Bereich mit den letzten Releases, den offenen Pull Requests und
+der Zahl offener Issues. Welche Repositories erscheinen, legt der
+Server-Betreiber fest: entweder als ausdrücklich benannte Liste oder — wenn
+die **automatische Repository-Erkennung** eingeschaltet ist — ergänzend alle
+passenden Repositories des hinterlegten GitHub-Kontos, ohne dass sie einzeln
+gepflegt werden müssten. Archivierte Repositories und Forks bleiben dabei
+normalerweise ausgeblendet.
+
+Die Erkennung macht sich auf der Seite nur bemerkbar, wenn etwas Beachtenswertes
+vorliegt — dann erscheint über den GitHub-Bereichen der Abschnitt
+**GitHub Repository-Erkennung**:
+
+- **„Die automatische Repository-Erkennung ist fehlgeschlagen"**: Die
+  Erkennung konnte nicht ausgeführt werden (z. B. eine unpassende oder
+  fehlende Server-Einstellung oder ein GitHub-Zugriffsproblem). Die
+  ausdrücklich benannten Repositories bleiben davon unberührt sichtbar; über
+  **Erneut prüfen** lässt sich die Seite aktualisieren.
+- **„Die Erkennungsdaten sind veraltet"**: Die angezeigten erkannten
+  Repositories stammen aus einem älteren, noch verwertbaren Stand, weil die
+  Aktualisierung gerade scheitert — inklusive Angabe des Datenstands.
+- **Hinweis auf eine Begrenzung**: Der Betreiber hat die Zahl zusätzlich
+  erkannter Repositories begrenzt; weitere erkannte Repositories werden nicht
+  angezeigt.
+- **Keine zusätzlichen Repositories gefunden**: Die Erkennung lief erfolgreich,
+  fand aber nichts Neues — Filter wie die Ausblendung von Forks und Archiven
+  können die Erkennungsmenge einschränken.
+
+Im störungsfreien Normalfall bleibt die Seite ohne diesen Abschnitt — die
+erkannten Repositories sind dann einfach als weitere GitHub-Bereiche sichtbar.
+
+### Repository-Issue-Statistiken
+
+Für jedes bekannte GitHub-Repository erhebt der Server eine **Issue-Statistik**,
+die den aktuellen Zustand und die zeitliche Entwicklung dieses einen
+Repositories zeigt — Arbeitsaufkommen, Durchsatz und Backlog — und damit
+unerwünschte Entwicklungen früh erkennbar macht, ohne dass auf GitHub manuell
+ausgewertet werden muss. Die Statistikseite ist über die **numerische
+GitHub-Repository-Id** adressiert (z. B. `/repositories/123456789/statistics`);
+dadurch bleibt die Adresse auch bei einer Umbenennung des Repositories stabil.
+
+Erreichbar ist die Seite über Statistik-Links im Repository-Kontext der
+Status-Übersicht: im **GitHub**-Bereich eines Repositories, im kompakten
+Abschnitt **Repository-Statistiken** (der alle bekannten Repositories mit ihren
+historischen Erkennungsquellen und dem Zeitpunkt der letzten Erkennung auflistet)
+sowie als kleine kontextuelle Links in der Aufgaben-Tabelle und im SCM-Feed,
+soweit das Repository dort eindeutig erkannt ist.
+
+Die Seite zeigt:
+
+- **Fünf Kennzahlen**: offene Issues, geschlossene Issues, durchschnittliche
+  Bearbeitungszeit, Median der Bearbeitungszeit und den Backlog-Trend —
+  jeweils ohne Pull Requests, die nachweislich nicht als Issues mitgezählt
+  werden.
+- **Aufgabenentwicklung**: ein kombiniertes Balken-/Liniendiagramm mit neuen
+  und geschlossenen Issues sowie dem Backlog am Monatsende für den aktuellen
+  und die elf vorangegangenen Monate; der laufende Monat ist als unvollständig
+  gekennzeichnet.
+- **Altersstruktur offener Issues** in vier Klassen: 0–7 Tage, 8–30 Tage,
+  31–90 Tage und älter als 90 Tage.
+
+Welche Repositories überhaupt eine Statistik besitzen, entscheidet ein
+**kumulativer Repository-Katalog**: Ein Repository gilt als bekannt, sobald es
+über mindestens eine Erkennungsquelle eindeutig erkannt wurde — die
+Konfiguration des Betreibers, die automatische Repository-Erkennung,
+GitHub-App-Installationen, signaturvalidierte Webhook-Ereignisse,
+SCM-Ereignisse oder eindeutige GitHub-Bezüge in den App-Snapshots. Doppelt
+erkannte Repositories werden über die numerische GitHub-Repository-Id
+zusammengeführt; einmal bekannte Repositories bleiben bekannt, auch wenn die
+erkennende Quelle später wegfällt — die Quellenangaben auf der Seite sind
+deshalb als historische Angaben zu lesen.
+
+Die Aktualisierung erfolgt **bedarfsgesteuert**: Es gibt keinen Timer, der
+Repositories unaufgefordert durchsucht. Ein Seitenaufruf stößt die
+Synchronisation nur an, wenn noch kein verwertbarer Datenstand vorliegt oder
+der letzte Stand älter als etwa eine Stunde ist; zusätzlich gibt es die
+Schaltfläche **Jetzt aktualisieren**. Die eigentliche Befüllung läuft im
+Hintergrund — die Seite zeigt währenddessen einen Fortschritt und aktualisiert
+sich selbst. Der **Datenstand** ist auf der Seite erkennbar: Zeitpunkt der
+letzten erfolgreichen Aktualisierung, der Stand der zugrunde liegenden
+Issue-Daten, ein Hinweis bei veralteten Daten sowie ein Fehlerhinweis, wenn
+der letzte Versuch fehlgeschlagen ist und ein älterer Stand angezeigt wird.
+Alle Alters- und Zeitangaben gelten in **lokaler Serverzeit**, deren
+Zeitzone auf der Seite genannt ist.
+
+Beide Berechtigungsstufen dürfen die Statistikseiten lesen; es gibt keine
+repositoryindividuelle Freigabe — jeder angemeldete Benutzer sieht alle
+bekannten Repositories.
+
+**Wichtige fachliche Einschränkung:** Der Backlog-Verlauf ist eine Näherung.
+Er wird aus den Erstellungs- und Abschlusszeitpunkten der synchronisierten
+Issues berechnet; **Wiedereröffnungen** (ein geschlossenes Issue wird erneut
+geöffnet) können darin nicht exakt abgebildet werden — ein Issue, das
+zwischenzeitlich geschlossen und später wiedereröffnet wurde, zählt in der
+Rückschau so, als wäre es seit seiner Erstellung durchgehend offen gewesen
+(bis zu seiner letzten Schließung). In Repositories mit häufigen
+Wiedereröffnungen kann der historische Backlog dadurch zu hoch ausfallen.
+Die Seite macht diese Näherung erkennbar.
+
+Umfang der Statistik sind ausschließlich issuebezogene Auswertungen eines
+einzelnen Repositories. Es gibt bewusst **keine** Pull-Request-Statistiken,
+keine repositoryübergreifenden Auswertungen, keinen Export und keine
+maschinelle Statistik-API — die Seite ist eine reine HTML-Ansicht für
+angemeldete Benutzer.
+
+### GitHub-App-Anbindungen (maschinelle Admin-API)
+
+Zusätzlich zur Status-Anzeige kann der Server die Zugangsdaten extern in GitHub
+registrierter GitHub Apps zentral aufbewahren. Pro Anbindung werden Name,
+App-ID, Private Key und Webhook Secret entgegengenommen; die GitHub App selbst
+wird weiterhin ausschließlich in GitHub registriert und installiert — der Server
+legt oder verändert dort keine Objekte. Es gibt bewusst keine Server-Webseite
+für diese Konfiguration: Die schlanke JSON-Admin-API unter
+`/api/admin/github-apps` ist für den späteren Einrichtungs-Wizard der
+Softwareschmiede gedacht und wird mit einem Relay-Token als Bearer-Token
+aufgerufen.
+
+Private Key und Webhook Secret werden nicht in der normalen Server-Datenbank
+gespeichert und nicht wieder ausgegeben. Sie liegen AES-256-GCM-verschlüsselt in
+einem separaten, zugriffsgeschützten SecretStorage. Die API zeigt lediglich an,
+ob die Daten vollständig und mit dem aktuellen Master-Schlüssel lesbar vorliegen.
+Mehrere Anbindungen — auch mehrfach mit derselben GitHub-App-ID — bleiben über
+eine serverseitig vergebene eindeutige Id unterscheidbar. Serverintern kann der
+Status-Server aus diesen Daten ein GitHub-App-JWT erzeugen und damit
+Installations-Zugriffstoken bei GitHub beziehen.
+
+Signaturvalidierte Webhooks der freigegebenen Ereignisse `issues.opened`,
+`issue_comment.created` und `pull_request.opened` transformiert der Server in
+das generische SCM-Ereignismodell und puffert sie als persistente SCM-
+Arbeitsaufträge. Die Pufferung ist installationsbezogen dedupliziert und
+funktioniert auch ohne verbundene Softwareschmiede-Instanz.
+
+Die versionierte HTTP-Pull-API `/api/scm/work-orders/v1` ermöglicht es einer
+Softwareschmiede-Instanz mit gültigem Relay-Token, fällige Aufträge günstig
+abzufragen, einen Auftrag atomar mit befristeter Lease zu reservieren, diese
+Lease zu verlängern oder wieder freizugeben und nach der Verarbeitung
+`Completed` oder `Failed` samt Diagnose zurückzumelden. Übertragen werden
+ausschließlich versionierte geteilte Verträge mit dem generischen SCM-
+Ereignismodell — keine GitHub-Rohpayloads.
+
+Die Softwareschmiede enthält diesen Client inzwischen als ergänzenden
+Hintergrunddienst: Bei aktivierter SCM-Ereignisüberwachung und konfigurierter
+Remote-Übersicht ruft sie offene Aufträge im vorhandenen 60-Sekunden-Pollintervall
+ab, reserviert sie atomar mit ihrer persistenten Instanz-ID und überführt die
+generische Beobachtung in denselben lokalen Ereigniskern wie Pull-/Inbox-Ereignisse.
+Aufgabenzuordnung, Trigger-Validierung, Verzögerungsdirektiven, Deduplizierung,
+Zustellung und Outbox bleiben dadurch unverändert die einzige Verarbeitungspipeline.
+Nicht zu einem lokalen aktiven Repository gehörende Aufträge gibt die Instanz wieder
+frei; bei einem Absturz übernimmt der Lease-Ablauf des Servers.
+
 ### Automatische Updates (Stufe Administration)
 
 Der Status-Server kann sich selbst aus den GitHub-Releases des
@@ -142,6 +294,11 @@ werden vorher gesichert und danach restauriert.
   herabgestuft werden.
 - Der Klartext eines Relay-Tokens wird nur einmal angezeigt — geht er verloren,
   muss ein neues Token angelegt und das alte widerrufen werden.
+- Private Keys und Webhook Secrets von GitHub-App-Anbindungen können aus
+  Sicherheitsgründen nicht wieder angezeigt werden. Für eine vollständige
+  Aktualisierung müssen sie erneut eingegeben werden; bei Verlust des
+  SecretStorage-Master-Schlüssels sind gespeicherte Geheimnisse nicht
+  wiederherstellbar und müssen neu erfasst werden.
 - Das Farbschema lässt sich nur mit Benutzerkonto wählen; nicht angemeldete
   Besucher sehen die Seiten im Schema ihrer Systemeinstellung. Ein Wechsel
   wirkt erst beim nächsten Seitenaufruf — die Seite schaltet nicht im
@@ -155,3 +312,16 @@ werden vorher gesichert und danach restauriert.
   Pipeline-Erweiterung melden die installierte Version als „unbekannt", und
   die Update-Prüfung bleibt wirkungslos, bis einmal ein aktuelles Paket
   (manuell) installiert wurde.
+
+## Reconciliation und Startabgleich
+
+Verworfene oder während eines Serverausfalls verpasste Deliveries werden primär
+über die GitHub-Wiederzustellung nicht quittierter Zustellungen nachgeholt. Ergänzend
+prüft der periodische Installationsabgleich die Erstellungsaktivität der zugeordneten
+Repositories über die GitHub-App-API und zieht fehlende SCM-Arbeitsaufträge
+checkpoint-gestützt sowie dedupliziert nach.
+
+Die Softwareschmiede startet ihren Pull-Abgleich unmittelbar beim Anwendungsstart
+und wiederholt ihn anschließend alle 60 Sekunden. Jeder Lauf nimmt den sichtbaren
+Server-Puffer batchweise vollständig auf; bereits bekannte Ereignisse werden über
+denselben EventKey dedupliziert, ohne eine zweite lokale Pipeline aufzubauen.

@@ -81,7 +81,7 @@ public sealed class DevinPlugin : CliAiPluginBase, IIssueTemplateTextGenerator
                 Key: "CommandLineParameters",
                 Label: "Kommandozeilenparameter",
                 FieldType: PluginSettingFieldType.CommandLineParameters,
-                Description: "Zusaetzliche Parameter fuer den devin-CLI-Aufruf, z. B. --continue, --resume, --model oder --permission-mode. Im ACP-Modus werden nur die Optionen uebernommen, die der acp-Unterbefehl kennt (--model, --agent-type, --refusal-fallback, --process-model, --cloud); konsolenspezifische Optionen wie --permission-mode werden dort verworfen.",
+                Description: "Zusaetzliche Parameter fuer den devin-CLI-Aufruf, z. B. --continue, --resume, --model oder --permission-mode. Im ACP-Modus werden nur die Optionen als Startflags uebernommen, die der acp-Unterbefehl kennt (--model, --agent-type, --refusal-fallback, --process-model, --cloud). Ein konfigurierter Berechtigungsmodus wie --permission-mode bypass wird stattdessen nach dem ACP-Handshake protokollseitig als Session-Modus aktiviert.",
                 IsRequired: false)
         ]),
         new PluginSettingGroup("Session",
@@ -131,8 +131,13 @@ public sealed class DevinPlugin : CliAiPluginBase, IIssueTemplateTextGenerator
             UseShellExecute = false,
             CreateNoWindow = true,
         };
-        AppendAcpCompatibleCommandLineParameters(psi);
-        return Task.FromResult<AcpSessionSpec?>(BuildAcpSessionSpec(psi, parameters));
+        var commandLineParameters = _credentialStore.GetCredential($"{PluginPrefix}.CommandLineParameters");
+        AppendAcpCompatibleCommandLineParameters(psi, commandLineParameters);
+        var spec = BuildAcpSessionSpec(psi, parameters) with
+        {
+            RequestedSessionModeId = ResolveRequestedAcpSessionMode(commandLineParameters),
+        };
+        return Task.FromResult<AcpSessionSpec?>(spec);
     }
 
     /// <summary>Optionen des <c>devin acp</c>-Unterbefehls, die einen Wert erwarten
@@ -158,9 +163,8 @@ public sealed class DevinPlugin : CliAiPluginBase, IIssueTemplateTextGenerator
     /// Berechtigungssteuerung läuft im ACP-Modus über das Protokoll, nicht über Startflags.
     /// Nicht abwärts kompatible Whitelisting-Richtung ist bewusst fail-safe: Unbekanntes wird verworfen
     /// (der Start gelingt) statt durchgereicht (der Start bricht).</summary>
-    private void AppendAcpCompatibleCommandLineParameters(ProcessStartInfo psi)
+    private void AppendAcpCompatibleCommandLineParameters(ProcessStartInfo psi, string? commandLineParameters)
     {
-        var commandLineParameters = _credentialStore.GetCredential($"{PluginPrefix}.CommandLineParameters");
         if (string.IsNullOrWhiteSpace(commandLineParameters))
             return;
 
@@ -218,6 +222,42 @@ public sealed class DevinPlugin : CliAiPluginBase, IIssueTemplateTextGenerator
         {
             psi.Arguments = $"{psi.Arguments} {string.Join(" ", kept)}";
         }
+    }
+
+    private static string? ResolveRequestedAcpSessionMode(string? commandLineParameters)
+    {
+        if (string.IsNullOrWhiteSpace(commandLineParameters))
+            return null;
+
+        var tokens = commandLineParameters.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        string? requestedMode = null;
+        for (var index = 0; index < tokens.Length; index++)
+        {
+            string? value = null;
+            if (string.Equals(tokens[index], "--permission-mode", StringComparison.Ordinal)
+                && index + 1 < tokens.Length)
+            {
+                value = tokens[index + 1];
+            }
+            else if (tokens[index].StartsWith("--permission-mode=", StringComparison.Ordinal))
+            {
+                value = tokens[index]["--permission-mode=".Length..];
+            }
+
+            if (string.IsNullOrWhiteSpace(value))
+                continue;
+
+            var normalized = value.Trim().Trim('"', '\'').ToLowerInvariant();
+            requestedMode = normalized switch
+            {
+                "dangerous" or "yolo" => "bypass",
+                "normal" or "auto" => null,
+                { Length: > 0 } mode => mode,
+                _ => null,
+            };
+        }
+
+        return requestedMode;
     }
 
     /// <inheritdoc/>

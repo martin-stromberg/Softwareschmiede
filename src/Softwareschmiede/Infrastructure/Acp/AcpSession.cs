@@ -19,6 +19,7 @@ public sealed class AcpSession : IAcpSession
     private readonly Dictionary<string, PendingPermission> _pendingPermissions = new(StringComparer.Ordinal);
     private readonly List<string> _pendingPermissionOrder = [];
     private long _nextSequence;
+    private string? _pendingUserEcho;
     private CliRuntimeStatus _runtimeStatus = CliRuntimeStatus.WaitingForInput;
     private bool _turnInFlight;
     private bool _disposed;
@@ -170,12 +171,26 @@ public sealed class AcpSession : IAcpSession
         }
         RaiseRuntimeStatusChanged(statusChanged);
 
+        var promptResponseReceived = false;
         try
         {
+            // Lokales Echo: Das ACP-Protokoll sieht zwar user_message_chunk-Echos des Agenten vor,
+            // viele Agenten (u. a. die Devin CLI) senden sie jedoch nicht. Damit der eigene Prompt
+            // im Verlauf sichtbar bleibt, wird er hier clientseitig protokolliert; ein dann doch
+            // eintreffendes Agenten-Echo wird über den Präfix-Abgleich in TryConsumeUserEcho verschluckt.
+            lock (_sync)
+                _pendingUserEcho = prompt;
+            AppendEvent(new AcpSessionEvent
+            {
+                Kind = AcpSessionEventKind.UserMessage,
+                Text = prompt,
+            });
+
             var result = await _connection.SendRequestAsync(
                 "session/prompt",
                 AcpProtocol.SessionPromptParams(SessionId, prompt),
                 ct).ConfigureAwait(false);
+            promptResponseReceived = true;
             AcpProtocol.TryDeserialize<AcpSessionPromptResult>(result, out var promptResult);
             var stopReason = promptResult?.StopReason;
             AppendEvent(new AcpSessionEvent
@@ -191,7 +206,20 @@ public sealed class AcpSession : IAcpSession
             lock (_sync)
             {
                 _turnInFlight = false;
+                // Berechtigungsanfragen sind an ihren Agenten-Turn gebunden. Endet der Turn ohne
+                // Antwort auf eine noch offene Anfrage (z. B. bei überlappenden oder vom Agenten
+                // verworfenen Tool-Aufrufen), ist sie protokollisch veraltet und darf die Sitzung
+                // nicht dauerhaft als eingabewartend/blockiert markieren.
+                var cancelledPendingInteractions = promptResponseReceived && CancelPendingInteractionsLocked();
                 finallyStatusChanged = ExitCode.HasValue ? null : SetRuntimeStatusLocked(CliRuntimeStatus.WaitingForInput);
+                if (cancelledPendingInteractions && finallyStatusChanged is null && !ExitCode.HasValue)
+                {
+                    // Der numerische Laufzeitstatus war durch die Permission bereits WaitingForInput,
+                    // ändert sich also nicht. Die effektive Eingabebereitschaft ändert sich aber sehr
+                    // wohl: Die zuvor blockierende Interaktion ist mit dem Turn-Ende entfallen. Das
+                    // Ereignis dient hier als erneutes Bewertungssignal für Ready-/Busy-Beobachter.
+                    finallyStatusChanged = new CliRuntimeStatusChangedEventArgs(CliRuntimeStatus.WaitingForInput);
+                }
             }
             RaiseRuntimeStatusChanged(finallyStatusChanged);
         }
@@ -293,12 +321,18 @@ public sealed class AcpSession : IAcpSession
     {
         if (!string.Equals(method, "session/update", StringComparison.Ordinal))
         {
-            AppendEvent(new AcpSessionEvent
+            // ACP-Extensions beginnen mit Unterstrich. Die Spezifikation verlangt für solche
+            // unbekannten Notifications stilles Ignorieren; sie sind Diagnose-/Implementierungsdetails
+            // des Agenten und kein chatfähiger Sitzungsinhalt.
+            if (!method.StartsWith('_'))
             {
-                Kind = AcpSessionEventKind.Notice,
-                Text = "Der Agent hat eine Benachrichtigung gesendet, die diese Version nicht kennt.",
-                RawPayload = parameters,
-            });
+                AppendEvent(new AcpSessionEvent
+                {
+                    Kind = AcpSessionEventKind.Notice,
+                    Text = "Der Agent hat eine Benachrichtigung gesendet, die diese Version nicht kennt.",
+                    RawPayload = parameters,
+                });
+            }
             return;
         }
 
@@ -322,9 +356,14 @@ public sealed class AcpSession : IAcpSession
                 break;
             case "user_message_chunk":
                 if (AcpProtocol.TryDeserialize<AcpUserMessageChunkUpdate>(update, out var userMessage))
-                    AppendTextEvent(AcpSessionEventKind.UserMessage, update, userMessage);
+                {
+                    if (!TryConsumeUserEcho(ExtractChunkText(userMessage) ?? string.Empty))
+                        AppendTextEvent(AcpSessionEventKind.UserMessage, update, userMessage);
+                }
                 else
+                {
                     OnProtocolError($"session/update '{kind}' hatte keine gültige typisierte ACP-Nutzlast.");
+                }
                 break;
             case "tool_call":
             case "tool_call_update":
@@ -356,6 +395,22 @@ public sealed class AcpSession : IAcpSession
                     RawPayload = AcpProtocol.Clone(update),
                 });
                 break;
+            case "available_commands_update":
+                if (!HasRequiredArray(update, "availableCommands"))
+                    OnProtocolError($"session/update '{kind}' hatte keine gültige typisierte ACP-Nutzlast.");
+                break;
+            case "config_option_update":
+                if (!HasRequiredArray(update, "configOptions"))
+                    OnProtocolError($"session/update '{kind}' hatte keine gültige typisierte ACP-Nutzlast.");
+                break;
+            case "session_info_update":
+                if (!HasOptionalString(update, "title") || !HasOptionalString(update, "updatedAt"))
+                    OnProtocolError($"session/update '{kind}' hatte keine gültige typisierte ACP-Nutzlast.");
+                break;
+            case "usage_update":
+                if (!HasRequiredUInt64(update, "used") || !HasRequiredUInt64(update, "size"))
+                    OnProtocolError($"session/update '{kind}' hatte keine gültige typisierte ACP-Nutzlast.");
+                break;
             case "current_mode_update":
                 if (!AcpProtocol.TryDeserialize<AcpCurrentModeUpdateDto>(update, out var modeUpdate))
                 {
@@ -380,6 +435,22 @@ public sealed class AcpSession : IAcpSession
         }
     }
 
+    private static bool HasRequiredArray(JsonElement update, string propertyName)
+        => update.ValueKind == JsonValueKind.Object
+           && update.TryGetProperty(propertyName, out var property)
+           && property.ValueKind == JsonValueKind.Array;
+
+    private static bool HasRequiredUInt64(JsonElement update, string propertyName)
+        => update.ValueKind == JsonValueKind.Object
+           && update.TryGetProperty(propertyName, out var property)
+           && property.ValueKind == JsonValueKind.Number
+           && property.TryGetUInt64(out _);
+
+    private static bool HasOptionalString(JsonElement update, string propertyName)
+        => update.ValueKind == JsonValueKind.Object
+           && (!update.TryGetProperty(propertyName, out var property)
+               || property.ValueKind is JsonValueKind.String or JsonValueKind.Null);
+
     private static string TranslateStopReason(string? stopReason) => stopReason switch
     {
         null or "" or "end_turn" => "Der Antwortschritt ist abgeschlossen.",
@@ -389,7 +460,34 @@ public sealed class AcpSession : IAcpSession
         _ => "Der Antwortschritt wurde beendet.",
     };
 
-    private void AppendTextEvent<T>(AcpSessionEventKind kind, JsonElement update, T? dto)
+    /// <summary>Verbraucht ein agentenseitiges user_message-Echo gegen das clientseitig protokollierte
+    /// lokale Echo. Chunks können aufgeteilt eintreffen; solange sie eine Präfix-Folge des ausstehenden
+    /// Echos bilden, werden sie verschluckt, damit der Prompt nicht doppelt im Verlauf erscheint.
+    /// Bei Abweichung wird das Echo-Verhalten aufgegeben und der Chunk regulär dargestellt.</summary>
+    private bool TryConsumeUserEcho(string text)
+    {
+        if (text.Length == 0)
+            return false;
+
+        lock (_sync)
+        {
+            if (_pendingUserEcho is null)
+                return false;
+
+            if (_pendingUserEcho.StartsWith(text, StringComparison.Ordinal))
+            {
+                _pendingUserEcho = _pendingUserEcho[text.Length..];
+                if (_pendingUserEcho.Length == 0)
+                    _pendingUserEcho = null;
+                return true;
+            }
+
+            _pendingUserEcho = null;
+            return false;
+        }
+    }
+
+    private static string? ExtractChunkText<T>(T? dto)
         where T : IAcpTextChunkUpdate
     {
         string? text = dto?.Text;
@@ -399,10 +497,16 @@ public sealed class AcpSession : IAcpSession
                 ? dto.Content.GetString()
                 : AcpProtocol.GetString(dto.Content, "text");
         }
+        return text;
+    }
+
+    private void AppendTextEvent<T>(AcpSessionEventKind kind, JsonElement update, T? dto)
+        where T : IAcpTextChunkUpdate
+    {
         AppendEvent(new AcpSessionEvent
         {
             Kind = kind,
-            Text = text ?? string.Empty,
+            Text = ExtractChunkText(dto) ?? string.Empty,
             RawPayload = AcpProtocol.Clone(update),
         });
     }
@@ -516,8 +620,9 @@ public sealed class AcpSession : IAcpSession
         RaiseExited(new TerminalSessionExitedEventArgs(exitCode));
     }
 
-    private void CancelPendingInteractionsLocked()
+    private bool CancelPendingInteractionsLocked()
     {
+        var hadPendingInteractions = _pendingPermissions.Count != 0;
         foreach (var pair in _pendingPermissions)
         {
             pair.Value.Interaction.IsAnswered = true;
@@ -526,6 +631,7 @@ public sealed class AcpSession : IAcpSession
         }
         _pendingPermissions.Clear();
         _pendingPermissionOrder.Clear();
+        return hadPendingInteractions;
     }
 
     /// <summary>Aktualisiert den Laufzeitstatus unter bereits gehaltenem <see cref="_sync"/>-Lock und liefert

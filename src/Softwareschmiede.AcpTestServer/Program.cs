@@ -17,7 +17,7 @@ if (args.Length > 0 && args[0] is "--help" or "-h")
 // ACP-Argumente gelangen) fallen auf das Standardszenario "permission" zurück, statt stillschweigend
 // den Berechtigungsfluss zu deaktivieren.
 static bool IsKnownScenario(string? token)
-    => token is "exit" or "stderr-exit" or "handshake-error" or "no-permission" or "permission" or "happy";
+    => token is "exit" or "stderr-exit" or "handshake-error" or "no-permission" or "permission" or "happy" or "auth-required";
 
 // Szenario-Datei (%TEMP%\acp-testserver-scenario.txt): Steuerkanal für E2E-Tests, die den Server
 // über die echte Plugin-Kette starten. Positionsargumente und unbekannte Optionen werden seit der
@@ -50,12 +50,19 @@ if (string.Equals(scenario, "stderr-exit", StringComparison.OrdinalIgnoreCase))
 }
 
 var loadSessionCapability = !string.Equals(Environment.GetEnvironmentVariable("ACP_TEST_LOAD_CAPABILITY"), "false", StringComparison.OrdinalIgnoreCase);
+var failSessionLoad = string.Equals(Environment.GetEnvironmentVariable("ACP_TEST_LOAD_FAILURE"), "1", StringComparison.OrdinalIgnoreCase);
 var protocolVersion = int.TryParse(Environment.GetEnvironmentVariable("ACP_TEST_PROTOCOL_VERSION"), out var configuredProtocolVersion)
     ? configuredProtocolVersion
     : 1;
-var authMethods = string.Equals(Environment.GetEnvironmentVariable("ACP_TEST_AUTH"), "1", StringComparison.Ordinal)
+var requiresAuthentication = string.Equals(scenario, "auth-required", StringComparison.OrdinalIgnoreCase);
+var includeModes = string.Equals(Environment.GetEnvironmentVariable("ACP_TEST_MODES"), "1", StringComparison.Ordinal);
+var authMethods = string.Equals(Environment.GetEnvironmentVariable("ACP_TEST_AUTH"), "1", StringComparison.Ordinal) || requiresAuthentication
     ? new object[] { new { id = "test-auth", name = "Testanmeldung" } }
     : Array.Empty<object>();
+var authenticated = false;
+var authenticationDelayMilliseconds = int.TryParse(Environment.GetEnvironmentVariable("ACP_TEST_AUTH_DELAY_MS"), out var configuredAuthenticationDelay)
+    ? configuredAuthenticationDelay
+    : 0;
 
 using var rawInput = Console.OpenStandardInput();
 using var output = Console.OpenStandardOutput();
@@ -99,6 +106,7 @@ using var reader = new StreamReader(input, Encoding.UTF8, false, 8192, leaveOpen
 await using var writer = new StreamWriter(output, new UTF8Encoding(false), 8192, leaveOpen: true) { AutoFlush = true, NewLine = "\n" };
 
 string? sessionId = null;
+var currentModeId = "accept-edits";
 JsonElement? pendingPromptId = null;
 string? pendingPromptText = null;
 var nextServerRequestId = 9000;
@@ -198,13 +206,59 @@ while (await reader.ReadLineAsync() is { } line)
                 });
                 break;
             case "authenticate":
+                if (authenticationDelayMilliseconds > 0)
+                    await Task.Delay(authenticationDelayMilliseconds);
+                authenticated = true;
                 await RespondAsync(idElement, new { });
                 break;
             case "session/new":
+                if (requiresAuthentication && !authenticated)
+                {
+                    await RespondErrorAsync(idElement, -32000, "auth_required");
+                    break;
+                }
                 sessionId = "acp-test-session-1";
-                await RespondAsync(idElement, new { sessionId });
+                object sessionNewResult = includeModes
+                    ? new
+                    {
+                        sessionId,
+                        modes = new
+                        {
+                            currentModeId,
+                            availableModes = new object[]
+                            {
+                                new { id = "accept-edits", name = "Accept Edits" },
+                                new { id = "bypass", name = "Bypass" },
+                            },
+                        },
+                    }
+                    : new { sessionId };
+                await RespondAsync(idElement, sessionNewResult);
+                break;
+            case "session/set_mode":
+                var requestedModeId = parameters.ValueKind == JsonValueKind.Object && parameters.TryGetProperty("modeId", out var modeIdElement)
+                    ? modeIdElement.GetString()
+                    : null;
+                if (requestedModeId is not ("accept-edits" or "bypass"))
+                {
+                    await RespondErrorAsync(idElement, -32602, "unknown mode");
+                    break;
+                }
+                currentModeId = requestedModeId;
+                await RespondAsync(idElement, new { });
+                await SessionUpdateAsync(new { sessionUpdate = "current_mode_update", currentModeId });
                 break;
             case "session/load":
+                if (requiresAuthentication && !authenticated)
+                {
+                    await RespondErrorAsync(idElement, -32000, "auth_required");
+                    break;
+                }
+                if (failSessionLoad)
+                {
+                    await RespondErrorAsync(idElement, -32001, "session not found");
+                    break;
+                }
                 sessionId = parameters.ValueKind == JsonValueKind.Object && parameters.TryGetProperty("sessionId", out var requestedId)
                     ? requestedId.GetString() ?? "acp-test-session-1"
                     : "acp-test-session-1";
@@ -227,6 +281,8 @@ while (await reader.ReadLineAsync() is { } line)
 
                 pendingPromptId = Clone(idElement);
                 pendingPromptText = promptText;
+                if (promptText.StartsWith("ACP_TEST_BUSY:", StringComparison.Ordinal))
+                    await Task.Delay(2500);
                 await SessionUpdateAsync(new { sessionUpdate = "user_message_chunk", content = new { type = "text", text = promptText } });
                 await SessionUpdateAsync(new { sessionUpdate = "agent_thought_chunk", content = new { type = "text", text = "ACP_TEST_THOUGHT" } });
                 await SessionUpdateAsync(new { sessionUpdate = "plan", entries = new object[] { new { content = "ACP_TEST_PLAN_STEP", priority = "medium", status = "in_progress" } } });

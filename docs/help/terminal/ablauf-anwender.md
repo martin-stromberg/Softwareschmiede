@@ -144,9 +144,11 @@ Wenn für das KI-Plugin der Session-Modus „ACP" eingestellt ist (derzeit mögl
 
 ### 2. Aufgabe starten und Verlauf lesen
 
-1. Starten Sie die Aufgabe wie gewohnt — der Start, die Fortsetzung und der Abschluss funktionieren genauso wie im Konsolen-Modus.
-2. In der Aufgabenansicht sehen Sie den Verlauf als Karten: Antworten der KI, ihre Denkspur (kursiv), Werkzeugaufrufe mit ihrem aktuellen Status sowie Pläne als nummerierte Schrittliste.
+1. Starten Sie die Aufgabe wie gewohnt — der Start, die Fortsetzung und der Abschluss funktionieren genauso wie im Konsolen-Modus. Die Fortsetzung greift auch nach einem Neustart der Anwendung: Die Anwendung merkt sich die ACP-Session-Kennung pro Aufgabe und setzt die Sitzung beim Agenten automatisch fort; ist sie dort nicht mehr verfügbar, beginnt einfach eine neue Sitzung.
+2. In der Aufgabenansicht sehen Sie den Verlauf als kompakte, mit Symbolen eingeleitete Zeilen: Antworten der KI mit Sprechblase (💬), ihre Denkspur mit Denkblase (💭, kursiv), Ihre eigenen Nachrichten mit eigener Sprechblase (🗨) sowie Werkzeugaufrufe als einzelne Zeile mit Werkzeugsymbol (🛠), dem ausgeführten Befehl und einem Statuszeichen — ⟳ läuft, ✓ abgeschlossen, ✗ fehlgeschlagen, ⊘ abgebrochen. Pläne erscheinen als nummerierte Schrittliste.
 3. Neue Einträge erscheinen automatisch am Ende; solange Sie ganz unten lesen, folgt die Ansicht automatisch. Scrollen Sie nach oben, bleibt Ihre Leseposition erhalten.
+4. Die Verlaufstexte können Sie wie normalen Text markieren und kopieren — ziehen Sie dazu mit der Maus über den gewünschten Bereich oder nutzen Sie die Tastaturauswahl im Textfeld.
+5. Solange die KI einen Auftrag aktiv verarbeitet, zeigt eine kleine animierte Fortschrittsanzeige mit dem Hinweis **„Agent arbeitet …"** oberhalb des Eingabefelds an, dass noch eine Verarbeitung läuft. Wartet die KI dagegen auf eine Berechtigung oder ist der Turn abgeschlossen, verschwindet die Anzeige wieder.
 
 ### 3. Berechtigungsanfragen beantworten
 
@@ -154,13 +156,14 @@ Wenn für das KI-Plugin der Session-Modus „ACP" eingestellt ist (derzeit mögl
 2. Klicken Sie die passende Schaltfläche — die Karte schließt sich und die KI arbeitet weiter.
 3. Geht beim Senden der Antwort etwas schief, bleibt die Karte geöffnet und Sie können es erneut versuchen.
 
-> **Hinweis:** Beantworten Sie Anfragen zeitnah — die KI wartet in dieser Zeit. Endet die Sitzung, werden noch offene Anfragen verworfen.
+> **Hinweis:** Beantworten Sie Anfragen zeitnah — die KI wartet in dieser Zeit. Endet der zugehörige Antwortschritt oder die Sitzung, werden noch offene Anfragen als veraltet verworfen.
 
 ### 4. Eigene Nachrichten senden
 
 1. Schreiben Sie Ihre Nachricht in das Eingabefeld am unteren Rand.
-2. Klicken Sie auf **Senden**. Ihre Nachricht erscheint als eigene Karte im Verlauf.
-3. Konnte die Nachricht nicht zugestellt werden, bleibt Ihr Text im Eingabefeld erhalten und eine Meldung nennt den Grund.
+2. Klicken Sie auf **Senden** oder drücken Sie **Strg+Enter**. Ihre Nachricht erscheint sofort als eigene Zeile im Verlauf. Lange oder mehrzeilige Nachrichten werden zunächst zugeklappt als einzeilige Vorschau gezeigt — über den kleinen Aufklapp-Schalter davor blenden Sie den vollständigen Text ein und wieder aus.
+3. **Enter** allein fügt weiterhin einen Zeilenumbruch ein — für mehrzeilige Nachrichten ist also kein Umweg nötig.
+4. Konnte die Nachricht nicht zugestellt werden, bleibt Ihr Text im Eingabefeld erhalten und eine Meldung nennt den Grund.
 
 ### 5. Sitzungsverlauf sichern (ACP-Transkript)
 

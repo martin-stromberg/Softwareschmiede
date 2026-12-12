@@ -5,17 +5,22 @@
 ## Übersicht
 
 Der Status-Server exponiert die HTML-Status-Seite, eine JSON-Sicht, den
-SignalR-Relay-Hub für App-Instanzen sowie die serverseitig gerenderten
-Authentifizierungs- und Verwaltungs-Endpunkte. Es gibt keine separates
-REST-API für die Benutzerverwaltung — Verwaltungsaktionen laufen über
+SignalR-Relay-Hub für App-Instanzen, die serverseitig gerenderten
+Authentifizierungs- und Verwaltungs-Endpunkte, eine schlanke maschinelle
+JSON-Admin-API für GitHub-App-Anbindungen sowie die versionierte HTTP-Pull-
+Abholschnittstelle für SCM-Arbeitsaufträge. Für die Benutzerverwaltung gibt es
+weiterhin keine separate REST-API — diese Verwaltungsaktionen laufen über
 HTML-Formulare.
 
 ## Authentifizierung
 
 | Bereich | Mechanismus |
 |---------|-------------|
-| `/`, `/status.json`, `/profile`, `/logout`, `/admin/*` | Identity-Anwendungs-Cookie (Policy `PageAccess` = Rollen `Administration` oder `Ueberwacher`; `/admin/*` zusätzlich Policy `AdminOnly`) |
+| `/`, `/status.json`, `/profile`, `/logout`, `/admin/*`, `/repositories/{id}/statistics` | Identity-Anwendungs-Cookie (Policy `PageAccess` = Rollen `Administration` oder `Ueberwacher`; `/admin/*` zusätzlich Policy `AdminOnly`) |
 | `/relay` (SignalR-Hub) | Relay-Token im Query-Parameter `access_token`, bei Nicht-WebSocket-Transporten als `Authorization: Bearer <token>` — geprüft gegen die Datenbank (SHA-256-Hash, nicht widerrufen) |
+| `/api/admin/github-apps` | Relay-Token ausschließlich als `Authorization: Bearer <token>` — gleiche Hash-/Widerrufsprüfung; Query-Tokens werden hier nicht akzeptiert |
+| `/api/scm/work-orders/v1/*` | Relay-Token als `Authorization: Bearer <token>` oder wie am Relay als `access_token`-Query — gleiche Hash-/Widerrufsprüfung, kein Identity-Cookie und kein Antiforgery |
+| `POST /api/github-apps/{id}/webhook` | anonym, ausschließlich GitHub-HMAC-SHA256-Signatur `X-Hub-Signature-256` mit dem Webhook Secret dieser Anbindung |
 | `/register`, `/login`, `/access-denied` | anonym |
 
 Nicht authentifizierte Aufrufe geschützter Seiten werden auf `/login`
@@ -40,7 +45,14 @@ Heartbeat), der instanzübergreifende Feed **Letzte SCM-Ereignisse**
 (neueste zuerst, mit Status-Kennzeichen, Ereignis-Typ, verlinkter Referenz
 und Quell-Instanz) sowie je konfiguriertem Repository ein **GitHub**-Bereich
 (Letzte Releases, Offene Pull Requests; bei Abruffehlern eine Fehlerkarte
-mit Zeitpunkt und „Erneut prüfen"-Link). Ohne registrierte Instanzen zeigt
+mit Zeitpunkt und „Erneut prüfen"-Link). Bei aktivierter automatischer
+Repository-Erkennung (`GitHub:AutoDiscover`) erscheinen zusätzlich erkannte
+Repositories als eigene GitHub-Bereiche, und vor ihnen kann ein kompakter
+Abschnitt **GitHub Repository-Erkennung** stehen — aber nur, wenn ein
+Erkennungsfehler, veraltete Erkennungsdaten, eine Kappung durch die
+konfigurierte Obergrenze oder ein leeres Erkennungsergebnis vorliegt; im
+störungsfreien Normalfall bleibt die Seite ohne diesen Abschnitt. Ohne
+registrierte Instanzen zeigt
 der Bereich eine geführte Onboarding-Karte (Token erstellen → Token
 hinterlegen → Verbindung prüfen); der Link in die Token-Verwaltung erscheint
 nur für die Stufe Administration.
@@ -56,7 +68,89 @@ nur für die Stufe Administration.
 
 **Authentifizierung:** Cookie, Policy `PageAccess`.
 
-**Rückgabe:** `application/json` — `{ GeneratedUtc, Instances, GitHub }`.
+**Rückgabe:** `application/json` — `{ generatedUtc, instances, gitHub }`.
+`gitHub` bleibt immer ein Array der Repository-Stati. Nur bei aktivierter
+automatischer Repository-Erkennung (`GitHub:AutoDiscover=true`) kommt das
+additive Feld `gitHubDiscovery` hinzu; bei deaktivierter Erkennung wird
+exakt die bisherige Form ohne dieses Feld zurückgegeben.
+
+**`gitHubDiscovery` (nur bei aktiver Erkennung, read-only, rein informativ):**
+
+| Feld | Typ und Null-Semantik | Bedeutung |
+|------|-----------------------|-----------|
+| `mode` | string, nie `null` | `user-token` (benutzerbezogenes Token, `/user/repos`) oder `public-owner` (tokenloser Fallback, `/users/{owner}/repos`) |
+| `repositoryCount` | int ≥ 0 | Anzahl der zusätzlich durch die Erkennung übernommenen Repositories nach Filterung, Deduplizierung gegen die explizite Liste und Kappung; `0` bedeutet konkret kein zusätzliches Repository |
+| `isTruncated` | bool | `true`, wenn wegen positiver Obergrenze verwertbare Repositories weggelassen wurden |
+| `maxRepositories` | int? | Positive konfigurierte Obergrenze; `null` = unbegrenzt (Konfiguration `0`) |
+| `usesStaleData` | bool | `true`, wenn mindestens eine Erkennungs-Seite wegen eines aktuellen Fehlers aus einem früheren Cache-Stand stammt |
+| `fetchedUtc` | ISO-8601-UTC oder `null` | Konservativ ältester Datenstand aller verwendeten Erkennungs-Seiten; `null`, wenn noch nie eine Seite erfolgreich war |
+| `error` | string? | Verständlicher deutscher Fehler-/Konfigurationstext; `null` = kein aktueller Fehler. Kann trotz verwendeter (veralteter) Daten gesetzt sein |
+| `errorUtc` | ISO-8601-UTC oder `null` | Zeitpunkt des letzten Erkennungsfehlers; `null`, wenn `error` `null` ist |
+
+### `GET /repositories/{id}/statistics`
+
+**Beschreibung:** Server-gerenderte HTML-Statistikseite eines einzelnen
+GitHub-Repositories. `{id}` ist die **numerische GitHub-Repository-Id**
+(`long`-Routenconstraint), nicht `owner/name` — dadurch bleibt die Route bei
+Repository-Umbenennungen stabil. Die Seite enthält die fünf Kennzahlen
+(offene/geschlossene Issues, durchschnittliche und mediane Bearbeitungszeit,
+Backlog-Trend), die Diagramme Aufgabenentwicklung (zwölf Monate, laufender
+Monat gekennzeichnet) und Altersstruktur als inline eingebettetes SVG ohne
+JavaScript, den Datenstand (letzte erfolgreiche Aktualisierung, Stand der
+Issue-Daten, lokale Serverzeitzone), Hinweise auf veraltete/unvollständige
+Daten, Fehler- und Retry-Zustände mit frühestmöglichem Wiederanlaufzeitpunkt
+sowie während laufender Synchronisation den persistenten Fortschritt.
+Die Seite erneuert sich während eines aktiven Laufs selbst (Meta-Refresh
+ohne JavaScript) und bei einer Drosselungs-Pause einmalig zum frühesten
+Wiederanlaufzeitpunkt; nach Abschluss oder endgültigem Fehlschlag findet
+kein automatischer Refresh mehr statt. Pull Requests sind aus allen Größen
+ausgeschlossen.
+
+**Authentifizierung:** Cookie, Policy `PageAccess` (beide Stufen).
+Nicht authentifizierte Aufrufe werden wie bei den übrigen Seiten auf
+`/login` bzw. `/register` umgeleitet.
+
+**Nebenwirkung (On-Demand):** Liegt kein erfolgreicher Datenstand vor oder
+ist er älter als `RepositoryStatistics:FreshnessMinutes` (Default
+60 Minuten), reiht der Aufruf genau einen Hintergrund-Scan ein und antwortet
+sofort mit dem Fortschrittszustand — der erste Response wartet nicht auf die
+GitHub-Synchronisation. Bei frischem Stand verursacht der Aufruf keinen
+GitHub-Abruf.
+
+**Fehler:** Unbekannte oder nicht erreichbare numerische Ids liefern eine
+verständliche HTML-Seite mit Status **404** („Repository unbekannt") — kein
+500er. Vor der 404-Entscheidung wird der Katalog einmalig best-effort
+aufgefrischt; Fehler dieser Auffrischung führen nicht zu einem Fehlerstatus
+der Seite.
+
+### `POST /repositories/{id}/statistics/refresh`
+
+**Beschreibung:** Manuelle Aktualisierung derselben Repository-Statistik aus
+dem HTML-Formular **Jetzt aktualisieren**. Startet denselben fachlich
+passenden Scan (typischerweise inkrementell), bleibt gegenüber laufenden
+Läufen serialisiert und respektiert den persistierten
+Wiederanlaufzeitpunkt nach Drosselung — vor `NextRetryUtc` wird auch durch
+diesen Endpunkt kein GitHub-Request ausgelöst.
+
+**Authentifizierung:** Cookie, Policy `PageAccess`, zusätzlich
+**Antiforgery**-Validierung wie bei allen POST-Formularen; ungültige oder
+abgelaufene Formulare erhalten die bestehende verständliche 400-Seite, ohne
+dass etwas gestartet wird.
+
+**Rückgabe:** Post/Redirect/Get — Redirect auf
+`/repositories/{id}/statistics`, bei Ergebnis mit verständlichem
+Nachrichtenschlüssel in der Query (Aktualisierung eingereiht / bereits aktiv
+/ frühestens ab einem Zeitpunkt möglich). Bei unbekannter numerischer Id
+antwortet der Endpunkt mit der verständlichen HTML-404 statt eines
+kommentarlosen Redirects.
+
+### Keine öffentliche Statistik-API
+
+Es existiert bewusst **keine** maschinelle/öffentliche API für die
+Statistikdaten: `GET /status.json` bleibt unverändert ohne Statistikwerte,
+und es gibt weder JSON-Endpunkte noch einen Export der Kennzahlen, Diagramme
+oder Zeitreihen. Die Statistik ist ausschließlich die server-gerenderte
+HTML-Ansicht für angemeldete Benutzer.
 
 ### `POST /relay` (SignalR-Hub `StatusRelayHub`)
 
@@ -71,6 +165,131 @@ Validierung durch `RelayTokenValidator.IsValidAsync` gegen `RelayTokens`
 
 **Fehler:** Ungültiges/widerrufenes Token → Verbindung wird im
 `OnConnectedAsync` abgebrochen (`Context.Abort()`), Warn-Log.
+
+### GitHub-App-Admin-API (`/api/admin/github-apps`)
+
+**Beschreibung:** Maschinelle Verwaltung extern in GitHub registrierter
+GitHub-App-Anbindungen. Gespeichert werden Name, numerische App-ID, Private Key
+und Webhook Secret; die API legt oder verändert keine GitHub-App-Objekte bei
+GitHub. Jede Anbindung erhält eine serverseitige GUID, sodass auch mehrere
+Anbindungen mit derselben App-ID eindeutig unterscheidbar bleiben. Antworten
+enthalten niemals `privateKey` oder `webhookSecret`.
+
+**Authentifizierung:** `Authorization: Bearer <relay-token>`. Fehlende,
+unbekannte oder widerrufene Tokens erhalten `401 Unauthorized` mit
+`WWW-Authenticate: Bearer`.
+
+| Methode/Pfad | Zweck | Erfolg |
+|--------------|-------|--------|
+| `GET /api/admin/github-apps` | Alle Anbindungen mit Metadaten und Vollständigkeitsflags listen | 200 JSON-Array |
+| `POST /api/admin/github-apps` | Anbindung anlegen | 201 JSON der Anbindung |
+| `GET /api/admin/github-apps/{id}` | Eine Anbindung lesen | 200 JSON oder 404 |
+| `PUT /api/admin/github-apps/{id}` | Anbindung vollständig ersetzen; beide Geheimnisse müssen erneut übergeben werden | 200 JSON oder 404 |
+| `DELETE /api/admin/github-apps/{id}` | Anbindung und ihre Geheimnisse entfernen | 204 oder 404 |
+| `GET /api/admin/github-apps/status` | Gesamtstatus samt Einzelstatus lesen | 200 JSON |
+| `GET /api/admin/github-apps/{id}/status` | Einzelstatus lesen | 200 JSON oder 404 |
+
+**JSON-Eingabe (`POST`/`PUT`):**
+
+| Name | Typ | Pflicht | Beschreibung |
+|------|-----|---------|--------------|
+| `name` | string | Ja | 1–200 Zeichen |
+| `appId` | number | Ja | positive numerische GitHub-App-ID |
+| `privateKey` | string | Ja | PEM-kodierter RSA-Private-Key, maximal 20000 Zeichen |
+| `webhookSecret` | string | Ja | 1–500 Zeichen |
+
+**Rückgabe je Anbindung:** `id`, `name`, `appId`, `createdUtc`, `updatedUtc`,
+`hasPrivateKey`, `hasWebhookSecret`, `isComplete`. Der Gesamtstatus enthält
+zusätzlich `totalCount`, `completeCount`, `incompleteCount` und `isComplete`.
+`hasPrivateKey`/`hasWebhookSecret` werden nur dann `true`, wenn der Eintrag im
+SecretStorage vorhanden und mit dem aktuellen Master-Schlüssel integritätsgesichert
+lesbar ist.
+
+**Fehler:** Validierungsfehler (leere Felder, ungültige App-ID, nicht parsebarer
+RSA-PEM-Key) → 400 mit ProblemDetails; unbekannte `id` → 404.
+
+### `POST /api/github-apps/{id}/webhook`
+
+**Beschreibung:** Öffentlicher GitHub-Webhook-Eingang einer konkreten
+GitHub-App-Anbindung. Die GUID `{id}` ist die serverseitige Anbindungs-ID aus
+der Admin-API; dadurch wird bei mehreren Apps eindeutig das zugehörige Webhook
+Secret ausgewählt. Der Endpunkt ist auch im `PathBase`-Betrieb unter dem
+konfigurierten URL-Unterpfad erreichbar und hängt nicht an der menschlichen
+Cookie-Anmeldung.
+
+**Pflichtheader:**
+
+| Header | Bedeutung |
+|--------|-----------|
+| `X-Hub-Signature-256` | `sha256=`-Hexdigest des HMAC-SHA256 über den exakten rohen Request-Body |
+| `X-GitHub-Delivery` | eindeutige GitHub-Zustellkennung für Idempotenz |
+| `X-GitHub-Event` | GitHub-Ereignistyp (z. B. `issues`) |
+
+**Erfolg:** `202 Accepted` mit JSON `{ "status": "accepted" }`, wenn die
+Signatur gültig ist und die Zustellung dauerhaft gespeichert wurde. Bereits
+bekannte Delivery-Kennungen erhalten `{ "status": "duplicate" }` ebenfalls mit
+202, werden aber nicht erneut gespeichert und erzeugen keine zweite Wirkung.
+
+**Fehler:** fehlende/malformed/falsche Signatur → 401 ohne Speicherung;
+fehlende Pflichtheader → 400; unbekannte Anbindung → 404; Payload über 32 MiB
+→ 413; unlesbares Webhook Secret → 503; Fehler bei der dauerhaften Speicherung
+→ 500, damit GitHub erneut zustellen kann.
+
+**Persistenz/Wirkung:** Erfolgreich validierte Eingänge werden vor der Antwort
+als roher Eingangsbeleg in `GitHubWebhookDeliveries` gespeichert (Anbindung,
+Delivery-Kennung, Eventtyp, Raw-Payload, SHA-256, Empfangszeit). Bei den drei
+freigegebenen Ereignissen `issues.opened`, `issue_comment.created` und
+`pull_request.opened` entsteht atomar derselben Transaktion zusätzlich ein
+`Pending`-Auftrag in `ScmWorkOrders`, dessen `EventJson` eine generische
+`ScmEventObservation` enthält. Andere Aktionen erzeugen bewusst nur den Rohbeleg.
+Fehlende Installation↔Repository-Zuordnungen oder unvollständige unterstützte
+Payloads verhindern die durable Annahme und führen zu 500/Neuzustellung.
+
+### SCM-Arbeitsauftrags-Pull-API (`/api/scm/work-orders/v1`)
+
+**Beschreibung:** Maschinen-zu-Maschinen-Abholschnittstelle für Softwareschmiede-
+Instanzen. Die Richtung ist ausschließlich Pull durch die App; der Server muss die
+App nie aktiv erreichen. Die API ist über die Pfadversion `v1` sowie das in
+Antworten mitgeführte `protocolVersion` (`ScmWorkOrderPullProtocolVersion.Current`,
+aktuell `1`) versioniert. Auftragsinhalte werden typisiert als generische
+`ScmEventObservation` aus dem geteilten SCM-Modell übertragen — nicht als
+GitHub-spezifische Rohpayload und nicht als serverseitiger Entitätstyp.
+
+**Authentifizierung:** Relay-Token als `Authorization: Bearer <token>` oder
+`access_token`-Query. Fehlende, unbekannte oder widerrufene Tokens erhalten
+`401 Unauthorized`. Ein Identity-Cookie der Statuswebseite berechtigt nicht;
+Antiforgery ist für diese JSON-Maschinenschnittstelle nicht vorgesehen.
+
+| Methode/Pfad | Zweck | Erfolg | Konflikt/Fehler |
+|--------------|-------|--------|-----------------|
+| `GET /api/scm/work-orders/v1/pending?maxCount={n}` | Fällige, nicht aktiv reservierte Aufträge listen; abgelaufene Running-Leases gelten wieder als abholbar | 200 `ScmWorkOrderPendingResponse` mit `protocolVersion` und `orders`; ohne Aufträge leere Liste | 401 ohne gültiges Token; `maxCount` wird serverseitig auf 1–50 begrenzt (Default 10) |
+| `POST /api/scm/work-orders/v1/{orderId}/claims` | Auftrag atomar reservieren oder die eigene Lease verlängern | 200 `ScmWorkOrderClaimResponse` mit `claimed=true`, vollständigem Auftrag und `leaseUntilUtc` | 404 bei unbekannter Id; 409 mit `claimed=false` und ohne Auftrag bei aktiver fremder Lease oder noch nicht fälligem Retry; 400 bei ungültiger `instanceId`/Lease-Dauer |
+| `POST /api/scm/work-orders/v1/{orderId}/claims/release` | Eigene Reservierung ohne Endstatus wieder freigeben | 200 `ScmWorkOrderReleaseResponse` mit `released=true` | 409 bei fremder/fehlender Lease; 400 bei ungültiger `instanceId` |
+| `POST /api/scm/work-orders/v1/{orderId}/completion` | Endmeldung `Completed` oder `Failed` der reservierenden Instanz übermitteln | 200 `ScmWorkOrderCompletionResponse` mit `accepted=true` und resultierendem `orderStatus` | 409 bei fremder/fehlender Lease oder nicht mehr laufendem Auftrag; 400 bei ungültiger Anfrage, bei `Failed` ohne `error` |
+
+**Claim-Request:** `{ "instanceId": "instanz-id", "leaseDurationSeconds": 60 }`.
+`instanceId` ist die eindeutige Instanzkennung der Softwareschmiede (1–200
+Zeichen); die Lease-Dauer muss zwischen 1 und 86400 Sekunden liegen. Das clientseitige
+Abrufintervall liegt im bestätigten Bereich von 30–60 Sekunden (die Softwareschmiede
+verwendet ihr vorhandenes 60-Sekunden-Pollintervall) und wird serverseitig nicht erzwungen.
+
+**Completion-Request:** `{ "instanceId": "instanz-id", "status": "Completed", "error": null }`
+bzw. `{ "instanceId": "instanz-id", "status": "Failed", "error": "Diagnose" }`.
+`status` wird als JSON-String übertragen. Bei `Failed` ist `error` Pflicht; der
+Server entscheidet anhand der bestehenden Retry-Staffel, ob der Auftrag erneut
+`Pending` wird oder nach der Maximalversuchszahl dauerhaft `Failed` endet.
+
+**Atomarität:** Die Reservierung und die Endstatus-/Retry-Umschaltungen laufen als
+einzelne owner-gebundene SQL-Updates. Zwei parallele Claims desselben Auftrags —
+auch aus unterschiedlichen Softwareschmiede-Instanzen — haben daher genau einen
+Gewinner; der Verlierer erhält 409 ohne Auftragsdaten. Nach Lease-Ablauf darf eine
+andere Instanz übernehmen; danach sind Rückmeldungen des früheren Besitzers
+wirkungslos.
+
+**Leerabruf:** Ein Poll ohne offene Aufträge ist eine einzelne begrenzte,
+indexgestützte SQLite-Abfrage und erzeugt keine Hintergrundarbeit, keine
+Writes und keine zusätzlichen Server-Ressourcen je Auftrag.
+
 
 ### `GET`/`POST /register`
 

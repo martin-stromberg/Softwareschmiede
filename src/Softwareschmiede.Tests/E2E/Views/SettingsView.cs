@@ -323,6 +323,42 @@ public sealed class SettingsView : BaseWindowView
         return this;
     }
 
+    /// <summary>Liest den in der Gruppe „Datenbank" angezeigten wirksamen Datenbankpfad
+    /// (HelpText des DatabaseEffectivePath-Elements — sein Name ist der AutomationName).</summary>
+    /// <returns>Der angezeigte wirksame Pfad.</returns>
+    public string GetEffectiveDatabasePath()
+        => GetHelpTextOrName(WaitForElement(Window, cf => cf.ByName("DatabaseEffectivePath"), Short));
+
+    /// <summary>Wählt einen Modus in der „DatabasePathMode"-ComboBox der Gruppe „Datenbank" aus.</summary>
+    /// <param name="label">Das sichtbare Label der Option (z. B. „Eigener Speicherort").</param>
+    /// <returns>Diese Instanz.</returns>
+    public SettingsView SetDatabasePathMode(string label)
+    {
+        var box = WaitForElement(Window, cf => cf.ByName("DatabasePathMode"), Short);
+        SelectComboBoxItemByClick(box, label, Short);
+        ElementWaitHelper.WaitForSelectedComboBoxItem(box, label, Short);
+        return this;
+    }
+
+    /// <summary>Setzt den Text der „DatabaseCustomPath"-TextBox der Gruppe „Datenbank".</summary>
+    /// <param name="value">Der zu setzende Pfad.</param>
+    /// <returns>Diese Instanz.</returns>
+    public SettingsView SetCustomDatabasePath(string value)
+    {
+        WaitForElement(Window, cf => cf.ByName("DatabaseCustomPath"), Short).AsTextBox().Text = value;
+        return this;
+    }
+
+    /// <summary>Klickt den „Speichern"-Button ohne auf eine Erfolgsmeldung zu warten —
+    /// für Speicherflüsse, in denen zunächst ein Dialog (Datenbankübernahme, Neustart-Hinweis)
+    /// oder eine Fehlermeldung erscheint.</summary>
+    /// <returns>Diese Instanz.</returns>
+    public SettingsView ClickSaveWithoutWaiting()
+    {
+        WaitForElement(Window, cf => cf.ByName("Save"), Short).AsButton().ClickInForeground();
+        return this;
+    }
+
     /// <summary>Setzt den Text des ersten TextBox-Feldes auf der Einstellungsseite (z. B. das Arbeitsverzeichnis-Feld auf der Standard-Ansicht).</summary>
     /// <param name="value">Der zu setzende Text.</param>
     /// <returns>Diese Instanz.</returns>
@@ -519,6 +555,36 @@ public sealed class SettingsView : BaseWindowView
     /// <returns>Der angezeigte Verbindungsstatus-Text.</returns>
     public string GetRemoteStatusConnectionText()
         => WaitForElement(Window, cf => cf.ByName("RemoteStatusConnectionText"), Short).HelpText;
+
+    /// <returns><c>true</c>, wenn das Ausrufezeichen der unvollständigen GitHub-App-Einrichtung sichtbar ist.</returns>
+    public bool IsGitHubAppSetupWarningVisible() => IsAreaVisible("GitHubAppSetupWarningIcon");
+
+    /// <returns>Der aktuell in der Beobachtungsmodus-ComboBox ausgewählte Eintrag (sichtbarer Text).</returns>
+    public string GetScmObservationMode()
+        => WaitForElement(Window, cf => cf.ByName("ScmObservationMode"), Short).AsComboBox().SelectedItem?.Name ?? string.Empty;
+
+    /// <summary>Wählt einen Beobachtungsmodus über die sichtbare ComboBox aus.</summary>
+    /// <param name="label">Der sichtbare Anzeigetext der Option.</param>
+    /// <returns>Diese Instanz.</returns>
+    public SettingsView SelectScmObservationMode(string label)
+    {
+        var box = WaitForElement(Window, cf => cf.ByName("ScmObservationMode"), Short);
+        SelectComboBoxItemByClick(box, label, Short);
+        ElementWaitHelper.WaitForSelectedComboBoxItem(box, label, Short);
+        return this;
+    }
+
+    /// <returns>Der erklärende Hinweistext unter der Beobachtungsmodus-Auswahl.</returns>
+    public string GetScmObservationModeHint()
+        => WaitForElement(Window, cf => cf.ByName("ScmObservationModeHint"), Short).HelpText;
+
+    /// <summary>Öffnet den Wizard zur GitHub-App-Einrichtung aus dem Remote-Übersichts-Expander.</summary>
+    /// <returns>Die Dialog-View des geöffneten Wizards.</returns>
+    public GitHubAppSetupWizardDialogView OpenGitHubAppSetupWizard()
+    {
+        WaitForElement(Window, cf => cf.ByName("OpenGitHubAppSetupWizard"), Short).AsButton().ClickInForeground();
+        return (GitHubAppSetupWizardDialogView)new GitHubAppSetupWizardDialogView(Window).ForceShow();
+    }
 
     /// <summary>Klappt den benannten Expander im "Automatisierung"-Tab auf (no-op, wenn er
     /// bereits geöffnet ist) und wartet kurz auf den Aufbau des Inhalts.</summary>

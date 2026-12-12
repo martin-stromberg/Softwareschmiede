@@ -7,21 +7,38 @@
 | Komponente | Typ | Rolle |
 |------------|-----|-------|
 | `Program` | Composition Root | DI-Registrierung (EF Core, Identity, Cookie-Auth, Antiforgery, Forwarded Headers) und Middleware-Pipeline |
-| `StatusServerDbContext` | EF-Core-Kontext (`IdentityDbContext`) | Persistenz von Benutzern/Rollen (Identity-Schema), `RelayTokens`, `ServerSettings` in `data/statusserver.db` |
+| `StatusServerDbContext` | EF-Core-Kontext (`IdentityDbContext`) | Persistenz von Benutzern/Rollen (Identity-Schema), `RelayTokens`, `ServerSettings`, nicht geheimen `GitHubAppConnections`-Metadaten, durable `GitHubWebhookDeliveries`, Installation↔Repository-Zuordnungen und SCM-neutrale `ScmWorkOrders` in `data/statusserver.db` |
 | `StatusServerDatabaseInitializer` | interner Initializer | Migrationen + Rollen-Seeding beim Start |
-| `AuthEndpoints` / `AdminEndpoints` | Minimal-API-Endpunkte | Registrierung, Login/Logout, Profil; Admin-Verwaltung Benutzer/Tokens/Einstellungen |
+| `AuthEndpoints` / `AdminEndpoints` / `GitHubAppAdminEndpoints` / `GitHubWebhookEndpoints` / `ScmWorkOrderEndpoints` | Minimal-API-Endpunkte | Registrierung, Login/Logout, Profil; HTML-Admin-Verwaltung Benutzer/Tokens/Einstellungen; JSON-Admin-API für GitHub-App-Anbindungen; öffentlicher HMAC-validierter Webhook-Eingang; versionierte HTTP-Pull-Abholung, Lease-Steuerung und Statusrückmeldung von SCM-Arbeitsaufträgen |
 | `EndpointSecurityExtensions` | interne Helfer | `RequireAntiforgery`-Filter (CSRF aller POST-Routen), `BuildUserContextAsync` |
 | `StatusServerCookieEvents` | `CookieAuthenticationEvents` | Sitzungsdauer beim Ausstellen/Erneuern, Deaktivierungs-Prüfung und Rollen-Claim-Abgleich je Request, Setup-aware Umleitung |
 | `UserAdminService` | Scoped-Service (Transaction Script) | Benutzeroperationen inkl. Letzter-Admin-Schutz und `SetupCompleted`-Guard |
-| `RelayTokenService` / `RelayTokenValidator` | Scoped-Services | Token-Erzeugung (Hash-only), Widerruf; Prüfung eingehender `/relay`-Verbindungen |
+| `RelayTokenService` / `RelayTokenValidator` | Scoped-Services | Token-Erzeugung (Hash-only), Widerruf; Prüfung eingehender `/relay`-Verbindungen, der GitHub-App-Admin-API und der SCM-Arbeitsauftrags-Pull-API |
 | `RelayTokenPlaintextStore` | Singleton | Single-Use-Puffer für die Einmal-Anzeige des Token-Klartexts (2 min TTL) |
 | `ServerSettingsService` | Scoped-Service | `SessionDurationMinutes` und die Update-Einstellungen (`UpdateChannel`, `UpdateAutomationMode`, `UpdateInstallTime`) aus `ServerSettings` |
+| `ProtectedSecretStorage` | Singleton | AES-256-GCM-verschlüsselte Ablage geheimer Werte in separater `secrets.db` außerhalb der regulären Datenbank; Master-Schlüssel produktiv zwingend aus `SecretStorage:MasterKey` (fail-fast beim Start, wenn nicht konfiguriert), zugriffsgeschützte `master.key` nur im Entwicklungsmodus |
+| `GitHubAppConnectionService` | Scoped-Service | CRUD und Vollständigkeitsstatus der GitHub-App-Anbindungen; trennt Metadaten (SQLite) und Geheimnisse (SecretStorage), serverinterne Secret-Bereitstellung |
+| `GitHubAppAuthService` | Typed HttpClient-Service | Erzeugt RS256-App-JWTs und bezieht GitHub-Installations-Zugriffstoken über `POST /app/installations/{id}/access_tokens` |
+| `GitHubWebhookSignatureValidator` | interner Security-Helfer | HMAC-SHA256 über den rohen Webhook-Body und zeitkonstanter Digest-Vergleich über `SecretComparer` |
+| `GitHubWebhookIngestionService` | Scoped-Service | Orchestriert Transformation sowie durable, über `X-GitHub-Delivery` deduplizierte Entgegennahme validierter Webhooks; Rohbeleg und unterstützter SCM-Auftrag entstehen in einer Transaktion |
+| `GitHubWebhookEventTransformer` | Scoped-Service | GitHub-spezifische Transformation der drei freigegebenen Ereignisse in eine `ScmEventObservation`, ohne Nachladen von GitHub-Ressourcen |
+| `ScmWorkOrderStore` | Scoped-Service im SCM-neutralen Namespace | Auftragsfabrik, installationsbezogene fachliche Deduplizierung, günstige Fälligkeitsabfrage, atomare Reservierung/Verlängerung/Freigabe, atomare Completion sowie Retry/Failure und Retention-Cleanup |
+| `ScmWorkOrderRetentionBackgroundService` | `BackgroundService` | Entfernt Endstatus-Aufträge nach 30 Tagen periodisch; Fehler werden geloggt und später erneut versucht |
 | `AuthPagesComposer` / `AdminPagesComposer` / `PageShell` | statische Renderer | Serverseitig gerenderte, JS-freie HTML-Seiten (inkl. Update-Sektion und Neustart-Ergebnisseite) |
 | `StatusRelayHub` | SignalR-Hub | Annahme der Snapshots; Token-Prüfung im `OnConnectedAsync` |
 | `StatusServerUpdateService` | Scoped-Service (Adapter `Update/`) | Admin-Aktionen über `IAutoUpdateOrchestrator`: Status, Einstellungen anwenden, manueller Check/Download/Install (Enabled-Override), Lock-Reset |
 | `StatusServerUpdateSourceFactory` | Singleton | Baut `AutoUpdateOptions.Source` token- und kanalbewusst (`AutoUpdateGithubSource` via `IHttpClientFactory`-Client `StatusServerUpdate`, oder `AutoUpdateLocalFolderSource`) |
 | `StatusServerAutoUpdateOptionsMapper` / `UpdateStatusMapper` / `StatusServerUpdateSettingsCodec` | statisch / Singleton / statisch | Mapping persistierter Admin-Einstellungen auf `AutoUpdateOptions`; Snapshot→UI-DTO; String↔Enum-Konvertierung |
 | `AutoUpdateCheckerService` / `AutoUpdateSchedulerService` | Bibliotheks-`IHostedService` (msTools.Updater) | Tägliche Quellprüfung/Download im Zeitfenster; tägliche Installation zur `ScheduledInstallTime` |
+| `RepositoryStatisticsEndpoints` | Minimal-API-Endpunkte | HTML-Statistikseite `GET /repositories/{id}/statistics` und manueller Refresh `POST …/refresh` (PRG, Antiforgery), verständliche HTML-404 bei unbekannter Id |
+| `RepositoryCatalogService` / `GitHubRepositoryIdentityResolver` / `GitHubRepositoryObservationParser` | Scoped-Services | Kumulativer Repository-Katalog: atomare Upserts je numerischer Id, einmalige `owner/repo`→Id-Auflösung, sicheres Extrahieren von GitHub-Bezügen aus URLs und Webhook-JSON |
+| `RepositoryCatalogBackgroundService` | `BackgroundService` | Einmaliger Backfill historischer Webhook-Deliverys in Batches, danach 15-Minuten-Scan der kleinen indizierten Installations-/SCM-Bestände; per `RepositoryStatistics:CatalogHostedServiceEnabled` abschaltbar |
+| `RepositoryStatisticsSyncRequestService` / `RepositoryStatisticsSyncQueue` | Scoped / Singleton | Fachliche Scan-Anforderung (Frischefenster, Scan-Artwahl, Backoff-Respekt) und Wake-up-Kanal; die SQLite-Sync-Tabelle bleibt die einzige maßgebliche Queue |
+| `RepositoryStatisticsSyncBackgroundService` | `BackgroundService` | Sequenzieller Worker über die DB-Queue: polling-basierte Aufnahme wartender Läufe, atomare Lease-Vergabe, Recovery abgelaufener Leases; per `RepositoryStatistics:SyncWorkerEnabled` abschaltbar |
+| `RepositoryStatisticsSyncRunner` | Scoped-Service | Fachlicher Scanablauf: Credential-Wahl, festes Scanfenster in der GitHub-Zeitdomäne, seitenweise Transaktionen mit PR-Filter und Fortschrittsmarken, Neuverankerung nach Unterbrechung, verifizierter Bestandsabgleich, Snapshot-Berechnung, Catch-up-Verkettung |
+| `GitHubRepositoryStatisticsApiClient` / `GitHubStatisticsAccessService` / `GitHubInstallationTokenCache` | HttpClient-Service (`github-statistics`, kein statischer Authorization-Default) / Scoped / Singleton | GitHub-REST-Zugriff mit Pagination und Fallback-Pfaden; Credential-Matrix Installation → PAT → anonym inkl. Issues-Probe; Renewal-Cache der Installationstokens |
+| `RepositoryStatisticsCalculator` (`Statistics/Calculation/`) | reine Berechnungslogik | Deterministische Kennzahlen-, Backlog-, Trend-, Monats- und Altersklassen-Berechnung mit injizierbarer Zeitquelle, getrennt von Beschaffung und Darstellung |
+| `RepositoryStatisticsViewModelFactory` / `RepositoryStatisticsPageComposer` / `Statistics/Svg/*` | Scoped / statische Renderer / wiederverwendbare SVG-Komponenten | ViewModel-Aufbau, serverseitig gerenderte JS-freie Statistikseite (Fortschritt, Kennzahlen, inline SVG ohne externe Ressourcen, responsives Light/Dark-CSS) |
 
 ## Abhängigkeiten
 
@@ -58,13 +75,58 @@
 3. **Snapshots:** App-Instanz → `wss://…/relay?access_token=…` →
    `RelayTokenValidator` (DB-Hash-Lookup) → `StatusRelayHub` →
    `InstanceSnapshotCache` (im Arbeitsspeicher).
-4. **Update:** Admin-POST → `StatusServerUpdateService` →
+4. **GitHub-App-Anbindungen:** Bearer-authentifizierter JSON-Aufruf →
+   Endpoint-Filter mit `RelayTokenValidator` → `GitHubAppConnectionService` →
+   Metadaten in `GitHubAppConnections` plus AES-256-GCM-verschlüsselte
+   Private Keys/Webhook Secrets in `data/secrets/secrets.db`. Statusabfragen
+   prüfen die integritätsgesicherte Lesbarkeit, ohne Geheimnisinhalte
+   zurückzugeben. Für GitHub-Zugriffe entschlüsselt `GitHubAppAuthService`
+   den Private Key ausschließlich serverintern, erzeugt ein RS256-App-JWT und
+   bezieht damit ein flüchtiges Installations-Zugriffstoken.
+5. **GitHub-Webhooks:** öffentlicher `POST` auf die anbindungsspezifische URL →
+   Secret dieser Anbindung aus dem `ProtectedSecretStorage` → HMAC-Prüfung des
+   rohen Bodys → bei Erfolg `GitHubWebhookIngestionService` →
+   `GitHubWebhookEventTransformer`/`ScmWorkOrderStore` → atomar
+   `GitHubWebhookDeliveries` plus, bei den drei freigegebenen Ereignissen,
+   `ScmWorkOrders`. Delivery-Duplikate werden über den eindeutigen
+   `DeliveryId`-Index quittiert; fachlich identische Inhaltsversionen über den
+   installationsbezogenen `DeduplicationKey` nicht erneut als Auftrag angelegt.
+   Fehler vor dauerhafter Speicherung bleiben 5xx, damit GitHub erneut zustellt.
+6. **SCM-Arbeitsaufträge:** Softwareschmiede-Instanz → HTTP-Pull auf
+   `/api/scm/work-orders/v1` → `RelayTokenValidator` →
+   `ScmWorkOrderEndpoints` → `ScmWorkOrderStore`. `GET /pending` liest fällige
+   Aufträge ohne Schreibzugriff; `POST …/claims` reserviert/verlängert/übernimmt
+   atomar, `POST …/claims/release` gibt die eigene Lease frei und
+   `POST …/completion` meldet `Completed`/`Failed` owner-gebunden zurück.
+   Übertragen wird das geteilte, versionierte DTO mit typisierter generischer
+   `ScmEventObservation`, niemals eine GitHub-Rohpayload. Clientseitig gewinnt
+   der `ScmWorkOrderPullService` der Softwareschmiede genau eine Instanz je
+   Auftrag, reicht nur die generische Beobachtung in den bestehenden
+   SCM-Ereigniskern und meldet erst den terminalen Kernausgang zurück;
+   Kommunikationsfehler und Abstürze bleiben durch die befristete Server-Lease
+   ohne dauerhaften lokalen Schattenzustand.
+7. **Update:** Admin-POST → `StatusServerUpdateService` →
    `IAutoUpdateOrchestrator` → `IAutoUpdateSource` (GitHub Releases bzw.
    LocalFolder) → Download+Verifikation in `updates/` → detached
    Installationsskript (Stopp → Austausch mit `PreserveFile`-Backup/Restore →
    Start). Einstellungen fließen über `ServerSettingsService` ↔
    `ServerSettings` und `StatusServerAutoUpdateOptionsMapper` →
    `AutoUpdateOptions` (Singleton).
+8. **Repository-Statistiken:** `GET /` pflegt die erkannten Repositories
+   (Konfiguration, Discovery, Installationen, SCM, App-Snapshots) über den
+   `RepositoryCatalogService` in den kumulativen Katalog und übergibt die
+   deduplizierte Liste mit Statistik-Links an den `StatusPageComposer`.
+   `GET /repositories/{id}/statistics` → `RepositoryStatisticsViewModelFactory`
+   → bei fehlendem/veraltetem Stand `RepositoryStatisticsSyncRequestService`
+   (einreisen in die SQLite-Queue + Wake-up) → sofortige HTML-Antwort mit
+   persistentem Fortschritt. Im Hintergrund nimmt der
+   `RepositoryStatisticsSyncBackgroundService` den Lauf per Lease auf →
+   `RepositoryStatisticsSyncRunner` → `GitHubRepositoryStatisticsApiClient`
+   (Credential-Matrix, paginierte Issue-Scans) → seitenweise Transaktionen in
+   `GitHubRepositoryIssues`/`…IssueEvents` → Abschluss mit verifiziertem
+   Bestandsabgleich und `RepositoryStatisticsCalculator` → Snapshot,
+   Monats- und Backlog-Punkte. `POST …/statistics/refresh` (Antiforgery, PRG)
+   nutzt denselben Anforderungsdienst mit manueller Auslösung.
 
 ## Diagramm
 
@@ -90,6 +152,27 @@ graph TD
     ORCH --> SK[Detached Install-Skript]
     SUS --> OPT[AutoUpdateOptions]
     SSS --> OPT
+    Wizard[Spaeterer WPF-Wizard] -->|Bearer Relay-Token| GAE[GitHubAppAdminEndpoints]
+    GAE --> RTV
+    GAE --> GACS[GitHubAppConnectionService]
+    GACS --> DB
+    GACS --> SEC[( verschluesselte SQLite data/secrets/secrets.db )]
+    GAA[GitHubAppAuthService] --> GACS
+    GAA --> GHAPI[(GitHub API)]
+    GHAPI -->|signierte Webhooks| GWE[GitHubWebhookEndpoints]
+    GWE --> GWIS[GitHubWebhookIngestionService]
+    GWIS --> GWT[GitHubWebhookEventTransformer]
+    GWT --> SWOS[ScmWorkOrderStore]
+    GWIS --> DB
+    SWOS --> DB
+    RET[ScmWorkOrderRetentionBackgroundService] --> SWOS
+    SWPS[ScmWorkOrderPullService] -->|HTTP-Pull + Bearer Relay-Token| SWOE[ScmWorkOrderEndpoints]
+    SWOE --> RTV
+    SWOE --> SWOS
+    SWPS --> SWIS[ScmWorkOrderEventIngestionService]
+    SWIS --> CORE[(lokaler SCM-Ereigniskern)]
+    CORE -->|terminaler Ausgang| SWPS
+    SWPS -->|Completed/Failed/Release| SWOE
 ```
 
 ## Skalierung und Zuverlässigkeit
@@ -102,3 +185,16 @@ graph TD
   unkritisch, bewusst ohne Cache.
 - Snapshot-Daten sind flüchtig (`InstanceSnapshotCache` im RAM); Benutzer-,
   Token- und Einstellungsdaten überstehen Neustarts in der SQLite-Datei.
+
+## Reconciliation-Erweiterung
+
+Zusätzlich zu den zuvor beschriebenen Komponenten persistiert der
+`StatusServerDbContext` `GitHubReconciliationCheckpoints`. Der Typed-HttpClient
+`GitHubReconciliationApiClient` liest Erstellungsaktivität über die GitHub-App-API;
+der scoped `GitHubWorkOrderReconciliationService` bildet webhook-äquivalente
+Payloads, nutzt denselben `GitHubWebhookEventTransformer` und stellt fehlende
+Aufträge über `ScmWorkOrderStore.TryAddPendingIfAbsentAsync` idempotent ein. Der
+`GitHubReconciliationCheckpointStore` schreibt den Repository-Checkpoint erst nach
+einem vollständig erfolgreichen Scan fort. Der clientseitige Pull-Dienst bleibt
+ohne persistente Schattenwarteschlange und leert den sichtbaren Puffer je Lauf
+batchweise.

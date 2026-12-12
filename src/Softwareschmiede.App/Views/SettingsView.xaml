@@ -326,6 +326,60 @@
                                    TextWrapping="Wrap" />
                     </StackPanel>
 
+                    <!-- Datenbank -->
+                    <StackPanel Margin="0,0,0,16" MaxWidth="600" HorizontalAlignment="Left">
+                        <TextBlock Text="Datenbank"
+                                   FontWeight="SemiBold"
+                                   Foreground="{DynamicResource PrimaryTextBrush}"
+                                   Margin="0,0,0,4" />
+                        <TextBlock Text="Legt fest, wo diese Installation ihre Daten speichert. „Automatisch getrennt“ verwendet für die normale Version und die Testversion jeweils einen eigenen Datenbestand (Standard). „Eigener Speicherort“ verwendet die ausgewählte Datenbankdatei. Eine Änderung wird erst nach einem Neustart wirksam; Sie können direkt neu starten oder später selbst neu starten. Die Einstellung gilt nur für diese Installation. Andere bereits geöffnete Softwareschmiede-Fenster wechseln nicht automatisch und arbeiten bis zu ihrem Neustart mit ihrem bisherigen Datenbestand — schließen Sie sie daher am besten vor dem Wechsel."
+                                   FontSize="12"
+                                   Foreground="{DynamicResource SecondaryTextBrush}"
+                                   TextWrapping="Wrap"
+                                   Margin="0,0,0,8" />
+                        <ComboBox SelectedItem="{Binding SelectedDatabasePathMode, UpdateSourceTrigger=PropertyChanged}"
+                                  AutomationProperties.Name="DatabasePathMode"
+                                  ItemsSource="{Binding DatabasePathModeOptions}"
+                                  HorizontalAlignment="Stretch"
+                                  Margin="0,0,0,12"
+                                  Padding="8,6">
+                            <ComboBox.ItemTemplate>
+                                <DataTemplate>
+                                    <TextBlock Text="{Binding Label}" TextWrapping="Wrap" />
+                                </DataTemplate>
+                            </ComboBox.ItemTemplate>
+                        </ComboBox>
+                        <TextBlock Text="Datenbankdatei am eigenen Speicherort"
+                                   Foreground="{DynamicResource PrimaryTextBrush}"
+                                   Margin="0,0,0,4" />
+                        <TextBox Text="{Binding CustomDatabasePath, UpdateSourceTrigger=PropertyChanged}"
+                                 AutomationProperties.Name="DatabaseCustomPath"
+                                 IsEnabled="{Binding IsCustomDatabasePathEnabled}"
+                                 Padding="8,6"
+                                 Margin="0,0,0,4"
+                                 BorderBrush="{DynamicResource BorderBrush}" />
+                        <TextBlock Text="Beispiel: %LocalAppData%\Softwareschmiede\softwareschmiede.db — Umgebungsvariablen werden beim Speichern aufgelöst."
+                                   FontSize="12"
+                                   Foreground="{DynamicResource SecondaryTextBrush}"
+                                   TextWrapping="Wrap"
+                                   Margin="0,0,0,8" />
+                        <Grid Margin="0,0,0,8">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Text="Wirksamer Pfad: "
+                                       Foreground="{DynamicResource PrimaryTextBrush}" />
+                            <TextBlock Grid.Column="1"
+                                       Text="{Binding EffectiveDatabasePath}"
+                                       AutomationProperties.Name="DatabaseEffectivePath"
+                                       AutomationProperties.HelpText="{Binding EffectiveDatabasePath}"
+                                       ToolTip="{Binding EffectiveDatabasePath}"
+                                       Foreground="{DynamicResource SecondaryTextBrush}"
+                                       TextWrapping="Wrap" />
+                        </Grid>
+                    </StackPanel>
+
                     <!-- Diagnose -->
                     <StackPanel Margin="0,0,0,16" MaxWidth="600" HorizontalAlignment="Left">
                         <TextBlock Text="Diagnose"
@@ -824,6 +878,69 @@
                                             <Setter Property="Foreground" Value="{DynamicResource SecondaryTextBrush}" />
                                             <Style.Triggers>
                                                 <DataTrigger Binding="{Binding IsRemoteStatusConnectionError}" Value="True">
+                                                    <Setter Property="Foreground" Value="{DynamicResource ErrorBrush}" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </TextBlock.Style>
+                                </TextBlock>
+
+                                <TextBlock Text="GitHub-App-Einrichtung"
+                                           FontWeight="SemiBold"
+                                           Foreground="{DynamicResource PrimaryTextBrush}"
+                                           Margin="22,16,0,4" />
+                                <StackPanel Orientation="Horizontal" Margin="22,0,0,0">
+                                    <TextBlock Text="⚠"
+                                               AutomationProperties.Name="GitHubAppSetupWarningIcon"
+                                               FontSize="18"
+                                               Foreground="{DynamicResource ErrorBrush}"
+                                               VerticalAlignment="Center"
+                                               Margin="0,0,8,0"
+                                               Visibility="{Binding IsGitHubAppSetupIncomplete, Converter={StaticResource BoolToVisibilityConverter}}" />
+                                    <TextBlock Text="{Binding GitHubAppSetupStatusText}"
+                                               AutomationProperties.Name="GitHubAppSetupStatus"
+                                               AutomationProperties.HelpText="{Binding GitHubAppSetupStatusText}"
+                                               Foreground="{DynamicResource SecondaryTextBrush}"
+                                               TextWrapping="Wrap"
+                                               VerticalAlignment="Center" />
+                                </StackPanel>
+                                <Button Content="GitHub-App einrichten…"
+                                        AutomationProperties.Name="OpenGitHubAppSetupWizard"
+                                        Command="{Binding OpenGitHubAppSetupWizardCommand}"
+                                        HorizontalAlignment="Left"
+                                        Margin="22,8,0,0"
+                                        Padding="12,6" />
+                                <TextBlock Text="Der geführte Wizard überträgt Name, App-ID, Private Key und Webhook Secret an den Status-Server. Die geheimen Daten werden nicht in dieser App gespeichert."
+                                           Foreground="{DynamicResource SecondaryTextBrush}"
+                                           TextWrapping="Wrap"
+                                           Margin="22,4,0,0" />
+
+                                <TextBlock Text="Beobachtungsweg für GitHub-Ereignisse"
+                                           FontWeight="SemiBold"
+                                           Foreground="{DynamicResource PrimaryTextBrush}"
+                                           Margin="22,16,0,4" />
+                                <ComboBox ItemsSource="{Binding ObservationModeOptions}"
+                                          SelectedItem="{Binding SelectedObservationMode, UpdateSourceTrigger=PropertyChanged}"
+                                          AutomationProperties.Name="ScmObservationMode"
+                                          HorizontalAlignment="Stretch"
+                                          Margin="22,0,0,0"
+                                          Padding="8,6">
+                                    <ComboBox.ItemTemplate>
+                                        <DataTemplate>
+                                            <TextBlock Text="{Binding Label}" TextWrapping="Wrap" />
+                                        </DataTemplate>
+                                    </ComboBox.ItemTemplate>
+                                </ComboBox>
+                                <TextBlock Text="{Binding ObservationModeHintText}"
+                                           AutomationProperties.Name="ScmObservationModeHint"
+                                           AutomationProperties.HelpText="{Binding ObservationModeHintText}"
+                                           TextWrapping="Wrap"
+                                           Margin="22,4,0,0">
+                                    <TextBlock.Style>
+                                        <Style TargetType="TextBlock">
+                                            <Setter Property="Foreground" Value="{DynamicResource SecondaryTextBrush}" />
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding IsObservationModeWarning}" Value="True">
                                                     <Setter Property="Foreground" Value="{DynamicResource ErrorBrush}" />
                                                 </DataTrigger>
                                             </Style.Triggers>

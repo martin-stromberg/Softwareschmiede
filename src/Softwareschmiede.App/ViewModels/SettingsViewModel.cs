@@ -1,5 +1,7 @@
 using System.Collections.ObjectModel;
 using System.ComponentModel;
+using System.IO;
+using System.Text.RegularExpressions;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Softwareschmiede.App.Services;
@@ -9,6 +11,7 @@ using Softwareschmiede.Domain.Entities;
 using Softwareschmiede.Domain.Enums;
 using Softwareschmiede.Domain.Interfaces;
 using Softwareschmiede.Domain.ValueObjects;
+using Softwareschmiede.Infrastructure.Data;
 using System.Windows.Input;
 
 namespace Softwareschmiede.App.ViewModels;
@@ -21,6 +24,17 @@ public sealed class SettingsViewModel : ViewModelBase, IDisposable
     private const string GitHubAgentTokenFieldKey = "AgentToken";
     private const string CommandLineParameterKey = "CommandLineParameters";
     private const string ParallelLimitGroupName = "Ausführungsbegrenzung";
+
+    // Windows-Umgebungsvariablen haben die Form %NAME%. Nach der Expansion verbleibende Vorkommen
+    // sind nicht auflösbar; sie werden als Fehler statt als literaler Verzeichnisname interpretiert,
+    // weil beides Zeichen-für-Zeichen ununterscheidbar ist und ein Tippfehler sonst still ein reales
+    // "%NAME%"-Verzeichnis erzeugen würde. Der Variablenname ist nicht auf Wortzeichen beschränkt —
+    // bereits die Standardvariable %ProgramFiles(x86)% enthält Klammern; erkannt wird daher jedes
+    // vollständige Prozent-Paar. Einzelne Prozentzeichen ohne schließendes Paar (z. B. „100%" oder
+    // „C:\50% Rabatt\daten.db") erzeugen keinen Treffer und bleiben zulässig.
+    private static readonly Regex UnexpandedEnvironmentVariablePattern = new(
+        @"%[^%]+%",
+        RegexOptions.Compiled | RegexOptions.CultureInvariant);
 
     /// <summary>Host-seitig deklariertes Limit-Feld für KI-Plugins; persistiert über
     /// <see cref="ScmEventExecutionLimitService.PluginLimitKey(string)"/> in <see cref="AppSettingService"/>,
@@ -45,6 +59,10 @@ public sealed class SettingsViewModel : ViewModelBase, IDisposable
     private readonly IServiceProvider _serviceProvider;
     private readonly RemoteStatusConnectionInfo _remoteStatusInfo;
     private readonly ICredentialStore _credentialStore;
+    private readonly IDatabasePathConfigurationService _databasePathConfigurationService;
+    private readonly IDatabasePathSwitchService _databasePathSwitchService;
+    private readonly IApplicationRestartService _applicationRestartService;
+    private readonly IGitHubAppAdminService? _gitHubAppAdminService;
     private readonly List<Guid> _deletedPromptTemplatesIds = [];
 
     private string? _workingDirectory;
@@ -81,6 +99,7 @@ public sealed class SettingsViewModel : ViewModelBase, IDisposable
     private UpdatePathOption? _selectedUpdatePath = UpdatePathOption.ForPath(null);
     private ScmBackmergeModeOption? _selectedBackmergeMode = ScmBackmergeModeOption.ForMode(ScmBackmergeMode.Disabled);
     private ScmAccountModeOption? _selectedAccountMode = ScmAccountModeOption.ForMode(ScmAccountMode.UserAccount);
+    private ScmObservationModeOption? _selectedObservationMode = ScmObservationModeOption.ForMode(ScmObservationMode.InboxPull);
     private ScmTaskCompletionCheckModeOption? _selectedScmTaskCompletionCheckmode = ScmTaskCompletionCheckModeOption.ForMode(ScmTaskCompletionCheckMode.EventDriven);
     private bool _isScmBackmergeDraftActivation;
     private bool _isScmBackmergeAdminMerge;
@@ -90,6 +109,15 @@ public sealed class SettingsViewModel : ViewModelBase, IDisposable
     private string _remoteStatusInstanceId = string.Empty;
     private string _remoteStatusToken = string.Empty;
     private string _remoteStatusConnectionText = "deaktiviert";
+    private bool _isGitHubAppSetupIncomplete;
+    private const string ObservationModeNeutralHint = "Diese App fragt GitHub und andere Anbieter regelmäßig selbst ab. Ereignisse, die zusätzlich über eine GitHub-App eintreffen, werden automatisch nur einmal bearbeitet.";
+    private bool _gitHubAppSetupConfirmed;
+    private string _observationModeHintText = ObservationModeNeutralHint;
+    private bool _isObservationModeWarning;
+    private string _gitHubAppSetupStatusText = "Die GitHub-App-Einrichtung wurde noch nicht geprüft.";
+    private DatabasePathModeOption? _selectedDatabasePathMode = DatabasePathModeOption.ForMode(DatabasePathMode.Automatic);
+    private string? _customDatabasePath;
+    private string? _effectiveDatabasePath;
 
     /// <summary>Wird direkt nach erfolgreichem Speichern der Update--Einstellungen mit dem gespeicherten Snapshot ausgelöst.</summary>
     public event EventHandler<UpdateSettings>? UpdateSettingsSaved;
@@ -124,6 +152,37 @@ public sealed class SettingsViewModel : ViewModelBase, IDisposable
             ? UpdatePathText.ChannelReleaseCandidate
             : UpdatePathText.ChannelStable;
 
+    /// <summary>Feste Auswahlliste der Datenbankpfad-Modi (Steuerwert + Anzeige-Label).</summary>
+    public IReadOnlyList<DatabasePathModeOption> DatabasePathModeOptions => DatabasePathModeOption.All;
+
+    /// <summary>Aktuell ausgewählte Datenbankpfad-Modus-Option aus <see cref="DatabasePathModeOptions"/>.</summary>
+    public DatabasePathModeOption? SelectedDatabasePathMode
+    {
+        get => _selectedDatabasePathMode;
+        set
+        {
+            if (SetProperty(ref _selectedDatabasePathMode, value))
+                OnPropertyChanged(nameof(IsCustomDatabasePathEnabled));
+        }
+    }
+
+    /// <summary>Konfigurierter spezifischer Datenbankpfad (nur wirksam im Modus <see cref="DatabasePathMode.Custom"/>).</summary>
+    public string? CustomDatabasePath
+    {
+        get => _customDatabasePath;
+        set => SetProperty(ref _customDatabasePath, value);
+    }
+
+    /// <summary>Aktuell wirksamer Datenbankpfad (schreibgeschützte Anzeige — auch im automatischen Modus).</summary>
+    public string? EffectiveDatabasePath
+    {
+        get => _effectiveDatabasePath;
+        private set => SetProperty(ref _effectiveDatabasePath, value);
+    }
+
+    /// <summary>Steuert die Enabled-Eigenschaft der Pfad-TextBox je nach gewähltem Modus.</summary>
+    public bool IsCustomDatabasePathEnabled => SelectedDatabasePathMode?.Mode == DatabasePathMode.Custom;
+
     /// <summary>Feste Auswahlliste der Backmerge-Modi (Steuerwert + Anzeige-Label).</summary>
     public IReadOnlyList<ScmBackmergeModeOption> BackmergeModeOptions => ScmBackmergeModeOption.All;
 
@@ -150,6 +209,57 @@ public sealed class SettingsViewModel : ViewModelBase, IDisposable
         {
             if (SetProperty(ref _selectedAccountMode, value))
                 OnPropertyChanged(nameof(IsTriggerKeywordVisible));
+        }
+    }
+
+    /// <summary>Feste Auswahlliste der SCM-Beobachtungsmodi (Steuerwert + Anzeige-Label).</summary>
+    public IReadOnlyList<ScmObservationModeOption> ObservationModeOptions => ScmObservationModeOption.All;
+
+    /// <summary>Aktuell ausgewählte Beobachtungsmodus-Option aus <see cref="ObservationModeOptions"/>.</summary>
+    public ScmObservationModeOption? SelectedObservationMode
+    {
+        get => _selectedObservationMode;
+        set
+        {
+            if (SetProperty(ref _selectedObservationMode, value))
+                UpdateObservationModeHint();
+        }
+    }
+
+    /// <summary>Laienverständlicher Erklärtext zum gewählten Beobachtungsmodus und seiner
+    /// derzeitigen Wirksamkeit (bestätigte oder fehlende GitHub-App-Einrichtung).</summary>
+    public string ObservationModeHintText
+    {
+        get => _observationModeHintText;
+        private set => SetProperty(ref _observationModeHintText, value);
+    }
+
+    /// <summary>Ob der Hinweistext eine Warnung darstellt (GitHub-App-Modus ohne bestätigte Einrichtung).</summary>
+    public bool IsObservationModeWarning
+    {
+        get => _isObservationModeWarning;
+        private set => SetProperty(ref _isObservationModeWarning, value);
+    }
+
+    private void UpdateObservationModeHint()
+    {
+        if (SelectedObservationMode?.Mode == ScmObservationMode.GitHubApp)
+        {
+            if (_gitHubAppSetupConfirmed)
+            {
+                IsObservationModeWarning = false;
+                ObservationModeHintText = "Die GitHub-App ist vollständig eingerichtet. Der regelmäßige Abruf durch diese App ist für GitHub abgeschaltet; andere Anbieter (z. B. BitBucket) werden weiterhin regelmäßig abgefragt.";
+            }
+            else
+            {
+                IsObservationModeWarning = true;
+                ObservationModeHintText = "Die GitHub-App-Einrichtung ist noch nicht bestätigt. Der bisherige regelmäßige Abruf bleibt deshalb aktiv, damit keine Ereignisse verloren gehen. Richten Sie die GitHub-App über „GitHub-App einrichten…“ vollständig ein.";
+            }
+        }
+        else
+        {
+            IsObservationModeWarning = false;
+            ObservationModeHintText = ObservationModeNeutralHint;
         }
     }
 
@@ -430,6 +540,21 @@ public sealed class SettingsViewModel : ViewModelBase, IDisposable
     /// <summary>Statuszeile des „Remote-Übersicht“-Bereichs im Ausklapp-Header.</summary>
     public string RemoteStatusHeaderStatusText => IsRemoteStatusEnabled ? "aktiviert" : "deaktiviert";
 
+    /// <summary>Ob die serverseitige GitHub-App-Einrichtung fehlt oder unvollständig ist;
+    /// steuert das Ausrufezeichen in den Remote-Übersichts-Einstellungen.</summary>
+    public bool IsGitHubAppSetupIncomplete
+    {
+        get => _isGitHubAppSetupIncomplete;
+        private set => SetProperty(ref _isGitHubAppSetupIncomplete, value);
+    }
+
+    /// <summary>Laienverständlicher Statustext zur serverseitigen GitHub-App-Einrichtung.</summary>
+    public string GitHubAppSetupStatusText
+    {
+        get => _gitHubAppSetupStatusText;
+        private set => SetProperty(ref _gitHubAppSetupStatusText, value);
+    }
+
     /// <summary>Wartezeit in Minuten zwischen dem erkannten Referenz-Schluss und dem automatischen Beenden der Aufgabe.</summary>
     public string ScmTaskCompletionWaitMinutes
     {
@@ -576,6 +701,9 @@ public sealed class SettingsViewModel : ViewModelBase, IDisposable
     /// <summary>Öffnet das nicht-modale Konsolentestfenster (Diagnose-Werkzeug für das CLI-Ausgabe-Replay).</summary>
     public ICommand OpenConsoleTestCommand { get; }
 
+    /// <summary>Öffnet den geführten Wizard zur GitHub-App-Einrichtung auf dem Status-Server.</summary>
+    public ICommand OpenGitHubAppSetupWizardCommand { get; }
+
     /// <inheritdoc cref="SettingsViewModel"/>
     public SettingsViewModel(
         AppSettingService settingService,
@@ -590,7 +718,11 @@ public sealed class SettingsViewModel : ViewModelBase, IDisposable
         IDialogService dialogService,
         IServiceProvider serviceProvider,
         RemoteStatusConnectionInfo remoteStatusInfo,
-        ICredentialStore credentialStore)
+        ICredentialStore credentialStore,
+        IDatabasePathConfigurationService databasePathConfigurationService,
+        IDatabasePathSwitchService databasePathSwitchService,
+        IApplicationRestartService applicationRestartService,
+        IGitHubAppAdminService? gitHubAppAdminService = null)
     {
         _settingService = settingService;
         _workingDirectoryService = workingDirectoryService;
@@ -605,6 +737,10 @@ public sealed class SettingsViewModel : ViewModelBase, IDisposable
         _serviceProvider = serviceProvider;
         _remoteStatusInfo = remoteStatusInfo;
         _credentialStore = credentialStore;
+        _databasePathConfigurationService = databasePathConfigurationService;
+        _databasePathSwitchService = databasePathSwitchService;
+        _applicationRestartService = applicationRestartService;
+        _gitHubAppAdminService = gitHubAppAdminService;
 
         _designMode = darkModeService.Current;
         _darkModeService.ModeChanged += OnDarkModeChanged;
@@ -631,6 +767,7 @@ public sealed class SettingsViewModel : ViewModelBase, IDisposable
         AddPromptTemplateCommand = new RelayCommand(AddPromptTemplate);
         DeletePromptTemplateCommand = new RelayCommand<PromptTemplateEntry>(DeletePromptTemplate, entry => entry is not null);
         OpenConsoleTestCommand = new AsyncRelayCommand(OpenConsoleTestAsync);
+        OpenGitHubAppSetupWizardCommand = new AsyncRelayCommand(OpenGitHubAppSetupWizardAsync);
     }
 
     private async Task OpenConsoleTestAsync(CancellationToken ct)
@@ -649,6 +786,62 @@ public sealed class SettingsViewModel : ViewModelBase, IDisposable
             _logger.LogError(ex, "Das Konsolentestfenster konnte nicht geöffnet werden.");
             ErrorMessage = $"Konsolentestfenster konnte nicht geöffnet werden: {ex.Message}";
         }
+    }
+
+    private async Task OpenGitHubAppSetupWizardAsync(CancellationToken ct)
+    {
+        try
+        {
+            ErrorMessage = null;
+            var viewModel = _serviceProvider.GetRequiredService<GitHubAppSetupWizardViewModel>();
+            var saved = await _dialogService.ShowGitHubAppSetupWizardAsync(viewModel, ct);
+            if (!saved)
+                return;
+
+            await RefreshGitHubAppSetupStatusAsync(ct);
+            SuccessMessage = IsGitHubAppSetupIncomplete
+                ? "Die GitHub-App-Daten wurden übertragen, aber der Server meldet noch keine vollständige Einrichtung."
+                : "Die GitHub-App-Anbindung wurde erfolgreich auf dem Status-Server eingerichtet.";
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Der Wizard zur GitHub-App-Einrichtung konnte nicht geöffnet werden.");
+            ErrorMessage = $"Der Wizard zur GitHub-App-Einrichtung konnte nicht geöffnet werden: {ex.Message}";
+        }
+    }
+
+    private async Task RefreshGitHubAppSetupStatusAsync(CancellationToken ct)
+    {
+        if (_gitHubAppAdminService is null)
+            return;
+
+        var result = await _gitHubAppAdminService.GetStatusAsync(ct);
+        if (result.Success && result.Value is not null)
+        {
+            var status = result.Value;
+            _gitHubAppSetupConfirmed = status.IsComplete;
+            IsGitHubAppSetupIncomplete = !status.IsComplete;
+            GitHubAppSetupStatusText = status.IsComplete
+                ? "Die GitHub-App-Anbindung ist auf dem Status-Server vollständig eingerichtet."
+                : status.TotalCount == 0
+                    ? "Auf dem Status-Server ist noch keine GitHub-App eingerichtet."
+                    : "Die GitHub-App-Anbindung auf dem Status-Server ist unvollständig.";
+            UpdateObservationModeHint();
+            return;
+        }
+
+        // Ein unbekannter oder nicht abfragbarer Serverzustand wird nicht fälschlich als
+        // unvollständige GitHub-App-Konfiguration markiert; der Hinweis erklärt stattdessen,
+        // warum der Status gerade nicht festgestellt werden kann.
+        _gitHubAppSetupConfirmed = false;
+        IsGitHubAppSetupIncomplete = false;
+        GitHubAppSetupStatusText = result.ErrorMessage
+            ?? "Der Einrichtungsstatus der GitHub-App kann derzeit nicht abgefragt werden.";
+        UpdateObservationModeHint();
     }
 
     private async Task LoadAsync(CancellationToken ct)
@@ -746,6 +939,7 @@ public sealed class SettingsViewModel : ViewModelBase, IDisposable
             // auf dem Stand der verworfenen Auswahl.
             SelectedBackmergeMode = ScmBackmergeModeOption.ForMode(await _settingService.GetScmBackmergeModeAsync(ct));
             SelectedAccountMode = ScmAccountModeOption.ForMode(await _settingService.GetScmAccountModeAsync(ct));
+            SelectedObservationMode = ScmObservationModeOption.ForMode(await _settingService.GetScmObservationModeAsync(ct));
             SelectedScmTaskCompletionCheckmode = ScmTaskCompletionCheckModeOption.ForMode(
                 await _settingService.GetScmTaskCompletionCheckModeAsync(ct));
             IsScmBackmergeDraftActivation = await _settingService.GetScmBackmergeDraftActivationAsync(ct);
@@ -755,6 +949,15 @@ public sealed class SettingsViewModel : ViewModelBase, IDisposable
             _selectedUpdateMode = UpdateModeOption.ForMode(updateSettings.Mode);
             OnPropertyChanged(nameof(SelectedUpdateMode));
             SelectedUpdatePath = UpdatePathOption.ForPath(updateSettings.UpdatePath);
+
+            // Datenbankpfad: Modus und konfigurierten Pfad aus der Bootstrap-Konfiguration lesen,
+            // den wirksamen Pfad mit denselben Eingaben wie beim Start auflösen.
+            var databasePathConfiguration = _databasePathConfigurationService.Load();
+            SelectedDatabasePathMode = DatabasePathModeOption.ForMode(databasePathConfiguration.Mode);
+            CustomDatabasePath = databasePathConfiguration.CustomPath;
+            EffectiveDatabasePath = _databasePathConfigurationService.GetEffectiveDatabasePath();
+
+            await RefreshGitHubAppSetupStatusAsync(ct);
         }
         catch (OperationCanceledException)
         {
@@ -805,11 +1008,26 @@ public sealed class SettingsViewModel : ViewModelBase, IDisposable
                 return;
             }
 
+            if (SelectedObservationMode is not { Mode: var observationMode })
+            {
+                ErrorMessage = "Der ausgewählte Beobachtungsmodus ist ungültig.";
+                return;
+            }
+
             if (SelectedScmTaskCompletionCheckmode is not { Mode: var checkMode })
             {
                 ErrorMessage = "Der ausgewählte Prüfmodus ist ungültig.";
                 return;
             }
+
+            if (SelectedDatabasePathMode is not { Mode: var databasePathMode })
+            {
+                ErrorMessage = "Der ausgewählte Datenbankpfad-Modus ist ungültig.";
+                return;
+            }
+
+            if (!ValidateCustomDatabasePath(databasePathMode))
+                return;
 
             var updateSettings = new UpdateSettings(updateMode, updatePath);
             await _settingService.SetUpdateSettingsAsync(updateSettings, ct);
@@ -870,6 +1088,7 @@ public sealed class SettingsViewModel : ViewModelBase, IDisposable
                 await _projectService.SetIssuePreparationEnabledAsync(repositoryEntry.Repository.Id, repositoryEntry.IsSelected, ct);
             await _settingService.SetScmBackmergeModeAsync(backmergeMode, ct);
             await _settingService.SetScmAccountModeAsync(accountMode, ct);
+            await _settingService.SetScmObservationModeAsync(observationMode, ct);
             await _settingService.SetScmTaskCompletionCheckModeAsync(checkMode, ct);
             await _settingService.SetScmBackmergeDraftActivationAsync(IsScmBackmergeDraftActivation, ct);
             await _settingService.SetScmBackmergeAdminMergeAsync(IsScmBackmergeAdminMerge, ct);
@@ -934,7 +1153,14 @@ public sealed class SettingsViewModel : ViewModelBase, IDisposable
                 _logger.LogWarning(ex, "Design-Modus konnte nicht angewendet werden.");
             }
 
-            SuccessMessage = "Settings gespeichert.";
+            // Datenbankpfad-Wechsel zuletzt: Ein etwaiger Neustart beendet die Anwendung —
+            // alle übrigen Einstellungen sind dann bereits persistiert.
+            var databasePathSave = await ApplyDatabasePathSwitchAsync(databasePathMode, ct);
+            if (!databasePathSave.CanContinue)
+                return;
+
+            await RefreshGitHubAppSetupStatusAsync(ct);
+            SuccessMessage = databasePathSave.SuccessMessageOverride ?? "Settings gespeichert.";
         }
         catch (OperationCanceledException)
         {
@@ -950,6 +1176,182 @@ public sealed class SettingsViewModel : ViewModelBase, IDisposable
     private async Task DiscardAsync(CancellationToken ct)
     {
         await LoadAsync(ct);
+    }
+
+    /// <summary>Syntaktische Validierung des spezifischen Datenbankpfads (Pflichtfeld bei Modus
+    /// Custom, absoluter Pfad, keine ungültigen Zeichen, Endung .db).</summary>
+    private bool ValidateCustomDatabasePath(DatabasePathMode mode)
+    {
+        if (mode != DatabasePathMode.Custom)
+            return true;
+
+        var path = ExpandCustomDatabasePath(CustomDatabasePath);
+        if (string.IsNullOrEmpty(path))
+        {
+            ErrorMessage = "Der Datenbankpfad ist bei Modus „Eigener Speicherort“ ein Pflichtfeld.";
+            return false;
+        }
+
+        var unexpandedVariableMatch = UnexpandedEnvironmentVariablePattern.Match(path);
+        if (unexpandedVariableMatch.Success)
+        {
+            ErrorMessage = $"Die Umgebungsvariable „{unexpandedVariableMatch.Value}“ ist nicht definiert oder konnte nicht aufgelöst werden. Bitte prüfen Sie den Datenbankpfad.";
+            return false;
+        }
+
+        if (!Path.IsPathRooted(path))
+        {
+            ErrorMessage = "Der Datenbankpfad muss ein absoluter Pfad sein.";
+            return false;
+        }
+
+        var invalidPathCharIndex = path.IndexOfAny(Path.GetInvalidPathChars());
+        if (invalidPathCharIndex >= 0)
+        {
+            ErrorMessage = $"Der Datenbankpfad enthält das Zeichen „{path[invalidPathCharIndex]}“, das in Windows-Pfaden nicht erlaubt ist. Bitte entfernen oder ersetzen Sie es.";
+            return false;
+        }
+
+        var fileName = Path.GetFileName(path);
+        if (string.IsNullOrEmpty(fileName))
+        {
+            ErrorMessage = "Der Datenbankpfad enthält keinen Dateinamen. Bitte geben Sie eine Datei mit der Endung „.db“ an.";
+            return false;
+        }
+
+        if (DatabaseFileNameValidator.FindInvalidFileNameCharacter(fileName) is { } invalidFileNameChar)
+        {
+            ErrorMessage = DatabaseFileNameValidator.BuildInvalidCharacterMessage(invalidFileNameChar);
+            return false;
+        }
+
+        if (DatabaseFileNameValidator.IsReservedDeviceFileName(fileName))
+        {
+            ErrorMessage = DatabaseFileNameValidator.BuildReservedDeviceNameMessage(fileName);
+            return false;
+        }
+
+        if (Directory.Exists(path))
+        {
+            ErrorMessage = $"Am Zielpfad „{path}“ existiert bereits ein Verzeichnis. Bitte wählen Sie einen anderen Speicherort oder Dateinamen.";
+            return false;
+        }
+
+        try
+        {
+            Path.GetFullPath(path);
+        }
+        catch (Exception)
+        {
+            ErrorMessage = "Der Datenbankpfad ist ungültig.";
+            return false;
+        }
+
+        if (!path.EndsWith(".db", StringComparison.OrdinalIgnoreCase))
+        {
+            ErrorMessage = "Der Datenbankpfad muss auf eine Datei mit der Endung „.db“ zeigen.";
+            return false;
+        }
+
+        return true;
+    }
+
+    /// <summary>Expandiert Umgebungsvariablen im eingegebenen Datenbankpfad (z. B. %LocalAppData%).</summary>
+    private static string? ExpandCustomDatabasePath(string? path)
+    {
+        var trimmedPath = path?.Trim();
+        return string.IsNullOrEmpty(trimmedPath)
+            ? trimmedPath
+            : Environment.ExpandEnvironmentVariables(trimmedPath);
+    }
+
+    /// <summary>Führt den Datenbankpfad-Wechsel inkl. Dialog-Orchestrierung und optionalem Neustart aus.</summary>
+    /// <returns>Ob der Speichern-Fluss fortgesetzt werden kann und eine ggf. spezifischere Erfolgsmeldung.</returns>
+    private async Task<(bool CanContinue, string? SuccessMessageOverride)> ApplyDatabasePathSwitchAsync(DatabasePathMode mode, CancellationToken ct)
+    {
+        var customPath = ExpandCustomDatabasePath(CustomDatabasePath);
+        if (mode == DatabasePathMode.Custom && !string.Equals(CustomDatabasePath, customPath, StringComparison.Ordinal))
+        {
+            // Der aufgelöste Pfad ist der tatsächlich persistierte und später wirksame Wert —
+            // die Anzeige soll nicht dauerhaft von der gespeicherten Konfiguration abweichen.
+            CustomDatabasePath = customPath;
+        }
+
+        DatabasePathSwitchResult switchResult;
+        try
+        {
+            switchResult = await _databasePathSwitchService.PrepareSwitchAsync(
+                mode,
+                customPath,
+                copyDecisionCallback: () =>
+                {
+                    var decision = _dialogService.ShowDatabaseCopyDecisionDialog(
+                        $"Am Zielpfad liegt noch keine Datenbank vor.\n\nSoll die bisherige Datenbank \"{EffectiveDatabasePath}\" in den neuen Pfad übernommen (kopiert) werden?\n\n" +
+                        "• Übernehmen: Der bisherige Datenbestand wird beim Neustart kopiert.\n" +
+                        "• Frisch starten: Es entsteht eine neue, leere Datenbank.\n" +
+                        "• Abbrechen: Der Wechsel wird nicht durchgeführt.",
+                        "Datenbankübernahme");
+                    return Task.FromResult(decision);
+                },
+                ct);
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Der Datenbankpfad-Wechsel konnte nicht vorbereitet werden.");
+            ErrorMessage = "Der Datenbankpfad konnte nicht gewechselt werden. Bitte prüfen Sie die Eingabe und versuchen Sie es erneut; technische Details wurden in das Protokoll geschrieben.";
+            return (false, null);
+        }
+
+        switch (switchResult.Status)
+        {
+            case DatabasePathSwitchStatus.NoChange:
+                return (true, null);
+
+            case DatabasePathSwitchStatus.Cancelled:
+                // Konfiguration unverändert: Einstellungsfelder auf den gespeicherten Stand zurücksetzen.
+                var savedConfiguration = _databasePathConfigurationService.Load();
+                SelectedDatabasePathMode = DatabasePathModeOption.ForMode(savedConfiguration.Mode);
+                CustomDatabasePath = savedConfiguration.CustomPath;
+                return (true, "Settings gespeichert. Der Datenbankpfad wurde nicht geändert.");
+
+            case DatabasePathSwitchStatus.RestartRequired:
+                // Die Konfiguration ist bereits atomar gespeichert: „Nein“ ist fachlich korrekt
+                // und bedeutet kein Verwerfen, sondern Wirksamwerden beim nächsten regulären Start
+                // (eine ausstehende Kopie wird dann ebenfalls abgearbeitet).
+                var restartNow = _dialogService.ConfirmDialog(
+                    "Die Änderung des Datenbankpfads ist gespeichert und wird erst nach einem Neustart wirksam. Dieses Fenster arbeitet bis dahin mit dem bisherigen Datenbestand.\n\nJetzt neu starten?",
+                    "Neustart erforderlich");
+                if (!restartNow)
+                {
+                    return (true, "Settings gespeichert. Der neue Datenbankpfad wird beim nächsten Start der Anwendung wirksam.");
+                }
+
+                if (!_applicationRestartService.Restart())
+                {
+                    ErrorMessage = "Der automatische Neustart ist fehlgeschlagen. Bitte starten Sie die Anwendung manuell neu — die gespeicherte Datenbankpfad-Konfiguration wird dann wirksam.";
+                    return (false, null);
+                }
+
+                return (true, null);
+
+            default:
+                // InvalidTarget und SaveFailed: Die Konfiguration ist garantiert unverändert,
+                // es findet kein Neustart statt — der Anwender kann es erneut versuchen.
+                if (!string.IsNullOrWhiteSpace(switchResult.TechnicalDetails))
+                {
+                    _logger.LogWarning(
+                        "Datenbankpfad-Wechsel abgelehnt ({Status}): {TechnicalDetails}",
+                        switchResult.Status,
+                        switchResult.TechnicalDetails);
+                }
+
+                ErrorMessage = switchResult.ErrorMessage;
+                return (false, null);
+        }
     }
 
     private void LoadSelectedPluginSettings(PluginActivationEntry entry)

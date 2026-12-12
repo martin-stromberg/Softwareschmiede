@@ -37,6 +37,39 @@ public sealed class GitHubOptions
 
     /// <summary>Mindestabstand zwischen zwei Abrufen desselben Endpunkts in Sekunden (Standard: 60).</summary>
     public int CacheTtlSeconds { get; set; } = 60;
+
+    /// <summary>Opt-in-Schalter für die automatische Repository-Erkennung (Standard: <see langword="false"/>).</summary>
+    public bool AutoDiscover { get; set; }
+
+    /// <summary>Kommagetrennte GitHub-Affiliation für <c>/user/repos</c> (Standard: <c>owner</c>).</summary>
+    public string AutoDiscoverAffiliation { get; set; } = "owner";
+
+    /// <summary>Sichtbarkeitsfilter der Discovery: <c>public</c>, <c>all</c> oder <c>private</c> (Standard: <c>public</c>).</summary>
+    public string AutoDiscoverVisibility { get; set; } = "public";
+
+    /// <summary>Sortierfeld der Discovery: <c>created</c>, <c>updated</c>, <c>pushed</c> oder <c>full_name</c> (Standard: <c>full_name</c>).</summary>
+    public string AutoDiscoverSort { get; set; } = "full_name";
+
+    /// <summary>Optionale Sortierrichtung <c>asc</c>/<c>desc</c>; <see langword="null"/> nutzt <c>asc</c> bei <c>full_name</c>, sonst <c>desc</c>.</summary>
+    public string? AutoDiscoverSortDirection { get; set; }
+
+    /// <summary>Maximale Anzahl zusätzlich auto-erkanter Repositories; <c>0</c> bedeutet unbegrenzt (Standard: 0).</summary>
+    public int AutoDiscoverMaxRepositories { get; set; }
+
+    /// <summary>Archivierte Repositories in die Discovery einbeziehen (Standard: <see langword="false"/>).</summary>
+    public bool AutoDiscoverIncludeArchived { get; set; }
+
+    /// <summary>Forks in die Discovery einbeziehen (Standard: <see langword="false"/>).</summary>
+    public bool AutoDiscoverIncludeForks { get; set; }
+
+    /// <summary>Owner für die tokenlose öffentliche Repository-Erkennung über <c>/users/{owner}/repos</c> (Standard: <see langword="null"/>).</summary>
+    public string? AutoDiscoverPublicOwner { get; set; }
+
+    /// <summary>Interner Test-/Diagnose-Override der API-Basisadresse ausschließlich für den
+    /// read-only named Client <c>github-status</c> (hermetische Test-/Abnahmeinfrastruktur;
+    /// keine zugesicherte GitHub-Enterprise-Unterstützung). Update-, App-Auth-, Installations-
+    /// und Reconciliation-Clients bleiben unverändert auf <c>api.github.com</c> fixiert.</summary>
+    public string ApiBaseUrl { get; set; } = "https://api.github.com/";
 }
 
 /// <summary>Aktualisierung der Status-Seite (Sektion <c>Page</c>).</summary>

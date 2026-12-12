@@ -243,6 +243,10 @@ public sealed class FakeAcpAgent : IDisposable
     /// <summary>Beendet einen gehaltenen Prompt mit einem expliziten Stop-Reason.</summary>
     public void CompletePrompt(string stopReason = "end_turn") => _promptCompletion?.TrySetResult(stopReason);
 
+    /// <summary>Sendet eine beliebige Agenten-Notification an den Client.</summary>
+    public Task SendNotificationAsync(string method, object? parameters, CancellationToken ct = default)
+        => _connection.SendNotificationAsync(method, parameters, ct);
+
     private void OnNotification(string method, JsonElement parameters)
     {
         _methods.Enqueue(method);

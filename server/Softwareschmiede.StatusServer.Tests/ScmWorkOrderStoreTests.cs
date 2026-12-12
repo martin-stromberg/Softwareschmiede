@@ -1,0 +1,323 @@
+using FluentAssertions;
+using Microsoft.Data.Sqlite;
+using Microsoft.EntityFrameworkCore;
+using Softwareschmiede.Domain.ValueObjects;
+using Softwareschmiede.StatusServer.Data;
+using Softwareschmiede.StatusServer.Scm;
+using Softwareschmiede.StatusServer.Tests.TestSupport;
+
+namespace Softwareschmiede.StatusServer.Tests;
+
+/// <summary>Unit- und nebenläufige Datenbanktests des SCM-neutralen Arbeitsauftragspeichers.</summary>
+public sealed class ScmWorkOrderStoreTests
+{
+    /// <summary>Die Auftragsfabrik übernimmt Identität, generisches Ereignis, groben Anfangsstatus
+    /// und den installationsbezogenen Deduplizierungsschlüssel vollständig.</summary>
+    [Fact]
+    public void CreatePendingEntityCopiesGenericIdentityAndDeduplicationKey()
+    {
+        var time = new MutableTimeProvider(new DateTimeOffset(2026, 12, 5, 12, 0, 0, TimeSpan.Zero));
+        using var testDb = new StatusServerTestDb();
+        var store = new ScmWorkOrderStore(testDb.Context, time);
+        var input = CreateInput();
+
+        var order = store.CreatePendingEntity(input);
+
+        order.Status.Should().Be(ScmWorkOrderStatus.Pending);
+        order.AttemptCount.Should().Be(0);
+        order.CreatedUtc.Should().Be(time.GetUtcNow());
+        order.UpdatedUtc.Should().Be(time.GetUtcNow());
+        order.ScmType.Should().Be("neutralscm");
+        order.ProviderInstallationKey.Should().Be("installation-1");
+        order.RepositoryId.Should().Be("repository-node");
+        order.NumericRepositoryId.Should().Be("123");
+        order.ReferenceKind.Should().Be("Issue");
+        order.ReferenceNumber.Should().Be(7);
+        order.EventType.Should().Be("issue.opened");
+        order.EventKey.Should().Be(input.Observation.EventKey);
+        order.EventTimestampUtc.Should().Be(input.Observation.CreatedAt);
+        order.EventJson.Should().Contain("repository-node");
+        order.DeduplicationKey.Should().Be("installation-1/" + input.Observation.EventKey);
+    }
+
+    /// <summary>Eine Reservierung ist owner-gebunden, erneuerbar und nach Ablauf übernehmbar;
+    /// Completion ist nur mit dem reservierenden Owner möglich.</summary>
+    [Fact]
+    public async Task TryReserveIsOwnerBoundRenewableAndExpiring()
+    {
+        using var testDb = new StatusServerTestDb();
+        var ct = TestContext.Current.CancellationToken;
+        var time = new MutableTimeProvider(new DateTimeOffset(2026, 12, 5, 12, 0, 0, TimeSpan.Zero));
+        var store = new ScmWorkOrderStore(testDb.Context, time);
+        var order = await SeedOrderAsync(testDb, store, ct);
+
+        (await store.TryReserveAsync(order.Id, "app-a", TimeSpan.FromMinutes(5), ct)).Should().BeTrue();
+        (await store.TryReserveAsync(order.Id, "app-b", TimeSpan.FromMinutes(5), ct)).Should().BeFalse();
+        (await store.TryReserveAsync(order.Id, "app-a", TimeSpan.FromMinutes(5), ct)).Should().BeTrue();
+
+        time.Advance(TimeSpan.FromMinutes(6));
+        (await store.TryReserveAsync(order.Id, "app-b", TimeSpan.FromMinutes(5), ct)).Should().BeTrue();
+
+        (await store.MarkCompletedAsync(order.Id, "app-a", ct)).Should().BeFalse();
+        (await store.MarkCompletedAsync(order.Id, "app-b", ct)).Should().BeTrue();
+        testDb.Context.ChangeTracker.Clear();
+        var completed = await testDb.Context.ScmWorkOrders.AsNoTracking().SingleAsync(ct);
+        completed.Status.Should().Be(ScmWorkOrderStatus.Completed);
+        completed.CompletedUtc.Should().Be(time.GetUtcNow());
+    }
+
+    /// <summary>Gleichzeitige Reservierungen verschiedener Besitzer auf demselben Auftrag
+    /// werden durch das einzelne atomare UPDATE auf genau einen Gewinner begrenzt.</summary>
+    [Fact]
+    public async Task ConcurrentReservationsHaveExactlyOneWinner()
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"scm-order-reservation-{Guid.NewGuid():N}.db");
+        try
+        {
+            Guid orderId;
+            await using (var setup = CreateFileContext(path))
+            {
+                await setup.Database.EnsureCreatedAsync(TestContext.Current.CancellationToken);
+                var store = new ScmWorkOrderStore(setup, TimeProvider.System);
+                var order = store.CreatePendingEntity(CreateInput());
+                setup.ScmWorkOrders.Add(order);
+                await setup.SaveChangesAsync(TestContext.Current.CancellationToken);
+                orderId = order.Id;
+            }
+
+            var results = await Task.WhenAll(Enumerable.Range(0, 8).Select(async i =>
+            {
+                await using var context = CreateFileContext(path);
+                var store = new ScmWorkOrderStore(context, TimeProvider.System);
+                return await store.TryReserveAsync(orderId, $"owner-{i}", TimeSpan.FromMinutes(5));
+            }));
+
+            results.Count(x => x).Should().Be(1);
+        }
+        finally
+        {
+            SqliteConnection.ClearAllPools();
+            if (File.Exists(path))
+                File.Delete(path);
+        }
+    }
+
+    /// <summary>Fehlschläge werden owner-gebunden gezählt, nach 30 s/2 min/10 min/30 min
+    /// erneut fällig und nach der Maximalversuchszahl dauerhaft mit Diagnose als Failed markiert.</summary>
+    [Fact]
+    public async Task RecordFailureRetriesWithScheduleThenPermanentlyFailsWithDiagnosis()
+    {
+        using var testDb = new StatusServerTestDb();
+        var ct = TestContext.Current.CancellationToken;
+        var time = new MutableTimeProvider(new DateTimeOffset(2026, 12, 5, 12, 0, 0, TimeSpan.Zero));
+        var store = new ScmWorkOrderStore(testDb.Context, time);
+        var order = await SeedOrderAsync(testDb, store, ct);
+        var expectedDelays = new[]
+        {
+            TimeSpan.FromSeconds(30),
+            TimeSpan.FromMinutes(2),
+            TimeSpan.FromMinutes(10),
+            TimeSpan.FromMinutes(30),
+        };
+
+        for (var attempt = 1; attempt <= ScmWorkOrderStore.MaxAttempts; attempt++)
+        {
+            testDb.Context.ChangeTracker.Clear();
+            (await store.TryReserveAsync(order.Id, "app", TimeSpan.FromMinutes(1), ct)).Should().BeTrue();
+            testDb.Context.ChangeTracker.Clear();
+            var diagnosis = new string('x', ScmWorkOrderStore.MaxErrorLength + 20);
+            (await store.RecordFailureAsync(order.Id, "app", diagnosis, ct)).Should().BeTrue();
+            testDb.Context.ChangeTracker.Clear();
+            var stored = await testDb.Context.ScmWorkOrders.AsNoTracking().SingleAsync(ct);
+            stored.AttemptCount.Should().Be(attempt);
+            stored.LastError.Should().HaveLength(ScmWorkOrderStore.MaxErrorLength);
+            if (attempt < ScmWorkOrderStore.MaxAttempts)
+            {
+                stored.Status.Should().Be(ScmWorkOrderStatus.Pending);
+                var minimumDelay = expectedDelays[Math.Min(attempt - 1, expectedDelays.Length - 1)];
+                var delay = stored.NextAttemptUtc!.Value - time.GetUtcNow();
+                delay.Should().BeGreaterThanOrEqualTo(minimumDelay);
+                delay.Should().BeLessThan(minimumDelay.Add(TimeSpan.FromSeconds(3)));
+
+                if (attempt == 1)
+                {
+                    (await store.TryReserveAsync(order.Id, "other", TimeSpan.FromMinutes(1), ct)).Should().BeFalse();
+                }
+                time.Advance(delay + TimeSpan.FromMilliseconds(1));
+            }
+            else
+            {
+                stored.Status.Should().Be(ScmWorkOrderStatus.Failed);
+                stored.FailedUtc.Should().Be(time.GetUtcNow());
+                stored.NextAttemptUtc.Should().BeNull();
+                (await store.TryReserveAsync(order.Id, "other", TimeSpan.FromMinutes(1), ct)).Should().BeFalse();
+            }
+        }
+    }
+
+    /// <summary>Endstatus-Aufträge bleiben 30 Tage erhalten und werden erst danach
+    /// physikalisch entfernt; offene Aufträge sind von der Retention niemals betroffen.</summary>
+    [Fact]
+    public async Task CleanupRetainedRemovesOnlyTerminalOrdersOlderThanThirtyDays()
+    {
+        using var testDb = new StatusServerTestDb();
+        var ct = TestContext.Current.CancellationToken;
+        var time = new MutableTimeProvider(new DateTimeOffset(2026, 12, 5, 12, 0, 0, TimeSpan.Zero));
+        var store = new ScmWorkOrderStore(testDb.Context, time);
+        var order = await SeedOrderAsync(testDb, store, ct);
+        (await store.TryReserveAsync(order.Id, "app", TimeSpan.FromMinutes(1), ct)).Should().BeTrue();
+        (await store.MarkCompletedAsync(order.Id, "app", ct)).Should().BeTrue();
+
+        time.Advance(TimeSpan.FromDays(29));
+        (await store.CleanupRetainedAsync(ct)).Should().Be(0);
+        time.Advance(TimeSpan.FromDays(1).Add(TimeSpan.FromSeconds(1)));
+        (await store.CleanupRetainedAsync(ct)).Should().Be(1);
+        (await testDb.Context.ScmWorkOrders.CountAsync(ct)).Should().Be(0);
+
+        var pending = store.CreatePendingEntity(CreateInput());
+        testDb.Context.ScmWorkOrders.Add(pending);
+        await testDb.Context.SaveChangesAsync(ct);
+        time.Advance(TimeSpan.FromDays(100));
+        (await store.CleanupRetainedAsync(ct)).Should().Be(0);
+        (await testDb.Context.ScmWorkOrders.CountAsync(ct)).Should().Be(1);
+    }
+
+    /// <summary>Konkurrierende Endmeldungen desselben Lease-Besitzers werden durch die
+    /// atomaren owner-gebundenen Updates auf genau eine akzeptierte Rückmeldung begrenzt.</summary>
+    [Fact]
+    public async Task ConcurrentCompletionAndFailureHaveExactlyOneAcceptedFeedback()
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"scm-order-feedback-{Guid.NewGuid():N}.db");
+        try
+        {
+            Guid orderId;
+            await using (var setup = CreateFileContext(path))
+            {
+                await setup.Database.EnsureCreatedAsync(TestContext.Current.CancellationToken);
+                var store = new ScmWorkOrderStore(setup, TimeProvider.System);
+                var order = store.CreatePendingEntity(CreateInput());
+                setup.ScmWorkOrders.Add(order);
+                await setup.SaveChangesAsync(TestContext.Current.CancellationToken);
+                orderId = order.Id;
+                (await store.TryReserveAsync(orderId, "app", TimeSpan.FromMinutes(5), TestContext.Current.CancellationToken)).Should().BeTrue();
+            }
+
+            var results = await Task.WhenAll(
+                ExecuteFeedbackAsync(path, orderId, complete: true),
+                ExecuteFeedbackAsync(path, orderId, complete: false));
+
+            results.Count(x => x).Should().Be(1);
+            await using var verification = CreateFileContext(path);
+            var stored = await verification.ScmWorkOrders.AsNoTracking().SingleAsync(TestContext.Current.CancellationToken);
+            stored.Status.Should().BeOneOf(ScmWorkOrderStatus.Completed, ScmWorkOrderStatus.Pending, ScmWorkOrderStatus.Failed);
+        }
+        finally
+        {
+            SqliteConnection.ClearAllPools();
+            if (File.Exists(path))
+                File.Delete(path);
+        }
+
+        static async Task<bool> ExecuteFeedbackAsync(string databasePath, Guid id, bool complete)
+        {
+            await using var context = CreateFileContext(databasePath);
+            var store = new ScmWorkOrderStore(context, TimeProvider.System);
+            return complete
+                ? await store.MarkCompletedAsync(id, "app", TestContext.Current.CancellationToken)
+                : await store.RecordFailureAsync(id, "app", "parallel fehlgeschlagen", TestContext.Current.CancellationToken);
+        }
+    }
+
+    /// <summary>Die Abholliste enthält fällige Pending- und abgelaufene Running-Aufträge,
+    /// aber keine aktiv reservierten oder noch zurückgestellten Aufträge.</summary>
+    [Fact]
+    public async Task ListAvailableReturnsOnlyDueUnclaimedOrExpiredOrders()
+    {
+        using var testDb = new StatusServerTestDb();
+        var ct = TestContext.Current.CancellationToken;
+        var time = new MutableTimeProvider(new DateTimeOffset(2026, 12, 5, 12, 0, 0, TimeSpan.Zero));
+        var store = new ScmWorkOrderStore(testDb.Context, time);
+        var order = await SeedOrderAsync(testDb, store, ct);
+
+        (await store.ListAvailableAsync(10, ct)).Select(o => o.Id).Should().Equal(order.Id);
+
+        (await store.TryReserveAsync(order.Id, "app-a", TimeSpan.FromMinutes(5), ct)).Should().BeTrue();
+        (await store.ListAvailableAsync(10, ct)).Should().BeEmpty();
+
+        time.Advance(TimeSpan.FromMinutes(6));
+        (await store.ListAvailableAsync(10, ct)).Select(o => o.Id).Should().Equal(order.Id);
+    }
+
+    /// <summary>Die Lease-Freigabe ist owner-gebunden und macht den Auftrag ohne
+    /// Versuchszähler sofort wieder abholbar.</summary>
+    [Fact]
+    public async Task ReleaseIsOwnerBoundAndMakesOrderAvailableAgain()
+    {
+        using var testDb = new StatusServerTestDb();
+        var ct = TestContext.Current.CancellationToken;
+        var time = new MutableTimeProvider(new DateTimeOffset(2026, 12, 5, 12, 0, 0, TimeSpan.Zero));
+        var store = new ScmWorkOrderStore(testDb.Context, time);
+        var order = await SeedOrderAsync(testDb, store, ct);
+        (await store.TryReserveAsync(order.Id, "app-a", TimeSpan.FromMinutes(5), ct)).Should().BeTrue();
+
+        (await store.ReleaseAsync(order.Id, "app-b", ct)).Should().BeFalse();
+        (await store.ReleaseAsync(order.Id, "app-a", ct)).Should().BeTrue();
+
+        testDb.Context.ChangeTracker.Clear();
+        var stored = await testDb.Context.ScmWorkOrders.AsNoTracking().SingleAsync(ct);
+        stored.Status.Should().Be(ScmWorkOrderStatus.Pending);
+        stored.AttemptCount.Should().Be(0);
+        stored.LeaseOwner.Should().BeNull();
+        (await store.ListAvailableAsync(10, ct)).Select(o => o.Id).Should().Equal(order.Id);
+    }
+
+    private static async Task<ScmWorkOrder> SeedOrderAsync(
+        StatusServerTestDb testDb,
+        ScmWorkOrderStore store,
+        CancellationToken cancellationToken)
+    {
+        var order = store.CreatePendingEntity(CreateInput());
+        testDb.Context.ScmWorkOrders.Add(order);
+        await testDb.Context.SaveChangesAsync(cancellationToken);
+        testDb.Context.ChangeTracker.Clear();
+        return order;
+    }
+
+    private static ScmWorkOrderInput CreateInput()
+    {
+        var repository = new ScmEventRepository(
+            "neutralscm",
+            "scm.example",
+            "repository-node",
+            "owner",
+            "repo",
+            "owner-node",
+            "viewer-node",
+            "viewer",
+            CanWrite: false,
+            NumericRepositoryId: "123");
+        var reference = new ScmEventReference(repository, ScmReferenceKind.Issue, 7);
+        var created = new DateTimeOffset(2026, 12, 5, 10, 0, 0, TimeSpan.Zero);
+        var observation = new ScmEventObservation(
+            reference,
+            ScmContentKind.Description,
+            "content-node",
+            null,
+            created,
+            created,
+            null,
+            "author-node",
+            "author",
+            null,
+            null,
+            "exakter Text",
+            "https://scm.example/owner/repo/issues/7",
+            created.AddMinutes(1));
+        return new ScmWorkOrderInput("installation-1", "issue.opened", "content-node", observation, "delivery-1");
+    }
+
+    private static StatusServerDbContext CreateFileContext(string path)
+        => new(new DbContextOptionsBuilder<StatusServerDbContext>()
+            .UseSqlite($"Data Source={path}")
+            .Options);
+}

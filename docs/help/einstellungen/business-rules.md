@@ -222,3 +222,50 @@
 - „Herunterfahren erzwingen" wirkt nur unter Windows (`/f`-Flag); Linux/macOS haben kein Äquivalent und fahren regulär herunter
 
 **Umsetzung:** `AppSettingService` (`AutoShutdownForceKey`, `AutoShutdownToleranceMinutesKey`, `AutoShutdownDefaultToleranceMinutes`, `AutoShutdownMaxToleranceMinutes`), `AutoShutdownSettingsService` (Singleton → Scope), `SystemShutdownService.ResolveShutdownCommand`.
+
+## Datenbankpfad-Auflösung — Prioritäten
+
+**Beschreibung:** Der wirksame Datenbankpfad wird synchron vor dem Host-Aufbau aufgelöst. Die Konfiguration liegt bewusst nicht in der SQLite-Datenbank selbst (Henne-Ei-Problem), sondern in einer installationsbezogenen JSON-Bootstrap-Datei.
+
+**Bedingungen:**
+- Die Test-Umgebungsvariable `SOFTWARESCHMIEDE_TEST_DB_PATH` hat höchste Priorität und wird von der Konfiguration nie verdrängt
+- Der konfigurierte Modus `Custom` greift nur bei nicht-leerem `CustomPath`
+- Fehlende, kaputte oder unleserliche Bootstrap-Dateien gelten als Default-Konfiguration (`Automatic`)
+
+**Verhalten:**
+- Test-Override gesetzt: dieser Pfad, unverändert
+- Modus `Custom` mit Pfad: der konfigurierte Pfad
+- Sonst: automatische Trennung nach Release-Art — produktiver Tag: `%LocalAppData%\Softwareschmiede\softwareschmiede.db`; RC/versionslos: Datenbank im Anwendungsverzeichnis
+
+**Umsetzung:** `DatabasePathResolver.ResolvePath` (statisch, DI-frei), `DatabasePathConfigurationStore` (Ablage `%LocalAppData%\Softwareschmiede\database-path-<installationshash>.json`, atomare Schreibweise über temporäre Schwesterdatei), `UpdatePathChannelResolver.ResolveChannelForTagName` für die Release-Klassifikation.
+
+## Datenbankpfad-Wechsel — Übernahme-Entscheidung
+
+**Beschreibung:** Beim Wechsel des wirksamen Pfads entscheiden allein die Dateilagen an Quelle und Ziel, ob und welche Abfrage erfolgt. Die Übernahme ist eine reine Kopie — keine Migration, kein Verschieben, keine Zusammenführung.
+
+**Bedingungen:**
+- Ein „Wechsel" liegt nur vor, wenn sich der neu wirksame Pfad normalisiert vom bisherigen unterscheidet (Schreibweise-Gleichheit = kein Wechsel)
+- Die Zielvalidierung (Verzeichnis erzeug- und beschreibbar, Probe mit temporärer Datei) läuft vor jeder Konfigurationsänderung — bei `InvalidTarget` bleibt die Konfiguration garantiert unverändert
+
+**Verhalten:**
+- Zieldatei vorhanden: Wiederverwendung ohne Abfrage und ohne Kopie — die vorhandene Datenbank wird nie überschrieben
+- Zieldatei fehlt + Quelldatei vorhanden: Drei-Wege-Abfrage — „Übernehmen" (ausstehende Kopie beim Neustart), „Frisch starten" (leere Datenbank durch den regulären Migrationslauf), „Abbrechen" (keine Konfigurationsänderung, kein Neustart)
+- Quelldatei fehlt: nichts übernehmbar — der Wechsel läuft wie „Frisch starten" ohne Abfrage
+- Die Quelldatei wird kopiert, nie gelöscht oder verschoben — der bisherige Datenbestand bleibt am alten Pfad erhalten
+
+**Umsetzung:** `DatabasePathSwitchService.PrepareSwitchAsync`, `WpfDialogService.ShowDatabaseCopyDecisionDialog` (`DatabaseCopyDecision.CopyDatabase`/`.FreshStart`/`.Cancel`).
+
+## Datenbankpfad-Wechsel — Wirksamwerden und Kopie-Zeitpunkt
+
+**Beschreibung:** Der Wechsel wird grundsätzlich erst nach einem Neustart wirksam. Die Kopie erfolgt nicht aus der laufenden Instanz (deren SQLite-Handles die Datei offen halten), sondern als ausstehender Eintrag beim Start der neuen Instanz — vor jedem DbContext.
+
+**Bedingungen:**
+- Die Konfiguration inklusive `PendingCopy`-Eintrag wird bereits beim Speichern atomar persistiert — die Entscheidung ist damit verbindlich, unabhängig von der Neustart-Antwort
+- Beim Neustart übernimmt die neue Instanz die PID der Altinstanz (`SOFTWARESCHMIEDE_RESTART_WAIT_PID`) und wartet bounded (60 s) auf deren Prozessende
+
+**Verhalten:**
+- „Jetzt neu starten? — Nein": keine Verwerfung, sondern Wirksamwerden beim nächsten regulären Start — eine ausstehende Kopie wird dann ebenfalls abgearbeitet
+- Jeder Fehlschlag der Kopie (inkl. Timeout des Wartens oder inzwischen existierender Zieldatei) führt einheitlich zum Rollback auf die im Eintrag gespeicherte vorherige Konfiguration — die Anwendung startet sicher mit dem bisherigen Datenbestand und zeigt eine verständliche Meldung; keine Ausnahme verlässt den Processor
+- Mehrinstanz: Die Konfiguration ist installationsbezogen; bereits geöffnete andere Fenster wechseln nicht mit und arbeiten bis zu ihrem eigenen Neustart mit ihrem bisherigen Datenbestand
+
+**Umsetzung:** `PendingDatabaseCopyProcessor.ProcessPendingCopyAsync` (SQLite-Backup-API in GUID-eindeutige Schwesterdatei, `Pooling=False`, atomarer Move als Commit-Point), `WpfApplicationRestartService` (`IApplicationRestartService`), `App.StartupAsync`/`BuildDatabaseCopyFailureUserMessage`.
