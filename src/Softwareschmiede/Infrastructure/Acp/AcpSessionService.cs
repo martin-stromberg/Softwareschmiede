@@ -209,6 +209,19 @@ public sealed class AcpSessionService : IAcpSessionFactory
                     {
                         throw CreateHandshakeFailure($"{sessionOperation} hat das Zeitlimit überschritten", process, stderr);
                     }
+                    catch (AcpJsonRpcException ex) when (useLoad && !IsAuthenticationRequired(ex))
+                    {
+                        // Gemerkte Session-IDs können veralten (remote gelöscht, Arbeitsverzeichnis
+                        // oder Agent gewechselt). Statt den CLI-Start dieser Aufgabe dauerhaft zu
+                        // blockieren, fällt der Handshake einmalig kontrolliert auf session/new zurück;
+                        // die frisch vergebene Session-ID ersetzt die veraltete in der Persistenz.
+                        _logger.LogWarning(
+                            "session/load für Aufgabe {AufgabeId} mit Session {SessionId} fehlgeschlagen ({Message}); es wird eine neue Session eröffnet.",
+                            workItemId, previousSessionId, ex.Message);
+                        useLoad = false;
+                        sessionOperation = "session/new";
+                        return await SendSessionCreateAsync().ConfigureAwait(false);
+                    }
                     catch (Exception ex) when (ex is not OperationCanceledException && !IsAuthenticationRequired(ex))
                     {
                         throw CreateHandshakeFailure($"{sessionOperation} fehlgeschlagen: {ex.Message}", process, stderr);

@@ -144,7 +144,7 @@ Wenn für das KI-Plugin der Session-Modus „ACP" eingestellt ist (derzeit mögl
 
 ### 2. Aufgabe starten und Verlauf lesen
 
-1. Starten Sie die Aufgabe wie gewohnt — der Start, die Fortsetzung und der Abschluss funktionieren genauso wie im Konsolen-Modus.
+1. Starten Sie die Aufgabe wie gewohnt — der Start, die Fortsetzung und der Abschluss funktionieren genauso wie im Konsolen-Modus. Die Fortsetzung greift auch nach einem Neustart der Anwendung: Die Anwendung merkt sich die ACP-Session-Kennung pro Aufgabe und setzt die Sitzung beim Agenten automatisch fort; ist sie dort nicht mehr verfügbar, beginnt einfach eine neue Sitzung.
 2. In der Aufgabenansicht sehen Sie den Verlauf als Karten: Antworten der KI, ihre Denkspur (kursiv), Werkzeugaufrufe mit ihrem aktuellen Status sowie Pläne als nummerierte Schrittliste.
 3. Neue Einträge erscheinen automatisch am Ende; solange Sie ganz unten lesen, folgt die Ansicht automatisch. Scrollen Sie nach oben, bleibt Ihre Leseposition erhalten.
 4. Die Texte der Karten können Sie wie normalen Text markieren und kopieren — ziehen Sie dazu mit der Maus über den gewünschten Bereich oder nutzen Sie die Tastaturauswahl im Textfeld.

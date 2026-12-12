@@ -50,6 +50,7 @@ if (string.Equals(scenario, "stderr-exit", StringComparison.OrdinalIgnoreCase))
 }
 
 var loadSessionCapability = !string.Equals(Environment.GetEnvironmentVariable("ACP_TEST_LOAD_CAPABILITY"), "false", StringComparison.OrdinalIgnoreCase);
+var failSessionLoad = string.Equals(Environment.GetEnvironmentVariable("ACP_TEST_LOAD_FAILURE"), "1", StringComparison.OrdinalIgnoreCase);
 var protocolVersion = int.TryParse(Environment.GetEnvironmentVariable("ACP_TEST_PROTOCOL_VERSION"), out var configuredProtocolVersion)
     ? configuredProtocolVersion
     : 1;
@@ -251,6 +252,11 @@ while (await reader.ReadLineAsync() is { } line)
                 if (requiresAuthentication && !authenticated)
                 {
                     await RespondErrorAsync(idElement, -32000, "auth_required");
+                    break;
+                }
+                if (failSessionLoad)
+                {
+                    await RespondErrorAsync(idElement, -32001, "session not found");
                     break;
                 }
                 sessionId = parameters.ValueKind == JsonValueKind.Object && parameters.TryGetProperty("sessionId", out var requestedId)
