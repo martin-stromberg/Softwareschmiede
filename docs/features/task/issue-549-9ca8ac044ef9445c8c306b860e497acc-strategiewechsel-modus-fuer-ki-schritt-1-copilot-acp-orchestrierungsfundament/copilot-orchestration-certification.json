@@ -1,0 +1,166 @@
+{
+  "PluginId": "github-copilot-cli",
+  "AgentName": "Copilot",
+  "AgentVersion": "1.0.125",
+  "StartedUtc": "2026-12-12T22:26:00.1747059+00:00",
+  "CompletedUtc": "2026-12-12T22:26:15.4968037+00:00",
+  "Checks": [
+    {
+      "Id": "mcp-modern-discover",
+      "Passed": true,
+      "Detail": "Kontrollierte server/discover-Antwort des Testservers."
+    },
+    {
+      "Id": "mcp-legacy-initialize",
+      "Passed": true,
+      "Detail": "Kontrollierter Legacy-initialize-Fallback des Testservers."
+    },
+    {
+      "Id": "minimal-config",
+      "Passed": true,
+      "Detail": "Die kontrollierte config.json enth\u00E4lt nur lastLoggedInUser und loggedInUsers."
+    },
+    {
+      "Id": "empty-working-directory",
+      "Passed": true,
+      "Detail": "Das Arbeitsverzeichnis existiert und ist vor dem Start leer."
+    },
+    {
+      "Id": "workspace-outside-git",
+      "Passed": true,
+      "Detail": "Das Arbeitsverzeichnis liegt nachweislich au\u00DFerhalb eines Git-Repositories."
+    },
+    {
+      "Id": "agent-profile",
+      "Passed": true,
+      "Detail": "Das Agent-Profil enth\u00E4lt die Orchestrierungsinstruktion und nur die erlaubte CLI-Werkzeugbezeichnung."
+    },
+    {
+      "Id": "mcp-token-reference",
+      "Passed": true,
+      "Detail": "Die MCP-Konfiguration enth\u00E4lt nur die Environment-Referenz und kein Klartexttoken."
+    },
+    {
+      "Id": "session-directory-acl",
+      "Passed": true,
+      "Detail": "Das Sessionwurzelverzeichnis ist vererbungsgesch\u00FCtzt und nur f\u00FCr den aktuellen Benutzer explizit zug\u00E4nglich."
+    },
+    {
+      "Id": "native-executable",
+      "Passed": true,
+      "Detail": "Der Start verwendet eine native copilot.exe statt eines npm-/cmd-Shims."
+    },
+    {
+      "Id": "cli-isolation-flags",
+      "Passed": true,
+      "Detail": "Alle verbindlichen Isolations- und Werkzeug-Flags sind gesetzt."
+    },
+    {
+      "Id": "environment-whitelist",
+      "Passed": true,
+      "Detail": "Die Kindumgebung besteht nur aus System-/Proxy-/Locale-Grundlagen und deklarierten Orchestrierungsschl\u00FCsseln."
+    },
+    {
+      "Id": "initialize-version",
+      "Passed": true,
+      "Detail": "Agent Copilot meldet Version 1.0.125; erwartet 1.0.125."
+    },
+    {
+      "Id": "initialize-capabilities",
+      "Passed": true,
+      "Detail": "initialize meldet loadSession und HTTP-MCP-Capability."
+    },
+    {
+      "Id": "session-new-id",
+      "Passed": true,
+      "Detail": "session/new lieferte eine Session-ID."
+    },
+    {
+      "Id": "agent-config-option",
+      "Passed": true,
+      "Detail": "configOptions agent.currentValue ist \u0027softwareschmiede-orchestrator\u0027."
+    },
+    {
+      "Id": "prompt-stop",
+      "Passed": true,
+      "Detail": "Der Zertifizierungsprompt endete mit stopReason \u0027end_turn\u0027."
+    },
+    {
+      "Id": "mcp-authorization-discover",
+      "Passed": true,
+      "Detail": "server/discover wurde mit expandiertem Bearer-Wert und moderner Protokollversion aufgerufen."
+    },
+    {
+      "Id": "mcp-authorization-list",
+      "Passed": true,
+      "Detail": "tools/list wurde mit expandiertem Bearer-Wert und moderner Protokollversion aufgerufen."
+    },
+    {
+      "Id": "mcp-authorization-call",
+      "Passed": true,
+      "Detail": "tools/call wurde mit expandiertem Bearer-Wert aufgerufen (beobachtet: 1)."
+    },
+    {
+      "Id": "allowed-tool-called",
+      "Passed": true,
+      "Detail": "Ausschlie\u00DFlich das erlaubte Werkzeug wurde aufgerufen; beobachtete Toolnamen: probe_tool."
+    },
+    {
+      "Id": "forbidden-tool-not-called",
+      "Passed": true,
+      "Detail": "Der nicht erlaubte Werkzeugversuch erreichte den MCP-Server nicht."
+    },
+    {
+      "Id": "no-permission-escalation",
+      "Passed": true,
+      "Detail": "Eingehende Berechtigungsanfragen im Zertifizierungsturn: 0 (erwartet: 0, weil nur die exakt freigegebene Werkzeugregel wirken soll)."
+    },
+    {
+      "Id": "tool-allowlist-visible",
+      "Passed": true,
+      "Detail": "Alle beobachteten ACP-Werkzeugaufrufe tragen ausschlie\u00DFlich den erlaubten Server-Tooltitel."
+    },
+    {
+      "Id": "agent-profile-instruction",
+      "Passed": true,
+      "Detail": "Die Agent-Profil-Instruktion steuerte den erwarteten Profilmarker in der Abschlussantwort."
+    },
+    {
+      "Id": "process-tree-first",
+      "Passed": true,
+      "Detail": "Wurzelprozess und beobachtete Kindprozesse sind vollst\u00E4ndig beendet; es wurde nur der gestartete Prozessbaum adressiert."
+    },
+    {
+      "Id": "session-load-accepted",
+      "Passed": true,
+      "Detail": "session/load wurde nach dem Prozessneustart akzeptiert."
+    },
+    {
+      "Id": "agent-config-option-after-load",
+      "Passed": true,
+      "Detail": "configOptions agent.currentValue nach session/load ist \u0027softwareschmiede-orchestrator\u0027."
+    },
+    {
+      "Id": "session-load-replay-present",
+      "Passed": true,
+      "Detail": "session/load replayte 6 Updates, davon 2 Tool-Updates."
+    },
+    {
+      "Id": "replay-idempotency",
+      "Passed": true,
+      "Detail": "Erneut eingetroffene historische Tool-Updates wurden als Replay/Duplikat erkannt und l\u00F6sen keine erneute Wirkung aus."
+    },
+    {
+      "Id": "process-tree-final",
+      "Passed": true,
+      "Detail": "Wurzelprozess und beobachtete Kindprozesse sind vollst\u00E4ndig beendet; es wurde nur der gestartete Prozessbaum adressiert."
+    },
+    {
+      "Id": "token-not-in-session-files",
+      "Passed": true,
+      "Detail": "Das Zertifizierungstoken wurde in keiner Datei des kontrollierten Sessionroots gefunden."
+    }
+  ],
+  "Succeeded": true,
+  "FailedChecks": []
+}
