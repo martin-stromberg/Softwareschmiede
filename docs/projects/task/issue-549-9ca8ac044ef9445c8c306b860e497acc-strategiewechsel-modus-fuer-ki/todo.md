@@ -13,8 +13,8 @@ Issue: #549
 - [x] Projektplan erstellt (`project-plan.md`)
 - [x] Offene Punkte geklärt oder als behandelte Annahmen dokumentiert
 - [x] Planprüfung vollständig (`project-plan-check.md`)
-- [ ] Planungscommit erstellt
-- [ ] Entwicklungsschritte-Tracking angelegt (`steps.md`, `status.html`)
+- [x] Planungscommit erstellt
+- [x] Entwicklungsschritte-Tracking angelegt (`steps.md`, `status.html`)
 - [ ] Entwicklungsschleife abgeschlossen
 - [ ] Abschluss geprüft und aufgeräumt
 - [ ] Abschlusscommit erstellt

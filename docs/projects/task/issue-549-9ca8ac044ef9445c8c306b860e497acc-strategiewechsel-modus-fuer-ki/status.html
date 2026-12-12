@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Projektstatus – Smarte Orchestrierung</title>
+<style>
+body{font-family:Segoe UI,Arial,sans-serif;margin:2rem;color:#1f2937;background:#fff}
+h1{margin-bottom:.25rem} .meta{color:#6b7280;margin-bottom:1.5rem}
+.progress{height:1.25rem;background:#e5e7eb;border-radius:999px;overflow:hidden;margin:.75rem 0 1.5rem}
+.progress>div{height:100%;background:#2563eb;width:0%}
+.stats{display:flex;gap:1rem;margin-bottom:1.5rem;flex-wrap:wrap} .stat{background:#f3f4f6;border-radius:.5rem;padding:.6rem .9rem}
+table{border-collapse:collapse;width:100%} th,td{border:1px solid #d1d5db;padding:.55rem;vertical-align:top;text-align:left}
+th{background:#f9fafb} code{font-size:.82em;word-break:break-all}
+tr.fertig td{background:#ecfdf5} tr.in-arbeit td{background:#eff6ff} tr.blockiert td{background:#fef2f2}
+.blocked{border:2px solid #dc2626;background:#fef2f2;padding:1rem;border-radius:.5rem;margin-bottom:1.5rem} pre{white-space:pre-wrap}
+</style>
+</head>
+<body>
+<h1>Projektstatus: Verarbeitungsmodus „Smarte Orchestrierung“</h1>
+<div class="meta">Branch: <code>task/issue-549-9ca8ac044ef9445c8c306b860e497acc-strategiewechsel-modus-fuer-ki</code><br>Stand: 2026-12-12 20:36:27 UTC</div>
+
+<h2>Fortschritt</h2>
+<div class="progress" role="progressbar" aria-valuenow="0" aria-valuemin="0" aria-valuemax="100"><div></div></div>
+<div class="stats"><div class="stat"><strong>0</strong> von 9 fertig (0%)</div><div class="stat"><strong>0</strong> in Arbeit</div><div class="stat"><strong>0</strong> blockiert</div></div>
+<h2>Entwicklungsschritte</h2>
+<table><thead><tr><th>#</th><th>Titel</th><th>Abhängigkeiten</th><th>Branch</th><th>Status</th></tr></thead><tbody>
+<tr class="offen"><td>1</td><td>Copilot-ACP-Orchestrierungsfundament mit verifizierter Isolation und fail-closed Plugin-Zertifizierung</td><td>Keine</td><td><code>task/issue-549-9ca8ac044ef9445c8c306b860e497acc-strategiewechsel-modus-fuer-ki-schritt-1-copilot-acp-orchestrierungsfundament</code></td><td>Offen</td></tr>
+<tr class="offen"><td>2</td><td>Serverseitiger Ereignisausbau I: GitHub-App-Rechte-/Webhook-Migration, verbindliches Ereignismapping und Mindestdatenvertrag</td><td>Keine</td><td><code>task/issue-549-9ca8ac044ef9445c8c306b860e497acc-strategiewechsel-modus-fuer-ki-schritt-2-server-ereignisausbau-grundlagen</code></td><td>Offen</td></tr>
+<tr class="offen"><td>3</td><td>Serverseitiger Ereignisausbau II: Reconciliation, monotone Sequenz, Consumer-Trennung</td><td>2</td><td><code>task/issue-549-9ca8ac044ef9445c8c306b860e497acc-strategiewechsel-modus-fuer-ki-schritt-3-server-ereignisausbau-reconciliation</code></td><td>Offen</td></tr>
+<tr class="offen"><td>4</td><td>Datenhaltungs- und Integritätsgrundlagen der App (Repository-Eindeutigkeit, Prompt-Speicherung, Ereignisspeicher, Audit-Schema)</td><td>Keine</td><td><code>task/issue-549-9ca8ac044ef9445c8c306b860e497acc-strategiewechsel-modus-fuer-ki-schritt-4-app-datenhaltung-integritaet</code></td><td>Offen</td></tr>
+<tr class="offen"><td>5</td><td>Interner MCP-Server mit verbindlichem Werkzeugvertrag, Token-Lebenszyklus, Sicherheitsschranke und Audit-Korrelation</td><td>1, 2, 4</td><td><code>task/issue-549-9ca8ac044ef9445c8c306b860e497acc-strategiewechsel-modus-fuer-ki-schritt-5-interner-mcp-server</code></td><td>Offen</td></tr>
+<tr class="offen"><td>6</td><td>Produktive projektverankerte Orchestrierungs-Session mit Batch-Zustellung, Absenderprüfung und session/load-Robustheit</td><td>1, 2, 4, 5</td><td><code>task/issue-549-9ca8ac044ef9445c8c306b860e497acc-strategiewechsel-modus-fuer-ki-schritt-6-projekt-orchestrierungs-session</code></td><td>Offen</td></tr>
+<tr class="offen"><td>7</td><td>Globaler Verarbeitungsmodus-Schalter mit hartem Pull-/Inbox-Ausschluss und Moduswechsel</td><td>3, 6</td><td><code>task/issue-549-9ca8ac044ef9445c8c306b860e497acc-strategiewechsel-modus-fuer-ki-schritt-7-verarbeitungsmodus-schalter</code></td><td>Offen</td></tr>
+<tr class="offen"><td>8</td><td>Projekt-UI: Session-Einsicht, Zwischenprompts, Orchestrierungs-Prompt, Pause, Audit</td><td>6, 7</td><td><code>task/issue-549-9ca8ac044ef9445c8c306b860e497acc-strategiewechsel-modus-fuer-ki-schritt-8-projekt-ui-orchestrierung</code></td><td>Offen</td></tr>
+<tr class="offen"><td>9</td><td>End-to-End-Härtung, Upgrade-/Mischstände, Retention, Recovery, Nicht-Ziel-Abnahme, Dokumentation, Gesamtabnahme</td><td>1–8</td><td><code>task/issue-549-9ca8ac044ef9445c8c306b860e497acc-strategiewechsel-modus-fuer-ki-schritt-9-end-to-end-haertung</code></td><td>Offen</td></tr>
+</tbody></table>
+</body></html>
