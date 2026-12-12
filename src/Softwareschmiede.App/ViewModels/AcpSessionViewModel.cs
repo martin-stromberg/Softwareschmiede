@@ -51,6 +51,21 @@ public sealed record AcpSessionEntry
 
     /// <summary>Endanwender-verständlich übersetzter Status des Eintrags.</summary>
     public string? StatusText { get; init; }
+
+    /// <summary>Einzeilige Darstellung eines Werkzeugaufrufs (bevorzugt der Titel, sonst die erste Textzeile).</summary>
+    public string? ToolLine { get; init; }
+
+    /// <summary>Unicode-Symbol des Werkzeugstatus (läuft/abgeschlossen/fehlgeschlagen/abgebrochen).</summary>
+    public string? StatusGlyph { get; init; }
+
+    /// <summary>Barrierefreie Statusbezeichnung des Werkzeugsymbols für die UI-Automatisierung.</summary>
+    public string? StatusAutomationText { get; init; }
+
+    /// <summary>Gibt an, ob der Eintrag wegen seiner Länge zunächst zugeklappt dargestellt wird.</summary>
+    public bool IsCollapsible { get; init; }
+
+    /// <summary>Einzeilige Vorschau eines zugeklappten Eintrags.</summary>
+    public string? CollapsedText { get; init; }
 }
 
 /// <summary>ViewModel einer laufenden ACP-Session. Hydratisiert den Verlauf aus dem geordneten
@@ -302,12 +317,15 @@ public sealed class AcpSessionViewModel : ViewModelBase, IDisposable
                 // Ohne Zusammenführung würde der Update-Eintrag den ursprünglichen Aufruf verdrängen
                 // und Titel sowie Inhalt aus der Ansicht löschen.
                 var existing = Entries[existingIndex];
+                var mergedTitle = entry.Title ?? existing.Title;
+                var mergedText = string.IsNullOrWhiteSpace(entry.Text) || string.Equals(entry.Text, entry.ToolCallId, StringComparison.Ordinal)
+                    ? existing.Text
+                    : entry.Text;
                 Entries[existingIndex] = entry with
                 {
-                    Title = entry.Title ?? existing.Title,
-                    Text = string.IsNullOrWhiteSpace(entry.Text) || string.Equals(entry.Text, entry.ToolCallId, StringComparison.Ordinal)
-                        ? existing.Text
-                        : entry.Text,
+                    Title = mergedTitle,
+                    Text = mergedText,
+                    ToolLine = BuildToolLine(mergedTitle, mergedText),
                 };
                 return;
             }
@@ -369,6 +387,9 @@ public sealed class AcpSessionViewModel : ViewModelBase, IDisposable
         if (string.IsNullOrWhiteSpace(text) && sessionEvent.Kind == AcpSessionEventKind.ToolCall)
             text = sessionEvent.Title ?? "Der Agent verwendet ein Werkzeug.";
 
+        var statusText = TranslateStatus(sessionEvent.Status);
+        var isCollapsible = kind == AcpSessionEntryKind.UserMessage && IsCollapsibleText(text);
+
         return new AcpSessionEntry
         {
             Sequence = sessionEvent.Sequence,
@@ -376,11 +397,47 @@ public sealed class AcpSessionViewModel : ViewModelBase, IDisposable
             Text = text,
             Title = sessionEvent.Title,
             Status = sessionEvent.Status,
-            StatusText = TranslateStatus(sessionEvent.Status),
+            StatusText = statusText,
             ToolCallId = sessionEvent.ToolCallId,
             Heading = heading,
+            ToolLine = kind == AcpSessionEntryKind.ToolCall ? BuildToolLine(sessionEvent.Title, text) : null,
+            StatusGlyph = kind == AcpSessionEntryKind.ToolCall ? StatusToGlyph(sessionEvent.Status) : null,
+            StatusAutomationText = kind == AcpSessionEntryKind.ToolCall && statusText is not null ? $"Status: {statusText}" : null,
+            IsCollapsible = isCollapsible,
+            CollapsedText = isCollapsible ? BuildCollapsedText(text) : null,
         };
     }
+
+    /// <summary>Ein Prompt gilt als aufklappbar, wenn er mehrere Zeilen umfasst oder eine einzelne
+    /// Zeile deutlich über das hinausgeht, was im kompakten Verlauf ohnehin sichtbar wäre.</summary>
+    private static bool IsCollapsibleText(string text)
+        => text.Contains('\n', StringComparison.Ordinal) || text.Length > CollapsibleLengthThreshold;
+
+    private const int CollapsibleLengthThreshold = 140;
+    private const int CollapsedPreviewLength = 100;
+
+    private static string BuildCollapsedText(string text)
+    {
+        var firstLine = text.Split('\n')[0].TrimEnd('\r');
+        return firstLine.Length <= CollapsedPreviewLength
+            ? firstLine + " …"
+            : string.Concat(firstLine.AsSpan(0, CollapsedPreviewLength), " …");
+    }
+
+    private static string BuildToolLine(string? title, string text)
+    {
+        var source = !string.IsNullOrWhiteSpace(title) ? title! : text;
+        var firstLine = source.Split('\n')[0].TrimEnd('\r');
+        return firstLine.Trim();
+    }
+
+    private static string StatusToGlyph(string? status) => status switch
+    {
+        "completed" => "✓",
+        "failed" => "✗",
+        "cancelled" or "canceled" => "⊘",
+        _ => "⟳",
+    };
 
     private static string? TranslateStatus(string? status) => status switch
     {

@@ -415,6 +415,16 @@ public sealed class TaskDetailView : BaseWindowView
         return this;
     }
 
+    /// <summary>Sendet einen ACP-Prompt, wobei der Text direkt über die UIA-Value-Schnittstelle gesetzt
+    /// wird — nötig für mehrzeilige Prompts, die sich nicht als Tastatureingabe simulieren lassen.</summary>
+    public TaskDetailView SendAcpPromptDirect(string prompt)
+    {
+        var input = WaitForElement(Window, cf => cf.ByName("AcpPromptInput"), Short).AsTextBox();
+        input.Text = prompt;
+        WaitForEnabledElement(Window, "AcpSendPromptButton", Short).AsButton().ClickInForeground();
+        return this;
+    }
+
     /// <summary>Sendet einen Prompt über die ACP-Eingabezeile mit Strg+Enter statt über den Senden-Button.</summary>
     public TaskDetailView SendAcpPromptWithCtrlEnter(string prompt)
     {

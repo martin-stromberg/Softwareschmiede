@@ -18,8 +18,10 @@ public sealed class AcpSessionControlTests
         xaml.Should().Contain("<Setter Property=\"IsReadOnly\" Value=\"True\" />");
         xaml.Should().Contain("<Setter Property=\"BorderThickness\" Value=\"0\" />");
         xaml.Should().Contain("<Setter Property=\"Background\" Value=\"Transparent\" />");
-        CountOccurrences(xaml, "<TextBox Text=\"{Binding Text, Mode=OneWay}\"").Should().BeGreaterThanOrEqualTo(7,
+        CountOccurrences(xaml, "Mode=OneWay}").Should().BeGreaterThanOrEqualTo(6,
             "alle inhaltlichen ACP-Verlaufstexte müssen markier- und kopierbar sein und dürfen nicht TwoWay an schreibgeschützte Anzeigeproperties binden");
+        CountOccurrences(xaml, "BasedOn=\"{StaticResource AcpSelectableTextStyle}\"").Should().BeGreaterThanOrEqualTo(3,
+            "die kompakten Sonderzeilen (Werkzeug, Prompt-Vorschau/Volltext) müssen auf der kopierbaren Basis-TextBox aufsetzen");
     }
 
     /// <summary>Die indeterminierte Arbeitsanzeige liegt im Layout oberhalb der Prompt-Eingabe und
