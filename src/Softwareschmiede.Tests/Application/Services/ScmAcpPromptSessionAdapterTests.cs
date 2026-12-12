@@ -216,10 +216,11 @@ public sealed class ScmAcpPromptSessionAdapterTests
         => new(Guid.NewGuid(), Guid.NewGuid(), useSimulator ? "Softwareschmiede.KiSimulator" : "Softwareschmiede.Devin", new AcpSessionSpec
         {
             FileName = "devin",
-            Arguments = "acp --permission-mode accept-edits",
+            Arguments = "acp",
             WorkingDirectory = workdir ?? Path.GetFullPath(AppContext.BaseDirectory),
             PluginName = useSimulator ? "KI-Simulator" : "Devin CLI",
             EnvironmentVariables = CreateEnvironmentVariables(useSimulator),
+            RequestedSessionModeId = useSimulator ? null : "accept-edits",
         }, session, [], () => true);
 
     private static IReadOnlyDictionary<string, string?> CreateEnvironmentVariables(bool useSimulator)

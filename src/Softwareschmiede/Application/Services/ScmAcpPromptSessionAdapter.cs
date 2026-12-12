@@ -44,7 +44,7 @@ public sealed class ScmAcpPromptSessionAdapter : IScmPromptSessionAdapter, IDisp
         _isCurrent = isCurrent;
         _time = timeProvider ?? TimeProvider.System;
         _readySinceUtc = _time.GetUtcNow();
-        _access = ScmCliAccessEvaluator.Evaluate(pluginPrefix, ToTerminalSpec(spec), runId, files);
+        _access = ScmCliAccessEvaluator.EvaluateAcp(pluginPrefix, spec, runId, files);
         _cliRecognition = Recognize(pluginPrefix, session.AgentName, session.AgentVersion);
         if (_cliRecognition.State != ScmCliRecognitionState.Supported)
         {
@@ -335,16 +335,6 @@ public sealed class ScmAcpPromptSessionAdapter : IScmPromptSessionAdapter, IDisp
         return new ScmCliRecognition(supported ? ScmCliRecognitionState.Supported : ScmCliRecognitionState.Unsupported,
             profile.DisplayName, version, profile.SupportedVersionsText);
     }
-
-    private static TerminalSessionStartSpec ToTerminalSpec(AcpSessionSpec spec) => new()
-    {
-        FileName = spec.FileName,
-        Arguments = spec.Arguments,
-        WorkingDirectory = spec.WorkingDirectory,
-        EnvironmentVariables = spec.EnvironmentVariables,
-        PluginName = spec.PluginName,
-        OptionalParameters = spec.OptionalParameters,
-    };
 
     /// <inheritdoc/>
     public void Dispose()
