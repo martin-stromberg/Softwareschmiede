@@ -13,5 +13,6 @@ Jedes Plugin kann einzeln aktiviert oder deaktiviert werden — deaktivierte Plu
 - [API](api.md)
 - [Installation & Konfiguration](installation.md)
 - [Fehlerbehebung](troubleshooting.md)
+- [Copilot-ACP-Orchestrierungsfundament](copilot-acp-orchestrierung.md)
 - [GitHub-Ereignisüberwachung](github-ereignisse/index.md)
 - [Devin-Plugin](devin-plugin/index.md)
