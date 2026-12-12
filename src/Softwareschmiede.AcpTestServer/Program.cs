@@ -275,6 +275,8 @@ while (await reader.ReadLineAsync() is { } line)
 
                 pendingPromptId = Clone(idElement);
                 pendingPromptText = promptText;
+                if (promptText.StartsWith("ACP_TEST_BUSY:", StringComparison.Ordinal))
+                    await Task.Delay(2500);
                 await SessionUpdateAsync(new { sessionUpdate = "user_message_chunk", content = new { type = "text", text = promptText } });
                 await SessionUpdateAsync(new { sessionUpdate = "agent_thought_chunk", content = new { type = "text", text = "ACP_TEST_THOUGHT" } });
                 await SessionUpdateAsync(new { sessionUpdate = "plan", entries = new object[] { new { content = "ACP_TEST_PLAN_STEP", priority = "medium", status = "in_progress" } } });

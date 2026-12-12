@@ -363,15 +363,17 @@ public sealed class TaskDetailView : BaseWindowView
     }
 
     /// <summary>Geometrische Assertion: Verlaufsliste, Permission-Karte und Eingabezeile müssen
-    /// vollständig innerhalb der Grenzen des ACP-Panels liegen (Layout-Überlauf CI-erzwungen).</summary>
+    /// vollständig innerhalb der Grenzen des ACP-Panels liegen (Layout-Überlauf CI-erzwungen). Für den Verlauf
+    /// wird der clippende ScrollViewer geprüft, nicht die innere ItemsControl: Deren UIA-Bounds umfassen
+    /// im gescrollten Zustand auch ausgeblendeten Inhalt außerhalb des sichtbaren Ausschnitts.</summary>
     public TaskDetailView AssertAcpElementsWithinPanelBounds()
     {
         var panel = WaitForElement(Window, cf => cf.ByName("AcpSessionPanel"), Short);
-        var entriesList = WaitForElement(Window, cf => cf.ByName("AcpEntriesList"), Short);
+        var entriesViewport = WaitForElement(Window, cf => cf.ByName("AcpEntriesViewport"), Short);
         var promptInput = WaitForElement(Window, cf => cf.ByName("AcpPromptInput"), Short);
         var panelBounds = panel.BoundingRectangle;
 
-        foreach (var (name, element) in new[] { ("AcpEntriesList", entriesList), ("AcpPromptInput", promptInput) })
+        foreach (var (name, element) in new[] { ("AcpEntriesViewport", entriesViewport), ("AcpPromptInput", promptInput) })
         {
             var bounds = element.BoundingRectangle;
             Assert.True(
@@ -410,6 +412,64 @@ public sealed class TaskDetailView : BaseWindowView
         var input = WaitForElement(Window, cf => cf.ByName("AcpPromptInput"), Short).AsTextBox();
         ElementWaitHelper.ReplaceTextBoxText(input, prompt);
         WaitForEnabledElement(Window, "AcpSendPromptButton", Short).AsButton().ClickInForeground();
+        return this;
+    }
+
+    /// <summary>Sendet einen Prompt über die ACP-Eingabezeile mit Strg+Enter statt über den Senden-Button.</summary>
+    public TaskDetailView SendAcpPromptWithCtrlEnter(string prompt)
+    {
+        var input = WaitForElement(Window, cf => cf.ByName("AcpPromptInput"), Short).AsTextBox();
+        ElementWaitHelper.ReplaceTextBoxText(input, prompt);
+        input.ClickInForeground();
+        input.Focus();
+        Assert.True(input.Properties.HasKeyboardFocus.Value, "das ACP-Eingabefeld muss für Strg+Enter den Tastaturfokus besitzen");
+        Keyboard.TypeSimultaneously(VirtualKeyShort.CONTROL, VirtualKeyShort.RETURN);
+        return this;
+    }
+
+    /// <summary>Wartet auf die sichtbare ACP-Arbeitsanzeige oberhalb der Eingabezeile.</summary>
+    public TaskDetailView WaitForAcpWorkingIndicator()
+    {
+        WaitForElement(Window, cf => cf.ByName("AcpWorkingIndicator"), Medium);
+        return this;
+    }
+
+    /// <summary>Weist nach, dass ein ACP-Verlaufstext als echtes Textsteuerelement ausgewählt
+    /// und über Strg+C in die Zwischenablage kopiert werden kann.</summary>
+    public TaskDetailView AssertAcpEntryTextSelectableAndCopyable(string text)
+    {
+        var element = WaitForElement(Window, cf => cf.ByName(text), Short);
+        Assert.Equal(ControlType.Edit, element.ControlType);
+        Assert.True(element.Patterns.Text.IsSupported, $"der ACP-Text '{text}' muss das UIA-TextPattern unterstützen");
+
+        using (ClipboardTestLock.Halten())
+        {
+            RunOnSta(() =>
+            {
+                ClipboardTestHelper.SetTextWithRetry("E2E-ACP-Clipboard-vor-Kopie");
+                return true;
+            });
+            element.ClickInForeground();
+            element.Focus();
+            Assert.True(element.Properties.HasKeyboardFocus.Value, $"der ACP-Text '{text}' muss für Strg+A/Strg+C den Tastaturfokus besitzen");
+            Keyboard.TypeSimultaneously(VirtualKeyShort.CONTROL, VirtualKeyShort.KEY_A);
+            Thread.Sleep(150);
+            var selection = element.Patterns.Text.Pattern.GetSelection();
+            Assert.True(selection.Length > 0 && selection.Any(range => range.GetText(-1).Contains(text, StringComparison.Ordinal)),
+                $"Strg+A muss den ACP-Text '{text}' im Edit-Control tatsächlich selektieren");
+            Keyboard.TypeSimultaneously(VirtualKeyShort.CONTROL, VirtualKeyShort.KEY_C);
+            var copied = string.Empty;
+            var clipboardDeadline = DateTime.UtcNow + TimeSpan.FromSeconds(2);
+            while (DateTime.UtcNow < clipboardDeadline)
+            {
+                copied = RunOnSta(() => ClipboardTestHelper.GetTextWithRetry());
+                if (copied.Contains(text, StringComparison.Ordinal))
+                    break;
+                Thread.Sleep(100);
+            }
+            Assert.Contains(text, copied, StringComparison.Ordinal);
+        }
+
         return this;
     }
 
@@ -725,6 +785,23 @@ public sealed class TaskDetailView : BaseWindowView
         {
             return $"(Descendants-Abfrage fehlgeschlagen: {ex.Message})";
         }
+    }
+
+    private static T RunOnSta<T>(Func<T> action)
+    {
+        Exception? error = null;
+        T? result = default;
+        var thread = new Thread(() =>
+        {
+            try { result = action(); }
+            catch (Exception ex) { error = ex; }
+        });
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        thread.Join();
+        if (error is not null)
+            throw error;
+        return result!;
     }
 
     private AutomationElement WaitForSaveDialog()

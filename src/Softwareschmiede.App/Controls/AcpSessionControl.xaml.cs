@@ -1,5 +1,6 @@
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
 using Softwareschmiede.App.ViewModels;
 
 namespace Softwareschmiede.App.Controls;
@@ -35,6 +36,22 @@ public partial class AcpSessionControl : UserControl
 
         _autoScrollToEnd = e.VerticalOffset + e.ViewportHeight >= e.ExtentHeight - EndOfHistoryTolerance;
     }
+
+    /// <summary>Strg+Enter sendet denselben Prompt-Command wie der Senden-Button. Das Ereignis wird
+    /// dabei konsumiert, damit die mehrzeilige Eingabe nicht zusätzlich einen Zeilenumbruch einfügt.</summary>
+    private void OnPromptInputPreviewKeyDown(object sender, KeyEventArgs e)
+    {
+        if (!IsPromptSubmitKey(e.Key, Keyboard.Modifiers))
+            return;
+
+        e.Handled = true;
+        if (DataContext is AcpSessionViewModel viewModel && viewModel.SendPromptCommand.CanExecute(null))
+            viewModel.SendPromptCommand.Execute(null);
+    }
+
+    /// <summary>Prüft unabhängig vom konkreten Tastaturfokus, ob eine Tastenkombination den Prompt absenden soll.</summary>
+    internal static bool IsPromptSubmitKey(Key key, ModifierKeys modifiers)
+        => key == Key.Return && (modifiers & ModifierKeys.Control) != 0;
 }
 
 /// <summary>Wählt je nach erkannter Eintragsart ein eigenes Verlaufstemplate aus.</summary>

@@ -6,6 +6,17 @@
              AutomationProperties.Name="AcpSessionPanel">
     <UserControl.Resources>
         <controls:AcpSessionEntryTemplateSelector x:Key="EntryTemplateSelector" />
+        <Style x:Key="AcpSelectableTextStyle" TargetType="TextBox">
+            <Setter Property="IsReadOnly" Value="True" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="TextWrapping" Value="Wrap" />
+            <Setter Property="HorizontalScrollBarVisibility" Value="Disabled" />
+            <Setter Property="VerticalScrollBarVisibility" Value="Disabled" />
+            <Setter Property="IsTabStop" Value="False" />
+            <Setter Property="AutomationProperties.Name" Value="{Binding Text}" />
+        </Style>
         <Style x:Key="AcpEntryCardStyle" TargetType="Border">
             <Setter Property="Margin" Value="0,0,0,8" />
             <Setter Property="Padding" Value="10" />
@@ -19,7 +30,7 @@
             <Border Style="{StaticResource AcpEntryCardStyle}" BorderBrush="{DynamicResource AccentBrush}">
                 <StackPanel>
                     <TextBlock Text="{Binding Heading}" FontWeight="SemiBold" FontSize="11" Foreground="{DynamicResource AccentBrush}" />
-                    <TextBlock Text="{Binding Text}" Margin="0,4,0,0" TextWrapping="Wrap" FontSize="12" Foreground="{DynamicResource PrimaryTextBrush}" />
+                    <TextBox Text="{Binding Text, Mode=OneWay}" Margin="0,4,0,0" FontSize="12" Foreground="{DynamicResource PrimaryTextBrush}" Style="{StaticResource AcpSelectableTextStyle}" />
                 </StackPanel>
             </Border>
         </DataTemplate>
@@ -28,7 +39,7 @@
             <Border Style="{StaticResource AcpEntryCardStyle}" HorizontalAlignment="Right" MinWidth="180" MaxWidth="720">
                 <StackPanel>
                     <TextBlock Text="{Binding Heading}" FontWeight="SemiBold" FontSize="11" Foreground="{DynamicResource SecondaryTextBrush}" />
-                    <TextBlock Text="{Binding Text}" Margin="0,4,0,0" TextWrapping="Wrap" FontSize="12" Foreground="{DynamicResource PrimaryTextBrush}" />
+                    <TextBox Text="{Binding Text, Mode=OneWay}" Margin="0,4,0,0" FontSize="12" Foreground="{DynamicResource PrimaryTextBrush}" Style="{StaticResource AcpSelectableTextStyle}" />
                 </StackPanel>
             </Border>
         </DataTemplate>
@@ -37,7 +48,7 @@
             <Border Style="{StaticResource AcpEntryCardStyle}" Opacity="0.82">
                 <StackPanel>
                     <TextBlock Text="{Binding Heading}" FontWeight="SemiBold" FontSize="11" FontStyle="Italic" Foreground="{DynamicResource SecondaryTextBrush}" />
-                    <TextBlock Text="{Binding Text}" Margin="0,4,0,0" TextWrapping="Wrap" FontSize="12" FontStyle="Italic" Foreground="{DynamicResource SecondaryTextBrush}" />
+                    <TextBox Text="{Binding Text, Mode=OneWay}" Margin="0,4,0,0" FontSize="12" FontStyle="Italic" Foreground="{DynamicResource SecondaryTextBrush}" Style="{StaticResource AcpSelectableTextStyle}" />
                 </StackPanel>
             </Border>
         </DataTemplate>
@@ -48,7 +59,7 @@
                     <TextBlock Text="{Binding Heading}" FontWeight="SemiBold" FontSize="11" Foreground="{DynamicResource WarningBrush}" />
                     <TextBlock Text="{Binding Title}" FontWeight="SemiBold" TextWrapping="Wrap" Foreground="{DynamicResource PrimaryTextBrush}"
                                Visibility="{Binding Title, Converter={StaticResource NullOrEmptyToVisibilityConverter}}" />
-                    <TextBlock Text="{Binding Text}" Margin="0,4,0,0" TextWrapping="Wrap" FontSize="12" Foreground="{DynamicResource PrimaryTextBrush}" />
+                    <TextBox Text="{Binding Text, Mode=OneWay}" Margin="0,4,0,0" FontSize="12" Foreground="{DynamicResource PrimaryTextBrush}" Style="{StaticResource AcpSelectableTextStyle}" />
                     <TextBlock Text="{Binding StatusText, StringFormat='Status: {0}'}" Margin="0,4,0,0" FontSize="10" Foreground="{DynamicResource AccentBrush}"
                                Visibility="{Binding StatusText, Converter={StaticResource NullOrEmptyToVisibilityConverter}}" />
                 </StackPanel>
@@ -59,7 +70,7 @@
             <Border Style="{StaticResource AcpEntryCardStyle}" BorderBrush="{DynamicResource SuccessBrush}">
                 <StackPanel>
                     <TextBlock Text="{Binding Heading}" FontWeight="SemiBold" FontSize="11" Foreground="{DynamicResource SuccessBrush}" />
-                    <TextBlock Text="{Binding Text}" Margin="0,4,0,0" TextWrapping="Wrap" FontSize="12" Foreground="{DynamicResource PrimaryTextBrush}" />
+                    <TextBox Text="{Binding Text, Mode=OneWay}" Margin="0,4,0,0" FontSize="12" Foreground="{DynamicResource PrimaryTextBrush}" Style="{StaticResource AcpSelectableTextStyle}" />
                 </StackPanel>
             </Border>
         </DataTemplate>
@@ -68,7 +79,7 @@
             <Border Style="{StaticResource AcpEntryCardStyle}" Padding="8" Opacity="0.9">
                 <StackPanel Orientation="Horizontal">
                     <TextBlock Text="{Binding Heading}" FontWeight="SemiBold" FontSize="11" Foreground="{DynamicResource SecondaryTextBrush}" Margin="0,0,8,0" />
-                    <TextBlock Text="{Binding Text}" TextWrapping="Wrap" FontSize="11" Foreground="{DynamicResource SecondaryTextBrush}" />
+                    <TextBox Text="{Binding Text, Mode=OneWay}" FontSize="11" Foreground="{DynamicResource SecondaryTextBrush}" Style="{StaticResource AcpSelectableTextStyle}" />
                 </StackPanel>
             </Border>
         </DataTemplate>
@@ -77,7 +88,7 @@
             <Border Style="{StaticResource AcpEntryCardStyle}" BorderBrush="{DynamicResource ErrorBrush}">
                 <StackPanel>
                     <TextBlock Text="{Binding Heading}" FontWeight="SemiBold" FontSize="11" Foreground="{DynamicResource ErrorBrush}" />
-                    <TextBlock Text="{Binding Text}" Margin="0,4,0,0" TextWrapping="Wrap" FontSize="12" Foreground="{DynamicResource PrimaryTextBrush}" />
+                    <TextBox Text="{Binding Text, Mode=OneWay}" Margin="0,4,0,0" FontSize="12" Foreground="{DynamicResource PrimaryTextBrush}" Style="{StaticResource AcpSelectableTextStyle}" />
                 </StackPanel>
             </Border>
         </DataTemplate>
@@ -90,9 +101,12 @@
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
 
         <ScrollViewer x:Name="EntriesScrollViewer"
+                      AutomationProperties.AutomationId="AcpEntriesViewport"
+                      AutomationProperties.Name="AcpEntriesViewport"
                       VerticalScrollBarVisibility="Auto"
                       HorizontalScrollBarVisibility="Disabled"
                       ScrollChanged="OnEntriesScrollChanged">
@@ -110,11 +124,11 @@
                 CornerRadius="6"
                 Background="{DynamicResource ErrorBrush}"
                 Visibility="{Binding ErrorMessage, Converter={StaticResource NullOrEmptyToVisibilityConverter}}">
-            <TextBlock Text="{Binding ErrorMessage}"
-                       AutomationProperties.AutomationId="AcpErrorMessage"
-                       AutomationProperties.Name="AcpErrorMessage"
-                       TextWrapping="Wrap"
-                       Foreground="White" />
+            <TextBox Text="{Binding ErrorMessage, Mode=OneWay}"
+                    AutomationProperties.AutomationId="AcpErrorMessage"
+                    AutomationProperties.Name="AcpErrorMessage"
+                    Foreground="White"
+                    Style="{StaticResource AcpSelectableTextStyle}" />
         </Border>
 
         <!-- Border erzeugt keinen eigenen UIA-Peer; der Automation-Name liegt deshalb
@@ -133,10 +147,11 @@
                            AutomationProperties.Name="AcpPendingInteractionCard"
                            FontWeight="SemiBold"
                            Foreground="{DynamicResource PrimaryTextBrush}" />
-                <TextBlock Text="{Binding PendingInteraction.DisplayTitle}"
-                           Margin="0,4,0,8"
-                           TextWrapping="Wrap"
-                           Foreground="{DynamicResource SecondaryTextBrush}" />
+                <TextBox Text="{Binding PendingInteraction.DisplayTitle, Mode=OneWay}"
+                    Margin="0,4,0,8"
+                    AutomationProperties.Name="{Binding PendingInteraction.DisplayTitle}"
+                    Foreground="{DynamicResource SecondaryTextBrush}"
+                    Style="{StaticResource AcpSelectableTextStyle}" />
                 <ItemsControl ItemsSource="{Binding PendingInteraction.Options}">
                     <ItemsControl.ItemsPanel>
                         <ItemsPanelTemplate>
@@ -166,14 +181,30 @@
                 BorderBrush="{DynamicResource BorderBrush}"
                 BorderThickness="1"
                 Visibility="{Binding SessionStatusMessage, Converter={StaticResource NullOrEmptyToVisibilityConverter}}">
-            <TextBlock Text="{Binding SessionStatusMessage}"
-                       AutomationProperties.AutomationId="AcpSessionStatusMessage"
-                       AutomationProperties.Name="AcpSessionStatusMessage"
-                       TextWrapping="Wrap"
-                       Foreground="{DynamicResource SecondaryTextBrush}" />
+            <TextBox Text="{Binding SessionStatusMessage, Mode=OneWay}"
+                    AutomationProperties.AutomationId="AcpSessionStatusMessage"
+                    AutomationProperties.Name="AcpSessionStatusMessage"
+                    Foreground="{DynamicResource SecondaryTextBrush}"
+                    Style="{StaticResource AcpSelectableTextStyle}" />
         </Border>
 
-        <Grid Grid.Row="4" Margin="16,0,16,16">
+        <StackPanel Grid.Row="4"
+                    Orientation="Horizontal"
+                    Margin="16,0,16,6"
+                    Visibility="{Binding IsAgentWorking, Converter={StaticResource BoolToVisibilityConverter}}">
+            <ProgressBar Width="90"
+                         Height="4"
+                         Margin="0,0,8,0"
+                         VerticalAlignment="Center"
+                         IsIndeterminate="True"
+                         AutomationProperties.AutomationId="AcpWorkingIndicator"
+                         AutomationProperties.Name="AcpWorkingIndicator" />
+            <TextBlock Text="Agent arbeitet …"
+                       FontSize="11"
+                       Foreground="{DynamicResource SecondaryTextBrush}" />
+        </StackPanel>
+
+        <Grid Grid.Row="5" Margin="16,0,16,16">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*" />
                 <ColumnDefinition Width="Auto" />
@@ -188,7 +219,8 @@
                      MinHeight="32"
                      MaxHeight="110"
                      VerticalScrollBarVisibility="Auto"
-                     ToolTip="Nachricht an den KI-Agenten"
+                     PreviewKeyDown="OnPromptInputPreviewKeyDown"
+                     ToolTip="Nachricht an den KI-Agenten — Strg+Enter sendet, Enter fügt einen Zeilenumbruch ein"
                      Padding="8,6" />
             <Button Grid.Column="1"
                     AutomationProperties.AutomationId="AcpSendPromptButton"

@@ -151,6 +151,22 @@ public sealed class AcpSessionViewModelTests
         viewModel.PromptInput.Should().BeEmpty();
     }
 
+    /// <summary>Der Laufzeitstatus der Session steuert die Arbeitsanzeige: Nur ein aktiver
+    /// Agenten-Turn gilt als arbeitend; Eingabewarten und Turn-Ende blenden die Anzeige wieder aus.</summary>
+    [Fact]
+    public void RuntimeStatus_Running_TogglesAgentWorking()
+    {
+        using var session = new ReplayableFakeAcpSession([]);
+        using var viewModel = new AcpSessionViewModel(session, action => action());
+        viewModel.IsAgentWorking.Should().BeFalse();
+
+        session.SetRuntimeStatus(CliRuntimeStatus.Running);
+        viewModel.IsAgentWorking.Should().BeTrue();
+
+        session.SetRuntimeStatus(CliRuntimeStatus.WaitingForInput);
+        viewModel.IsAgentWorking.Should().BeFalse();
+    }
+
     /// <summary>Das Hydratisierungs-Überlappungsfenster (erst abonnieren, dann EventLog-Snapshot lesen) kann
     /// dieselben Ereignisse doppelt zuspielen. Bereits in eine wachsende Karte eingeschmolzene Chunk-Sequenzen
     /// müssen trotzdem als Duplikat erkannt werden — sonst erscheinen sie als separate Doppelkarten.</summary>
@@ -201,7 +217,7 @@ public sealed class AcpSessionViewModelTests
         public string? AgentName => "Devin CLI";
         public string? AgentVersion => "3000.11.0";
         public int ProtocolVersion => 1;
-        public CliRuntimeStatus RuntimeStatus => CliRuntimeStatus.WaitingForInput;
+        public CliRuntimeStatus RuntimeStatus { get; private set; } = CliRuntimeStatus.WaitingForInput;
         public int? ExitCode => null;
         public TerminalSessionFailedEventArgs? Failure => null;
         public IReadOnlyList<AcpSessionEvent> EventLog => _eventLog;
@@ -215,6 +231,12 @@ public sealed class AcpSessionViewModelTests
         public event Action<AcpPendingInteraction>? InteractionRequested;
 
         public void FireUpdate(AcpSessionEvent sessionEvent) => SessionUpdate?.Invoke(sessionEvent);
+
+        public void SetRuntimeStatus(CliRuntimeStatus status)
+        {
+            RuntimeStatus = status;
+            RuntimeStatusChanged?.Invoke(this, new CliRuntimeStatusChangedEventArgs(status));
+        }
 
         public Task WritePromptAsync(string prompt, CancellationToken ct) => Task.CompletedTask;
         public Task SendPromptAsync(string prompt, CancellationToken ct = default) => Task.CompletedTask;

@@ -2,6 +2,7 @@ using System.Collections.ObjectModel;
 using System.Windows.Input;
 using Softwareschmiede.App.Services;
 using Softwareschmiede.Infrastructure.Acp;
+using Softwareschmiede.Infrastructure.Terminal;
 
 namespace Softwareschmiede.App.ViewModels;
 
@@ -63,6 +64,7 @@ public sealed class AcpSessionViewModel : ViewModelBase, IDisposable
     private readonly HashSet<long> _seenSequences = [];
     private bool _disposed;
     private bool _sessionEnded;
+    private bool _isAgentWorking;
     private string _promptInput = string.Empty;
     private AcpPendingInteraction? _pendingInteraction;
     private string? _errorMessage;
@@ -84,6 +86,8 @@ public sealed class AcpSessionViewModel : ViewModelBase, IDisposable
         _session.SessionUpdate += OnSessionUpdate;
         _session.InteractionRequested += OnInteractionRequested;
         _session.Exited += OnSessionEnded;
+        _session.RuntimeStatusChanged += OnRuntimeStatusChanged;
+        IsAgentWorking = session.RuntimeStatus == CliRuntimeStatus.Running;
 
         var snapshot = session.EventLog.OrderBy(e => e.Sequence).ToArray();
         foreach (var sessionEvent in snapshot)
@@ -159,6 +163,13 @@ public sealed class AcpSessionViewModel : ViewModelBase, IDisposable
     /// <summary>Gibt an, ob die Prompt-Eingabe gesendet werden kann.</summary>
     public bool CanSendPrompt => !string.IsNullOrWhiteSpace(PromptInput) && IsInputEnabled;
 
+    /// <summary>Gibt an, ob der Agent gerade aktiv einen Turn verarbeitet.</summary>
+    public bool IsAgentWorking
+    {
+        get => _isAgentWorking;
+        private set => SetProperty(ref _isAgentWorking, value);
+    }
+
     /// <summary>Sendet den eingegebenen Prompt als <c>session/prompt</c>.</summary>
     public ICommand SendPromptCommand { get; }
 
@@ -210,10 +221,14 @@ public sealed class AcpSessionViewModel : ViewModelBase, IDisposable
     private void OnInteractionRequested(AcpPendingInteraction interaction)
         => _dispatcherInvoke(() => EnqueueInteraction(interaction));
 
+    private void OnRuntimeStatusChanged(object? sender, CliRuntimeStatusChangedEventArgs e)
+        => _dispatcherInvoke(() => IsAgentWorking = e.Status == CliRuntimeStatus.Running && !IsSessionEnded);
+
     private void OnSessionEnded(object? sender, Softwareschmiede.Infrastructure.Terminal.TerminalSessionExitedEventArgs e)
         => _dispatcherInvoke(() =>
         {
             ClearPendingInteractions();
+            IsAgentWorking = false;
             IsSessionEnded = true;
         });
 
@@ -387,5 +402,6 @@ public sealed class AcpSessionViewModel : ViewModelBase, IDisposable
         _session.SessionUpdate -= OnSessionUpdate;
         _session.InteractionRequested -= OnInteractionRequested;
         _session.Exited -= OnSessionEnded;
+        _session.RuntimeStatusChanged -= OnRuntimeStatusChanged;
     }
 }

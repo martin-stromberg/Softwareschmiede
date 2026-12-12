@@ -959,11 +959,11 @@ Session-Vertrag einer als ACP-Server gehosteten KI-CLI; erbt von der modusunabh�
 
 ### `IAcpSessionFactory` / `AcpSessionService`
 
-`StartAsync(workItemId, spec, previousSessionId?, transcriptSink?, healthCheck?, ct)` startet den Agenten aus einer `AcpSessionSpec` (Executable-Auflösung über `TerminalExecutableResolver`, stdio-Umleitung), führt `initialize` → `session/new`/`session/load` mit je 15-s-Timeout aus und ruft `authenticate` erst nach einem `auth_required`-Fehler auf. Für die dann mögliche interaktive Browser-/Code-Anmeldung gilt ein eigenes 5-min-Timeout; danach wird die Session-Erzeugung einmal wiederholt. Ergebnis ist `AcpSessionStartResult(Process, Session)`. Fehler werden als `InvalidOperationException` mit `[Acp-Diagnose]`-Marker inkl. stderr-Anhang gemeldet.
+`StartAsync(workItemId, spec, previousSessionId?, transcriptSink?, healthCheck?, ct)` startet den Agenten aus einer `AcpSessionSpec` (Executable-Auflösung über `TerminalExecutableResolver`, stdio-Umleitung), führt `initialize` → `session/new`/`session/load` mit je 15-s-Timeout aus und ruft `authenticate` erst nach einem `auth_required`-Fehler auf. Für die dann mögliche interaktive Browser-/Code-Anmeldung gilt ein eigenes 5-min-Timeout; danach wird die Session-Erzeugung einmal wiederholt. Ein gesetzter `AcpSessionSpec.RequestedSessionModeId` wird anschließend per `session/set_mode` aktiviert und gegen eine vom Agenten gemeldete Modusliste geprüft. Ergebnis ist `AcpSessionStartResult(Process, Session)`. Fehler werden als `InvalidOperationException` mit `[Acp-Diagnose]`-Marker inkl. stderr-Anhang gemeldet.
 
 ### `IAiPlugin.GetAcpSessionSpecAsync` (Plugin-Vertrag)
 
-Liefert die `AcpSessionSpec` des Plugins (`FileName`, `Arguments`, `WorkingDirectory`, `EnvironmentVariables`, `PluginName`); `null` bedeutet: kein ACP-Angebot, Konsolenpfad wird verwendet. Die Capability `TerminalProviderCapabilities.SupportsAcp` deklariert die ACP-Fähigkeit.
+Liefert die `AcpSessionSpec` des Plugins (`FileName`, `Arguments`, `WorkingDirectory`, `EnvironmentVariables`, `PluginName`, optional `RequestedSessionModeId`); `null` bedeutet: kein ACP-Angebot, Konsolenpfad wird verwendet. Die Capability `TerminalProviderCapabilities.SupportsAcp` deklariert die ACP-Fähigkeit.
 
 ### `ICliAcpTranscriptExportService` (`Softwareschmiede.App.Services`)
 
@@ -976,4 +976,4 @@ Die Quelle ist `AiExecutionService.GetAcpTranscript(workItemId)` — der `AcpTra
 
 ### `ScmAcpPromptSessionAdapter`
 
-`IScmPromptSessionAdapter`-Implementierung für den ACP-Modus: Prompt-Zustellung über `session/prompt`, Bereitschaft aus dem Protokollzustand, CLI-Erkennung über `AgentName`/`AgentVersion`; dateibasierter Antwortkanal unverändert.
+`IScmPromptSessionAdapter`-Implementierung für den ACP-Modus: Prompt-Zustellung über `session/prompt`, Bereitschaft aus dem Protokollzustand, CLI-Erkennung über `AgentName`/`AgentVersion`; dateibasierter Antwortkanal unverändert. Die Zugriffsauswertung erfolgt über `ScmCliAccessEvaluator.EvaluateAcp`, sodass `RequestedSessionModeId` als bereits protokollseitig verifizierter Bestandteil des effektiven Startvertrags gilt.
