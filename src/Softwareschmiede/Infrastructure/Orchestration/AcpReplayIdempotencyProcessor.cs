@@ -8,6 +8,8 @@ namespace Softwareschmiede.Infrastructure.Orchestration;
 public sealed class AcpReplayIdempotencyProcessor
 {
     private readonly HashSet<string> _effectFingerprints = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, StringBuilder> _liveMessageStreams = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, int> _replayMessagePositions = new(StringComparer.Ordinal);
 
     /// <summary>Verarbeitet ein Update und entscheidet, ob seine Wirkung angewendet werden darf.</summary>
     /// <param name="rawUpdate">Vollständige Nutzlast des `sessionUpdate`-Objekts.</param>
@@ -16,6 +18,10 @@ public sealed class AcpReplayIdempotencyProcessor
     public AcpReplayProcessingResult Process(JsonElement rawUpdate, bool isReplay)
     {
         var fingerprint = Fingerprint(rawUpdate);
+        var kind = GetString(rawUpdate, "sessionUpdate") ?? GetString(rawUpdate, "type") ?? string.Empty;
+        if (IsMessageKind(kind))
+            return ProcessMessageUpdate(rawUpdate, kind, fingerprint, isReplay);
+
         if (!isReplay)
         {
             // Live-Lieferungen sind fachlich neue Wirkungen. Sie werden trotzdem registriert, damit
@@ -27,6 +33,51 @@ public sealed class AcpReplayIdempotencyProcessor
         var firstReplayObservation = _effectFingerprints.Add(fingerprint);
         return new AcpReplayProcessingResult(true, !firstReplayObservation, firstReplayObservation, fingerprint);
     }
+
+    private AcpReplayProcessingResult ProcessMessageUpdate(JsonElement rawUpdate, string kind, string fingerprint, bool isReplay)
+    {
+        var streamKey = kind + "|" + GetContentType(rawUpdate);
+        var text = GetText(rawUpdate);
+        if (!isReplay)
+        {
+            if (!_liveMessageStreams.TryGetValue(streamKey, out var liveStream))
+            {
+                liveStream = new StringBuilder();
+                _liveMessageStreams.Add(streamKey, liveStream);
+            }
+            liveStream.Append(text);
+            _effectFingerprints.Add(fingerprint);
+            return new AcpReplayProcessingResult(false, false, true, fingerprint);
+        }
+
+        // Agenten dürfen Message-Text beim Laden anders fragmentieren als live. Deshalb reicht bei
+        // Message-Updates kein chunkweiser Gleichheitsvergleich: Der Replay wird als geordneter
+        // Textstrom gegen den bereits verarbeiteten Live-Textstrom desselben Message-Typs abgeglichen.
+        // IndexOf statt reiner Prefix-Prüfung toleriert zusätzlich vom Agenten nicht erneut replayte
+        // vorangestellte Warnungen, ohne die Reihenfolge der tatsächlich vorhandenen Nachrichten aufzuweichen.
+        var consumedFromLiveStream = TryConsumeLiveMessage(streamKey, text);
+        var firstReplayObservation = _effectFingerprints.Add(fingerprint);
+        var duplicate = consumedFromLiveStream || !firstReplayObservation;
+        return new AcpReplayProcessingResult(true, duplicate, !duplicate, fingerprint);
+    }
+
+    private bool TryConsumeLiveMessage(string streamKey, string text)
+    {
+        if (text.Length == 0)
+            return _liveMessageStreams.ContainsKey(streamKey);
+        if (!_liveMessageStreams.TryGetValue(streamKey, out var liveStream) || liveStream.Length == 0)
+            return false;
+        _replayMessagePositions.TryGetValue(streamKey, out var position);
+        var liveText = liveStream.ToString();
+        var index = liveText.IndexOf(text, position, StringComparison.Ordinal);
+        if (index < 0)
+            return false;
+        _replayMessagePositions[streamKey] = index + text.Length;
+        return true;
+    }
+
+    private static bool IsMessageKind(string kind)
+        => kind is "agent_message_chunk" or "user_message_chunk" or "agent_thought_chunk";
 
     private static string Fingerprint(JsonElement rawUpdate)
     {
@@ -42,6 +93,8 @@ public sealed class AcpReplayIdempotencyProcessor
                 GetString(rawUpdate, "status") ?? string.Empty),
             "agent_message_chunk" or "user_message_chunk" or "agent_thought_chunk" => string.Join('|',
                 kind,
+                GetString(rawUpdate, "messageId") ?? GetString(rawUpdate, "id") ?? string.Empty,
+                GetContentType(rawUpdate),
                 GetText(rawUpdate)),
             _ => CanonicalJson(rawUpdate),
         };
@@ -55,6 +108,17 @@ public sealed class AcpReplayIdempotencyProcessor
             && property.ValueKind == JsonValueKind.String
             ? property.GetString()
             : null;
+
+    private static string GetContentType(JsonElement element)
+    {
+        if (element.ValueKind == JsonValueKind.Object
+            && element.TryGetProperty("content", out var content)
+            && content.ValueKind == JsonValueKind.Object
+            && content.TryGetProperty("type", out var type)
+            && type.ValueKind == JsonValueKind.String)
+            return type.GetString() ?? string.Empty;
+        return string.Empty;
+    }
 
     private static string GetText(JsonElement element)
     {

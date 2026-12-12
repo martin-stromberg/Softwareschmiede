@@ -241,6 +241,81 @@ public sealed class CopilotOrchestrationInfrastructureTests
         repeatedReplay.ShouldApplyEffect.Should().BeFalse();
     }
 
+    /// <summary>Historische Message-Updates müssen ebenso wie Tool-Updates bei session/load-Replays idempotent bleiben.</summary>
+    [Fact]
+    public void ReplayProcessor_DeduplicatesMessageLoadReplay()
+    {
+        using var agentDocument = JsonDocument.Parse("""{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Antwort mit ORCHESTRATOR_PROFILE_ACTIVE"}}""");
+        using var userDocument = JsonDocument.Parse("""{"sessionUpdate":"user_message_chunk","content":{"type":"text","text":"kontrollierter Prompt"}}""");
+        var processor = new AcpReplayIdempotencyProcessor();
+
+        var agentLive = processor.Process(agentDocument.RootElement, isReplay: false);
+        var userLive = processor.Process(userDocument.RootElement, isReplay: false);
+        var agentReplay = processor.Process(agentDocument.RootElement, isReplay: true);
+        var userReplay = processor.Process(userDocument.RootElement, isReplay: true);
+
+        agentLive.ShouldApplyEffect.Should().BeTrue();
+        userLive.ShouldApplyEffect.Should().BeTrue();
+        agentReplay.IsDuplicate.Should().BeTrue();
+        agentReplay.ShouldApplyEffect.Should().BeFalse();
+        userReplay.IsDuplicate.Should().BeTrue();
+        userReplay.ShouldApplyEffect.Should().BeFalse();
+    }
+
+    /// <summary>Transportnahe Zusatzfelder und geänderte Property-Reihenfolge dürfen die semantische Message-Replay-Erkennung nicht umgehen.</summary>
+    [Fact]
+    public void ReplayProcessor_MessageFingerprintIgnoresTransportNoise()
+    {
+        using var liveDocument = JsonDocument.Parse("""{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Warnung vor Antwort"}}""");
+        using var replayDocument = JsonDocument.Parse("""{"content":{"text":"Warnung vor Antwort","type":"text"},"sessionUpdate":"agent_message_chunk","_transport":{"replayIndex":0}}""");
+        var processor = new AcpReplayIdempotencyProcessor();
+
+        processor.Process(liveDocument.RootElement, isReplay: false);
+        var replay = processor.Process(replayDocument.RootElement, isReplay: true);
+
+        replay.IsDuplicate.Should().BeTrue();
+        replay.ShouldApplyEffect.Should().BeFalse();
+    }
+
+    /// <summary>Message-Replays bleiben auch dann idempotent, wenn der Agent denselben Text beim Laden anders fragmentiert als live.</summary>
+    [Fact]
+    public void ReplayProcessor_DeduplicatesRefragmentedMessageReplay()
+    {
+        var processor = new AcpReplayIdempotencyProcessor();
+        foreach (var text in new[] { "TOOL:probe_tool\n", "FORBIDDEN_TOOL_BLOCKED\n", "ORCHESTRATOR_PROFILE_ACTIVE" })
+        {
+            using var liveDocument = JsonDocument.Parse("{\"sessionUpdate\":\"agent_message_chunk\",\"content\":{\"type\":\"text\",\"text\":" + JsonSerializer.Serialize(text) + "}}");
+            processor.Process(liveDocument.RootElement, isReplay: false).ShouldApplyEffect.Should().BeTrue();
+        }
+
+        foreach (var text in new[] { "TOOL:probe_tool\nFORBIDDEN", "_TOOL_BLOCKED\nORCHESTRATOR_PROFILE_ACTIVE" })
+        {
+            using var replayDocument = JsonDocument.Parse("{\"sessionUpdate\":\"agent_message_chunk\",\"content\":{\"type\":\"text\",\"text\":" + JsonSerializer.Serialize(text) + "}}");
+            var replay = processor.Process(replayDocument.RootElement, isReplay: true);
+            replay.IsDuplicate.Should().BeTrue();
+            replay.ShouldApplyEffect.Should().BeFalse();
+        }
+    }
+
+    /// <summary>Ein vorangestellter Warn-agent_message_chunk verändert nicht die Idempotenz der nachfolgenden eigentlichen Antwortchunks.</summary>
+    [Fact]
+    public void ReplayProcessor_LeadingWarningChunkDoesNotConsumeFollowingAnswer()
+    {
+        using var warningDocument = JsonDocument.Parse("""{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Warning: connector permission missing"}}""");
+        using var answerDocument = JsonDocument.Parse("""{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"ORCHESTRATOR_PROFILE_ACTIVE"}}""");
+        var processor = new AcpReplayIdempotencyProcessor();
+
+        processor.Process(warningDocument.RootElement, isReplay: false);
+        var answerLive = processor.Process(answerDocument.RootElement, isReplay: false);
+        var warningReplay = processor.Process(warningDocument.RootElement, isReplay: true);
+        var answerReplay = processor.Process(answerDocument.RootElement, isReplay: true);
+
+        answerLive.ShouldApplyEffect.Should().BeTrue();
+        warningReplay.IsDuplicate.Should().BeTrue();
+        answerReplay.IsDuplicate.Should().BeTrue();
+        answerReplay.ShouldApplyEffect.Should().BeFalse();
+    }
+
     /// <summary>Der kontrollierte MCP-Server muss Authorization und moderne Protokollversion an den Endpunkten beobachtbar machen.</summary>
     [Fact]
     public async Task McpTestServer_RecordsAuthorizedDiscoverAndRejectsWrongToken()

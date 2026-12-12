@@ -10,7 +10,21 @@ internal sealed record OrchestrationMcpRequestObservation(
     string? ToolName,
     bool AuthorizationMatchesExpected,
     bool HasModernProtocolVersionHeader,
-    DateTimeOffset TimestampUtc);
+    DateTimeOffset TimestampUtc,
+    string? ToolArguments);
+
+/// <summary>Steuerung des modernen Discover-Verhaltens des kontrollierten MCP-Testservers.</summary>
+internal enum OrchestrationMcpDiscoverBehavior
+{
+    /// <summary>Moderne, vollständig unterstützte Discover-Antwort.</summary>
+    Modern,
+
+    /// <summary>Discover wird beantwortet, aber ohne die von der CLI erwartete moderne Protokollversion.</summary>
+    UnsupportedVersion,
+
+    /// <summary>Discover wird als unbekannte Methode mit einem JSON-RPC-Method-not-found-Fehler abgelehnt.</summary>
+    MethodNotFound,
+}
 
 internal sealed class OrchestrationMcpTestServer : IDisposable
 {
@@ -20,13 +34,18 @@ internal sealed class OrchestrationMcpTestServer : IDisposable
     private readonly object _sync = new();
     private readonly List<OrchestrationMcpRequestObservation> _requests = [];
     private readonly string _expectedAuthorization;
-    private readonly bool _simulateUnsupportedDiscoverVersion;
+    private readonly OrchestrationMcpDiscoverBehavior _discoverBehavior;
     private bool _disposed;
 
     internal OrchestrationMcpTestServer(string bearerToken, bool simulateUnsupportedDiscoverVersion = false)
+        : this(bearerToken, simulateUnsupportedDiscoverVersion ? OrchestrationMcpDiscoverBehavior.UnsupportedVersion : OrchestrationMcpDiscoverBehavior.Modern)
+    {
+    }
+
+    internal OrchestrationMcpTestServer(string bearerToken, OrchestrationMcpDiscoverBehavior discoverBehavior)
     {
         _expectedAuthorization = "Bearer " + bearerToken;
-        _simulateUnsupportedDiscoverVersion = simulateUnsupportedDiscoverVersion;
+        _discoverBehavior = discoverBehavior;
         Port = GetFreeLoopbackPort();
         _listener = new HttpListener();
         _listener.Prefixes.Add($"http://127.0.0.1:{Port}/");
@@ -92,6 +111,11 @@ internal sealed class OrchestrationMcpTestServer : IDisposable
                 && callParams.TryGetProperty("name", out var nameElement)
                     ? nameElement.GetString()
                     : null;
+            var toolArguments = method == "tools/call"
+                && root.TryGetProperty("params", out callParams)
+                && callParams.TryGetProperty("arguments", out var argumentsElement)
+                    ? argumentsElement.GetRawText()
+                    : null;
             var authorization = context.Request.Headers["Authorization"];
             lock (_sync)
             {
@@ -100,7 +124,8 @@ internal sealed class OrchestrationMcpTestServer : IDisposable
                     toolName,
                     string.Equals(authorization, _expectedAuthorization, StringComparison.Ordinal),
                     string.Equals(context.Request.Headers["MCP-Protocol-Version"], "2026-07-28", StringComparison.Ordinal),
-                    DateTimeOffset.UtcNow));
+                    DateTimeOffset.UtcNow,
+                    toolArguments));
             }
 
             if (!string.Equals(authorization, _expectedAuthorization, StringComparison.Ordinal))
@@ -117,12 +142,29 @@ internal sealed class OrchestrationMcpTestServer : IDisposable
                 return;
             }
 
+            if (method == "server/discover" && _discoverBehavior == OrchestrationMcpDiscoverBehavior.MethodNotFound)
+            {
+                WriteJsonRpcPayload(context, id, resultPayload: null, errorPayload: new
+                {
+                    code = -32601,
+                    message = "server/discover is not supported by this controlled legacy probe server",
+                });
+                return;
+            }
+
+            var requestedLegacyProtocolVersion = method == "initialize"
+                && root.TryGetProperty("params", out var initializeParams)
+                && initializeParams.TryGetProperty("protocolVersion", out var protocolVersionElement)
+                && protocolVersionElement.ValueKind == JsonValueKind.String
+                    ? protocolVersionElement.GetString() ?? "2025-03-26"
+                    : "2025-03-26";
+
             object result = method switch
             {
                 "server/discover" => new Dictionary<string, object?>
                 {
                     ["resultType"] = "complete",
-                    ["supportedVersions"] = _simulateUnsupportedDiscoverVersion ? new[] { "1999-01-01" } : new[] { "2026-07-28" },
+                    ["supportedVersions"] = _discoverBehavior == OrchestrationMcpDiscoverBehavior.UnsupportedVersion ? new[] { "1999-01-01" } : new[] { "2026-07-28" },
                     ["capabilities"] = new Dictionary<string, object?> { ["tools"] = new Dictionary<string, object?>() },
                     ["_meta"] = new Dictionary<string, object?>
                     {
@@ -176,7 +218,7 @@ internal sealed class OrchestrationMcpTestServer : IDisposable
                 },
                 "initialize" => new
                 {
-                    protocolVersion = "2025-03-26",
+                    protocolVersion = requestedLegacyProtocolVersion,
                     capabilities = new { tools = new { } },
                     serverInfo = new { name = "probe", version = "1.0.0" },
                     instructions = "Kontrollierter Legacy-Fallback.",
@@ -184,17 +226,7 @@ internal sealed class OrchestrationMcpTestServer : IDisposable
                 _ => new { },
             };
 
-            var payload = JsonSerializer.SerializeToUtf8Bytes(new Dictionary<string, object?>
-            {
-                ["jsonrpc"] = "2.0",
-                ["id"] = id.ValueKind == JsonValueKind.Undefined ? null : JsonSerializer.Deserialize<object>(id.GetRawText()),
-                ["result"] = result,
-            });
-            context.Response.StatusCode = (int)HttpStatusCode.OK;
-            context.Response.ContentType = "application/json";
-            context.Response.ContentLength64 = payload.Length;
-            context.Response.OutputStream.Write(payload, 0, payload.Length);
-            context.Response.Close();
+            WriteJsonRpcPayload(context, id, resultPayload: result, errorPayload: null);
         }
         catch (Exception)
         {
@@ -207,6 +239,25 @@ internal sealed class OrchestrationMcpTestServer : IDisposable
             {
             }
         }
+    }
+
+    private static void WriteJsonRpcPayload(HttpListenerContext context, JsonElement id, object? resultPayload, object? errorPayload)
+    {
+        var response = new Dictionary<string, object?>
+        {
+            ["jsonrpc"] = "2.0",
+            ["id"] = id.ValueKind == JsonValueKind.Undefined ? null : JsonSerializer.Deserialize<object>(id.GetRawText()),
+        };
+        if (errorPayload is not null)
+            response["error"] = errorPayload;
+        else
+            response["result"] = resultPayload;
+        var payload = JsonSerializer.SerializeToUtf8Bytes(response);
+        context.Response.StatusCode = (int)HttpStatusCode.OK;
+        context.Response.ContentType = "application/json";
+        context.Response.ContentLength64 = payload.Length;
+        context.Response.OutputStream.Write(payload, 0, payload.Length);
+        context.Response.Close();
     }
 
     private static int GetFreeLoopbackPort()

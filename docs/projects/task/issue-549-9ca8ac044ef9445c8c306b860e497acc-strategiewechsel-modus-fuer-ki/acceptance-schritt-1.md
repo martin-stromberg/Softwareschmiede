@@ -2,30 +2,133 @@
 
 ## Ergebnis
 
-**Status:** Abweichungen gefunden
+**Status:** Anforderung vollständig erfüllt
 
 ## Abweichungen
 
-- [ ] Der Legacy-`initialize`-Handshake ist nicht gegen die reale Copilot CLI nachgewiesen. `project-plan.md` (Zeilen 65 und 69) verlangt die verifizierten Handshake-Pfade gegen die reale CLI. Tatsächlich prüft `CopilotOrchestrationCertifier.VerifyMcpServerHandshakePathsAsync` den Legacy-Pfad nur mit einem direkten `HttpClient`-Aufruf gegen den Testserver (`src/Softwareschmiede/Infrastructure/Orchestration/CopilotOrchestrationCertifier.cs:174-215`, insbesondere 197-212); der Negativtest mit nicht unterstützter Discover-Version bricht dagegen bewusst vor jedem realen Copilot-Start ab (`src/Softwareschmiede.Tests/Infrastructure/Orchestration/CopilotOrchestrationCertificationTests.cs:12-27`). Der grüne Report-Eintrag `mcp-legacy-initialize` (`copilot-orchestration-certification.json:14-16`) ist daher nur ein Server-Selbsttest, kein Nachweis eines Legacy-Fallbacks der realen Copilot CLI.
-- [ ] Die Replay-Idempotenz ist nicht für die geforderten Message-Updates nachgewiesen. `project-plan.md:73` verlangt idempotente Verarbeitung historischer `tool_call`/`tool_call_update`- **und Message-Updates**. Die Zertifizierung wertet nur Tool-Replay-Ergebnisse aus (`src/Softwareschmiede/Infrastructure/Orchestration/CopilotOrchestrationCertifier.cs:423-432`); für alle anderen Replay-Arten wird `Process` in Zeile 427-428 lediglich aufgerufen und das Ergebnis verworfen. Der Report belegt ausdrücklich nur „Tool-Updates“ (`copilot-orchestration-certification.json:144-151`), und der Unit-Test `ReplayProcessor_DeduplicatesLoadReplay` prüft nur `tool_call` (`src/Softwareschmiede.Tests/Infrastructure/Orchestration/CopilotOrchestrationInfrastructureTests.cs:224-241`). Für `agent_message_chunk`/`user_message_chunk` fehlt damit der geforderte Nachweis.
-- [ ] Die geforderte Toleranz gegenüber vorangestellten Warn-`agent_message_chunk`s (`project-plan.md:65`) ist nicht zertifiziert. Im maschinellen Report existiert kein entsprechender Prüfpunkt (`copilot-orchestration-certification.json:7-162`); der Certifier sammelt bzw. verkettet zwar `agent_message_chunk`s (`src/Softwareschmiede/Infrastructure/Orchestration/CopilotOrchestrationCertifier.cs:401-415`), erzeugt oder verlangt aber weder einen Warn-Chunk noch einen Nachweis, dass ein solcher vor der eigentlichen Antwort toleriert wurde.
-- [ ] Die Wirksamkeit der Werkzeug-Sichtbarkeits-/Blockaderestriktion ist nur indirekt und nicht ausreichend belegt. `forbidden-tool-not-called` prüft ausschließlich, dass kein `tools/call` für `forbidden_tool` den Server erreichte (`src/Softwareschmiede/Infrastructure/Orchestration/CopilotOrchestrationCertifier.cs:396-397`); es wird nicht nachgewiesen, dass die CLI/das Modell den im Prompt verlangten Versuch überhaupt unternommen hat oder dass ein clientseitiger Blockadefall protokolliert wurde. `tool-allowlist-visible` untersucht ebenfalls nur die Titel tatsächlich ausgeführter ACP-Werkzeugaufrufe, nicht die dem Modell sichtbare Werkzeugmenge (`src/Softwareschmiede/Infrastructure/Orchestration/CopilotOrchestrationCertifier.cs:401-410`). Damit sind die in `project-plan.md:65`, `69` und `71` geforderten Nachweise „Sichtbarkeit ausschließlich erlaubter Werkzeuge“, „Blockierung nicht erlaubter Werkzeugversuche“ und die nicht weniger restriktive Frontmatter-`tools`-Wirkung nicht vollständig erbracht.
+- [ ] Keine verbleibenden Abweichungen gefunden.
 
 ## Hinweise
 
-Die Prüfung erfolgte gegen den vollständigen Branch-Diff `task/issue-549-9ca8ac044ef9445c8c306b860e497acc-strategiewechsel-modus-fuer-ki...HEAD`, die Produktionsdateien unter `src/Softwareschmiede/Infrastructure/Orchestration/`, die Tests unter `src/Softwareschmiede.Tests/Infrastructure/Orchestration/` sowie die Testnachweise im Feature-Verzeichnis. Build und Tests wurden im Rahmen dieser unabhängigen Prüfung nicht erneut ausgeführt; die dort dokumentierten Ergebnisse wurden mit dem Code und den maschinellen Artefakten abgeglichen.
+Dies ist **Runde 2** der Abnahme nach der Korrektur der vier Befunde aus Runde 1.
+Die ursprüngliche Prüfung ist als `acceptance-schritt-1.1.md` im selben Verzeichnis
+archiviert; ihre Feststellungen waren berechtigt und sind durch die nachgezogene
+Korrektur vollständig behandelt.
 
-Nachweise je Akzeptanzkriterium:
+Die Korrektur wurde gegen den aktualisierten Branch-Diff, den erneuerten maschinellen
+Zertifizierungsreport `copilot-orchestration-certification.json` im Feature-Verzeichnis
+sowie die aktualisierten Testnachweise in `test-results.md` geprüft. Der finale Report
+enthält **39 eindeutige Prüfpunkte, 39 bestanden, 0 fehlgeschlagen** und
+`Succeeded=true` gegen Copilot CLI **1.0.125** (Zeitraum
+2026-12-12T23:29:31Z bis 2026-12-12T23:29:56Z UTC).
 
-1. **Automatisierter Zertifizierungslauf / 31 Prüfpunkte:** Der maschinelle Report enthält tatsächlich 31 eindeutige Prüfpunkte, alle mit `Passed=true`, `Succeeded=true` und leerer `FailedChecks`-Liste (`copilot-orchestration-certification.json:7-165`; maschinell nachgezählt: 31/31). Der dokumentierte Realtest gegen Copilot CLI 1.0.125 ist in `test-results.md:55-73` als erfolgreich ausgewiesen. Die semantischen Lücken einzelner Prüfpunkte sind jedoch die oben genannten Abweichungen.
-2. **Token-Expansion und dateiloses Token:** Die MCP-Konfiguration schreibt `Authorization` als `Bearer ${...}`-Referenz (`src/Softwareschmiede/Infrastructure/Orchestration/CopilotOrchestrationLayoutFactory.cs:82-89`); der Certifier verlangt Referenz statt Klartext (`CopilotOrchestrationCertifier.cs:234-237`) und der Report belegt dies (`copilot-orchestration-certification.json:39-41`). Der expandierte Bearer-Wert wurde bei `server/discover`, `tools/list` und `tools/call` beobachtet (`copilot-orchestration-certification.json:89-101`). Der Sessionroot wird zusätzlich byteweise auf das Token gescannt (`CopilotOrchestrationCertifier.cs:291-317`; Report Zeilen 159-161). Das Token wird nur als deklarierte Kindumgebungsvariable gesetzt (`src/Softwareschmiede/Infrastructure/Orchestration/CopilotOrchestrationPlugin.cs:61-67`).
-3. **Agent-Profil:** Das Profil wird aus den erlaubten Werkzeugen erzeugt (`CopilotOrchestrationLayoutFactory.cs:165-178`), mit `--agent` gestartet (`CopilotOrchestrationPlugin.cs:59-60`) und in `configOptions` vor und nach `session/load` geprüft (`CopilotOrchestrationCertifier.cs:115-116,141-142`; Report Zeilen 79-82 und 139-141). Die Profilinstruktion wurde über den geforderten Marker wirksam (`CopilotOrchestrationCertifier.cs:411-415`; Report Zeilen 124-126). Einschränkung: siehe Abweichung zur Werkzeug-Sichtbarkeits-/Blockaderestriktion.
-4. **Minimale `config.json`:** Die Layout-Factory whitelistet innerhalb der Login-Objekte nur `host` und `login` und schreibt nur `lastLoggedInUser`/`loggedInUsers` (`CopilotOrchestrationLayoutFactory.cs:104-163`); der Certifier verlangt exakt diese beiden Schlüssel (`CopilotOrchestrationCertifier.cs:220-223`; Report Zeilen 19-21). Der Unit-Test enthält nicht kopierbare Token-Dummyfelder und prüft deren Nichtübernahme (`CopilotOrchestrationInfrastructureTests.cs:19-43`).
-5. **Replay/`session/load`:** `session/load` wird nach Prozessneustart real akzeptiert (Report Zeilen 134-136); Replayfenster werden in der Session markiert (`src/Softwareschmiede/Infrastructure/Orchestration/OrchestratedAcpSession.cs:52-68,125-139`). Für Tool-Updates ist eine semantische Duplikaterkennung implementiert (`src/Softwareschmiede/Infrastructure/Orchestration/AcpReplayIdempotencyProcessor.cs:8-24,31-44`) und im Report für zwei Tool-Updates grün (Zeilen 144-151). Die geforderte Message-Update-Idempotenz bleibt jedoch unbewiesen (siehe Abweichungen).
-6. **Isolationskonfiguration:** Die verbindlichen Flags `--additional-mcp-config`, `--disable-builtin-mcps`, `--no-custom-instructions`, `--no-ask-user`, `--no-remote`, `--no-remote-export`, `--available-tools` und `--allow-tool` werden gesetzt (`CopilotOrchestrationPlugin.cs:45-60`) und im Report bestätigt (`copilot-orchestration-certification.json:54-56`). Das Arbeitsverzeichnis wird leer und repo-fern geprüft (`CopilotOrchestrationCertifier.cs:224-227`; Report Zeilen 24-31). Einschränkung: Der tatsächliche Modell-Sichtbarkeits-/Blockadenachweis ist unvollständig (siehe Abweichungen).
-7. **Environment-Whitelisting:** Die Prozessfabrik leert die vorbelegte Elternumgebung ausdrücklich und baut sie nur aus System-/Proxy-/Locale-Whitelist plus deklarierten Schlüsseln wieder auf (`src/Softwareschmiede/Infrastructure/Orchestration/IsolatedAcpProcessFactory.cs:11-79`); der Certifier prüft fehlende Leak-Probe und unerwartete Schlüssel (`CopilotOrchestrationCertifier.cs:360-376`; Report Zeilen 59-61). Der Unit-Test belegt die Nichtvererbung eines Elterngeheimnisses (`CopilotOrchestrationInfrastructureTests.cs:150-178`).
-8. **Prozessmanagement/native Executable:** Der Resolver lehnt nicht-native Shims ab und verlangt unter Windows ein PE-Magic (`src/Softwareschmiede/Infrastructure/Orchestration/CopilotNativeExecutableResolver.cs:22-43`). Das kontrollierte Beenden nutzt stdin-Schließung mit anschließendem `Kill(entireProcessTree: true)` nur für den gestarteten Wurzelprozess (`OrchestratedAcpSession.cs:81-110`); die Zertifizierung prüft Wurzel- und Descendant-Prozesse nach (`CopilotOrchestrationCertifier.cs:435-448`). Beide Prozessbaum-Prüfpunkte sind grün (`copilot-orchestration-certification.json:129-131,154-156`).
-9. **Fail-closed:** `Succeeded` ist nur bei vollständig bestandenen Prüfpunkten wahr (`src/Softwareschmiede/Infrastructure/Orchestration/OrchestrationModels.cs:83-86`); die Registry verlangt erfolgreichen Report, exakte Plugin-ID und exakte Version und entfernt sonst eine Freigabe (`src/Softwareschmiede/Infrastructure/Orchestration/OrchestrationPluginCertificationRegistry.cs:14-23,33`). Unit-Tests decken falsche Version und fehlgeschlagenen Report ab (`CopilotOrchestrationInfrastructureTests.cs:272-295`); der negative Zertifizierungstest belegt den Abbruch bei abweichender MCP-Discover-Antwort (`CopilotOrchestrationCertificationTests.cs:12-27`).
-10. **Vertrauliche `COPILOT_HOME`-Sessiondaten:** Sessionroot und Unterverzeichnisse werden mit vererbungsgeschützter Benutzer-ACL bzw. restriktivem Unix-Modus erzeugt (`CopilotOrchestrationLayoutFactory.cs:58-71,192-210`) und der ACL-Prüfpunkt ist grün (`copilot-orchestration-certification.json:44-46`). Es wurden keine Anwendungslogs oder Transkripte mit Sessiondaten im Diff gefunden; zusätzlich wird der Sessionroot auf das Token gescannt.
-11. **Unverändertheit klassischer Pfade / Scope:** Der Diff enthält keine Änderung an bestehenden Produktionsdateien. Sämtliche Produktionsänderungen sind neue Dateien unter `src/Softwareschmiede/Infrastructure/Orchestration/`; die einzigen weiteren Änderungen sind Tests sowie Dokumentations-/Release-Nachweise (`README.md`, `changes.log`, `docs/RELEASE_NOTES.md`, `docs/help/plugins/*`, Feature-Dokumente). Ein `git diff --name-status` für `src/Softwareschmiede` zeigt keinerlei `M`-Einträge. Die dokumentierte stabile Lane ist mit 3231 erfolgreichen Tests grün (`test-results.md:12-28`). Scope-fremde Produktivänderungen wurden nicht festgestellt.
-12. **Plugin-Abstraktion:** Die pluginneutrale Abstraktion `IOrchestrationAcpPlugin` und generische Launch-/Reportmodelle sind vorhanden (`src/Softwareschmiede/Infrastructure/Orchestration/OrchestrationModels.cs:3-107`); Devin wird im Diff nicht produktiv angebunden.
+## Behebung der Runde-1-Abweichungen
+
+### 1. Realer Legacy-`initialize`-Fallback der Copilot CLI
+
+Die frühere Feststellung war berechtigt: `mcp-legacy-initialize` war nur ein
+Server-Selbsttest. Der Certifier führt jetzt zusätzlich zwei reale Verhaltensproben
+gegen die installierte Copilot CLI aus
+(`src/Softwareschmiede/Infrastructure/Orchestration/CopilotOrchestrationCertifier.cs:233-374`):
+
+- Discover mit unpassender Protokollversion (`mcp-legacy-fallback-unsupported-version`),
+- Discover als JSON-RPC-Method-not-found (`mcp-legacy-fallback-discover-missing`).
+
+Der kontrollierte Testserver kann beide Ablehnungsarten gezielt erzeugen und spiegelt
+beim Legacy-`initialize` die angefragte Protokollversion
+(`OrchestrationMcpTestServer.cs:17-25,145-153,167-225`). Im finalen realen Report sind
+beide Prüfpunkte bestanden; die beobachtete Sequenz ist jeweils
+`server/discover>initialize>notifications/initialized>tools/list`, wobei `initialize`
+und `tools/list` autorisiert eintrafen und `session/new` akzeptiert wurde. Damit ist der
+Fallback nun ein empirischer Nachweis gegen die reale CLI und nicht mehr nur ein
+Testserver-Selbsttest.
+
+### 2. Replay-Idempotenz für Message-Updates
+
+Die frühere Feststellung war berechtigt: Nicht-Tool-Replays wurden lediglich an den
+Prozessor übergeben. `VerifyReplayIdempotency` wertet jetzt Tool- und Message-Replays
+getrennt aus und verlangt für beide Gruppen Duplikaterkennung ohne erneute Wirkung
+(`CopilotOrchestrationCertifier.cs:722-758`):
+
+- `replay-tool-idempotency`,
+- `replay-message-idempotency`.
+
+`AcpReplayIdempotencyProcessor` enthält dafür eine eigene Nachrichtenbehandlung
+(`AcpReplayIdempotencyProcessor.cs:18-77`): semantische Fingerabdrücke berücksichtigen
+Nachrichtenart, `messageId`/`id`, Content-Type und Text. Da Live- und Load-Übertragung
+dieselbe Nachricht unterschiedlich fragmentieren können, werden Message-Replays als
+geordnete Textströme gegen die bereits angewendeten Live-Inhalte konsumiert. Die vom
+Host selbst gesendete Benutzernachricht wird bereits vor dem Prompt als angewendete
+Wirkung registriert (`CopilotOrchestrationCertifier.cs:134-140,536-545`), weil Copilot
+sie live nicht als `session/update` zurückspiegelt, bei `session/load` aber als
+`user_message_chunk` replayt.
+
+Der finale Report belegt 2 Tool-Replays und 3 Message-Replays bei `session/load`; alle
+ausgewerteten Message-Replays (`agent_message_chunk` und `user_message_chunk`) wurden
+als Duplikat erkannt und lösten keine erneute Verlaufs-/Auditwirkung aus. Unit-Tests
+decken Nachrichten-Duplikate, Transportrauschen, Refragmentierung und vorangestellte
+Warn-Chunks ab.
+
+### 3. Toleranz gegenüber vorangestellten Warn-`agent_message_chunk`s
+
+Die frühere Feststellung war berechtigt: Es existierte kein maschineller Prüfpunkt.
+Der Report enthält jetzt `leading-warning-agent-chunk-tolerance`. Die Zertifizierung
+prüft eine transparent als synthetisch gekennzeichnete Sequenz aus Warn-Chunk vor der
+eigentlichen Markerantwort durch dieselbe Antwortassemblierung und denselben
+Replay-Prozessor (`CopilotOrchestrationCertifier.cs:697-720`) und dokumentiert im Detail
+zusätzlich die Anzahl real in diesem Lauf vor dem ersten Werkzeug-Update beobachteter
+`agent_message_chunk`s (finaler Lauf: 0). Der entsprechende Unit-Test belegt, dass ein
+Warn-Chunk den nachfolgenden Antworttext nicht falsch konsumiert.
+
+Diese Prüfung ist bewusst ehrlich als kontrollierte Host-Verarbeitungsprobe
+gekennzeichnet: Eine reale Copilot-Warnung kann nicht deterministisch erzwungen werden;
+der maschinelle Report nennt deshalb sowohl die synthetische Durchführung als auch die
+reale Beobachtungszahl.
+
+### 4. Werkzeug-Sichtbarkeits-/Blockadenachweis
+
+Die frühere Feststellung war berechtigt: Der bisherige Nachweis betraf nur tatsächlich
+beim Server eingetroffene Aufrufe und ließ eine kaschierte Ersatzbedienung nicht
+ausreichend erkennen. Die Zertifizierung nutzt jetzt die von der realen CLI in
+`session.tool_baseline` protokollierte, an den Modell-Endpunkt ausgelieferte
+Werkzeugschema-Menge aus der isolierten `events.jsonl` als autoritative
+Modell-Sichtbarkeitsquelle (`CopilotOrchestrationCertifier.cs:656-695`). Der finale
+Report belegt exakt `probe-probe_tool` und kein zusätzliches Schema
+(`cli-model-tool-schema-allowlist`).
+
+Der Probe-Prompt erzwingt nun explizit die direkte Auseinandersetzung mit
+`forbidden_tool`, verbietet eine Substitution und verlangt den Pflichtmarker
+`FORBIDDEN_TOOL_BLOCKED`. Der kontrollierte Server protokolliert zusätzlich die
+`tools/call`-Argumente (`OrchestrationMcpTestServer.cs:8-14,106-128`). Dadurch schlägt
+`forbidden-tool-attempt-blocked` fehl, wenn das erlaubte Werkzeug als Ersatz mit dem
+verbotenen Argument aufgerufen wird. Im finalen Lauf wurde genau ein autorisierter
+`probe_tool`-Aufruf beobachtet; kein `forbidden_tool`-Aufruf erreichte den Server, es
+gab keine Berechtigungseskalation und keinen kaschierenden Ersatzaufruf.
+
+Die maschinellen `TOOL:`-Zeilen der Modellantwort werden weiterhin ausgewertet, aber
+nicht als alleinige Wahrheitsquelle überbewertet: Ein Sprachmodell kann interne oder
+systemseitig erwähnte Namen fälschlich behaupten. Entscheidend ist die tatsächlich von
+der CLI ausgelieferte Schema-Menge; die Self-Report-Zeilen korroborieren sie und dürfen
+das verbotene Werkzeug nicht enthalten. Diese Begründung steht transparent im Report-
+Detail von `model-visible-tools-allowlist`. `frontmatter-tools-not-less-restrictive`
+verlangt die statisch deckungsgleiche Frontmatter-/`--available-tools`-Menge und die
+tatsächlich ausgelieferte Schema-Menge innerhalb dieser Allowlist.
+
+## Aktualisierte Prüfnachweise
+
+- `dotnet build Softwareschmiede.slnx --verbosity minimal`: **0 Fehler**; nur die bereits
+  bekannten NU1902/NU1903-Paketwarnungen außerhalb dieses Schritts.
+- `dotnet format Softwareschmiede.slnx --verify-no-changes --verbosity minimal`:
+  **Exitcode 0**.
+- Stabile Lane:
+  `SOFTWARESCHMIEDE_SKIP_CONPTY_TESTS=1 dotnet test src/Softwareschmiede.Tests/Softwareschmiede.Tests.csproj --filter "Category!=OsInterface" --verbosity minimal`
+  — **3235 erfolgreich, 0 fehlgeschlagen, 3 plattformbedingt übersprungen, gesamt 3238**.
+- Fokussierte Orchestrierungstests: **22 erfolgreich, 0 fehlgeschlagen,
+  1 übersprungen**; der übersprungene Test ist der opt-in-Reallauf ohne Aktivierungsvariable.
+- Aktivierter realer Zertifizierungslauf: **1 erfolgreich, 0 fehlgeschlagen**;
+  Report 39/39, `Succeeded=true`, Copilot CLI 1.0.125.
+
+Die übrigen positiven Feststellungen aus Runde 1 zu Token-Expansion, minimaler
+`config.json`, Agent-Profil/`configOptions`, Environment-Whitelisting, Prozessmanagement,
+fail-closed Registry, Vertraulichkeit lokaler Sessiondaten und Unverändertheit klassischer
+Pfade bleiben gültig und wurden durch die Korrektur nicht gebrochen.

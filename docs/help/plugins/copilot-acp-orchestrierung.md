@@ -71,7 +71,7 @@ Der Copilot-Start erfolgt im ACP-Modus unter anderem mit:
 - `--allow-tool <server>(<tool>) ...` als exakte Copilot-Berechtigungsregel je erlaubtem MCP-Werkzeug
 - `--agent <verwalteter-agentname>`
 
-`--available-tools` begrenzt die dem Modell sichtbaren Werkzeuge. `--allow-tool` begrenzt zusätzlich die ausführungsberechtigten MCP-Werkzeuge. Ein nicht erlaubter Werkzeugversuch darf daher weder den MCP-Server erreichen noch eine Berechtigungseskalation auslösen.
+`--available-tools` begrenzt die dem Modell sichtbaren Werkzeuge. `--allow-tool` begrenzt zusätzlich die ausführungsberechtigten MCP-Werkzeuge. Ein nicht erlaubter Werkzeugversuch darf daher weder den MCP-Server erreichen noch eine Berechtigungseskalation auslösen. Die Zertifizierung stützt die Sichtbarkeit nicht auf eine reine Selbstauskunft des Modells: Maßgeblich ist die von der realen CLI in `session.tool_baseline` protokollierte, an den Modell-Endpunkt ausgelieferte Werkzeugschema-Menge. Zusätzlich muss ein erzwungener Versuch mit einem nicht erlaubten Werkzeug ohne Serveraufruf, ohne Berechtigungseskalation und ohne kaschierenden Ersatzaufruf des erlaubten Werkzeugs blockiert werden.
 
 ## Verwaltetes Agent-Profil
 
@@ -98,7 +98,7 @@ Die Orchestrierungshülle führt aus:
 4. Auswertung der `session/update`-Notifications,
 5. kontrolliertes Beenden des vollständigen Prozessbaums.
 
-Während `session/load` eintreffende historische Updates werden als Replay markiert. Der Replay-Idempotenzprozessor erzeugt semantische Fingerabdrücke: Tool-Ereignisse werden über Art, Tool-Call-ID und Status erkannt, Nachrichten-Chunks über ihren Text. Bereits verarbeitete Live-Wirkungen lösen bei einem späteren Replay keine erneute Wirkung aus; mehrfach eintreffende identische Replay-Updates werden ebenfalls unterdrückt.
+Während `session/load` eintreffende historische Updates werden als Replay markiert. Der Replay-Idempotenzprozessor erzeugt semantische Fingerabdrücke: Tool-Ereignisse werden über Art, Tool-Call-ID und Status erkannt; Nachrichten-Chunks zusätzlich über Nachrichten-ID, Content-Type und Text. Da dieselbe Nachricht live und beim Laden unterschiedlich fragmentiert sein kann, werden Nachrichten-Chunks außerdem als geordnete Textströme gegen die bereits angewendeten Live-Inhalte abgeglichen. Die vom Host selbst gesendete Benutzernachricht wird bereits beim Prompt als angewendete Wirkung registriert, weil Copilot sie live nicht als Update zurückspiegelt, bei `session/load` aber replayt. Bereits verarbeitete Live-Wirkungen lösen bei einem späteren Replay keine erneute Verlaufs-/Auditwirkung aus; mehrfach eintreffende identische Replay-Updates werden ebenfalls unterdrückt.
 
 Das Beenden adressiert ausschließlich den von der Session gestarteten Prozessbaum. Die Zertifizierung erfasst Wurzel- und Kindprozesse vor dem Beenden und prüft anschließend erneut den Prozessbaum, sodass weder `copilot.exe` noch Shim-/Kindprozesse verwaist zurückbleiben und keine fremden Prozesse beendet werden.
 
@@ -115,13 +115,15 @@ Der maschinell auswertbare Report enthält jeden Einzelprüfpunkt, aber keine To
 - ACP-`initialize` mit exakt erwarteter Version `1.0.125` sowie `loadSession`- und HTTP-MCP-Capability,
 - `session/new`, Agent-`configOptions`, wirksamer Profilmarker und erfolgreicher Prompt-Abschluss,
 - Authorization-/Protokollheader an allen MCP-Endpunkten,
-- ausschließlich erlaubte Werkzeugaufrufe, keine Ausführung des verbotenen Werkzeugs und keine Berechtigungseskalation,
-- `session/load`, vorhandene Replay-Updates und idempotente Verarbeitung,
+- realer Legacy-`initialize`-Fallback der Copilot CLI bei unpassender Discover-Version und bei JSON-RPC-Method-not-found,
+- ausschließlich erlaubte Werkzeugaufrufe, exakt eingeschränkte Modell-Werkzeugschema-Menge, keine Ausführung des verbotenen Werkzeugs, kein kaschierender Ersatzaufruf und keine Berechtigungseskalation,
+- Toleranz der Verarbeitung gegenüber vorangestellten Warn-`agent_message_chunk`s,
+- `session/load`, vorhandene Tool- und Message-Replay-Updates sowie deren idempotente Verarbeitung,
 - vollständiges Ende des ersten und zweiten Prozessbaums.
 
 `OrchestrationPluginCertificationRegistry` gibt ein Plugin nur frei, wenn der Report vollständig erfolgreich ist, zur Plugin-ID passt und exakt die geforderte Agentenversion enthält. Jede Versions- oder Verhaltensabweichung entfernt bzw. verhindert die Freigabe. Ein negativer Zertifizierungstest beweist zusätzlich, dass schon eine nicht unterstützte moderne MCP-Discover-Antwort fail-closed vor jedem realen Copilot-Start abbricht.
 
-Der aktuelle reale Zertifizierungsnachweis liegt als `copilot-orchestration-certification.json` im Feature-Verzeichnis von Schritt 1 und enthält 31 bestandene Einzelprüfpunkte gegen Copilot CLI 1.0.125.
+Der aktuelle reale Zertifizierungsnachweis liegt als `copilot-orchestration-certification.json` im Feature-Verzeichnis von Schritt 1 und enthält 39 bestandene Einzelprüfpunkte gegen Copilot CLI 1.0.125.
 
 ## Grenzen dieses Schritts
 

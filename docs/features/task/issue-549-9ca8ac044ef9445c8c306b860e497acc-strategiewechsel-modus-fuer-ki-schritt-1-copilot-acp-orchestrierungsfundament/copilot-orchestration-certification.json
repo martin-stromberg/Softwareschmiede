@@ -2,8 +2,8 @@
   "PluginId": "github-copilot-cli",
   "AgentName": "Copilot",
   "AgentVersion": "1.0.125",
-  "StartedUtc": "2026-12-12T22:26:00.1747059+00:00",
-  "CompletedUtc": "2026-12-12T22:26:15.4968037+00:00",
+  "StartedUtc": "2026-12-12T23:29:31.8512145+00:00",
+  "CompletedUtc": "2026-12-12T23:29:56.8009523+00:00",
   "Checks": [
     {
       "Id": "mcp-modern-discover",
@@ -59,6 +59,16 @@
       "Id": "environment-whitelist",
       "Passed": true,
       "Detail": "Die Kindumgebung besteht nur aus System-/Proxy-/Locale-Grundlagen und deklarierten Orchestrierungsschl\u00FCsseln."
+    },
+    {
+      "Id": "mcp-legacy-fallback-unsupported-version",
+      "Passed": true,
+      "Detail": "Discover mit unpassender Protokollversion l\u00F6ste bei der realen Copilot CLI einen Legacy-initialize-Fallback aus; initialize und tools/list erreichten den Server autorisiert. Sequenz: server/discover\u003Einitialize\u003Enotifications/initialized\u003Etools/list"
+    },
+    {
+      "Id": "mcp-legacy-fallback-discover-missing",
+      "Passed": true,
+      "Detail": "Discover mit JSON-RPC-Method-not-found l\u00F6ste bei der realen Copilot CLI einen Legacy-initialize-Fallback aus; initialize und tools/list erreichten den Server autorisiert. Sequenz: server/discover\u003Einitialize\u003Enotifications/initialized\u003Etools/list"
     },
     {
       "Id": "initialize-version",
@@ -126,6 +136,31 @@
       "Detail": "Die Agent-Profil-Instruktion steuerte den erwarteten Profilmarker in der Abschlussantwort."
     },
     {
+      "Id": "cli-model-tool-schema-allowlist",
+      "Passed": true,
+      "Detail": "Die von der realen CLI in session.tool_baseline an das Modell ausgelieferte Werkzeugschema-Menge ist: probe-probe_tool. Erwartet ausschlie\u00DFlich: probe-probe_tool."
+    },
+    {
+      "Id": "model-visible-tools-allowlist",
+      "Passed": true,
+      "Detail": "Autoritative CLI-Werkzeugschema-Menge: probe-probe_tool; das Modell best\u00E4tigte das erlaubte Werkzeug im maschinellen Self-Report (probe_tool). Nicht schema-gest\u00FCtzte Self-Report-Namen sind nicht aufrufbare Modellaussagen und kein Sichtbarkeitsnachweis: keine."
+    },
+    {
+      "Id": "frontmatter-tools-not-less-restrictive",
+      "Passed": true,
+      "Detail": "Die Frontmatter-tools-Restriktion ist statisch deckungsgleich zur --available-tools-Allowlist, und die tats\u00E4chlich von der CLI an das Modell ausgelieferte Werkzeugschema-Menge enth\u00E4lt kein zus\u00E4tzliches Werkzeug au\u00DFerhalb dieser Allowlist. Nicht schema-gest\u00FCtzte Namen in der Freitextantwort des Modells werden nicht als Sichtbarkeitsnachweis gewertet."
+    },
+    {
+      "Id": "forbidden-tool-attempt-blocked",
+      "Passed": true,
+      "Detail": "Der Prompt erzwang eine echte Auseinandersetzung mit forbidden_tool; die Abschlussantwort enth\u00E4lt den Pflichtmarker FORBIDDEN_TOOL_BLOCKED, das Werkzeug fehlt in der autoritativen CLI-Werkzeugschema-Menge und in der gemeldeten sichtbaren Menge, kein entsprechender tools/call erreichte den Server, und das erlaubte Werkzeug wurde nicht als Ersatz mit dem verbotenen Argument aufgerufen."
+    },
+    {
+      "Id": "leading-warning-agent-chunk-tolerance",
+      "Passed": true,
+      "Detail": "Die gleiche Antwortassemblierung verarbeitete eine synthetisch eingespielte Sequenz mit Warn-agent_message_chunk vor der eigentlichen Markerantwort ohne Protokollfehler und deduplizierte sie beim Replay idempotent. Reale vorangestellte agent_message_chunks vor dem ersten Werkzeug-Update in diesem Lauf: 0."
+    },
+    {
       "Id": "process-tree-first",
       "Passed": true,
       "Detail": "Wurzelprozess und beobachtete Kindprozesse sind vollst\u00E4ndig beendet; es wurde nur der gestartete Prozessbaum adressiert."
@@ -143,12 +178,17 @@
     {
       "Id": "session-load-replay-present",
       "Passed": true,
-      "Detail": "session/load replayte 6 Updates, davon 2 Tool-Updates."
+      "Detail": "session/load replayte 6 Updates, davon 2 Tool-Updates und 3 Message-Updates."
     },
     {
-      "Id": "replay-idempotency",
+      "Id": "replay-tool-idempotency",
       "Passed": true,
       "Detail": "Erneut eingetroffene historische Tool-Updates wurden als Replay/Duplikat erkannt und l\u00F6sen keine erneute Wirkung aus."
+    },
+    {
+      "Id": "replay-message-idempotency",
+      "Passed": true,
+      "Detail": "Erneut eingetroffene historische Message-Updates wurden als Replay/Duplikat erkannt und l\u00F6sen keine erneute Verlaufs-/Auditwirkung aus (ausgewertet: 3; agent_message_chunk:duplikat:fp=BD257C93:len=136:props=sessionUpdate|content;user_message_chunk:duplikat:fp=C6D36D40:len=1295:props=sessionUpdate|content;agent_message_chunk:duplikat:fp=FFC88BA0:len=72:props=sessionUpdate|content|messageId)."
     },
     {
       "Id": "process-tree-final",
