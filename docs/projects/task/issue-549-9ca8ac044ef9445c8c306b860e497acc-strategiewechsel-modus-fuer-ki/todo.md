@@ -19,6 +19,18 @@ Issue: #549
 - [ ] Abschluss geprüft und aufgeräumt
 - [ ] Abschlusscommit erstellt
 
+## Entwicklungsschleife
+
+- [x] Schritt 1: Copilot-ACP-Orchestrierungsfundament — abgenommen (Runde 2, `acceptance-schritt-1.md`), Merge-Commit `15a21a1f`; Abnahme rückgekoppelt: 4 Runde-1-Abweichungen (archiviert in `acceptance-schritt-1.1.md`) korrekturbehoben und unabhängig bestätigt; reale Zertifizierung 39/39 gegen Copilot CLI 1.0.125, stabile Lane 3235/0/3.
+- [ ] Schritt 2: Serverseitiger Ereignisausbau I
+- [ ] Schritt 3: Serverseitiger Ereignisausbau II
+- [ ] Schritt 4: Datenhaltungs- und Integritätsgrundlagen der App
+- [ ] Schritt 5: Interner MCP-Server
+- [ ] Schritt 6: Produktive Orchestrierungs-Session
+- [ ] Schritt 7: Verarbeitungsmodus-Schalter
+- [ ] Schritt 8: Projekt-UI
+- [ ] Schritt 9: End-to-End-Härtung
+
 ## Hinweise
 
 - Der Anwender hat klargestellt, dass die vom `project`-Skill vorgesehenen Unteragenten zu verwenden sind.

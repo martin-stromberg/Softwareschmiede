@@ -4,7 +4,7 @@ Branch: `task/issue-549-9ca8ac044ef9445c8c306b860e497acc-strategiewechsel-modus-
 
 | # | Titel | Abhängigkeiten | Branch | Status |
 |---|-------|----------------|--------|--------|
-| 1 | Copilot-ACP-Orchestrierungsfundament mit verifizierter Isolation und fail-closed Plugin-Zertifizierung | Keine | `task/issue-549-9ca8ac044ef9445c8c306b860e497acc-strategiewechsel-modus-fuer-ki-schritt-1-copilot-acp-orchestrierungsfundament` | In Arbeit |
+| 1 | Copilot-ACP-Orchestrierungsfundament mit verifizierter Isolation und fail-closed Plugin-Zertifizierung | Keine | `task/issue-549-9ca8ac044ef9445c8c306b860e497acc-strategiewechsel-modus-fuer-ki-schritt-1-copilot-acp-orchestrierungsfundament` | Fertig |
 | 2 | Serverseitiger Ereignisausbau I: GitHub-App-Rechte-/Webhook-Migration, verbindliches Ereignismapping und Mindestdatenvertrag | Keine | `task/issue-549-9ca8ac044ef9445c8c306b860e497acc-strategiewechsel-modus-fuer-ki-schritt-2-server-ereignisausbau-grundlagen` | Offen |
 | 3 | Serverseitiger Ereignisausbau II: Reconciliation, monotone Sequenz, Consumer-Trennung | 2 | `task/issue-549-9ca8ac044ef9445c8c306b860e497acc-strategiewechsel-modus-fuer-ki-schritt-3-server-ereignisausbau-reconciliation` | Offen |
 | 4 | Datenhaltungs- und Integritätsgrundlagen der App (Repository-Eindeutigkeit, Prompt-Speicherung, Ereignisspeicher, Audit-Schema) | Keine | `task/issue-549-9ca8ac044ef9445c8c306b860e497acc-strategiewechsel-modus-fuer-ki-schritt-4-app-datenhaltung-integritaet` | Offen |
