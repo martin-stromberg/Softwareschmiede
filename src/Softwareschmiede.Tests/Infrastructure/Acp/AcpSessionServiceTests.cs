@@ -135,6 +135,36 @@ public sealed class AcpSessionServiceTests
         }
     }
 
+    /// <summary>Schlägt session/load mit einer veralteten ID fehl, muss der Handshake kontrolliert
+    /// auf session/new zurückfallen statt den Start dauerhaft zu blockieren — persistierte IDs
+    /// überleben Anwendungsneustarts und können remote längst gelöscht sein.</summary>
+    [OsInterfaceFact]
+    public async Task StartAsync_SessionLoadFailure_FallsBackToSessionNew()
+    {
+        var service = new AcpSessionService();
+        var transcript = new AcpTranscriptRecorder(Guid.NewGuid(), "Test");
+        var spec = CreateSpec(extraEnvironment: new Dictionary<string, string?>
+        {
+            ["ACP_TEST_LOAD_FAILURE"] = "1",
+        });
+
+        var result = await service.StartAsync(Guid.NewGuid(), spec, "veraltete-session", transcript, ct: TestContext.Current.CancellationToken);
+
+        try
+        {
+            result.Session.SessionId.Should().Be("acp-test-session-1");
+            var methods = transcript.GetRecording().Entries
+                .Where(e => e.Direction == "out")
+                .Select(e => e.MethodOrType)
+                .ToArray();
+            methods.Should().ContainInOrder("session/load", "session/new");
+        }
+        finally
+        {
+            KillAndDispose(result);
+        }
+    }
+
     /// <summary>Ein Protokoll-/Handshakefehler muss mit dem geforderten ACP-Diagnosemarker scheitern.</summary>
     [OsInterfaceFact]
     public async Task StartAsync_HandshakeError_FailsWithAcpDiagnostics()
