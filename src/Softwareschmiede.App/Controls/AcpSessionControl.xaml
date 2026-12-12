@@ -27,43 +27,135 @@
         </Style>
 
         <DataTemplate x:Key="AgentMessageEntryTemplate">
-            <Border Style="{StaticResource AcpEntryCardStyle}" BorderBrush="{DynamicResource AccentBrush}">
-                <StackPanel>
-                    <TextBlock Text="{Binding Heading}" FontWeight="SemiBold" FontSize="11" Foreground="{DynamicResource AccentBrush}" />
-                    <TextBox Text="{Binding Text, Mode=OneWay}" Margin="0,4,0,0" FontSize="12" Foreground="{DynamicResource PrimaryTextBrush}" Style="{StaticResource AcpSelectableTextStyle}" />
-                </StackPanel>
-            </Border>
+            <Grid Margin="0,0,0,4">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="22" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+                <TextBlock Text="&#x1F4AC;" FontSize="13" Margin="0,1,0,0" VerticalAlignment="Top" />
+                <TextBox Grid.Column="1" Text="{Binding Text, Mode=OneWay}" FontSize="12" Foreground="{DynamicResource PrimaryTextBrush}" Style="{StaticResource AcpSelectableTextStyle}" />
+            </Grid>
         </DataTemplate>
 
         <DataTemplate x:Key="UserMessageEntryTemplate">
-            <Border Style="{StaticResource AcpEntryCardStyle}" HorizontalAlignment="Right" MinWidth="180" MaxWidth="720">
-                <StackPanel>
-                    <TextBlock Text="{Binding Heading}" FontWeight="SemiBold" FontSize="11" Foreground="{DynamicResource SecondaryTextBrush}" />
-                    <TextBox Text="{Binding Text, Mode=OneWay}" Margin="0,4,0,0" FontSize="12" Foreground="{DynamicResource PrimaryTextBrush}" Style="{StaticResource AcpSelectableTextStyle}" />
+            <Grid Margin="0,0,0,4">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="22" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+                <TextBlock Text="&#x1F5E8;" FontSize="13" Margin="0,1,0,0" VerticalAlignment="Top" />
+                <StackPanel Grid.Column="1">
+                    <StackPanel Orientation="Horizontal"
+                                Visibility="{Binding IsCollapsible, Converter={StaticResource BoolToVisibilityConverter}}">
+                        <ToggleButton x:Name="CollapseToggle"
+                                      Padding="4,0"
+                                      Margin="0,0,4,0"
+                                      FontSize="10"
+                                      VerticalAlignment="Center"
+                                      AutomationProperties.AutomationId="AcpPromptExpandToggle"
+                                      AutomationProperties.Name="Prompt ein-/ausklappen"
+                                      ToolTip="Prompt vollst&#xE4;ndig anzeigen bzw. wieder zuklappen">
+                            <ToggleButton.Style>
+                                <Style TargetType="ToggleButton">
+                                    <Setter Property="Content" Value="&#x25B8;" />
+                                    <Style.Triggers>
+                                        <Trigger Property="IsChecked" Value="True">
+                                            <Setter Property="Content" Value="&#x25BE;" />
+                                        </Trigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </ToggleButton.Style>
+                        </ToggleButton>
+                        <TextBox Text="{Binding CollapsedText, Mode=OneWay}"
+                                 AutomationProperties.Name="{Binding CollapsedText}"
+                                 FontSize="12"
+                                 FontStyle="Italic"
+                                 Foreground="{DynamicResource SecondaryTextBrush}">
+                            <TextBox.Style>
+                                <Style TargetType="TextBox" BasedOn="{StaticResource AcpSelectableTextStyle}">
+                                    <Setter Property="Visibility" Value="Visible" />
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding IsChecked, ElementName=CollapseToggle}" Value="True">
+                                            <Setter Property="Visibility" Value="Collapsed" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </TextBox.Style>
+                        </TextBox>
+                    </StackPanel>
+                    <TextBox Text="{Binding Text, Mode=OneWay}" FontSize="12" Foreground="{DynamicResource PrimaryTextBrush}">
+                        <TextBox.Style>
+                            <Style TargetType="TextBox" BasedOn="{StaticResource AcpSelectableTextStyle}">
+                                <Setter Property="Visibility" Value="Collapsed" />
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding IsCollapsible}" Value="False">
+                                        <Setter Property="Visibility" Value="Visible" />
+                                    </DataTrigger>
+                                    <DataTrigger Binding="{Binding IsChecked, ElementName=CollapseToggle}" Value="True">
+                                        <Setter Property="Visibility" Value="Visible" />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </TextBox.Style>
+                    </TextBox>
                 </StackPanel>
-            </Border>
+            </Grid>
         </DataTemplate>
 
         <DataTemplate x:Key="ThoughtEntryTemplate">
-            <Border Style="{StaticResource AcpEntryCardStyle}" Opacity="0.82">
-                <StackPanel>
-                    <TextBlock Text="{Binding Heading}" FontWeight="SemiBold" FontSize="11" FontStyle="Italic" Foreground="{DynamicResource SecondaryTextBrush}" />
-                    <TextBox Text="{Binding Text, Mode=OneWay}" Margin="0,4,0,0" FontSize="12" FontStyle="Italic" Foreground="{DynamicResource SecondaryTextBrush}" Style="{StaticResource AcpSelectableTextStyle}" />
-                </StackPanel>
-            </Border>
+            <Grid Margin="0,0,0,4" Opacity="0.82">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="22" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+                <TextBlock Text="&#x1F4AD;" FontSize="13" Margin="0,1,0,0" VerticalAlignment="Top" />
+                <TextBox Grid.Column="1" Text="{Binding Text, Mode=OneWay}" FontSize="12" FontStyle="Italic" Foreground="{DynamicResource SecondaryTextBrush}" Style="{StaticResource AcpSelectableTextStyle}" />
+            </Grid>
         </DataTemplate>
 
         <DataTemplate x:Key="ToolCallEntryTemplate">
-            <Border Style="{StaticResource AcpEntryCardStyle}" BorderBrush="{DynamicResource WarningBrush}">
-                <StackPanel>
-                    <TextBlock Text="{Binding Heading}" FontWeight="SemiBold" FontSize="11" Foreground="{DynamicResource WarningBrush}" />
-                    <TextBlock Text="{Binding Title}" FontWeight="SemiBold" TextWrapping="Wrap" Foreground="{DynamicResource PrimaryTextBrush}"
-                               Visibility="{Binding Title, Converter={StaticResource NullOrEmptyToVisibilityConverter}}" />
-                    <TextBox Text="{Binding Text, Mode=OneWay}" Margin="0,4,0,0" FontSize="12" Foreground="{DynamicResource PrimaryTextBrush}" Style="{StaticResource AcpSelectableTextStyle}" />
-                    <TextBlock Text="{Binding StatusText, StringFormat='Status: {0}'}" Margin="0,4,0,0" FontSize="10" Foreground="{DynamicResource AccentBrush}"
-                               Visibility="{Binding StatusText, Converter={StaticResource NullOrEmptyToVisibilityConverter}}" />
-                </StackPanel>
-            </Border>
+            <Grid Margin="0,0,0,3">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="22" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <TextBlock Text="&#x1F6E0;" FontSize="12" Margin="0,1,0,0" VerticalAlignment="Top" />
+                <TextBox Grid.Column="1"
+                         Text="{Binding ToolLine, Mode=OneWay}"
+                         AutomationProperties.Name="{Binding ToolLine}"
+                         FontSize="12"
+                         Foreground="{DynamicResource PrimaryTextBrush}">
+                    <TextBox.Style>
+                        <Style TargetType="TextBox" BasedOn="{StaticResource AcpSelectableTextStyle}">
+                            <Setter Property="TextWrapping" Value="NoWrap" />
+                        </Style>
+                    </TextBox.Style>
+                </TextBox>
+                <TextBlock Grid.Column="2"
+                           Text="{Binding StatusGlyph}"
+                           AutomationProperties.Name="{Binding StatusAutomationText}"
+                           FontSize="12"
+                           Margin="6,0,0,0"
+                           VerticalAlignment="Center">
+                    <TextBlock.Style>
+                        <Style TargetType="TextBlock">
+                            <Setter Property="Foreground" Value="{DynamicResource AccentBrush}" />
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding Status}" Value="completed">
+                                    <Setter Property="Foreground" Value="{DynamicResource SuccessBrush}" />
+                                </DataTrigger>
+                                <DataTrigger Binding="{Binding Status}" Value="failed">
+                                    <Setter Property="Foreground" Value="{DynamicResource ErrorBrush}" />
+                                </DataTrigger>
+                                <DataTrigger Binding="{Binding Status}" Value="cancelled">
+                                    <Setter Property="Foreground" Value="{DynamicResource SecondaryTextBrush}" />
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </TextBlock.Style>
+                </TextBlock>
+            </Grid>
         </DataTemplate>
 
         <DataTemplate x:Key="PlanEntryTemplate">

@@ -19,6 +19,7 @@ public sealed class AcpSession : IAcpSession
     private readonly Dictionary<string, PendingPermission> _pendingPermissions = new(StringComparer.Ordinal);
     private readonly List<string> _pendingPermissionOrder = [];
     private long _nextSequence;
+    private string? _pendingUserEcho;
     private CliRuntimeStatus _runtimeStatus = CliRuntimeStatus.WaitingForInput;
     private bool _turnInFlight;
     private bool _disposed;
@@ -173,6 +174,18 @@ public sealed class AcpSession : IAcpSession
         var promptResponseReceived = false;
         try
         {
+            // Lokales Echo: Das ACP-Protokoll sieht zwar user_message_chunk-Echos des Agenten vor,
+            // viele Agenten (u. a. die Devin CLI) senden sie jedoch nicht. Damit der eigene Prompt
+            // im Verlauf sichtbar bleibt, wird er hier clientseitig protokolliert; ein dann doch
+            // eintreffendes Agenten-Echo wird über den Präfix-Abgleich in TryConsumeUserEcho verschluckt.
+            lock (_sync)
+                _pendingUserEcho = prompt;
+            AppendEvent(new AcpSessionEvent
+            {
+                Kind = AcpSessionEventKind.UserMessage,
+                Text = prompt,
+            });
+
             var result = await _connection.SendRequestAsync(
                 "session/prompt",
                 AcpProtocol.SessionPromptParams(SessionId, prompt),
@@ -343,9 +356,14 @@ public sealed class AcpSession : IAcpSession
                 break;
             case "user_message_chunk":
                 if (AcpProtocol.TryDeserialize<AcpUserMessageChunkUpdate>(update, out var userMessage))
-                    AppendTextEvent(AcpSessionEventKind.UserMessage, update, userMessage);
+                {
+                    if (!TryConsumeUserEcho(ExtractChunkText(userMessage) ?? string.Empty))
+                        AppendTextEvent(AcpSessionEventKind.UserMessage, update, userMessage);
+                }
                 else
+                {
                     OnProtocolError($"session/update '{kind}' hatte keine gültige typisierte ACP-Nutzlast.");
+                }
                 break;
             case "tool_call":
             case "tool_call_update":
@@ -442,7 +460,34 @@ public sealed class AcpSession : IAcpSession
         _ => "Der Antwortschritt wurde beendet.",
     };
 
-    private void AppendTextEvent<T>(AcpSessionEventKind kind, JsonElement update, T? dto)
+    /// <summary>Verbraucht ein agentenseitiges user_message-Echo gegen das clientseitig protokollierte
+    /// lokale Echo. Chunks können aufgeteilt eintreffen; solange sie eine Präfix-Folge des ausstehenden
+    /// Echos bilden, werden sie verschluckt, damit der Prompt nicht doppelt im Verlauf erscheint.
+    /// Bei Abweichung wird das Echo-Verhalten aufgegeben und der Chunk regulär dargestellt.</summary>
+    private bool TryConsumeUserEcho(string text)
+    {
+        if (text.Length == 0)
+            return false;
+
+        lock (_sync)
+        {
+            if (_pendingUserEcho is null)
+                return false;
+
+            if (_pendingUserEcho.StartsWith(text, StringComparison.Ordinal))
+            {
+                _pendingUserEcho = _pendingUserEcho[text.Length..];
+                if (_pendingUserEcho.Length == 0)
+                    _pendingUserEcho = null;
+                return true;
+            }
+
+            _pendingUserEcho = null;
+            return false;
+        }
+    }
+
+    private static string? ExtractChunkText<T>(T? dto)
         where T : IAcpTextChunkUpdate
     {
         string? text = dto?.Text;
@@ -452,10 +497,16 @@ public sealed class AcpSession : IAcpSession
                 ? dto.Content.GetString()
                 : AcpProtocol.GetString(dto.Content, "text");
         }
+        return text;
+    }
+
+    private void AppendTextEvent<T>(AcpSessionEventKind kind, JsonElement update, T? dto)
+        where T : IAcpTextChunkUpdate
+    {
         AppendEvent(new AcpSessionEvent
         {
             Kind = kind,
-            Text = text ?? string.Empty,
+            Text = ExtractChunkText(dto) ?? string.Empty,
             RawPayload = AcpProtocol.Clone(update),
         });
     }
