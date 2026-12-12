@@ -324,7 +324,10 @@ public sealed class ScmAcpPromptSessionAdapter : IScmPromptSessionAdapter, IDisp
     {
         if (!ScmCliPromptProfile.TryGet(pluginPrefix, out var profile))
             return new ScmCliRecognition(ScmCliRecognitionState.Unknown, null, null, null);
-        if (string.IsNullOrWhiteSpace(agentName) || !agentName.Contains(profile.BannerAnchor, StringComparison.OrdinalIgnoreCase))
+        var matchesAgent = !string.IsNullOrWhiteSpace(agentName)
+            && (agentName.Contains(profile.BannerAnchor, StringComparison.OrdinalIgnoreCase)
+                || profile.AcpAgentNames.Any(acpAgentName => string.Equals(agentName, acpAgentName, StringComparison.OrdinalIgnoreCase)));
+        if (!matchesAgent)
             return new ScmCliRecognition(ScmCliRecognitionState.Unknown, profile.DisplayName, null, profile.SupportedVersionsText);
         if (!Version.TryParse(agentVersion, out var version))
             return new ScmCliRecognition(ScmCliRecognitionState.Unsupported, profile.DisplayName, null, profile.SupportedVersionsText);

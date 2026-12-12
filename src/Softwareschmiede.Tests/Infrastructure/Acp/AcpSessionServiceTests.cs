@@ -31,6 +31,86 @@ public sealed class AcpSessionServiceTests
         }
     }
 
+    /// <summary>Ein vom Plugin angeforderter Session-Modus muss unmittelbar nach dem Session-Setup
+    /// protokollseitig aktiviert werden, bevor erste Prompts Berechtigungsabfragen auslösen können.</summary>
+    [OsInterfaceFact]
+    public async Task StartAsync_RequestedSessionMode_SendsSessionSetModeAfterSessionNew()
+    {
+        var service = new AcpSessionService();
+        var transcript = new AcpTranscriptRecorder(Guid.NewGuid(), "Test");
+        var spec = CreateSpec(extraEnvironment: new Dictionary<string, string?>
+        {
+            ["ACP_TEST_MODES"] = "1",
+        })
+        with
+        { RequestedSessionModeId = "bypass" };
+
+        var result = await service.StartAsync(Guid.NewGuid(), spec, transcriptSink: transcript, ct: TestContext.Current.CancellationToken);
+
+        try
+        {
+            var methods = transcript.GetRecording().Entries
+                .Where(e => e.Direction == "out")
+                .Select(e => e.MethodOrType)
+                .ToArray();
+            methods.Should().ContainInOrder("initialize", "session/new", "session/set_mode");
+            transcript.GetRecording().Entries.Should().Contain(e =>
+                e.Direction == "out"
+                && e.MethodOrType == "session/set_mode"
+                && e.Payload.Contains("\"modeId\":\"bypass\"", StringComparison.Ordinal));
+        }
+        finally
+        {
+            KillAndDispose(result);
+        }
+    }
+
+    /// <summary>session/load und ältere Agenten können die Modusliste im Setup-Ergebnis weglassen.
+    /// Ein explizit vom Plugin angeforderter Modus wird dann trotzdem protokollseitig versucht; ein
+    /// Agent ohne Mode-Unterstützung kann die Anfrage weiterhin sauber ablehnen.</summary>
+    [OsInterfaceFact]
+    public async Task StartAsync_RequestedSessionModeWithoutAdvertisedModes_StillSendsSessionSetMode()
+    {
+        var service = new AcpSessionService();
+        var transcript = new AcpTranscriptRecorder(Guid.NewGuid(), "Test");
+        var spec = CreateSpec() with { RequestedSessionModeId = "bypass" };
+
+        var result = await service.StartAsync(Guid.NewGuid(), spec, transcriptSink: transcript, ct: TestContext.Current.CancellationToken);
+
+        try
+        {
+            transcript.GetRecording().Entries.Should().Contain(e =>
+                e.Direction == "out"
+                && e.MethodOrType == "session/set_mode"
+                && e.Payload.Contains("\"modeId\":\"bypass\"", StringComparison.Ordinal));
+        }
+        finally
+        {
+            KillAndDispose(result);
+        }
+    }
+
+    /// <summary>Ein explizit angeforderter, aber nicht angebotener Modus darf nicht stillschweigend
+    /// in einem anderen Autonomiegrad weiterlaufen.</summary>
+    [OsInterfaceFact]
+    public async Task StartAsync_UnsupportedRequestedSessionMode_FailsWithDiagnostics()
+    {
+        var service = new AcpSessionService();
+        var spec = CreateSpec(extraEnvironment: new Dictionary<string, string?>
+        {
+            ["ACP_TEST_MODES"] = "1",
+        })
+        with
+        { RequestedSessionModeId = "plan" };
+
+        var act = async () => await service.StartAsync(Guid.NewGuid(), spec, ct: TestContext.Current.CancellationToken);
+
+        var assertion = await act.Should().ThrowAsync<InvalidOperationException>();
+        assertion.Which.Message.Should().Contain("[Acp-Diagnose]");
+        assertion.Which.Message.Should().Contain("plan");
+        assertion.Which.Message.Should().Contain("bypass");
+    }
+
     /// <summary>Bei Capability und bekannter Session-ID muss session/load statt session/new verwendet werden.</summary>
     [OsInterfaceFact]
     public async Task StartAsync_UsesSessionLoad_WhenCapabilityAndSessionIdPresent()
@@ -153,6 +233,46 @@ public sealed class AcpSessionServiceTests
         {
             KillAndDispose(result);
         }
+    }
+
+    /// <summary>Eine langsame interaktive Anmeldung darf nicht am kurzen Timeout der technischen Handshake-Schritte scheitern.</summary>
+    [OsInterfaceFact]
+    public async Task StartAsync_SlowAuthentication_IsNotLimitedByHandshakeTimeout()
+    {
+        var service = new AcpSessionService(null, null, TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(6));
+        var transcript = new AcpTranscriptRecorder(Guid.NewGuid(), "Test");
+        var result = await service.StartAsync(Guid.NewGuid(), CreateSpec("auth-required", new Dictionary<string, string?>
+        {
+            ["ACP_TEST_AUTH_DELAY_MS"] = "2500",
+        }), transcriptSink: transcript, ct: TestContext.Current.CancellationToken);
+
+        try
+        {
+            result.Session.SessionId.Should().Be("acp-test-session-1");
+            transcript.GetRecording().Entries.Where(e => e.Direction == "out").Select(e => e.MethodOrType)
+                .Should().ContainInOrder("initialize", "session/new", "authenticate", "session/new");
+        }
+        finally
+        {
+            KillAndDispose(result);
+        }
+    }
+
+    /// <summary>Eine nicht abgeschlossene interaktive Anmeldung muss nach dem eigenen Auth-Timeout diagnostiziert scheitern.</summary>
+    [OsInterfaceFact]
+    public async Task StartAsync_AuthenticationTimeout_FailsWithDiagnostics()
+    {
+        var service = new AcpSessionService(null, null, TimeSpan.FromSeconds(2), TimeSpan.FromMilliseconds(500));
+        var act = async () => await service.StartAsync(Guid.NewGuid(), CreateSpec("auth-required", new Dictionary<string, string?>
+        {
+            ["ACP_TEST_AUTH_DELAY_MS"] = "1500",
+        }), ct: TestContext.Current.CancellationToken);
+
+        var assertion = await act.Should().ThrowAsync<InvalidOperationException>();
+        assertion.Which.Message.Should().Contain("[Acp-Diagnose]");
+        assertion.Which.Message.Should().Contain("authenticate");
+        assertion.Which.Message.Should().Contain("Zeitlimit");
+        assertion.Which.Message.Should().Contain("interaktive Anmeldung");
     }
 
     /// <summary>Eine nicht unterstützte Protokollversion muss den Start diagnostiziert ablehnen.</summary>
