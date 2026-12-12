@@ -27,6 +27,9 @@ public sealed class ScmBackmergeService(
     IOptions<ScmEventOptions> options,
     ILogger<ScmBackmergeService> logger)
 {
+    internal const string DecidedErrorCode = "Decided";
+    internal const string MergedErrorCode = "Merged";
+
     /// <summary>Bewertet die enumerierten Referenzen eines Repositories auf das Backmerge-Muster und
     /// mergt zutreffende Pull Requests (regulärer Merge; optionaler Admin-Fallback).</summary>
     /// <param name="plugin">Das zuständige SCM-Plugin (führt Statusabfrage und Merge aus).</param>
@@ -272,7 +275,7 @@ public sealed class ScmBackmergeService(
         }
         if (result.Success && result.PullRequestMerged)
         {
-            checkpoint.ErrorCode = "Merged";
+            checkpoint.ErrorCode = MergedErrorCode;
             Decide(checkpoint, $"Backmerge ({status.SourceBranch} → {status.TargetBranch}) automatisch gemergt.");
             logger.LogInformation("Backmerge-PR #{Nummer} in {RepositoryId} automatisch gemergt.", reference.Number, context.RepositoryId);
             return;
@@ -304,8 +307,8 @@ public sealed class ScmBackmergeService(
     /// überschrieben; lediglich der vom Merge-Pfad gesetzte Code „Merged“ bleibt erhalten.</summary>
     private void Decide(ScmObservationCheckpoint checkpoint, string diagnostic)
     {
-        if (checkpoint.ErrorCode is not "Merged")
-            checkpoint.ErrorCode = "Decided";
+        if (checkpoint.ErrorCode is not MergedErrorCode)
+            checkpoint.ErrorCode = DecidedErrorCode;
         checkpoint.Diagnostic = diagnostic;
         checkpoint.NextAttemptUtc = long.MaxValue;
     }
