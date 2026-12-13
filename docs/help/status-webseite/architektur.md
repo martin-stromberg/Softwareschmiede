@@ -20,8 +20,9 @@
 | `GitHubAppConnectionService` | Scoped-Service | CRUD und Vollständigkeitsstatus der GitHub-App-Anbindungen; trennt Metadaten (SQLite) und Geheimnisse (SecretStorage), serverinterne Secret-Bereitstellung |
 | `GitHubAppAuthService` | Typed HttpClient-Service | Erzeugt RS256-App-JWTs und bezieht GitHub-Installations-Zugriffstoken über `POST /app/installations/{id}/access_tokens` |
 | `GitHubWebhookSignatureValidator` | interner Security-Helfer | HMAC-SHA256 über den rohen Webhook-Body und zeitkonstanter Digest-Vergleich über `SecretComparer` |
-| `GitHubWebhookIngestionService` | Scoped-Service | Orchestriert Transformation sowie durable, über `X-GitHub-Delivery` deduplizierte Entgegennahme validierter Webhooks; Rohbeleg und unterstützter SCM-Auftrag entstehen in einer Transaktion |
-| `GitHubWebhookEventTransformer` | Scoped-Service | GitHub-spezifische Transformation der drei freigegebenen Ereignisse in eine `ScmEventObservation`, ohne Nachladen von GitHub-Ressourcen |
+| `GitHubWebhookIngestionService` | Scoped-Service | Orchestriert Transformation sowie durable, über `X-GitHub-Delivery` deduplizierte Entgegennahme validierter Webhooks; Rohbeleg (256-KiB-Grenze, Original-Hash, Trunkierungsflag) und unterstützter SCM-Auftrag entstehen in einer Transaktion |
+| `GitHubAppMigrationDiagnosticsService` | Scoped-Service | Vergleicht live gelesene GitHub-App-Berechtigungen/Webhook-Abonnements mit beobachteten Zustellungen und erzeugt die nicht geheime Migrationsdiagnose für Admin-API und Einstellungen |
+| `GitHubWebhookEventTransformer` | Scoped-Service | GitHub-spezifische Transformation der 13 logischen Ereignistypen in eine `ScmEventObservation` mit eingebettetem `ScmNormalizedEvent` (Version 2), ohne Nachladen von GitHub-Ressourcen |
 | `ScmWorkOrderStore` | Scoped-Service im SCM-neutralen Namespace | Auftragsfabrik, installationsbezogene fachliche Deduplizierung, günstige Fälligkeitsabfrage, atomare Reservierung/Verlängerung/Freigabe, atomare Completion sowie Retry/Failure und Retention-Cleanup |
 | `ScmWorkOrderRetentionBackgroundService` | `BackgroundService` | Entfernt Endstatus-Aufträge nach 30 Tagen periodisch; Fehler werden geloggt und später erneut versucht |
 | `AuthPagesComposer` / `AdminPagesComposer` / `PageShell` | statische Renderer | Serverseitig gerenderte, JS-freie HTML-Seiten (inkl. Update-Sektion und Neustart-Ergebnisseite) |
@@ -78,8 +79,8 @@
    Secret dieser Anbindung aus dem `ProtectedSecretStorage` → HMAC-Prüfung des
    rohen Bodys → bei Erfolg `GitHubWebhookIngestionService` →
    `GitHubWebhookEventTransformer`/`ScmWorkOrderStore` → atomar
-   `GitHubWebhookDeliveries` plus, bei den drei freigegebenen Ereignissen,
-   `ScmWorkOrders`. Delivery-Duplikate werden über den eindeutigen
+   `GitHubWebhookDeliveries` plus, bei jeder unterstützten Kombination des
+   erweiterten Vertrags, `ScmWorkOrders`. Delivery-Duplikate werden über den eindeutigen
    `DeliveryId`-Index quittiert; fachlich identische Inhaltsversionen über den
    installationsbezogenen `DeduplicationKey` nicht erneut als Auftrag angelegt.
    Fehler vor dauerhafter Speicherung bleiben 5xx, damit GitHub erneut zustellt.

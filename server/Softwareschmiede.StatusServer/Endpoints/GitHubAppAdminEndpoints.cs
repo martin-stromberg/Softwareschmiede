@@ -38,6 +38,11 @@ internal static class GitHubAppAdminEndpoints
             CancellationToken cancellationToken) =>
             Results.Ok(await service.GetStatusAsync(cancellationToken).ConfigureAwait(false)));
 
+        group.MapGet("/migration", async (
+            GitHubAppMigrationDiagnosticsService service,
+            CancellationToken cancellationToken) =>
+            Results.Ok(await service.GetDiagnosticsAsync(cancellationToken).ConfigureAwait(false)));
+
         group.MapGet("/{id:guid}", async (
             Guid id,
             GitHubAppConnectionService service,

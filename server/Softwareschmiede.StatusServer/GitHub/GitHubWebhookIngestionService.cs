@@ -97,14 +97,16 @@ public sealed class GitHubWebhookIngestionService : IGitHubWebhookIngestionServi
         var workOrder = transformation.WorkOrder is null ? null : _workOrders.CreatePendingEntity(transformation.WorkOrder);
 
         var receivedUtc = _timeProvider.GetUtcNow();
+        var storedPayload = GitHubWebhookPayloadLimits.TruncateForStorage(rawPayload);
         var entity = new GitHubWebhookDelivery
         {
             Id = Guid.NewGuid(),
             ConnectionId = connectionId,
             DeliveryId = normalizedDeliveryId,
             EventType = normalizedEventType,
-            RawPayload = rawPayload,
-            PayloadSha256 = Convert.ToHexString(SHA256.HashData(rawPayload)).ToLowerInvariant(),
+            RawPayload = storedPayload,
+            PayloadSha256 = GitHubWebhookPayloadLimits.CreateOriginalSha256(rawPayload),
+            RawPayloadTruncated = storedPayload.Length != rawPayload.Length,
             ReceivedUtc = receivedUtc,
         };
 

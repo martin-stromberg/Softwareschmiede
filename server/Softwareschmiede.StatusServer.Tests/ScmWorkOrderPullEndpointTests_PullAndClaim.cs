@@ -41,7 +41,7 @@ public sealed class ScmWorkOrderPullEndpointTests_PullAndClaim
         var (client, _) = await ScmWorkOrderEndpointTestHelpers.CreateAuthorizedClientAsync(factory);
         using (client)
         {
-            using var response = await client.GetAsync($"{ScmWorkOrderEndpointTestHelpers.BaseRoute}/pending", ct);
+            using var response = await client.GetAsync($"{ScmWorkOrderEndpointTestHelpers.BaseRoute}/pending?eventContractVersion=2", ct);
 
             response.StatusCode.Should().Be(HttpStatusCode.OK);
             var raw = await response.Content.ReadAsStringAsync(ct);
@@ -175,7 +175,7 @@ public sealed class ScmWorkOrderPullEndpointTests_PullAndClaim
                 new ScmWorkOrderReleaseRequest("app-a"), ct);
             releaseResponse.StatusCode.Should().Be(HttpStatusCode.OK);
 
-            using var pendingResponse = await client.GetAsync($"{ScmWorkOrderEndpointTestHelpers.BaseRoute}/pending", ct);
+            using var pendingResponse = await client.GetAsync($"{ScmWorkOrderEndpointTestHelpers.BaseRoute}/pending?eventContractVersion=2", ct);
             var pending = await pendingResponse.Content.ReadFromJsonAsync<ScmWorkOrderPendingResponse>(ct);
             pending.Should().NotBeNull();
             pending!.Orders.Select(o => o.OrderId).Should().Contain(order.Id);

@@ -14,6 +14,12 @@ public interface IGitHubAppAdminService
     Task<GitHubAppAdminResult<GitHubAppAdminConnectionsStatus>> GetStatusAsync(
         CancellationToken cancellationToken = default);
 
+    /// <summary>Lädt die nicht geheime Migrationsdiagnose der GitHub-App-Anbindungen.</summary>
+    /// <param name="cancellationToken">Abbruchtoken.</param>
+    /// <returns>Das benutzerfreundlich behandelbare Ergebnis.</returns>
+    Task<GitHubAppAdminResult<GitHubAppAdminMigrationDiagnostics>> GetMigrationDiagnosticsAsync(
+        CancellationToken cancellationToken = default);
+
     /// <summary>Übermittelt eine vollständige Anbindung an den Server. Bei genau einer vorhandenen
     /// Anbindung wird diese ersetzt; bei mehreren wird eine namensgleiche Anbindung ersetzt,
     /// andernfalls wird eine neue Anbindung angelegt.</summary>
@@ -56,6 +62,13 @@ public sealed class GitHubAppAdminService : IGitHubAppAdminService
         CancellationToken cancellationToken = default)
         => ExecuteAsync(
             (connection, ct) => _client.GetStatusAsync(connection.ApiBaseUrl, connection.RelayToken, ct),
+            cancellationToken);
+
+    /// <inheritdoc/>
+    public Task<GitHubAppAdminResult<GitHubAppAdminMigrationDiagnostics>> GetMigrationDiagnosticsAsync(
+        CancellationToken cancellationToken = default)
+        => ExecuteAsync(
+            (connection, ct) => _client.GetMigrationDiagnosticsAsync(connection.ApiBaseUrl, connection.RelayToken, ct),
             cancellationToken);
 
     /// <inheritdoc/>

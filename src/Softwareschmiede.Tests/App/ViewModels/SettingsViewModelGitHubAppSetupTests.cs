@@ -23,6 +23,9 @@ public sealed class SettingsViewModelGitHubAppSetupTests : IDisposable
     {
         _db = TestDbContextFactory.Create();
         _settingService = new AppSettingService(_db, NullLogger<AppSettingService>.Instance);
+        _adminService.Setup(s => s.GetMigrationDiagnosticsAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(GitHubAppAdminResult<GitHubAppAdminMigrationDiagnostics>.Ok(
+                new GitHubAppAdminMigrationDiagnostics([], [])));
     }
 
     /// <inheritdoc/>
@@ -58,6 +61,83 @@ public sealed class SettingsViewModelGitHubAppSetupTests : IDisposable
 
         sut.IsGitHubAppSetupIncomplete.Should().BeFalse();
         sut.GitHubAppSetupStatusText.Should().Contain("vollständig");
+    }
+
+    /// <summary>Eine nicht migrierte App benennt die fehlende Berechtigung/das Abonnement und zeigt den manuellen Migrationsweg.</summary>
+    [Fact]
+    public async Task LoadAsync_UnmigratedGitHubApp_NamesMissingConfigurationAndManualPath()
+    {
+        var summary = new GitHubAppAdminConnectionSummary(
+            Guid.NewGuid(), "Produktiv-App", 42, DateTimeOffset.UtcNow, DateTimeOffset.UtcNow, true, true, true);
+        _adminService.Setup(s => s.GetStatusAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(GitHubAppAdminResult<GitHubAppAdminConnectionsStatus>.Ok(
+                new GitHubAppAdminConnectionsStatus(1, 1, 0, true, [summary])));
+        _adminService.Setup(s => s.GetMigrationDiagnosticsAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(GitHubAppAdminResult<GitHubAppAdminMigrationDiagnostics>.Ok(
+                new GitHubAppAdminMigrationDiagnostics(
+                    [new GitHubAppAdminConnectionMigrationDiagnostics(
+                        summary.Id,
+                        summary.Name,
+                        summary.AppId,
+                        true,
+                        "produktiv-app",
+                        null,
+                        true,
+                        [new GitHubAppAdminMigrationEventTypeState(
+                            "workflow_run",
+                            false,
+                            false,
+                            false,
+                            false,
+                            ["Repository-Berechtigung Actions (read)", "Webhook-Abonnement Workflow runs"])])],
+                    ["Registrierung öffnen.", "Speichern und genehmigen."])));
+        var sut = CreateSut();
+
+        await ((AsyncRelayCommand)sut.LoadCommand).ExecuteAsync();
+
+        sut.GitHubAppMigrationSummaryText.Should().Contain("noch nicht für alle erweiterten Ereignisse migriert");
+        sut.GitHubAppMigrationEventItems.Should().ContainSingle();
+        sut.GitHubAppMigrationEventItems[0].CanDeliver.Should().BeFalse();
+        sut.GitHubAppMigrationEventItems[0].MissingText.Should().Contain("Actions (read)").And.Contain("Workflow runs");
+        sut.IsGitHubAppMigrationManualVisible.Should().BeTrue();
+        sut.GitHubAppMigrationManualText.Should().Contain("1. Registrierung öffnen.").And.Contain("2. Speichern");
+    }
+
+    /// <summary>Eine migrierte App wird eindeutig als migriert dargestellt und benötigt keinen Migrationsweg.</summary>
+    [Fact]
+    public async Task LoadAsync_MigratedGitHubApp_ShowsMigratedWithoutManualPath()
+    {
+        var summary = new GitHubAppAdminConnectionSummary(
+            Guid.NewGuid(), "Produktiv-App", 42, DateTimeOffset.UtcNow, DateTimeOffset.UtcNow, true, true, true);
+        _adminService.Setup(s => s.GetStatusAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(GitHubAppAdminResult<GitHubAppAdminConnectionsStatus>.Ok(
+                new GitHubAppAdminConnectionsStatus(1, 1, 0, true, [summary])));
+        _adminService.Setup(s => s.GetMigrationDiagnosticsAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(GitHubAppAdminResult<GitHubAppAdminMigrationDiagnostics>.Ok(
+                new GitHubAppAdminMigrationDiagnostics(
+                    [new GitHubAppAdminConnectionMigrationDiagnostics(
+                        summary.Id,
+                        summary.Name,
+                        summary.AppId,
+                        true,
+                        "produktiv-app",
+                        null,
+                        false,
+                        [new GitHubAppAdminMigrationEventTypeState(
+                            "workflow_run",
+                            true,
+                            true,
+                            true,
+                            true,
+                            [])])],
+                    ["Registrierung öffnen."])));
+        var sut = CreateSut();
+
+        await ((AsyncRelayCommand)sut.LoadCommand).ExecuteAsync();
+
+        sut.GitHubAppMigrationSummaryText.Should().Be("Die GitHub-App ist für alle erweiterten Ereignisse migriert und kann sie zustellen.");
+        sut.GitHubAppMigrationEventItems.Should().ContainSingle(item => item.CanDeliver);
+        sut.IsGitHubAppMigrationManualVisible.Should().BeFalse();
     }
 
     /// <summary>Ein nicht erreichbarer Server wird nicht fälschlich als unvollständige GitHub-App-Konfiguration markiert.</summary>

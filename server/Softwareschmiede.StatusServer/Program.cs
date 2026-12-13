@@ -112,6 +112,7 @@ builder.Services.AddHttpClient<GitHubAppInstallationApiClient>(client =>
     client.DefaultRequestHeaders.Accept.ParseAdd("application/vnd.github+json");
     client.Timeout = TimeSpan.FromSeconds(20);
 });
+builder.Services.AddScoped<GitHubAppMigrationDiagnosticsService>();
 builder.Services.AddScoped<GitHubAppInstallationSyncService>();
 builder.Services.AddScoped<GitHubReconciliationCheckpointStore>();
 builder.Services.AddScoped<GitHubWorkOrderReconciliationService>();

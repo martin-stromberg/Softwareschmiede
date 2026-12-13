@@ -2,8 +2,9 @@ namespace Softwareschmiede.StatusServer.Data;
 
 /// <summary>Dauerhaft und dedupliziert entgegengenommene GitHub-Webhook-Zustellung.
 /// Die Entität ist bewusst noch kein SCM-Arbeitsauftrag; sie ist der authentisch
-/// validierte Eingangsbeleg, aus dem ein späterer Verarbeitungsschritt das generische
-/// SCM-Ereignis und den Arbeitsauftrag erzeugt.</summary>
+/// validierte Eingangsbeleg. Unterstützte Zustellungen erzeugen zusätzlich sofort einen
+/// SCM-neutralen Arbeitsauftrag; dieser Beleg bleibt davon unabhängig der authentische
+/// Rohnachweis der Entgegennahme.</summary>
 public sealed class GitHubWebhookDelivery
 {
     /// <summary>Eindeutige serverseitige Datensatz-Id.</summary>
@@ -20,12 +21,15 @@ public sealed class GitHubWebhookDelivery
     /// <summary>GitHub-Ereignistyp aus <c>X-GitHub-Event</c> (z. B. <c>issues</c>).</summary>
     public string EventType { get; set; } = string.Empty;
 
-    /// <summary>Der unveränderte rohe Request-Body der validierten Zustellung.</summary>
+    /// <summary>Der rohe Request-Body der validierten Zustellung, bei Bedarf auf 256 KiB trunkiert.</summary>
     public byte[] RawPayload { get; set; } = [];
 
-    /// <summary>Kleingeschriebener SHA-256-Hexdigest der rohen Payload für Diagnose
-    /// und Integritätsvergleiche, ohne die Payload erneut lesen zu müssen.</summary>
+    /// <summary>Kleingeschriebener SHA-256-Hexdigest der vollständigen Originalpayload für Diagnose
+    /// und Integritätsvergleiche. Der Hash wird immer vor einer etwaigen Trunkierung gebildet.</summary>
     public string PayloadSha256 { get; set; } = string.Empty;
+
+    /// <summary>Ob <see cref="RawPayload"/> wegen der 256-KiB-Grenze trunkiert wurde.</summary>
+    public bool RawPayloadTruncated { get; set; }
 
     /// <summary>UTC-Empfangszeitpunkt der ersten dauerhaften Entgegennahme.</summary>
     public DateTimeOffset ReceivedUtc { get; set; }

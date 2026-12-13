@@ -48,6 +48,18 @@ public sealed class ScmWorkOrderEventIngestionService(
     {
         ArgumentNullException.ThrowIfNull(order);
         var observation = order.Event ?? throw new InvalidOperationException("Der Arbeitsauftrag enthält keine generische SCM-Beobachtung.");
+
+        // Der klassische Ereigniskern verarbeitet ausschließlich die drei ursprünglich
+        // freigegebenen Textkombinationen. Erweiterte oder künftig unbekannte normalisierte
+        // Ereignisarten sind Transportdaten für die smarte Orchestrierung und werden hier
+        // deterministisch als nicht zuständig freigegeben, statt als Fehler retryt oder als
+        // Pull-Request falsch interpretiert zu werden.
+        if (order.EventType is not ("issues.opened" or "issue_comment.created" or "pull_request.opened"))
+        {
+            logger.LogDebug("SCM-Arbeitsauftrag {OrderId} mit nicht klassischem Ereignistyp {EventType} wird freigegeben.", order.OrderId, order.EventType);
+            return ScmWorkOrderIngestionResult.NotApplicable;
+        }
+
         var eventRepository = observation.Reference.Repository;
         var plugin = pluginManager.GetSourceCodeManagementPlugins()
             .FirstOrDefault(x => string.Equals(x.PluginPrefix, eventRepository.ProviderPrefix, StringComparison.OrdinalIgnoreCase));

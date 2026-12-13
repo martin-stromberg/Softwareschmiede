@@ -36,7 +36,7 @@ public sealed class ScmWorkOrderPullClient
     public Task<ScmWorkOrderPendingResponse> GetPendingAsync(
         Uri apiBaseUrl, string relayToken, int maxCount, CancellationToken cancellationToken = default)
         => SendAsync<ScmWorkOrderPendingResponse>(HttpMethod.Get, apiBaseUrl,
-            $"pending?maxCount={maxCount.ToString(System.Globalization.CultureInfo.InvariantCulture)}",
+            $"pending?maxCount={maxCount.ToString(System.Globalization.CultureInfo.InvariantCulture)}&eventContractVersion={Softwareschmiede.Domain.ValueObjects.ScmNormalizedEventContractVersion.Current.ToString(System.Globalization.CultureInfo.InvariantCulture)}",
             relayToken, body: null, allowConflict: false, cancellationToken);
 
     /// <summary>Reserviert einen Auftrag oder erneuert die eigene Lease.</summary>

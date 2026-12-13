@@ -74,9 +74,10 @@ Webhook Secret sind bewusst **nicht** Teil dieser Tabelle.
 ### `GitHubWebhookDelivery` (Tabelle `GitHubWebhookDeliveries`)
 
 Authentisch validierter und dauerhaft entgegengenommener GitHub-Webhook-
-Eingangsbeleg. Bei den drei unterstützten Ereignissen entsteht atomar derselben
-Transaktion zusätzlich ein SCM-Arbeitsauftrag; bei allen übrigen Ereignissen bleibt
-die Tabelle der durable Rohbeleg für Diagnose und spätere Erweiterungen.
+Eingangsbeleg. Bei den unterstützten Ereignissen des erweiterten Vertrags entsteht
+atomar derselben Transaktion zusätzlich ein SCM-Arbeitsauftrag; bei allen übrigen
+Ereignissen bleibt die Tabelle der durable Rohbeleg für Diagnose und spätere
+Erweiterungen.
 
 | Eigenschaft | Typ | Beschreibung |
 |-------------|-----|--------------|
@@ -84,8 +85,9 @@ die Tabelle der durable Rohbeleg für Diagnose und spätere Erweiterungen.
 | `ConnectionId` | Guid (FK → `GitHubAppConnections.Id`, Cascade) | Anbindung, deren Webhook Secret erfolgreich geprüft wurde |
 | `DeliveryId` | string (max 100, Unique-Index) | normalisierte Kennung aus `X-GitHub-Delivery`; verhindert doppelte Entgegennahme inkl. paralleler Zustellungen |
 | `EventType` | string (max 100) | Ereignistyp aus `X-GitHub-Event` |
-| `RawPayload` | byte[] (BLOB) | unveränderter roher Request-Body der validierten Zustellung |
-| `PayloadSha256` | string (max 64) | kleingeschriebener SHA-256-Hexdigest der Raw-Payload |
+| `RawPayload` | byte[] (BLOB) | roher Request-Body der validierten Zustellung, bei Bedarf auf 256 KiB trunkiert |
+| `PayloadSha256` | string (max 64) | kleingeschriebener SHA-256-Hexdigest der vollständigen Originalpayload vor einer etwaigen Trunkierung |
+| `RawPayloadTruncated` | boolean | kennzeichnet eine wegen der 256-KiB-Grenze gekürzte Raw-Payload |
 | `ReceivedUtc` | DateTimeOffset (Unix-ms) | Zeitpunkt der ersten dauerhaften Entgegennahme |
 
 ### `GitHubAppInstallation` und `GitHubAppInstallationRepository`
@@ -112,8 +114,8 @@ schlüssel- und abfragebezogene Felder separat gespeichert.
 | `ScmType` / `Host` | string | SCM-Präfix und normalisierter Host |
 | `ProviderInstallationKey` | string, Index | opaque Installationsidentität; Teil der fachlichen Auftragsidentität |
 | `RepositoryId` / `NumericRepositoryId` / `RepositoryOwner` / `RepositoryName` | string | stabile Repository-Identität des generischen Modells |
-| `EventType` | string | logischer Typ wie `issues.opened`, `issue_comment.created` oder `pull_request.opened` |
-| `ReferenceKind` / `ReferenceNumber` / `ReferenceNodeId` / `ReferenceUrl` | string/int | Issue-/Pull-Request-Ursprung der Beobachtung |
+| `EventType` | string | roher logischer Typ im Format `ereignis.aktion`, z. B. `issues.opened`, `pull_request.review_requested`, `dependabot_alert.fixed` oder `workflow_run.completed` |
+| `ReferenceKind` / `ReferenceNumber` / `ReferenceNodeId` / `ReferenceUrl` | string/int | Issue-, Pull-Request-, SecurityAlert- oder WorkflowRun-Ursprung der Beobachtung |
 | `EventTimestampUtc` | DateTimeOffset (Unix-ms) | fachlicher Zeitpunkt des beobachteten Textes |
 | `Status` | string (`Pending`/`Running`/`Completed`/`Failed`) | grober Transportstatus, Index mit `NextAttemptUtc` |
 | `EventKey` | string | inhalts- und versionsbewusster Schlüssel der generischen Beobachtung |
@@ -203,6 +205,7 @@ erDiagram
         string EventType
         blob RawPayload
         string PayloadSha256
+        boolean RawPayloadTruncated
         long ReceivedUtc_unix_ms
     }
     GitHubAppConnections ||--o{ GitHubAppInstallations : "hat"

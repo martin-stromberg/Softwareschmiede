@@ -559,6 +559,36 @@ public sealed class SettingsView : BaseWindowView
     /// <returns><c>true</c>, wenn das Ausrufezeichen der unvollständigen GitHub-App-Einrichtung sichtbar ist.</returns>
     public bool IsGitHubAppSetupWarningVisible() => IsAreaVisible("GitHubAppSetupWarningIcon");
 
+    /// <returns>Die Zusammenfassung der GitHub-App-Ereignismigration.</returns>
+    public string GetGitHubAppMigrationSummary()
+        => WaitForElement(Window, cf => cf.ByName("GitHubAppMigrationSummary"), Short).HelpText;
+
+    /// <returns>Die nummerierte manuelle Migrationsanleitung oder ein leerer Text.</returns>
+    public string GetGitHubAppMigrationManualSteps()
+        => WaitForElement(Window, cf => cf.ByName("GitHubAppMigrationManualSteps"), Short).HelpText;
+
+    /// <returns><c>true</c>, wenn die manuelle Migrationsanleitung sichtbar ist.</returns>
+    public bool IsGitHubAppMigrationManualVisible() => IsAreaVisible("GitHubAppMigrationManualSteps");
+
+    /// <summary>Liest alle sichtbaren Texte der einzelnen Ereignisdiagnose-Einträge verkettet.</summary>
+    /// <returns>Die verketteten Detailtexte der Migrationsdiagnose.</returns>
+    public string GetGitHubAppMigrationEventDetails()
+    {
+        var list = WaitForElement(Window, cf => cf.ByName("GitHubAppMigrationEventList"), Short);
+        return string.Join('\n', list.FindAllDescendants(cf => cf.ByControlType(ControlType.Text)).Select(element => element.Name));
+    }
+
+    /// <summary>Rollt den Automatisierungstab an das untere Ende, damit die Migration im
+    /// evidenzsichernden Screenshot sichtbar wird.</summary>
+    /// <returns>Diese Instanz.</returns>
+    public SettingsView ScrollAutomationToBottom()
+    {
+        var scrollViewer = WaitForElement(Window, cf => cf.ByName("SettingsAutomationScrollViewer"), Short);
+        if (scrollViewer.Patterns.Scroll.IsSupported)
+            scrollViewer.Patterns.Scroll.Pattern.SetScrollPercent(-1, 100);
+        return this;
+    }
+
     /// <returns>Der aktuell in der Beobachtungsmodus-ComboBox ausgewählte Eintrag (sichtbarer Text).</returns>
     public string GetScmObservationMode()
         => WaitForElement(Window, cf => cf.ByName("ScmObservationMode"), Short).AsComboBox().SelectedItem?.Name ?? string.Empty;

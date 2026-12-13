@@ -42,6 +42,50 @@ public sealed class GitHubAppAdminClientTests
         status.TotalCount.Should().Be(1);
     }
 
+    /// <summary>Der Migrationsdiagnose-Aufruf nutzt den versionierten Unterpfad und liest die Ereignisdiagnose.</summary>
+    [Fact]
+    public async Task GetMigrationDiagnosticsAsync_SendsBearerTokenAndParsesDiagnostics()
+    {
+        HttpRequestMessage? captured = null;
+        var handler = new DelegateHandler((request, _) =>
+        {
+            captured = request;
+            return Task.FromResult(JsonResponse(HttpStatusCode.OK, """
+                {
+                  "connections": [{
+                    "connectionId": "11111111-1111-1111-1111-111111111111",
+                    "name": "App",
+                    "appId": 42,
+                    "isConfigured": true,
+                    "slug": "app",
+                    "metadataError": null,
+                    "requiresMigration": true,
+                    "eventTypes": [{
+                      "eventType": "workflow_run",
+                      "canDeliver": false,
+                      "hasRequiredPermission": false,
+                      "isWebhookSubscribed": false,
+                      "observed": false,
+                      "missingRequirements": ["Repository-Berechtigung Actions (read)"]
+                    }]
+                  }],
+                  "manualSteps": ["Registrierung öffnen."]
+                }
+                """));
+        });
+        var sut = new GitHubAppAdminClient(new HttpClient(handler));
+
+        var diagnostics = await sut.GetMigrationDiagnosticsAsync(ApiBase, "relay-geheim", TestContext.Current.CancellationToken);
+
+        captured.Should().NotBeNull();
+        captured!.RequestUri.Should().Be(new Uri("https://status.example.org/unterpfad/api/admin/github-apps/migration"));
+        captured.Headers.Authorization?.Parameter.Should().Be("relay-geheim");
+        diagnostics.Connections.Should().ContainSingle();
+        diagnostics.Connections[0].RequiresMigration.Should().BeTrue();
+        diagnostics.Connections[0].EventTypes[0].MissingRequirements.Should().Contain("Repository-Berechtigung Actions (read)");
+        diagnostics.ManualSteps.Should().ContainSingle("Registrierung öffnen.");
+    }
+
     /// <summary>Beim Anlegen werden die camelCase-JSON-Felder inklusive Geheimnisse an die API gesendet.</summary>
     [Fact]
     public async Task CreateAsync_PostsCamelCasePayload()
