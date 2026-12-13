@@ -22,7 +22,7 @@ Issue: #549
 ## Entwicklungsschleife
 
 - [x] Schritt 1: Copilot-ACP-Orchestrierungsfundament — abgenommen (Runde 2, `acceptance-schritt-1.md`), Merge-Commit `15a21a1f`; Abnahme rückgekoppelt: 4 Runde-1-Abweichungen (archiviert in `acceptance-schritt-1.1.md`) korrekturbehoben und unabhängig bestätigt; reale Zertifizierung 39/39 gegen Copilot CLI 1.0.125, stabile Lane 3235/0/3.
-- [ ] Schritt 2: Serverseitiger Ereignisausbau I
+- [x] Schritt 2: Serverseitiger Ereignisausbau I — abgenommen in Runde 1 (`acceptance-schritt-2.md`), Merge-Commit `d80c887e`; 13 Ereignistypen testbelegt durch produktiven HTTP-Webhook-Weg, Vertrag v2 mit Mischstand-Nachweisen, Migrationsdiagnose mit FlaUI-Screenshots, stabile Lane 3243/0/3, StatusServer 281/281, IntegrationTests 464/464.
 - [ ] Schritt 3: Serverseitiger Ereignisausbau II
 - [ ] Schritt 4: Datenhaltungs- und Integritätsgrundlagen der App
 - [ ] Schritt 5: Interner MCP-Server
