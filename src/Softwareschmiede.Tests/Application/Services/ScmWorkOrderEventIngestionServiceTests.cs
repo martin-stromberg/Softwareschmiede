@@ -174,6 +174,28 @@ public sealed class ScmWorkOrderEventIngestionServiceTests
         result.Should().Be(ScmWorkOrderIngestionResult.NotApplicable);
     }
 
+    /// <summary>Erweiterte und künftig unbekannte Ereignisarten werden ohne Providerzugriff
+    /// oder Fehler als nicht zuständig freigegeben; der klassische Kern bleibt unverändert.</summary>
+    [Theory]
+    [InlineData("workflow_run.completed")]
+    [InlineData("dependabot_alert.created")]
+    [InlineData("future_provider_event.unknown")]
+    public async Task IngestAsync_ShouldReleaseNonLegacyEventTypesWithoutError(string eventType)
+    {
+        await using var fixture = new ScmDispatchFixture();
+        await fixture.InitializeAsync();
+        using var scope = fixture.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<SoftwareschmiedeDbContext>();
+        var order = CreateOrder(fixture, "$Softwareschmiede bitte umsetzen") with { EventType = eventType };
+        var sut = scope.ServiceProvider.GetRequiredService<ScmWorkOrderEventIngestionService>();
+
+        var result = await sut.IngestAsync(order, TestContext.Current.CancellationToken);
+
+        result.Should().Be(ScmWorkOrderIngestionResult.NotApplicable);
+        (await db.ScmIncomingEvents.CountAsync(TestContext.Current.CancellationToken)).Should().Be(0);
+        fixture.Git.As<IScmEventSource>().Verify(x => x.GetEventRepositoryAsync(It.IsAny<ScmRepositoryContext>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
     private static async Task AddLocalRepositoryAsync(SoftwareschmiedeDbContext db, ScmDispatchFixture fixture)
     {
         var project = new Project { Id = Guid.NewGuid(), Name = "SCM" };

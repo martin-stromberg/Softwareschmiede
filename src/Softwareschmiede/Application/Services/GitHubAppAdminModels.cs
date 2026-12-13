@@ -52,6 +52,47 @@ public sealed record GitHubAppAdminConnectionsStatus(
     bool IsComplete,
     GitHubAppAdminConnectionSummary[] Connections);
 
+/// <summary>Nicht geheime Migrationsdiagnose aller serverseitigen GitHub-App-Anbindungen.</summary>
+/// <param name="Connections">Die Diagnose je Anbindung.</param>
+/// <param name="ManualSteps">Beschreibung des manuellen Migrationswegs in GitHub.</param>
+public sealed record GitHubAppAdminMigrationDiagnostics(
+    GitHubAppAdminConnectionMigrationDiagnostics[] Connections,
+    string[] ManualSteps);
+
+/// <summary>Migrationsdiagnose einer einzelnen GitHub-App-Anbindung.</summary>
+/// <param name="ConnectionId">Die serverseitige Anbindungs-ID.</param>
+/// <param name="Name">Der Anzeigename.</param>
+/// <param name="AppId">Die numerische GitHub-App-ID.</param>
+/// <param name="IsConfigured">Ob die serverseitige Anbindung vollständig konfiguriert ist.</param>
+/// <param name="Slug">Der von GitHub gemeldete App-Slug.</param>
+/// <param name="MetadataError">Fehler der Metadatenanfrage, falls sie nicht ausgewertet werden konnte.</param>
+/// <param name="RequiresMigration">Ob mindestens eine Zielereignisart nicht zustellfähig ist.</param>
+/// <param name="EventTypes">Die Diagnose je Zielereignisart.</param>
+public sealed record GitHubAppAdminConnectionMigrationDiagnostics(
+    Guid ConnectionId,
+    string Name,
+    long AppId,
+    bool IsConfigured,
+    string? Slug,
+    string? MetadataError,
+    bool RequiresMigration,
+    GitHubAppAdminMigrationEventTypeState[] EventTypes);
+
+/// <summary>Diagnose einer GitHub-Webhookereignisart.</summary>
+/// <param name="EventType">Der GitHub-Webhookereignisname.</param>
+/// <param name="CanDeliver">Ob die Ereignisart nachweisbar oder beobachtet zustellfähig ist.</param>
+/// <param name="HasRequiredPermission">Ob die benötigte Berechtigung registriert ist.</param>
+/// <param name="IsWebhookSubscribed">Ob das Webhook-Ereignis registriert ist.</param>
+/// <param name="Observed">Ob bereits eine Zustellung beobachtet wurde.</param>
+/// <param name="MissingRequirements">Konkret benannte fehlende Berechtigungen und Abonnements.</param>
+public sealed record GitHubAppAdminMigrationEventTypeState(
+    string EventType,
+    bool CanDeliver,
+    bool? HasRequiredPermission,
+    bool? IsWebhookSubscribed,
+    bool Observed,
+    string[] MissingRequirements);
+
 /// <summary>Fehlerart eines Admin-API-Vorgangs für benutzerfreundliche Behandlung in der Oberfläche.</summary>
 public enum GitHubAppAdminErrorKind
 {

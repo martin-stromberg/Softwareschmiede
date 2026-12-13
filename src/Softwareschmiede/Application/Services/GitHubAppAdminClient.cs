@@ -46,6 +46,19 @@ public sealed class GitHubAppAdminClient
             HttpMethod.Get, apiBaseUrl, "status", relayToken, null, cancellationToken).ConfigureAwait(false)
             ?? throw new GitHubAppAdminApiException(HttpStatusCode.NoContent, "Der Server hat keinen Status geliefert.");
 
+    /// <summary>Lädt die nicht geheime Migrationsdiagnose aller Anbindungen.</summary>
+    /// <param name="apiBaseUrl">Die Admin-API-Basis-URL mit abschließendem Schrägstrich.</param>
+    /// <param name="relayToken">Das Relay-Zugangstoken.</param>
+    /// <param name="cancellationToken">Abbruchtoken.</param>
+    /// <returns>Die Migrationsdiagnose.</returns>
+    public async Task<GitHubAppAdminMigrationDiagnostics> GetMigrationDiagnosticsAsync(
+        Uri apiBaseUrl,
+        string relayToken,
+        CancellationToken cancellationToken = default)
+        => await SendAsync<GitHubAppAdminMigrationDiagnostics>(
+            HttpMethod.Get, apiBaseUrl, "migration", relayToken, null, cancellationToken).ConfigureAwait(false)
+            ?? throw new GitHubAppAdminApiException(HttpStatusCode.NoContent, "Der Server hat keine Migrationsdiagnose geliefert.");
+
     /// <summary>Legt eine neue Anbindung an.</summary>
     /// <param name="apiBaseUrl">Die Admin-API-Basis-URL mit abschließendem Schrägstrich.</param>
     /// <param name="relayToken">Das Relay-Zugangstoken.</param>

@@ -99,6 +99,7 @@ unbekannte oder widerrufene Tokens erhalten `401 Unauthorized` mit
 | `DELETE /api/admin/github-apps/{id}` | Anbindung und ihre Geheimnisse entfernen | 204 oder 404 |
 | `GET /api/admin/github-apps/status` | Gesamtstatus samt Einzelstatus lesen | 200 JSON |
 | `GET /api/admin/github-apps/{id}/status` | Einzelstatus lesen | 200 JSON oder 404 |
+| `GET /api/admin/github-apps/migration` | Migrationsdiagnose der erweiterten Ereignis-Zielkonfiguration lesen | 200 JSON mit Diagnose je Anbindung und manuellem Migrationsweg |
 
 **JSON-Eingabe (`POST`/`PUT`):**
 
@@ -114,7 +115,9 @@ unbekannte oder widerrufene Tokens erhalten `401 Unauthorized` mit
 zusätzlich `totalCount`, `completeCount`, `incompleteCount` und `isComplete`.
 `hasPrivateKey`/`hasWebhookSecret` werden nur dann `true`, wenn der Eintrag im
 SecretStorage vorhanden und mit dem aktuellen Master-Schlüssel integritätsgesichert
-lesbar ist.
+lesbar ist. Die Migrationsdiagnose fragt zusätzlich live `GET /app` bei GitHub ab,
+vergleicht Berechtigungen und Webhook-Abonnements mit den serverseitig bereits
+beobachteten Ereignisarten und benennt fehlende Anforderungen ohne Geheimnisse.
 
 **Fehler:** Validierungsfehler (leere Felder, ungültige App-ID, nicht parsebarer
 RSA-PEM-Key) → 400 mit ProblemDetails; unbekannte `id` → 404.
@@ -148,11 +151,13 @@ fehlende Pflichtheader → 400; unbekannte Anbindung → 404; Payload über 32 M
 
 **Persistenz/Wirkung:** Erfolgreich validierte Eingänge werden vor der Antwort
 als roher Eingangsbeleg in `GitHubWebhookDeliveries` gespeichert (Anbindung,
-Delivery-Kennung, Eventtyp, Raw-Payload, SHA-256, Empfangszeit). Bei den drei
-freigegebenen Ereignissen `issues.opened`, `issue_comment.created` und
-`pull_request.opened` entsteht atomar derselben Transaktion zusätzlich ein
-`Pending`-Auftrag in `ScmWorkOrders`, dessen `EventJson` eine generische
-`ScmEventObservation` enthält. Andere Aktionen erzeugen bewusst nur den Rohbeleg.
+Delivery-Kennung, Eventtyp, auf 256 KiB gekappte Raw-Payload, SHA-256 der
+ungekürzten Originalpayload, Trunkierungsflag, Empfangszeit). Bei jeder
+unterstützten Kombination des erweiterten Ereignisvertrags entsteht atomar
+derselben Transaktion zusätzlich ein `Pending`-Auftrag in `ScmWorkOrders`, dessen
+`EventJson` eine generische `ScmEventObservation` mit eingebettetem
+`ScmNormalizedEvent` enthält. Unbekannte Aktionen sowie `check_run`/`check_suite`
+erzeugen bewusst nur den Rohbeleg.
 Fehlende Installation↔Repository-Zuordnungen oder unvollständige unterstützte
 Payloads verhindern die durable Annahme und führen zu 500/Neuzustellung.
 
@@ -164,7 +169,8 @@ App nie aktiv erreichen. Die API ist über die Pfadversion `v1` sowie das in
 Antworten mitgeführte `protocolVersion` (`ScmWorkOrderPullProtocolVersion.Current`,
 aktuell `1`) versioniert. Auftragsinhalte werden typisiert als generische
 `ScmEventObservation` aus dem geteilten SCM-Modell übertragen — nicht als
-GitHub-spezifische Rohpayload und nicht als serverseitiger Entitätstyp.
+GitHub-spezifischer Entitätstyp. Version 2 bettet normalisierte Ereignisdaten
+samt gekappter Rohpayload in diese Beobachtung ein.
 
 **Authentifizierung:** Relay-Token als `Authorization: Bearer <token>` oder
 `access_token`-Query. Fehlende, unbekannte oder widerrufene Tokens erhalten
@@ -173,7 +179,7 @@ Antiforgery ist für diese JSON-Maschinenschnittstelle nicht vorgesehen.
 
 | Methode/Pfad | Zweck | Erfolg | Konflikt/Fehler |
 |--------------|-------|--------|-----------------|
-| `GET /api/scm/work-orders/v1/pending?maxCount={n}` | Fällige, nicht aktiv reservierte Aufträge listen; abgelaufene Running-Leases gelten wieder als abholbar | 200 `ScmWorkOrderPendingResponse` mit `protocolVersion` und `orders`; ohne Aufträge leere Liste | 401 ohne gültiges Token; `maxCount` wird serverseitig auf 1–50 begrenzt (Default 10) |
+| `GET /api/scm/work-orders/v1/pending?maxCount={n}&eventContractVersion={v}` | Fällige, nicht aktiv reservierte Aufträge listen; ohne `eventContractVersion=2` nur klassische Textbeobachtungen; abgelaufene Running-Leases gelten wieder als abholbar | 200 `ScmWorkOrderPendingResponse` mit `protocolVersion` und `orders`; ohne Aufträge leere Liste | 401 ohne gültiges Token; `maxCount` wird serverseitig auf 1–50 begrenzt (Default 10) |
 | `POST /api/scm/work-orders/v1/{orderId}/claims` | Auftrag atomar reservieren oder die eigene Lease verlängern | 200 `ScmWorkOrderClaimResponse` mit `claimed=true`, vollständigem Auftrag und `leaseUntilUtc` | 404 bei unbekannter Id; 409 mit `claimed=false` und ohne Auftrag bei aktiver fremder Lease oder noch nicht fälligem Retry; 400 bei ungültiger `instanceId`/Lease-Dauer |
 | `POST /api/scm/work-orders/v1/{orderId}/claims/release` | Eigene Reservierung ohne Endstatus wieder freigeben | 200 `ScmWorkOrderReleaseResponse` mit `released=true` | 409 bei fremder/fehlender Lease; 400 bei ungültiger `instanceId` |
 | `POST /api/scm/work-orders/v1/{orderId}/completion` | Endmeldung `Completed` oder `Failed` der reservierenden Instanz übermitteln | 200 `ScmWorkOrderCompletionResponse` mit `accepted=true` und resultierendem `orderStatus` | 409 bei fremder/fehlender Lease oder nicht mehr laufendem Auftrag; 400 bei ungültiger Anfrage, bei `Failed` ohne `error` |

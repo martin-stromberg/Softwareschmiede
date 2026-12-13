@@ -6,7 +6,9 @@ Diese Anleitung führt Sie Schritt für Schritt durch die Einrichtung der GitHub
 
 ## Wofür ist das?
 
-Ohne GitHub App fragt die Softwareschmiede GitHub regelmäßig selbst ab. Mit GitHub App meldet GitHub neue Issues, Kommentare und Pull Requests sofort an den Status-Server. Die Softwareschmiede holt die vorbereiteten Aufträge dort ab und verarbeitet sie wie gewohnt.
+Ohne GitHub App fragt die Softwareschmiede GitHub regelmäßig selbst ab. Mit GitHub App meldet GitHub neue Issues, Kommentare und Pull Requests sofort an den Status-Server. Die Softwareschmiede holt die vorbereiteten Aufträge dort ab und verarbeitet die drei klassischen Erstellungs-/Kommentarereignisse wie gewohnt.
+
+Zusätzlich kann die App bereits für den erweiterten Ereignisumfang vorbereitet werden: Der Status-Server nimmt dann auch Zuweisungen, Reviewer-Anforderungen, Schließ-/Wiedereröffnungsereignisse, Dependabot-Alerts und fehlgeschlagene Workflow-Runs entgegen, normalisiert sie und stellt sie der Softwareschmiede transportbereit zur Verfügung. Diese erweiterten Daten sind die Grundlage der weiteren Orchestrierung; die klassische automatische Aufgabenverarbeitung bleibt unverändert.
 
 ## Voraussetzungen
 
@@ -43,17 +45,25 @@ Die endgültige Webhook-Adresse enthält eine Kennung, die der Status-Server ers
 
 | Bereich | Einstellung | Wofür die Softwareschmiede sie braucht |
 |---------|-------------|----------------------------------------|
-| **Issues** | **Read-only** | Lesen neu erstellter Issues und Issue-Kommentare; Voraussetzung für die Webhook-Ereignisse `issues` und `issue_comment` |
-| **Pull requests** | **Read-only** | Lesen neu erstellter Pull Requests; Voraussetzung für das Webhook-Ereignis `pull_request` |
+| **Issues** | **Read-only** | Lesen von Issues und Issue-Kommentaren; Voraussetzung für die Webhook-Ereignisse `issues` und `issue_comment` |
+| **Pull requests** | **Read-only** | Lesen von Pull Requests, Reviews und Review-Kommentaren; Voraussetzung für die Webhook-Ereignisse `pull_request`, `pull_request_review` und `pull_request_review_comment` |
+| **Dependabot alerts** | **Read-only** | Lesen von Dependabot-Sicherheitsmeldungen; Voraussetzung für das Webhook-Ereignis `dependabot_alert` |
+| **Actions** | **Read-only** | Lesen von Workflow-Läufen; Voraussetzung für das Webhook-Ereignis `workflow_run` |
 | **Metadata** | **Read-only** | Von GitHub automatisch vorgegebene Grundberechtigung; nötig für Repository-Grunddaten |
 
 Es werden **keine Schreibrechte** und keine Organisations- oder Konto-Berechtigungen benötigt.
 
-Setzen Sie anschließend unter **Subscribe to events** diese drei Haken:
+Setzen Sie anschließend unter **Subscribe to events** diese Haken:
 
-- **Issues** (GitHub-Ereignis `issues`; der Server wertet davon `opened` aus)
-- **Issue comment** (GitHub-Ereignis `issue_comment`; der Server wertet davon `created` aus)
-- **Pull request** (GitHub-Ereignis `pull_request`; der Server wertet davon `opened` aus)
+- **Issues** (GitHub-Ereignis `issues`; ausgewertet werden `opened`, `assigned`, `closed` und `reopened`)
+- **Issue comment** (GitHub-Ereignis `issue_comment`; ausgewertet wird `created`)
+- **Pull request** (GitHub-Ereignis `pull_request`; ausgewertet werden `opened`, `assigned`, `closed` und `review_requested`)
+- **Pull request review** (GitHub-Ereignis `pull_request_review`; ausgewertet wird `submitted` mit nicht leerem Review-Text)
+- **Pull request review comment** (GitHub-Ereignis `pull_request_review_comment`; ausgewertet wird `created`)
+- **Dependabot alert** (GitHub-Ereignis `dependabot_alert`; ausgewertet werden Erstellung, Wiedereröffnung und die Schließvarianten)
+- **Workflow run** (GitHub-Ereignis `workflow_run`; ausgewertet wird `completed` mit den handlungsbedürftigen Abschlüssen `failure`, `timed_out`, `startup_failure` und `action_required`)
+
+Der Bereich **Checks** ist in dieser Ausbaustufe bewusst nicht erforderlich; `check_run` und `check_suite` erzeugen keine normalisierten Ereignisse.
 
 Zusätzlich verwendet der Server die Ereignisse `installation` und `installation_repositories`, damit er weiß, auf welchen Repositories die App installiert ist. Diese beiden Ereignisse sendet GitHub bei jeder GitHub App **automatisch**; sie können nicht manuell angehakt werden und müssen daher nicht gesucht werden.
 
@@ -105,18 +115,30 @@ Die Installationsereignisse kommen danach automatisch beim Server an. Haben Sie 
 
 Zur Sicherheit schaltet die Softwareschmiede den bisherigen regelmäßigen Abruf erst ab, wenn der Server die Einrichtung als vollständig bestätigt. Ist der Server nicht erreichbar oder die Einrichtung unvollständig, bleibt der bisherige Abruf automatisch aktiv, damit keine Ereignisse verloren gehen. Doppelt eintreffende Ereignisse werden nur einmal verarbeitet.
 
+## Ereignis-Migration prüfen
+
+In **Einstellungen → Automatisierung → Remote-Übersicht** zeigt der Abschnitt **Ereignis-Migration**, ob die gespeicherte GitHub-App bereits die erweiterte Zielkonfiguration zustellen kann. Die Softwareschmiede fragt dazu die nicht geheimen App-Metadaten über den Server ab und kombiniert sie mit den tatsächlich bereits eingegangenen Webhook-Arten.
+
+- **Grün/ohne Handlungsweg:** Berechtigungen und Webhook-Abonnements sind nachweisbar vorhanden oder die Ereignisse wurden bereits erfolgreich zugestellt.
+- **Rot/markiert:** Es fehlt eine benannte Repository-Berechtigung oder ein benanntes Webhook-Abonnement. Der angezeigte manuelle Weg führt zu den GitHub-App-Einstellungen: Berechtigung auf **Read** setzen, Ereignis abonnieren, speichern und bei bestehenden Installationen die neue Berechtigungsanfrage genehmigen.
+- **Metadaten nicht abrufbar:** Die Diagnose bleibt sichtbar, kann aber keine verlässliche Aussage zur aktuellen Registrierung treffen. Prüfen Sie Server, Private Key und GitHub-Erreichbarkeit; bereits beobachtete Zustellungen bleiben als positive Belege erhalten.
+
+Nach dem Speichern der App-Registrierung bei GitHub aktualisiert sich die Anzeige beim nächsten Öffnen bzw. Aktualisieren der Remote-Übersicht. Die Genehmigung neuer Berechtigungen in der Installation ist ein separater GitHub-Schritt und wird nicht durch den Wizard ausgelöst.
+
 ## Fehlersuche
 
 - **Ausrufezeichen bei „GitHub-App-Einrichtung“:** Der Server meldet noch keine vollständige Einrichtung. Öffnen Sie den Wizard erneut und prüfen Sie die Meldung. Häufig fehlt Private Key oder Webhook Secret auf dem Server oder die Remote-Verbindung ist nicht gespeichert.
 - **GitHub zeigt Zustellfehler:** Öffnen Sie bei GitHub **Settings → Developer settings → GitHub Apps**, wählen Sie **Edit** neben der App und dann links **Advanced**. Unter **Recent deliveries** sehen Sie die Zustellungen der letzten Tage, den HTTP-Antwortcode und können eine Zustellung erneut senden.
 - **401 Unauthorized in Recent deliveries:** Das Secret bei GitHub stimmt nicht mit dem Secret überein, das im Wizard an den Server übertragen wurde. Tragen Sie beide erneut ein.
 - **404 Not Found:** Die eingetragene Webhook-Adresse gehört nicht zu einer vorhandenen Anbindung. Kopieren Sie die Adresse nach dem Wizard erneut vollständig.
-- **Keine Ereignisse nach der Installation:** Prüfen Sie, ob die App auf dem betroffenen Repository installiert ist, die drei Ereignis-Haken gesetzt sind und die Softwareschmiede den Beobachtungsweg „GitHub-App“ verwendet. Bedenken Sie außerdem, dass ein verpasster Installationsbestand erst durch den periodischen Abgleich nachgezogen werden kann.
+- **Keine Ereignisse nach der Installation:** Prüfen Sie, ob die App auf dem betroffenen Repository installiert ist, die benötigten Ereignis-Haken gesetzt sind und die Softwareschmiede den Beobachtungsweg „GitHub-App“ verwendet. Bedenken Sie außerdem, dass ein verpasster Installationsbestand erst durch den periodischen Abgleich nachgezogen werden kann.
 - **Der Server ist nicht öffentlich erreichbar:** GitHub kann keine Webhooks zustellen. Die Server-URL in der Remote-Übersicht muss dieselbe öffentlich erreichbare Adresse enthalten, die auch in der Webhook-URL steht.
 
 ## Technischer Hintergrund
 
-Der Server verarbeitet fachlich nur `issues.opened`, `issue_comment.created` und `pull_request.opened`. Zusätzlich nutzt er `installation` und `installation_repositories` für die Repository-Zuordnung sowie lesende GitHub-API-Aufrufe zur regelmäßigen Korrektur verpasster Zustellungen. Die Webhook-Adresse hat die Form:
+Der Server normalisiert die oben genannten unterstützten Ereigniskombinationen in das generische SCM-Ereignismodell. Die drei klassischen Kombinationen `issues.opened`, `issue_comment.created` und `pull_request.opened` werden von der Softwareschmiede weiterhin fachlich wie bisher verarbeitet. Erweiterte Zustands-, Security- und Workflow-Ereignisse werden versioniert transportiert und vom heutigen klassischen Ereigniskern sauber als nicht zuständig freigegeben; sie sind Transportgrundlage der späteren smarten Orchestrierung.
+
+Jede signaturvalidierte Zustellung wird außerdem als Rohpayload dauerhaft abgelegt. Payloads werden für die Ablage auf 256 KiB begrenzt; der SHA-256-Hash bezieht sich immer auf die vollständige ursprüngliche Zustellung und ein Trunkierungsflag kennzeichnet gekürzte Daten. Zusätzlich nutzt der Server `installation` und `installation_repositories` für die Repository-Zuordnung sowie lesende GitHub-API-Aufrufe zur regelmäßigen Korrektur verpasster Zustellungen der klassischen Erstellungsereignisse. Die Webhook-Adresse hat die Form:
 
 ```text
 https://<server-host>[/<reverse-proxy-unterpfad>]/api/github-apps/<anbindungs-id>/webhook

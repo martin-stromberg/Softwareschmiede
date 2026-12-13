@@ -406,7 +406,8 @@
                         <TextBlock Background="Transparent" Foreground="{DynamicResource PrimaryTextBrush}">Automatisierung</TextBlock>
                     </StackPanel>
                 </TabItem.Header>
-                <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
+                              AutomationProperties.Name="SettingsAutomationScrollViewer">
                 <StackPanel Margin="16" MaxWidth="640" HorizontalAlignment="Left">
                     <!-- Aufgaben ausführen -->
                     <Expander AutomationProperties.Name="WorkItemsExecuteExpander"
@@ -914,6 +915,56 @@
                                            Foreground="{DynamicResource SecondaryTextBrush}"
                                            TextWrapping="Wrap"
                                            Margin="22,4,0,0" />
+                                <TextBlock Text="Ereignis-Migration"
+                                           FontWeight="SemiBold"
+                                           Foreground="{DynamicResource PrimaryTextBrush}"
+                                           Margin="22,12,0,4" />
+                                <TextBlock Text="{Binding GitHubAppMigrationSummaryText}"
+                                           AutomationProperties.Name="GitHubAppMigrationSummary"
+                                           AutomationProperties.HelpText="{Binding GitHubAppMigrationSummaryText}"
+                                           Foreground="{DynamicResource SecondaryTextBrush}"
+                                           TextWrapping="Wrap"
+                                           Margin="22,0,0,0" />
+                                <ItemsControl ItemsSource="{Binding GitHubAppMigrationEventItems}"
+                                              AutomationProperties.Name="GitHubAppMigrationEventList"
+                                              Margin="22,6,0,0">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <Border BorderBrush="{DynamicResource BorderBrush}"
+                                                    BorderThickness="1"
+                                                    CornerRadius="4"
+                                                    Padding="8,5"
+                                                    Margin="0,0,0,4">
+                                                <StackPanel>
+                                                    <TextBlock Text="{Binding StatusText}"
+                                                               TextWrapping="Wrap">
+                                                        <TextBlock.Style>
+                                                            <Style TargetType="TextBlock">
+                                                                <Setter Property="Foreground" Value="{DynamicResource ErrorBrush}" />
+                                                                <Style.Triggers>
+                                                                    <DataTrigger Binding="{Binding CanDeliver}" Value="True">
+                                                                        <Setter Property="Foreground" Value="{DynamicResource SecondaryTextBrush}" />
+                                                                    </DataTrigger>
+                                                                </Style.Triggers>
+                                                            </Style>
+                                                        </TextBlock.Style>
+                                                    </TextBlock>
+                                                    <TextBlock Text="{Binding MissingText}"
+                                                               Foreground="{DynamicResource SecondaryTextBrush}"
+                                                               TextWrapping="Wrap"
+                                                               Margin="0,2,0,0" />
+                                                </StackPanel>
+                                            </Border>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                                <TextBlock Text="{Binding GitHubAppMigrationManualText}"
+                                           AutomationProperties.Name="GitHubAppMigrationManualSteps"
+                                           AutomationProperties.HelpText="{Binding GitHubAppMigrationManualText}"
+                                           Foreground="{DynamicResource SecondaryTextBrush}"
+                                           TextWrapping="Wrap"
+                                           Margin="22,6,0,0"
+                                           Visibility="{Binding IsGitHubAppMigrationManualVisible, Converter={StaticResource BoolToVisibilityConverter}}" />
 
                                 <TextBlock Text="Beobachtungsweg für GitHub-Ereignisse"
                                            FontWeight="SemiBold"

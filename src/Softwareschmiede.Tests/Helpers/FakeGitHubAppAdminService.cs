@@ -14,6 +14,11 @@ internal sealed class FakeGitHubAppAdminService : IGitHubAppAdminService
             GitHubAppAdminErrorKind.ServerUnavailable, "Testdouble: kein Status-Server erreichbar."));
 
     /// <inheritdoc/>
+    public Task<GitHubAppAdminResult<GitHubAppAdminMigrationDiagnostics>> GetMigrationDiagnosticsAsync(CancellationToken cancellationToken = default)
+        => Task.FromResult(GitHubAppAdminResult<GitHubAppAdminMigrationDiagnostics>.Error(
+            GitHubAppAdminErrorKind.ServerUnavailable, "Testdouble: kein Status-Server erreichbar."));
+
+    /// <inheritdoc/>
     public Task<GitHubAppAdminResult<GitHubAppAdminSavedConnection>> SaveConnectionAsync(
         GitHubAppAdminConnectionInput input, CancellationToken cancellationToken = default)
         => throw new NotSupportedException();

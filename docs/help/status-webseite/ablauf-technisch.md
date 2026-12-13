@@ -179,17 +179,28 @@ GitHub-Zustellungen nicht greift. Der Ablauf ist:
 5. Erst nach erfolgreicher Signaturprüfung ruft der Endpunkt
    `GitHubWebhookIngestionService.StoreAsync`. Der Service normalisiert die
    Delivery-Kennung, prüft auf vorhandene Zeile und transformiert neue
-   Zustellungen mit `GitHubWebhookEventTransformer`. Unterstützt sind nur
-   `issues.opened`, `issue_comment.created` und `pull_request.opened`. Der
-   Transformer nutzt ausschließlich den Payload und die bereits gespeicherte
-   Installation↔Repository-Zuordnung; er lädt keine GitHub-Ressourcen nach.
+   Zustellungen mit `GitHubWebhookEventTransformer`. Unterstützt sind die 13
+   logischen Ereignistypen des erweiterten Vertrags: Issue-/PR-Erstellung,
+   Issue-/PR-Kommentare in allen drei PR-Kommentarformen, Issue-/PR-Zuweisung,
+   Reviewer-Anforderung, Issue-/PR-Schließen, Issue-Wiedereröffnen,
+   Dependabot-Erstellung/-Wiedereröffnung/-Schließklassen und handlungsbedürftige
+   Workflow-Run-Abschlüsse. `check_run`/`check_suite` sowie unbekannte Aktionen
+   bleiben ohne Auftrag. Der Transformer nutzt ausschließlich den Payload und die
+   bereits gespeicherte Installation↔Repository-Zuordnung; er lädt keine
+   GitHub-Ressourcen nach.
 6. Bei einem unterstützten Ereignis erzeugt der Transformer eine generische
-   `ScmEventObservation` mit denselben Schlüsselregeln wie der Pull-Weg:
-   Repository-Node-ID, Referenzart/-nummer, ContentKind (`Description` oder
-   `IssueComment`), Node-ID des Textes, exakter UTF-8-Body,
-   `Revision = LastEditedAt ?? CreatedAt` und SHA-256-BodyHash. Daraus leitet
-   der SCM-neutrale `ScmWorkOrderStore` `EventKey` und den
-   installationsbezogenen `DeduplicationKey` ab.
+   `ScmEventObservation` und bettet ein `ScmNormalizedEvent` der Vertragsversion 2
+   ein. Die drei klassischen Textkombinationen behalten die bisherigen
+   Schlüsselregeln des Pull-Wegs: Repository-Node-ID, Referenzart/-nummer,
+   ContentKind (`Description` oder `IssueComment`), Node-ID des Textes, exakter
+   UTF-8-Body, `Revision = LastEditedAt ?? CreatedAt` und SHA-256-BodyHash.
+   Zustandsereignisse verwenden `ScmContentKind.State` sowie fachliche Schlüssel
+   mit den verbindlichen Diskriminatoren (bei Workflow-Runs Run-ID und
+   `run_attempt`). Daraus leitet der SCM-neutrale `ScmWorkOrderStore` `EventKey`
+   und den installationsbezogenen `DeduplicationKey` ab. Das Normalmodell trägt
+   Repository inklusive `default_branch`, Installation, Sender, Referenz,
+   typspezifische Akteure/Kontextfelder, Delivery-ID und eine auf 256 KiB
+   gekappte Rohpayload; ihr SHA-256 bezieht sich auf die ungekürzte Originalpayload.
 7. Rohbeleg und Auftrag werden in einer EF-Core-Transaktion gespeichert. Ist
    bereits ein Auftrag mit demselben `DeduplicationKey` vorhanden, bleibt der
    neue Rohbeleg erhalten, aber es entsteht kein zweiter Auftrag. Fehlt die
@@ -210,8 +221,10 @@ Softwareschmiede-Instanz. Der Auftrag ist kein fachliches WorkItem der App,
 sondern ein Transportauftrag mit den groben Zuständen `Pending`, `Running`,
 `Completed` und `Failed`. `TryReserveAsync` setzt eine Reservierung als einzelnes
 atomares SQL-UPDATE mit Status-, Fälligkeits-, Owner- und Lease-Bedingung.
-`ListAvailableAsync` liest fällige Pending-Aufträge sowie Running-Aufträge mit
-abgelaufener Lease als begrenzte, nicht getrackte Indexabfrage; `ReleaseAsync`
+`ListAvailableForEventContractAsync` liest fällige Pending-Aufträge sowie
+Running-Aufträge mit abgelaufener Lease als begrenzte, nicht getrackte Indexabfrage
+und filtert erweiterte Vertragsereignisse für Altclients ohne
+`eventContractVersion=2`; `ReleaseAsync`
 gibt eine eigene Reservierung owner-gebunden wieder frei. `MarkCompletedAsync`
 und `RecordFailureAsync` sind ebenfalls einzelne atomare owner-gebundene Updates —
 dadurch kann eine verspätete oder parallele Endmeldung eine bereits übernommene

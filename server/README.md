@@ -141,6 +141,7 @@ Unbekannte oder widerrufene Tokens erhalten
 | `DELETE /api/admin/github-apps/{id}` | Anbindung inklusive ihrer gespeicherten Geheimnisse entfernen |
 | `GET /api/admin/github-apps/status` | Gesamtstatus (`totalCount`, `completeCount`, `incompleteCount`, `isComplete`) samt Einzelstatus |
 | `GET /api/admin/github-apps/{id}/status` | Einzelstatus (`hasPrivateKey`, `hasWebhookSecret`, `isComplete`; vorhandene Einträge müssen zusätzlich mit dem aktuellen Master-Schlüssel integritätsgesichert lesbar sein) |
+| `GET /api/admin/github-apps/migration` | Nicht geheime Migrationsdiagnose der erweiterten Ereignis-Zielkonfiguration je Anbindung (Berechtigungen, Webhook-Abonnements, bereits beobachtete Zustellungen, fehlende Anforderungen und manueller Migrationsweg) |
 
 Die serverseitige `id` ist eine neu vergebene GUID und damit auch dann eindeutig,
 wenn dieselbe GitHub-App-ID mehrfach verwaltet wird (z. B. für mehrere Installationen
@@ -149,18 +150,42 @@ derselben App). Die App-ID ist bewusst nicht eindeutig.
 ### Benötigte GitHub-App-Rechte und Webhook-Ereignisse
 
 Für die bei GitHub registrierte App genügen lesende Repository-Berechtigungen:
-**Issues: Read-only**, **Pull requests: Read-only** sowie die von GitHub implizit
-vorgegebene **Metadata: Read-only**. Schreib-, Organisations- oder Kontorechte sind
-nicht erforderlich. Dieselben Leserechte decken die Reconciliation-Endpunkte für
-Repositories, Issues, Issue-Kommentare und Pull Requests ab.
+**Issues: Read-only**, **Pull requests: Read-only**, **Dependabot alerts: Read-only**,
+**Actions: Read-only** sowie die von GitHub implizit vorgegebene
+**Metadata: Read-only**. Schreib-, Organisations- oder Kontorechte sind nicht
+erforderlich. Dieselben Leserechte decken die bisherigen Reconciliation-Endpunkte für
+Repositories, Issues, Issue-Kommentare und Pull Requests ab. Der Bereich **Checks**
+ist in dieser Ausbaustufe bewusst nicht erforderlich.
 
-Unter **Subscribe to events** müssen **Issues**, **Issue comment** und
-**Pull request** ausgewählt werden; fachlich ausgewertet werden jeweils nur
-`opened` bzw. bei Kommentaren `created`. Die Ereignisse `installation` und
-`installation_repositories` sendet GitHub nach seiner Dokumentation bei jeder
-GitHub App automatisch; sie können nicht manuell abonniert werden. Der Webhook sollte
-als Content-Type `application/json` konfiguriert werden, damit der Server den Body
-als GitHub-JSON-Payload verarbeiten kann.
+Unter **Subscribe to events** müssen **Issues**, **Issue comment**, **Pull request**,
+**Pull request review**, **Pull request review comment**, **Dependabot alert** und
+**Workflow run** ausgewählt werden. Fachlich ausgewertet werden die 13 logischen
+Ereignistypen: Issue/PR-Erstellung, Issue-/PR-Kommentare in allen drei PR-Formen,
+Issue-/PR-Zuweisung, Reviewer-Anforderung, Issue-/PR-Schließen, Issue-Wiedereröffnen,
+Dependabot-Erstellung/-Wiedereröffnung, Dependabot-Schließen und handlungsbedürftige
+Workflow-Run-Abschlüsse. `check_run` und `check_suite` erzeugen keine normalisierten
+Ereignisse. Die Ereignisse `installation` und `installation_repositories` sendet GitHub
+nach seiner Dokumentation bei jeder GitHub App automatisch; sie können nicht manuell
+abonniert werden. Der Webhook sollte als Content-Type `application/json` konfiguriert
+werden, damit der Server den Body als GitHub-JSON-Payload verarbeiten kann.
+
+
+### Migrationsdiagnose der erweiterten GitHub-App-Ereignisse
+
+`GET /api/admin/github-apps/migration` liefert je verwalteter Anbindung eine nicht
+geheime Diagnose der Zielkonfiguration. Der Server liest dafür `GET /app` mit dem
+App-JWT, wertet die registrierten Repository-Berechtigungen und abonnierten
+Webhook-Namen aus und kombiniert sie mit den bereits durable in
+`GitHubWebhookDeliveries` beobachteten Ereignisarten. Die Antwort benennt je
+Zielereignisart fehlende Berechtigungen/Abonnements, markiert beobachtete bzw.
+Zielereignisart fehlende Berechtigungen/Abonnements, markiert beobachtete bzw.
+konfiguriert zustellfähige Ereignisse und enthält den manuellen GitHub-Migrationsweg
+einschließlich der notwendigen Genehmigung neuer Berechtigungen an bestehenden
+Installationen. Bei unvollständigen Anbindungen oder einem Fehler der
+Metadatenanfrage bleibt die Antwort verfügbar und trägt eine ehrliche
+`metadataError`-Diagnose, statt still eine migrierte Konfiguration vorzutäuschen.
+Die WPF-Anwendung zeigt dieselbe Diagnose in den Einstellungen als
+„Ereignis-Migration“ an.
 
 ### Schutzform der Geheimnisse
 
@@ -234,29 +259,37 @@ Verhalten im Überblick:
   gespeichert werden. GitHub kann sie deshalb erneut zustellen.
 
 Die Tabelle `GitHubWebhookDeliveries` ist der authentisch validierte Eingangsbeleg
-(Anbindung, Delivery-Kennung, Eventtyp, rohe Payload, SHA-256 der Payload,
-Empfangszeitpunkt). Bei den drei freigegebenen Ereignissen `issues.opened`,
-`issue_comment.created` und `pull_request.opened` entsteht atomar derselben
-Transaktion zusätzlich ein SCM-neutraler Arbeitsauftrag in `ScmWorkOrders`; alle
-übrigen Aktionen werden nach durable Rohablage ohne Auftrag verworfen. Der Server
-protokolliert Annahme, Duplikate und Verwerfungen nur mit technischen Kennungen
-und Payload-Größe — niemals mit Secret oder Payload-Inhalt.
+(Anbindung, Delivery-Kennung, Eventtyp, rohe Payload, SHA-256 der vollständigen
+Originalpayload, Trunkierungsflag, Empfangszeitpunkt). Die Ablage der rohen Payload
+ist auf 256 KiB begrenzt; der Hash wird immer vor der Begrenzung über die vollständige
+Zustellung gebildet. Bei jeder unterstützten fachlichen Kombination entsteht atomar
+derselben Transaktion zusätzlich ein SCM-neutraler Arbeitsauftrag in `ScmWorkOrders`;
+unbekannte Aktionen und `check_run`/`check_suite` werden nach durable Rohablage ohne
+Auftrag verworfen. Der Server protokolliert Annahme, Duplikate und Verwerfungen nur
+mit technischen Kennungen und Payload-Größe — niemals mit Secret oder Payload-Inhalt.
 
 ### SCM-Ereignis-Transformation und Arbeitsauftrags-Puffer
 
 Der `GitHubWebhookEventTransformer` bildet die freigegebenen Payloads auf das
-bestehende generische SCM-Ereignismodell `ScmEventObservation` aus
-`Softwareschmiede.Plugin.Contracts` ab. Er lädt keine GitHub-Ressourcen nach:
-Voraussetzung ist die bereits erkannte Installation↔Repository-Zuordnung des
+generische SCM-Ereignismodell `ScmEventObservation` aus
+`Softwareschmiede.Plugin.Contracts` ab und bettet zusätzlich ein versioniertes
+`ScmNormalizedEvent` (`eventContractVersion=2`) ein. Er lädt keine GitHub-Ressourcen
+nach: Voraussetzung ist die bereits erkannte Installation↔Repository-Zuordnung des
 Payloads. Fehlt sie oder ein Pflichtfeld, wird die Zustellung nicht durable
-angenommen (500/Neuzustellung). Die Transformation verwendet dieselben
-Schlüsselfelder wie der Pull-Weg — Provider-Präfix `Softwareschmiede.GitHub`,
-Host `github.com`, Repository-Node-ID, kanonischer Owner/Name, Referenzart und
-Nummer, `Description` bzw. `IssueComment`, Node-ID des Textes,
-`Revision = LastEditedAt ?? CreatedAt` sowie SHA-256 des exakten UTF-8-Bodys.
-Viewer-/Berechtigungsfelder enthalten konservative Platzhalter der Installation
-(`github-app`, `CanWrite=false`); sie sind nicht Teil des `EventKey` und werden
-später in der App erneut aufgelöst.
+angenommen (500/Neuzustellung). Die drei klassischen Textkombinationen behalten
+exakt ihre bisherigen `ContentKey`/`EventKey`-Werte. Neue zustandsbezogene
+Ereignisse verwenden `ScmContentKind.State`, die neuen Referenzarten
+`SecurityAlert`/`WorkflowRun` und fachliche Ereignisschlüssel mit den verbindlichen
+Diskriminatoren; bei Workflow-Runs sind Run-ID und `run_attempt` Teil des Schlüssels.
+
+Das eingebettete Normalmodell enthält Delivery-ID, rohes `event.action`,
+normalisiertes `kind`, Repository samt `default_branch` und Owner-Node-ID,
+Installation, Sender mit Node-/numerischer ID, Referenz, Zeitpunkt, typspezifische
+Akteure sowie PR-, Dependabot- und Workflow-Kontext. Die transportierte Rohpayload
+ist auf 256 KiB gekappt und trägt Trunkierungsflag plus SHA-256 des ungekürzten
+Originals. Viewer-/Berechtigungsfelder enthalten weiterhin konservative Platzhalter
+der Installation (`github-app`, `CanWrite=false`); sie sind nicht Teil des
+`EventKey` und werden später in der App erneut aufgelöst.
 
 `ScmWorkOrders` ist ein SCM-neutraler Transport-Puffer und kein App-WorkItem.
 Jeder Auftrag trägt die serialisierte generische Beobachtung, Repository- und
@@ -286,12 +319,16 @@ Unter `/api/scm/work-orders/v1` liegt die maschinelle Abholschnittstelle für
 Softwareschmiede-Instanzen. Sie verwendet dasselbe Relay-Token-Verfahren wie
 `/relay` (Bearer-Header oder `access_token`-Query) und keine Identity-Cookies.
 Die Verträge liegen versioniert in `src/Softwareschmiede.StatusContracts` und
-tragen das generische SCM-Ereignis typisiert als `ScmEventObservation`; GitHub-
-Rohpayloads werden nicht ausgeliefert.
+tragen das generische SCM-Ereignis typisiert als `ScmEventObservation`. Version 2
+bettet das normalisierte Ereignis samt gekappter Rohpayload ein; es gibt keine
+GitHub-spezifischen DTOs oder Secrets in dieser API. Clients ohne den optionalen
+`eventContractVersion=2`-Parameter erhalten aus Kompatibilitätsgründen nur die drei
+klassischen Textkombinationen; Clients mit dieser Fähigkeit erhalten zusätzlich die
+erweiterten Typen.
 
 | Methode/Pfad | Zweck |
 |--------------|-------|
-| `GET /api/scm/work-orders/v1/pending?maxCount={n}` | fällige unreservierte oder abgelaufen reservierte Aufträge listen (Default 10, maximal 50; Leerabruf als einzelne begrenzte Lesefrage) |
+| `GET /api/scm/work-orders/v1/pending?maxCount={n}&eventContractVersion={v}` | fällige unreservierte oder abgelaufen reservierte Aufträge listen (Default 10, maximal 50; Leerabruf als einzelne begrenzte Lesefrage); ohne `eventContractVersion=2` nur die drei klassischen Kombinationen |
 | `POST /api/scm/work-orders/v1/{orderId}/claims` | Auftrag atomar reservieren oder eigene Lease verlängern (`instanceId`, `leaseDurationSeconds`); parallele Claims haben genau einen Gewinner, Verlierer erhalten 409 ohne Auftrag |
 | `POST /api/scm/work-orders/v1/{orderId}/claims/release` | eigene Reservierung ohne Versuchszähler wieder freigeben |
 | `POST /api/scm/work-orders/v1/{orderId}/completion` | `Completed` oder `Failed` owner-gebunden zurückmelden; `Failed` benötigt `error`, der Server entscheidet nach Retry-Staffel über erneute Fälligkeit oder endgültigen Fehlerstatus |

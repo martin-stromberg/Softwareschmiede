@@ -26,13 +26,18 @@ internal static class ScmWorkOrderEndpoints
             RelayTokenValidator tokenValidator,
             ScmWorkOrderStore store,
             int? maxCount,
+            int? eventContractVersion,
             CancellationToken cancellationToken) =>
         {
             if (!await IsAuthorizedAsync(httpContext, tokenValidator, cancellationToken).ConfigureAwait(false))
                 return Results.Unauthorized();
 
             var effectiveMaxCount = Math.Clamp(maxCount ?? DefaultPageSize, 1, MaximumPageSize);
-            var orders = await store.ListAvailableAsync(effectiveMaxCount, cancellationToken).ConfigureAwait(false);
+            var orders = await store.ListAvailableForEventContractAsync(
+                    effectiveMaxCount,
+                    includeExtendedEventContract: eventContractVersion >= ScmNormalizedEventContractVersion.Current,
+                    cancellationToken)
+                .ConfigureAwait(false);
             return Results.Json(new ScmWorkOrderPendingResponse(
                 ScmWorkOrderPullProtocolVersion.Current,
                 orders.Select(ToDto).ToArray()));

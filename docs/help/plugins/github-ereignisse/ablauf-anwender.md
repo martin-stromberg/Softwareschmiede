@@ -23,6 +23,8 @@ Unter **Einstellungen → Automatisierung → Remote-Übersicht** wählst du im 
 
 Wichtig: Der regelmäßige Abruf für GitHub wird erst abgeschaltet, wenn die GitHub-App auf dem Status-Server **vollständig eingerichtet** ist (Schaltfläche **„GitHub-App einrichten…"** im selben Abschnitt). Solange die Einrichtung fehlt, unvollständig ist oder der Server nicht erreichbar ist, läuft der bisherige Abruf automatisch weiter — es gehen keine Ereignisse verloren, und der Hinweistext unter der Auswahl erklärt den aktuellen Zustand. Andere Anbieter (z. B. BitBucket) werden in beiden Fällen weiterhin regelmäßig abgefragt. Ereignisse, die in der Übergangszeit über beide Wege eintreffen, bearbeitet die Anwendung automatisch nur einmal. Das Auslösen per Trigger-Keyword oder Erwähnung funktioniert in beiden Einstellungen unverändert.
 
+Der GitHub-App-Weg kann zusätzlich erweiterte Ereignisdaten (Zuweisungen, Schließ-/Wiedereröffnungszustände, Dependabot-Alerts und Workflow-Fehlschläge) zum Transport vorbereiten. Sie verändern die beschriebene klassische Verarbeitung noch nicht: Nur die bisherigen Text-/Erstellungsereignisse erscheinen als bearbeitbare SCM-Ereignisse; erweiterte Transportdaten werden ohne Fehler wieder freigegeben. Im Abschnitt **Ereignis-Migration** der Remote-Übersicht erkennst du, ob die GitHub-App für diese spätere Erweiterung bereits vollständig konfiguriert ist.
+
 ## Schritt-für-Schritt-Anleitung
 
 ### 1. Anfrage in GitHub schreiben

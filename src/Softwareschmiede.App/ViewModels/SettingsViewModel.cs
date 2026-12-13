@@ -115,6 +115,9 @@ public sealed class SettingsViewModel : ViewModelBase, IDisposable
     private string _observationModeHintText = ObservationModeNeutralHint;
     private bool _isObservationModeWarning;
     private string _gitHubAppSetupStatusText = "Die GitHub-App-Einrichtung wurde noch nicht geprüft.";
+    private string _gitHubAppMigrationSummaryText = "Die Migrationsdiagnose wurde noch nicht geladen.";
+    private string _gitHubAppMigrationManualText = string.Empty;
+    private bool _isGitHubAppMigrationManualVisible;
     private DatabasePathModeOption? _selectedDatabasePathMode = DatabasePathModeOption.ForMode(DatabasePathMode.Automatic);
     private string? _customDatabasePath;
     private string? _effectiveDatabasePath;
@@ -555,6 +558,30 @@ public sealed class SettingsViewModel : ViewModelBase, IDisposable
         private set => SetProperty(ref _gitHubAppSetupStatusText, value);
     }
 
+    /// <summary>Flache, benutzerlesbare Ereignisdiagnose der GitHub-App-Migration.</summary>
+    public ObservableCollection<SettingsGitHubAppMigrationItem> GitHubAppMigrationEventItems { get; } = [];
+
+    /// <summary>Zusammenfassung, ob die GitHub-App für den erweiterten Ereignisempfang migriert ist.</summary>
+    public string GitHubAppMigrationSummaryText
+    {
+        get => _gitHubAppMigrationSummaryText;
+        private set => SetProperty(ref _gitHubAppMigrationSummaryText, value);
+    }
+
+    /// <summary>Manueller Migrationsweg in nummerierten Schritten.</summary>
+    public string GitHubAppMigrationManualText
+    {
+        get => _gitHubAppMigrationManualText;
+        private set => SetProperty(ref _gitHubAppMigrationManualText, value);
+    }
+
+    /// <summary>Ob der Migrationsweg und die Detaildiagnose angezeigt werden sollen.</summary>
+    public bool IsGitHubAppMigrationManualVisible
+    {
+        get => _isGitHubAppMigrationManualVisible;
+        private set => SetProperty(ref _isGitHubAppMigrationManualVisible, value);
+    }
+
     /// <summary>Wartezeit in Minuten zwischen dem erkannten Referenz-Schluss und dem automatischen Beenden der Aufgabe.</summary>
     public string ScmTaskCompletionWaitMinutes
     {
@@ -831,6 +858,7 @@ public sealed class SettingsViewModel : ViewModelBase, IDisposable
                     ? "Auf dem Status-Server ist noch keine GitHub-App eingerichtet."
                     : "Die GitHub-App-Anbindung auf dem Status-Server ist unvollständig.";
             UpdateObservationModeHint();
+            await RefreshGitHubAppMigrationDiagnosticsAsync(ct);
             return;
         }
 
@@ -841,7 +869,60 @@ public sealed class SettingsViewModel : ViewModelBase, IDisposable
         IsGitHubAppSetupIncomplete = false;
         GitHubAppSetupStatusText = result.ErrorMessage
             ?? "Der Einrichtungsstatus der GitHub-App kann derzeit nicht abgefragt werden.";
+        GitHubAppMigrationEventItems.Clear();
+        GitHubAppMigrationSummaryText = "Die Migrationsdiagnose kann ohne Einrichtungsstatus nicht geladen werden.";
+        GitHubAppMigrationManualText = string.Empty;
+        IsGitHubAppMigrationManualVisible = false;
         UpdateObservationModeHint();
+    }
+
+    private async Task RefreshGitHubAppMigrationDiagnosticsAsync(CancellationToken ct)
+    {
+        if (_gitHubAppAdminService is null)
+            return;
+
+        var result = await _gitHubAppAdminService.GetMigrationDiagnosticsAsync(ct);
+        GitHubAppMigrationEventItems.Clear();
+        if (!result.Success || result.Value is null)
+        {
+            GitHubAppMigrationSummaryText = result.ErrorMessage
+                ?? "Die Migrationsdiagnose der GitHub-App kann derzeit nicht abgefragt werden.";
+            GitHubAppMigrationManualText = string.Empty;
+            IsGitHubAppMigrationManualVisible = false;
+            return;
+        }
+
+        var diagnostics = result.Value;
+        foreach (var connection in diagnostics.Connections)
+            foreach (var eventType in connection.EventTypes)
+                GitHubAppMigrationEventItems.Add(new SettingsGitHubAppMigrationItem(
+                    connection.Name,
+                    eventType.EventType,
+                    eventType.CanDeliver,
+                    eventType.MissingRequirements));
+
+        if (diagnostics.Connections.Length == 0)
+        {
+            GitHubAppMigrationSummaryText = "Ohne serverseitige GitHub-App-Anbindung kann keine Ereignismigration geprüft werden.";
+            GitHubAppMigrationManualText = string.Empty;
+            IsGitHubAppMigrationManualVisible = false;
+            return;
+        }
+
+        var requiresMigration = diagnostics.Connections.Any(connection => connection.RequiresMigration);
+        var metadataErrors = diagnostics.Connections
+            .Where(connection => !string.IsNullOrWhiteSpace(connection.MetadataError))
+            .Select(connection => $"{connection.Name}: {connection.MetadataError}")
+            .ToArray();
+        GitHubAppMigrationSummaryText = requiresMigration
+            ? "Die GitHub-App ist noch nicht für alle erweiterten Ereignisse migriert. Die fehlenden Berechtigungen und Webhook-Abonnements sind unten aufgeführt."
+                + (metadataErrors.Length == 0 ? string.Empty : " Metadatenhinweis: " + string.Join(" ", metadataErrors))
+            : "Die GitHub-App ist für alle erweiterten Ereignisse migriert und kann sie zustellen.";
+
+        GitHubAppMigrationManualText = string.Join(
+            Environment.NewLine,
+            diagnostics.ManualSteps.Select((step, index) => $"{index + 1}. {step}"));
+        IsGitHubAppMigrationManualVisible = requiresMigration;
     }
 
     private async Task LoadAsync(CancellationToken ct)

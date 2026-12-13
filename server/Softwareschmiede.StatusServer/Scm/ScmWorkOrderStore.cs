@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
+using Softwareschmiede.Domain.Enums;
 using Softwareschmiede.Domain.ValueObjects;
 using Softwareschmiede.StatusServer.Data;
 
@@ -59,9 +60,11 @@ public sealed class ScmWorkOrderStore
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(providerInstallationKey);
         ArgumentNullException.ThrowIfNull(observation);
-        return providerInstallationKey.Trim()
-            + "/" + observation.ContentKey
-            + "/" + observation.Revision.ToUniversalTime().ToString("O", System.Globalization.CultureInfo.InvariantCulture);
+        var versionedIdentity = observation.ContentKind == ScmContentKind.State && observation.NormalizedEvent is not null
+            ? observation.EventKey
+            : observation.ContentKey
+                + "/" + observation.Revision.ToUniversalTime().ToString("O", System.Globalization.CultureInfo.InvariantCulture);
+        return providerInstallationKey.Trim() + "/" + versionedIdentity;
     }
 
     /// <summary>Berechnet die gestufte Retry-Verzögerung inklusive begrenztem Jitter.</summary>
@@ -180,22 +183,53 @@ public sealed class ScmWorkOrderStore
     public Task<ScmWorkOrder?> GetByIdAsync(Guid id, CancellationToken cancellationToken = default)
         => _db.ScmWorkOrders.AsNoTracking().FirstOrDefaultAsync(o => o.Id == id, cancellationToken);
 
+    /// <summary>Listet die aktuell fälligen, nicht aktiv reservierten Aufträge des ursprünglichen
+    /// Ereignisvertrags in Erstellungsreihenfolge.</summary>
+    /// <param name="maxCount">Die maximale Anzahl zurückgegebener Aufträge.</param>
+    /// <param name="cancellationToken">Abbruchtoken.</param>
+    /// <returns>Die abholbaren Aufträge ohne Änderungsverfolgung.</returns>
+    public Task<IReadOnlyList<ScmWorkOrder>> ListAvailableAsync(int maxCount, CancellationToken cancellationToken = default)
+        => ListAvailableCoreAsync(maxCount, restrictToLegacyEventContract: false, cancellationToken);
+
     /// <summary>Listet die aktuell fälligen, nicht aktiv reservierten Aufträge in Erstellungsreihenfolge.
     /// Die Abfrage nutzt den vorhandenen Status/Fälligkeitsindex und bleibt bei Leerabrufen eine
     /// einzelne begrenzte Indexabfrage ohne weitere Ressourcen.</summary>
     /// <param name="maxCount">Die maximale Anzahl zurückgegebener Aufträge.</param>
+    /// <param name="includeExtendedEventContract">Ob der Aufrufer den erweiterten Ereignisdatenvertrag 2 deklariert.</param>
     /// <param name="cancellationToken">Abbruchtoken.</param>
     /// <returns>Die abholbaren Aufträge ohne Änderungsverfolgung.</returns>
-    public async Task<IReadOnlyList<ScmWorkOrder>> ListAvailableAsync(int maxCount, CancellationToken cancellationToken = default)
+    public Task<IReadOnlyList<ScmWorkOrder>> ListAvailableForEventContractAsync(
+        int maxCount,
+        bool includeExtendedEventContract,
+        CancellationToken cancellationToken = default)
+        => ListAvailableCoreAsync(maxCount, restrictToLegacyEventContract: !includeExtendedEventContract, cancellationToken);
+
+    private async Task<IReadOnlyList<ScmWorkOrder>> ListAvailableCoreAsync(
+        int maxCount,
+        bool restrictToLegacyEventContract,
+        CancellationToken cancellationToken)
     {
         if (maxCount <= 0)
             throw new ArgumentOutOfRangeException(nameof(maxCount), "Die maximale Anzahl muss positiv sein.");
 
         var now = _timeProvider.GetUtcNow();
-        return await _db.ScmWorkOrders.AsNoTracking()
+        var query = _db.ScmWorkOrders.AsNoTracking()
             .Where(o =>
                 (o.Status == ScmWorkOrderStatus.Pending && (o.NextAttemptUtc == null || o.NextAttemptUtc <= now))
-                || (o.Status == ScmWorkOrderStatus.Running && (o.LeaseUntilUtc == null || o.LeaseUntilUtc <= now)))
+                || (o.Status == ScmWorkOrderStatus.Running && (o.LeaseUntilUtc == null || o.LeaseUntilUtc <= now)));
+        if (restrictToLegacyEventContract)
+        {
+            // Clients ohne deklarierte Vertragsfähigkeit 2 erhalten ausschließlich die drei
+            // ursprünglichen Kombinationen. Dadurch können unbekannte neue Ereignisarten in
+            // einem Mischstand niemals versehentlich als klassische Textbeobachtungen fehlgedeutet
+            // werden; sie bleiben für neuere Clients bzw. die spätere Aufbereitung erhalten.
+            query = query.Where(o =>
+                o.EventType == "issues.opened"
+                || o.EventType == "issue_comment.created"
+                || o.EventType == "pull_request.opened");
+        }
+
+        return await query
             .OrderBy(o => o.CreatedUtc)
             .Take(maxCount)
             .ToListAsync(cancellationToken)

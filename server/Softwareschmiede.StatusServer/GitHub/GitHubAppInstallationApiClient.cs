@@ -28,6 +28,53 @@ public sealed class GitHubAppInstallationApiClient
         _authService = authService;
     }
 
+    /// <summary>Lädt die öffentlichen Registrierungsmetadaten der verwalteten GitHub App
+    /// (Slug, Berechtigungen und abonnierte Webhook-Ereignisse) mit App-JWT.</summary>
+    /// <param name="connectionId">Die serverseitige Anbindungs-Id.</param>
+    /// <param name="cancellationToken">Abbruchtoken.</param>
+    /// <returns>Die nicht geheimen App-Registrierungsmetadaten.</returns>
+    public async Task<GitHubApiAppMetadata> GetAppMetadataAsync(
+        Guid connectionId,
+        CancellationToken cancellationToken = default)
+    {
+        var jwt = await _authService.CreateAppJwtAsync(connectionId, cancellationToken).ConfigureAwait(false);
+        using var request = new HttpRequestMessage(HttpMethod.Get, "app");
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", jwt);
+        request.Headers.Accept.ParseAdd("application/vnd.github+json");
+
+        using var response = await _httpClient.SendAsync(request, cancellationToken).ConfigureAwait(false);
+        var body = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+        if (!response.IsSuccessStatusCode)
+        {
+            throw new GitHubAppInstallationApiException(
+                $"GitHub lehnte das Lesen der App-Registrierungsmetadaten mit HTTP {(int)response.StatusCode} ab.",
+                response.StatusCode);
+        }
+
+        using var document = JsonDocument.Parse(body);
+        var root = document.RootElement;
+        var permissions = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        if (root.TryGetProperty("permissions", out var permissionsElement) && permissionsElement.ValueKind == JsonValueKind.Object)
+        {
+            foreach (var permission in permissionsElement.EnumerateObject())
+                if (permission.Value.ValueKind == JsonValueKind.String)
+                    permissions[permission.Name] = permission.Value.GetString() ?? string.Empty;
+        }
+
+        var events = new List<string>();
+        if (root.TryGetProperty("events", out var eventsElement) && eventsElement.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var eventElement in eventsElement.EnumerateArray())
+                if (eventElement.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(eventElement.GetString()))
+                    events.Add(eventElement.GetString()!);
+        }
+
+        var slug = root.TryGetProperty("slug", out var slugElement) && slugElement.ValueKind == JsonValueKind.String
+            ? slugElement.GetString()
+            : null;
+        return new GitHubApiAppMetadata(slug, permissions, events);
+    }
+
     /// <summary>Listet alle Installationen einer verwalteten GitHub App (paginiert, ohne Repositories).</summary>
     /// <param name="connectionId">Die serverseitige Anbindungs-Id.</param>
     /// <param name="cancellationToken">Abbruchtoken.</param>
@@ -160,6 +207,15 @@ public sealed class GitHubAppInstallationApiClient
         }
     }
 }
+
+/// <summary>Öffentliche Registrierungsmetadaten einer verwalteten GitHub App.</summary>
+/// <param name="Slug">Der URL-Slug der App, sofern GitHub ihn zurückliefert.</param>
+/// <param name="Permissions">Registrierte Berechtigungen mit Zugriffsstufe (read/write/admin).</param>
+/// <param name="Events">In der Registrierung abonnierte Webhook-Ereignisnamen.</param>
+public sealed record GitHubApiAppMetadata(
+    string? Slug,
+    IReadOnlyDictionary<string, string> Permissions,
+    IReadOnlyList<string> Events);
 
 /// <summary>Eine von der GitHub-App-API gemeldete Installation (ohne Repositories).</summary>
 /// <param name="InstallationId">Die numerische GitHub-Installations-Id.</param>
