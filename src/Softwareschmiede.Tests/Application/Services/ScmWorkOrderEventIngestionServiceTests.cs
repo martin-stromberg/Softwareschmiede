@@ -243,6 +243,115 @@ public sealed class ScmWorkOrderEventIngestionServiceTests
         result.ProcessingError.Should().Contain("nicht eindeutig zugeordnet");
     }
 
+    /// <summary>Reconciliation-Überlappungsfall: Ein während der smarten Phase durable aufgenommenes
+    /// Ereignis (vertraglich pull-kompatibler EventKey der drei klassischen Textkombinationen) wird
+    /// nach dem Rückwechsel nicht klassisch erneut verarbeitet — der Auftrag endet als abgeschlossene
+    /// Dedup-Entscheidung ohne Kernereignis, Aufgabe oder erneute Referenzauflösung.</summary>
+    [Fact]
+    public async Task IngestAsync_ShouldNotReprocess_WhenEventWasSmartIngested()
+    {
+        await using var fixture = new ScmDispatchFixture();
+        await fixture.InitializeAsync();
+        fixture.ConfigureIssue(7);
+        using var scope = fixture.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<SoftwareschmiedeDbContext>();
+        await AddLocalRepositoryAsync(db, fixture);
+        var order = CreateOrder(fixture, "$Softwareschmiede bitte umsetzen");
+        await AddSmartIngestedEventAsync(db, order.Event.EventKey, "delivery-overlap");
+        var sut = scope.ServiceProvider.GetRequiredService<ScmWorkOrderEventIngestionService>();
+
+        var result = await sut.IngestAsync(order, TestContext.Current.CancellationToken);
+
+        result.Kind.Should().Be(ScmWorkOrderIngestionKind.Offered);
+        result.EventId.Should().BeNull("das smart verarbeitete Ereignis erzeugt kein klassisches Kernereignis");
+        result.ProcessingError.Should().BeNull("die Dedup-Entscheidung ist eine erfolgreiche, abgeschlossene Transportentscheidung");
+        (await db.ScmIncomingEvents.CountAsync(TestContext.Current.CancellationToken)).Should().Be(0);
+        (await db.WorkItems.CountAsync(TestContext.Current.CancellationToken)).Should().Be(0,
+            "keine erneute klassische Verarbeitung — insbesondere keine Aufgabenerstellung");
+        fixture.Git.As<IScmEventSource>().Verify(x => x.ReadIssueAsync(It.IsAny<ScmEventReference>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    /// <summary>Die Webhook-Zustellungs-Id ist eine eigenständige exakte Schutzmarke: Trägt der
+    /// klassische Auftrag ein normalisiertes Ereignis mit bereits smart aufgenommener Zustellungs-Id,
+    /// wird auch dann nicht erneut verarbeitet, wenn der transportierte EventKey abweicht.</summary>
+    [Fact]
+    public async Task IngestAsync_ShouldNotReprocess_WhenDeliveryIdMatchesSmartIngestedEvent()
+    {
+        await using var fixture = new ScmDispatchFixture();
+        await fixture.InitializeAsync();
+        fixture.ConfigureIssue(7);
+        using var scope = fixture.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<SoftwareschmiedeDbContext>();
+        await AddLocalRepositoryAsync(db, fixture);
+        var order = CreateOrder(fixture, "$Softwareschmiede bitte umsetzen");
+        var normalized = CreateNormalizedEventForOrder(order, "abweichender-key", "delivery-1");
+        order = order with { Event = order.Event with { NormalizedEvent = normalized } };
+        await AddSmartIngestedEventAsync(db, "smart-key-abweichend", "delivery-1");
+        var sut = scope.ServiceProvider.GetRequiredService<ScmWorkOrderEventIngestionService>();
+
+        var result = await sut.IngestAsync(order, TestContext.Current.CancellationToken);
+
+        result.EventId.Should().BeNull();
+        result.ProcessingError.Should().BeNull();
+        (await db.ScmIncomingEvents.CountAsync(TestContext.Current.CancellationToken)).Should().Be(0);
+        (await db.WorkItems.CountAsync(TestContext.Current.CancellationToken)).Should().Be(0);
+    }
+
+    /// <summary>Keine Unterdrückung nicht verarbeiteter Ereignisse: Liegen im projektbezogenen
+    /// Speicher nur ANDERE smart verarbeitete Ereignisse (das vorliegende wurde z. B. von der
+    /// Absender-Policy verworfen oder das Projekt existierte damals nicht), wird der klassische
+    /// Auftrag vollständig normal verarbeitet.</summary>
+    [Fact]
+    public async Task IngestAsync_ShouldProcessNormally_WhenEventWasNotSmartIngested()
+    {
+        await using var fixture = new ScmDispatchFixture();
+        await fixture.InitializeAsync();
+        fixture.ConfigureIssue(7);
+        using var scope = fixture.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<SoftwareschmiedeDbContext>();
+        await AddLocalRepositoryAsync(db, fixture);
+        var order = CreateOrder(fixture, "$Softwareschmiede bitte umsetzen");
+        await AddSmartIngestedEventAsync(db, "ein-anderes-smart-verarbeitetes-ereignis", "delivery-anders");
+        var sut = scope.ServiceProvider.GetRequiredService<ScmWorkOrderEventIngestionService>();
+
+        var result = await sut.IngestAsync(order, TestContext.Current.CancellationToken);
+
+        result.Kind.Should().Be(ScmWorkOrderIngestionKind.Offered);
+        result.EventId.Should().NotBeNull("nicht smart verarbeitete Ereignisse dürfen nicht unterdrückt werden");
+        (await db.WorkItems.CountAsync(x => x.IssueReference != null && x.IssueReference.IssueNumber == 7, TestContext.Current.CancellationToken)).Should().Be(1);
+    }
+
+    private static ScmNormalizedEvent CreateNormalizedEventForOrder(ScmWorkOrderDto order, string eventKey, string deliveryId)
+    {
+        var repository = new ScmNormalizedRepository("R_node", "42", "owner/repo", "main",
+            new ScmEventActor("U_owner", "7", "owner", "User"));
+        return new ScmNormalizedEvent(
+            1, eventKey, 5, deliveryId, order.EventType, "issueOpened", null, null, null, null, null,
+            repository, "inst-1", new ScmEventActor("U_owner", "7", "owner", "User"),
+            new ScmNormalizedReference("issue", 7, "I_7", "https://x", "t"),
+            DateTimeOffset.UtcNow, null, null, null, null, null, "Rumpf", "{}", false, "sha", null, null, null);
+    }
+
+    private static async Task AddSmartIngestedEventAsync(SoftwareschmiedeDbContext db, string eventKey, string deliveryId)
+    {
+        var projectId = await db.GitRepositories.Select(x => x.ProjectId).FirstAsync(TestContext.Current.CancellationToken);
+        db.ProjectOrchestrationEvents.Add(new ProjectOrchestrationEvent
+        {
+            Id = Guid.NewGuid(),
+            ProjectId = projectId,
+            LocalSequence = 1,
+            ServerSequence = 5,
+            EventKey = eventKey,
+            EventType = "issues.opened",
+            Kind = "issueOpened",
+            DeliveryId = deliveryId,
+            NormalizedPayload = "{}",
+            OccurredUtc = DateTimeOffset.UtcNow,
+            IngestedUtc = DateTimeOffset.UtcNow,
+        });
+        await db.SaveChangesAsync(TestContext.Current.CancellationToken);
+    }
+
     private static async Task AddSecondLocalRepositoryAsync(SoftwareschmiedeDbContext db, ScmDispatchFixture fixture)
     {
         var project = new Project { Id = Guid.NewGuid(), Name = "Zweitprojekt" };

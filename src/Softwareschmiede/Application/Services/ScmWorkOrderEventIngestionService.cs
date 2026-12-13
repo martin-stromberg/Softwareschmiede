@@ -98,6 +98,36 @@ public sealed class ScmWorkOrderEventIngestionService(
         if (existingEventId is not null)
             return new ScmWorkOrderIngestionResult(ScmWorkOrderIngestionKind.Offered, existingEventId);
 
+        // Neuverarbeitungsschutz über die smarte Event-/Zustellungsmarke: Ereignisse, die bereits
+        // smart durable aufgenommen wurden, dürfen beim Zurückschalten nicht klassisch erneut
+        // verarbeitet werden (Reconciliation-Überlappungsfall: Der serverseitige Abgleich erzeugt
+        // den klassischen Arbeitsauftrag für einen Zustandsübergang aus der smarten Phase
+        // möglicherweise erst nach dem Rückwechsel). Die Prüfung ist bewusst eine exakte
+        // Ereignisidentität — über den vertraglich pull-kompatiblen EventKey der drei klassischen
+        // Textkombinationen sowie über die Webhook-Zustellungs-Id — und keine reine
+        // Sequenzbereichs-Unterdrückung unterhalb der Strommarke: Ereignisse, die smart
+        // NICHT verarbeitet hat (Absender-Policy-Verwerfung, damals nicht vorhandenes Projekt,
+        // Fehler vor dem durablen Commit), stehen nicht im projektbezogenen Speicher und müssen
+        // klassisch nachverarbeitet werden dürfen. Wie die Kern-Deduplizierung hängt auch diese
+        // Entscheidung nicht von der Verfügbarkeit der Repository-/Referenzauflösung ab.
+        var smartEventKeyMatch = await db.ProjectOrchestrationEvents.AsNoTracking()
+            .Where(x => x.EventKey == observation.EventKey)
+            .Select(x => (Guid?)x.Id)
+            .FirstOrDefaultAsync(ct);
+        var deliveryId = observation.NormalizedEvent?.DeliveryId;
+        var smartDeliveryMatch = string.IsNullOrEmpty(deliveryId)
+            ? null
+            : await db.ProjectOrchestrationEvents.AsNoTracking()
+                .Where(x => x.DeliveryId == deliveryId)
+                .Select(x => (Guid?)x.Id)
+                .FirstOrDefaultAsync(ct);
+        if (smartEventKeyMatch is not null || smartDeliveryMatch is not null)
+        {
+            logger.LogDebug("SCM-Arbeitsauftrag {OrderId} wurde bereits smart verarbeitet (Ereignis {SmartEventId}) und wird klassisch nicht erneut verarbeitet.",
+                order.OrderId, smartEventKeyMatch ?? smartDeliveryMatch);
+            return new ScmWorkOrderIngestionResult(ScmWorkOrderIngestionKind.Offered, null);
+        }
+
         var accountMode = await settings.GetScmAccountModeAsync(ct);
         var triggerKeyword = await settings.GetScmTriggerKeywordAsync(ct);
         var delayKeyword = await settings.GetScmDelayKeywordAsync(ct);

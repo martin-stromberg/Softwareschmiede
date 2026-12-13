@@ -16,7 +16,7 @@ Kommando:
 SOFTWARESCHMIEDE_SKIP_CONPTY_TESTS=1 dotnet test src/Softwareschmiede.Tests/Softwareschmiede.Tests.csproj --filter "Category!=OsInterface"
 ```
 
-Ergebnis: **3424 erfolgreich, 0 fehlgeschlagen, 3 übersprungen**.
+Ergebnis: **3429 erfolgreich, 0 fehlgeschlagen, 3 übersprungen** (Korrekturrunde 1; zuvor 3424/0/3).
 
 Abgedeckt sind dabei insbesondere:
 
@@ -30,6 +30,21 @@ Abgedeckt sind dabei insbesondere:
 - Drain-/Recovery-Verhalten mit `RedeliveryUncertaintyMarker`,
 - 64-KiB-UTF-8-Promptvalidierung,
 - Settings-ViewModel-Sichtbarkeit, Teilpersistenzvermeidung und Anzeigetext „Abschluss findet statt“.
+
+### Korrekturrunde 1 (Abnahme `acceptance-schritt-7.1.md`)
+
+Beide Abweichungen der unabhängigen Abnahme wurden codebasiert behoben und testbelegt:
+
+**Abweichung 1 — versteckter Monitoringschalter steuerte den smarten Pull still mit:**
+Der frühe Rücksprung auf `GetScmMonitoringEnabledAsync` wurde aus `ScmSmartWorkOrderPullService.RunOnceAsync` entfernt; der Verarbeitungsmodus ist jetzt tatsächlich die alleinige Steuerung des smarten Consumer-Pulls (damit trifft der bestehende ViewModel-Kommentar zu `IsClassicExecutionOptionsVisible` jetzt zu — die Korrektur besteht in der Angleichung des Verhaltens an die dokumentierte Zusage). Testbeleg: `SmartWorkOrderPullServiceTests.RunOnceAsync_ShouldPull_WhenClassicMonitoringSwitchIsDisabled` — bei deaktiviertem klassischem Monitoringschalter wird dennoch gezogen, verarbeitet und `Completed` gemeldet.
+
+**Abweichung 2 — fehlender Neuverarbeitungsschutz für den klassischen Work-Order-Eingang:**
+`ScmWorkOrderEventIngestionService.IngestAsync` prüft jetzt vor jeder klassischen Verarbeitung die exakte Ereignisidentität gegen die deduplizierende Persistenz der smarten Orchestrierung (`ProjectOrchestrationEvents`): (a) EventKey-Gleichheit — für die drei klassischen Textkombinationen ist der serverseitig normalisierte EventKey vertraglich exakt der pull-kompatible Schlüssel, den der klassische Pfad berechnet — und (b) Gleichheit der Webhook-Zustellungs-Id (`X-GitHub-Delivery`), soweit der klassische Auftrag ein normalisiertes Ereignis trägt. Ein positiver Abgleich endet als abgeschlossene Dedup-Entscheidung (`Offered` ohne Kernereignis und ohne Fehlerdiagnose), der serverseitige Auftrag wird damit `Completed` gemeldet, ohne dass Aufgabe, Kernereignis oder Referenzauflösung erneut entstehen. Bewusst KEINE reine Sequenzbereichs-Unterdrückung unterhalb der Stream-Watermark: Ereignisse, die smart nicht verarbeitet hat (Absender-Policy-Verwerfung, damals nicht vorhandenes Projekt, Fehler vor dem durablen Commit), stehen nicht im projektbezogenen Speicher und dürfen nach dem Rückwechsel nicht unterdrückt werden — eine monotone Bereichssperre würde genau diese Lücken fälschlich mit sperren. Die Prüfung hängt wie die bestehende Kern-Deduplizierung nicht von der Providerverfügbarkeit ab. Testbelege:
+- `IngestAsync_ShouldNotReprocess_WhenEventWasSmartIngested` (Überlappungsfall: Reconciliation-Auftrag für während der smarten Phase verarbeitetes Ereignis — kein Kernereignis, keine Aufgabe, keine erneute Auflösung),
+- `IngestAsync_ShouldNotReprocess_WhenDeliveryIdMatchesSmartIngestedEvent` (Zustellungs-Id als eigenständige exakte Marke, selbst bei abweichendem transportiertem EventKey),
+- `IngestAsync_ShouldProcessNormally_WhenEventWasNotSmartIngested` (keine Unterdrückung nicht verarbeiteter Ereignisse: nur ANDERE smart verarbeitete Ereignisse im Speicher — Aufgabe entsteht normal).
+
+Die stabile Lane wurde nach beiden Korrekturen vollständig erneut ausgeführt (siehe oben, 3429/0/3).
 
 ### Konsolidierter FlaUI-E2E-Test
 

@@ -42,11 +42,11 @@ public sealed class ScmSmartWorkOrderPullService(
             return;
         }
 
-        if (!await settings.GetScmMonitoringEnabledAsync(ct))
-        {
-            return;
-        }
-
+        // Der klassische Schalter „Aufgaben automatisch starten" (ScmMonitoringEnabled) ist eine
+        // untergeordnete Option der klassischen Überwachung und im smarten Modus vollständig
+        // ausgeblendet. Er darf den smarten Pfad niemals beeinflussen: Der Verarbeitungsmodus
+        // ist die alleinige Steuerung — ein ausgeblendeter Schalter, der die Orchestrierung
+        // still und ohne sichtbaren Fehlerzustand stoppt, wäre ein nicht korrigierbarer Totlauf.
         var runtimeStatus = scope.ServiceProvider.GetRequiredService<SmartOrchestrationRuntimeStatus>();
         var connection = await ResolveConnectionAsync(settings, ct);
         if (connection is null)

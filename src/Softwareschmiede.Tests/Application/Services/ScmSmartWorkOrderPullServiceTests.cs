@@ -404,6 +404,32 @@ public sealed class SmartWorkOrderPullServiceTests
         snapshot.SinceUtc.Should().NotBeNull();
     }
 
+    /// <summary>Der klassische, im smarten Modus ausgeblendete Schalter „Aufgaben automatisch
+    /// starten" darf den smarten Pull nicht beeinflussen: Der Verarbeitungsmodus ist die alleinige
+    /// Steuerung — ein vor dem Wechsel deaktivierter Monitoringschalter erzeugt keinen Totlauf.</summary>
+    [Fact]
+    public async Task RunOnceAsync_ShouldPull_WhenClassicMonitoringSwitchIsDisabled()
+    {
+        await using var fixture = new Fixture();
+        await fixture.ConfigureSettingsAsync();
+        using (var scope = fixture.Provider.CreateScope())
+        {
+            var settings = scope.ServiceProvider.GetRequiredService<AppSettingService>();
+            await settings.SetBoolSettingAsync(AppSettingService.ScmMonitoringEnabledKey, false, TestContext.Current.CancellationToken);
+        }
+        var harness = new SmartPullApiHarness();
+        var order = CreateOrder(CreateNormalizedEvent());
+        harness.Add(order);
+        var sut = CreateService(fixture, harness);
+
+        await sut.RunOnceAsync(TestContext.Current.CancellationToken);
+
+        harness.PendingRequestCount.Should().BeGreaterThan(0,
+            "der ausgeblendete klassische Monitoringschalter darf den smarten Pfad nicht still stoppen");
+        harness.Completions.Should().ContainSingle(x => x.OrderId == order.OrderId
+            && x.Status == ScmWorkOrderCompletionKind.Completed);
+    }
+
     /// <summary>Im klassischen Verarbeitungsmodus bleibt der smarte Pull vollständig inaktiv —
     /// der klassische Modus bleibt dann der einzige Verarbeitungspfad.</summary>
     [Fact]
