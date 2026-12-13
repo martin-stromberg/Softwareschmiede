@@ -15,15 +15,15 @@ Hinweis: Dieser Lauf wird innerhalb eines bereits gestarteten Lifecycle-Subagent
 | [x] | 5a | Offene Punkte prüfen | `plan.md` |
 | [x] | 5b | Plan gegen Anforderung und Testbedarf prüfen | `plan-check.md` |
 | [x] | 5c | Planungscommit | – |
-| [ ] | 6 | Implementierung | Codeänderungen |
-| [ ] | 7 | Plan-Review | `review.md` |
-| [ ] | 8 | Usability-Review | `review-usability.md` |
-| [ ] | 9 | Code-Review | `review-code.md` |
-| [ ] | 9b | Lizenzprüfung der Abhängigkeiten | `license-check.md` |
-| [ ] | 10 | Tests ausführen | `test-results.md` |
-| [ ] | – | Iteration oder Abschluss entscheiden | – |
-| [ ] | 12 | Dokumentation erstellen | `docs/help/` |
-| [ ] | 12b | README aktualisieren | `README.md` |
-| [ ] | 12c | Release Notes aktualisieren | `docs/RELEASE_NOTES.md` |
-| [ ] | – | Feature-Verzeichnis löschen | – |
-| [ ] | – | Commit durchführen | – |
+| [x] | 6 | Implementierung | Codeänderungen |
+| [x] | 7 | Plan-Review | `review.md` |
+| [x] | 8 | Usability-Review (Nicht-anwendbar-Begründung) | `review-usability.md` |
+| [x] | 9 | Code-Review | `review-code.md` |
+| [x] | 9b | Lizenzprüfung der Abhängigkeiten | `license-check.md` |
+| [x] | 10 | Tests ausführen | `test-results.md` |
+| [x] | – | Iteration oder Abschluss entscheiden — Abschluss mit dokumentierten Einschränkungen (keine Akzeptanzentscheidung durch den Agenten) | `review.md` |
+| [x] | 12 | Dokumentation — nicht erforderlich: rein interne maschinelle Schnittstelle ohne Anwenderoberfläche | – |
+| [x] | 12b | README — nicht erforderlich (kein anwendersichtbares Feature) | – |
+| [x] | 12c | Release Notes — nicht erforderlich (interner Teilschritt, siehe Schritt 4-Präzedenz) | – |
+| [ ] | – | Feature-Verzeichnis löschen — obliegt der Akzeptanzentscheidung (Parent) | – |
+| [x] | – | Commit durchführen | – |

@@ -110,6 +110,15 @@ public sealed class SoftwareschmiedeDbContext : DbContext
     /// <summary>Projektbezogene Audit-Einträge der Orchestrierung.</summary>
     public DbSet<ProjectOrchestrationAuditEntry> ProjectOrchestrationAuditEntries => Set<ProjectOrchestrationAuditEntry>();
 
+    /// <summary>Serverseitige Hashes sessiongebundener MCP-Bearer-Tokens.</summary>
+    public DbSet<OrchestrationMcpToken> OrchestrationMcpTokens => Set<OrchestrationMcpToken>();
+
+    /// <summary>Durable Idempotenzdatensätze mutierender MCP-Werkzeugaufrufe.</summary>
+    public DbSet<OrchestrationMcpIdempotentRequest> OrchestrationMcpIdempotentRequests => Set<OrchestrationMcpIdempotentRequest>();
+
+    /// <summary>Einmalige Bestätigungskennungen der MCP-Sicherheitsschranke.</summary>
+    public DbSet<OrchestrationMcpConfirmation> OrchestrationMcpConfirmations => Set<OrchestrationMcpConfirmation>();
+
     /// <inheritdoc/>
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -143,6 +152,7 @@ public sealed class SoftwareschmiedeDbContext : DbContext
             e.Property(p => p.CreatedAt).HasConversion(UnixMillisConverter);
             e.Property(p => p.OrchestrationSessionId).HasMaxLength(128);
             e.Property(p => p.OrchestrationPaused).HasDefaultValue(false);
+            e.Property(p => p.OrchestrationPausedUntilUtc).HasConversion(NullableUnixMillisConverter);
             e.HasMany(p => p.Repositories)
                 .WithOne(r => r.Project)
                 .HasForeignKey(r => r.ProjectId)
@@ -663,6 +673,74 @@ public sealed class SoftwareschmiedeDbContext : DbContext
             e.HasIndex(x => x.CanonicalRepositoryAddress);
             e.HasIndex(x => x.TimestampUtc);
             e.HasIndex(x => x.BatchId);
+            e.HasOne(x => x.Project)
+                .WithMany()
+                .HasForeignKey(x => x.ProjectId)
+                .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        // OrchestrationMcpToken (nur Hash, niemals Klartext-Token)
+        modelBuilder.Entity<OrchestrationMcpToken>(e =>
+        {
+            e.HasKey(x => x.Id);
+            e.Property(x => x.SessionId)
+                .IsRequired()
+                .HasMaxLength(128);
+            e.Property(x => x.TokenHash)
+                .IsRequired()
+                .HasMaxLength(64);
+            e.Property(x => x.CreatedUtc).HasConversion(UnixMillisConverter);
+            e.Property(x => x.RevokedUtc).HasConversion(NullableUnixMillisConverter);
+            e.HasIndex(x => x.TokenHash).IsUnique();
+            e.HasIndex(x => new { x.ProjectId, x.SessionId, x.RevokedUtc });
+            e.HasOne(x => x.Project)
+                .WithMany()
+                .HasForeignKey(x => x.ProjectId)
+                .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        // OrchestrationMcpIdempotentRequest
+        modelBuilder.Entity<OrchestrationMcpIdempotentRequest>(e =>
+        {
+            e.HasKey(x => x.Id);
+            e.Property(x => x.SessionId)
+                .IsRequired()
+                .HasMaxLength(128);
+            e.Property(x => x.ToolName)
+                .IsRequired()
+                .HasMaxLength(200);
+            e.Property(x => x.RequestId)
+                .IsRequired()
+                .HasMaxLength(128);
+            e.Property(x => x.CanonicalPayload)
+                .IsRequired();
+            e.Property(x => x.ResponseJson)
+                .IsRequired();
+            e.Property(x => x.CreatedUtc).HasConversion(UnixMillisConverter);
+            e.HasIndex(x => new { x.ProjectId, x.SessionId, x.ToolName, x.RequestId }).IsUnique();
+            e.HasOne(x => x.Project)
+                .WithMany()
+                .HasForeignKey(x => x.ProjectId)
+                .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        // OrchestrationMcpConfirmation
+        modelBuilder.Entity<OrchestrationMcpConfirmation>(e =>
+        {
+            e.HasKey(x => x.Id);
+            e.Property(x => x.SessionId)
+                .IsRequired()
+                .HasMaxLength(128);
+            e.Property(x => x.ToolName)
+                .IsRequired()
+                .HasMaxLength(200);
+            e.Property(x => x.ActionPayloadHash)
+                .IsRequired()
+                .HasMaxLength(64);
+            e.Property(x => x.CreatedUtc).HasConversion(UnixMillisConverter);
+            e.Property(x => x.ExpiresUtc).HasConversion(UnixMillisConverter);
+            e.Property(x => x.ConsumedUtc).HasConversion(NullableUnixMillisConverter);
+            e.HasIndex(x => new { x.ProjectId, x.SessionId, x.WorkItemId, x.ExpiresUtc });
             e.HasOne(x => x.Project)
                 .WithMany()
                 .HasForeignKey(x => x.ProjectId)

@@ -17,6 +17,7 @@ using Softwareschmiede.Domain.Interfaces;
 using Softwareschmiede.Domain.Options;
 using Softwareschmiede.Infrastructure.Acp;
 using Softwareschmiede.Infrastructure.Data;
+using Softwareschmiede.Infrastructure.Orchestration.Mcp;
 using Softwareschmiede.Infrastructure.Plugins;
 using Softwareschmiede.Infrastructure.Services;
 using Softwareschmiede.Infrastructure.Services.Updates;
@@ -281,6 +282,10 @@ public sealed partial class App : System.Windows.Application
         services.AddScoped<ProjectOrchestrationService>();
         services.AddScoped<ProjectOrchestrationEventStore>();
         services.AddScoped<ProjectOrchestrationAuditService>();
+        services.AddScoped<OrchestrationMcpToolService>();
+        services.AddScoped<IOrchestrationExecutionGateway, OrchestrationExecutionGateway>();
+        services.AddSingleton<OrchestrationMcpServer>();
+        services.AddSingleton<IOrchestrationMcpServer>(sp => sp.GetRequiredService<OrchestrationMcpServer>());
         services.AddScoped<LogService>();
         services.AddScoped<RepositoryStartScriptService>();
         services.AddScoped<RepositoryInitializationService>();
