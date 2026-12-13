@@ -54,9 +54,15 @@ Die verbindlichen Anforderungen aus `requirement.md` und `plan.md` werden erfül
 ## Hinweise / Risiken
 
 - Die reale Copilot-CLI-Kette ist umgebungsgesteuert (`SWS_RUN_REAL_COPILOT_ORCHESTRATION_CERTIFICATION=1`)
-  und im Sandbox-Lauf übersprungen; der Beleg der realen Kette ruht auf den Schritt-1/5-Zertifizierungen
-  und dem echten MCP-Loopback-Test. Vor produktiver Freigabe der internen Aktivierung sollte der reale
-  Lauf einmal auf einer Referenzmaschine mit Modellkontingent ausgeführt werden.
+  und im regulären Sandbox-Lauf übersprungen. **Nachholung der Abnahme-Runde 1 (2026-12-13): Der reale
+  Lauf wurde auf dieser Maschine mit der zertifizierten Copilot CLI 1.0.125 erfolgreich ausgeführt**
+  — maschinell auswertbarer, tokenfreier Report: `evidence/realchain-report.json` (11/11 Prüfpunkte
+  bestanden, Laufzeit der Kette ca. 19 s). Der Nachweis umfasst jetzt auch die **negative
+  Werkzeugprüfung in derselben realen Kette**: `tools/list` des realen Servers exponiert exakt die
+  11 Vertragswerkzeuge und sonst nichts; ein verbotenes/nicht existierendes Werkzeug (`shell_exec`)
+  wird mit NOT_FOUND abgelehnt und die Ablehnung ist durable auditiert; die Agent-Profil-Allowlist
+  und die MCP-Konfiguration der realen Session enthalten exakt die Vertragsmenge; die durable
+  Audit-Spur enthält keinen erfolgreichen Aufruf außerhalb des Vertrags.
 - Der Smart-Consumer-Pull nutzt Consumer-Art `SmartOrchestration`; erst mit der serverseitigen
   Bereitstellung der smarten Arbeitsaufträge (Stufe 1 der Issue-Strategie) entsteht der produktive
   Endnutzen.

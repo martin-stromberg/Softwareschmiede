@@ -93,10 +93,38 @@ manuelle Aktionen (Pause ist anschließend wirksam).
 Ende-zu-Ende-Nachweis mit der realen zertifizierten Copilot CLI: Ereigniseingang → durable
 Speicher → Batch-Zustellung → Turn-Ende-Quittierung → mindestens ein Vertragswerkzeug-Aufruf
 (durable Audit-Spur) → persistierte SessionId. Der Test ist wegen Modellverbrauch über
-`SWS_RUN_REAL_COPILOT_ORCHESTRATION_CERTIFICATION=1` aktivierbar und Teil der OS-interface-Lane;
-im Sandbox-Lauf korrekt übersprungen (kein Modellkontingent in dieser Umgebung aktiviert).
+`SWS_RUN_REAL_COPILOT_ORCHESTRATION_CERTIFICATION=1` aktivierbar und Teil der OS-interface-Lane.
 Das zertifizierte Fundament selbst ist durch die Schritt-1/5-Nachweise (39 bzw. 18 Prüfpunkte
 gegen Copilot CLI 1.0.125) belegt.
+
+**Realer Lauf erfolgreich ausgeführt (2026-12-13, Nachholung der Abnahme-Runde 1):**
+`dotnet test --filter "FullyQualifiedName~RealCopilotOrchestrationChainTests"` mit
+`SWS_RUN_REAL_COPILOT_ORCHESTRATION_CERTIFICATION=1` — **1 bestanden, 0 Fehler** gegen die
+authentifizierte native Copilot CLI 1.0.125 (per `copilot --version` im Lauf verifiziert).
+Maschinell auswertbarer, tokenfreier Report: `evidence/realchain-report.json` — **11/11
+Prüfpunkte bestanden**, darunter die in Runde 1 geforderte negative Werkzeugprüfung in der
+realen Kette:
+
+| Prüfpunkt | Ergebnis |
+|---|---|
+| `cli-version-certified` | native copilot.exe meldet exakt 1.0.125 |
+| `event-ingested-durable` | Ereignis durable + nicht-dupliziert aufgenommen |
+| `batch-delivered-and-completed` | Batch als ein Prompt zugestellt, Turn-Ende-quittiert, abgeschlossen |
+| `session-id-persisted` | SessionId am Projekt persistiert |
+| `contract-tool-call-audited` | ≥ 1 Vertragswerkzeug-Aufruf der realen Session in der durable Audit-Spur |
+| `tools-list-exact-contract-surface` | tools/list des realen Servers = exakt die 11 Vertragswerkzeuge, sonst nichts |
+| `forbidden-tool-rejected` | verbotenes/nicht existierendes Werkzeug `shell_exec` mit NOT_FOUND als Fehler abgelehnt |
+| `forbidden-tool-rejection-audited` | Ablehnung durable auditiert (Outcome=Error, ErrorCode=NOT_FOUND) |
+| `no-successful-noncontract-tool-effect` | kein erfolgreicher Aufruf außerhalb der Vertragsmenge in der Audit-Spur |
+| `agent-profile-allowlist-exact` | Agent-Profil-Allowlist der realen Session = exakt die 11 CLI-Vertragswerkzeuge |
+| `mcp-config-tools-exact` | MCP-Konfiguration filtert exakt auf die Vertragswerkzeuge |
+
+Methodik der negativen Prüfung: Der Probe-Zugang nutzt ein eigenes, anschließend widerrufenes
+Token auf **demselben realen Server und Projekt** der laufenden Orchestrierungs-Session — die
+serverseitige Werkzeugoberfläche ist tokenunabhängig identisch mit der der Session. Die
+CLI-seitige Oberfläche wird über die real geschriebenen Session-Dateien (Agent-Profil-Frontmatter
+und `mcp-config.json` im geschützten Sessionroot) belegt; die tatsächliche Nutzung der Session
+über die durable Audit-Spur (kein erfolgreicher Aufruf außerhalb des Vertrags).
 
 ### Bereits vorhandene, für diesen Schritt zentrale Bestandstests
 
