@@ -117,6 +117,17 @@ public sealed class AppSettingService
     /// <summary>Schlüssel für den Kontomodus der SCM-Ereignisüberwachung (<see cref="ScmAccountMode"/>-Wert als Zahl gespeichert).</summary>
     public const string ScmAccountModeKey = "scm.monitoring.accountmode";
 
+    /// <summary>Schlüssel für die interne, noch nicht UI-exponierte Aktivierung der smarten
+    /// Orchestrierung (Schritt 6; der öffentliche Modus-Schalter folgt in Schritt 7).
+    /// Standard: <see langword="false"/> — der klassische Modus bleibt unverändert.</summary>
+    public const string SmartOrchestrationInternalEnabledKey = "scm.orchestration.smart.internal.enabled";
+
+    /// <summary>Schlüssel für den verifizierten Bot-Login der eigenen GitHub-App
+    /// (<c>&lt;app-slug&gt;[bot]</c>) als Verifizierungskontext der Absenderprüfung.
+    /// Interner, nicht UI-exponierter Wert aus den Installations-/App-Metadaten; leer bedeutet,
+    /// dass die Eigene-App-Regel der Absenderprüfung nicht erfüllbar ist (fail-closed).</summary>
+    public const string SmartOrchestrationAppBotLoginKey = "scm.orchestration.smart.appbotlogin";
+
     /// <summary>Schlüssel für den Beobachtungsmodus der SCM-Ereignisse (<see cref="ScmObservationMode"/>-Wert als Zahl gespeichert).</summary>
     public const string ScmObservationModeKey = "scm.observation.mode";
 
@@ -275,6 +286,28 @@ public sealed class AppSettingService
     /// <returns><see langword="true"/>, wenn die Analyse kommentiert werden soll.</returns>
     public async Task<bool> GetScmIssuePreparationCommentEnabledAsync(CancellationToken ct = default)
         => await GetBoolSettingAsync(ScmIssuePreparationCommentEnabledKey, ct) ?? true;
+
+    /// <summary>Ermittelt, ob die interne smarte Orchestrierung aktiviert ist
+    /// (<see cref="SmartOrchestrationInternalEnabledKey"/>). Standard: <see langword="false"/>.</summary>
+    /// <param name="ct">Abbruchtoken.</param>
+    public async Task<bool> GetSmartOrchestrationInternalEnabledAsync(CancellationToken ct = default)
+        => await GetBoolSettingAsync(SmartOrchestrationInternalEnabledKey, ct) ?? false;
+
+    /// <summary>Setzt die interne smarte Orchestrierungs-Aktivierung (nicht UI-exponiert).</summary>
+    public Task SetSmartOrchestrationInternalEnabledAsync(bool enabled, CancellationToken ct = default)
+        => SetBoolSettingAsync(SmartOrchestrationInternalEnabledKey, enabled, ct);
+
+    /// <summary>Liest den verifizierten Bot-Login der eigenen GitHub-App
+    /// (<see cref="SmartOrchestrationAppBotLoginKey"/>); <see langword="null"/>, wenn nicht gesetzt.</summary>
+    public async Task<string?> GetSmartOrchestrationAppBotLoginAsync(CancellationToken ct = default)
+    {
+        var value = await GetSettingAsync(SmartOrchestrationAppBotLoginKey, ct);
+        return string.IsNullOrWhiteSpace(value) ? null : value.Trim();
+    }
+
+    /// <summary>Speichert den verifizierten Bot-Login der eigenen GitHub-App (nicht UI-exponiert).</summary>
+    public Task SetSmartOrchestrationAppBotLoginAsync(string? login, CancellationToken ct = default)
+        => SetSettingAsync(SmartOrchestrationAppBotLoginKey, login, ct);
 
     /// <summary>Bildet den Einstellungsschlüssel der projektbezogenen Backmerge-Freigabe.</summary>
     /// <param name="projectId">Die Projekt-ID.</param>
