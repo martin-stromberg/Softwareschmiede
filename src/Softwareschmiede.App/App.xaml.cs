@@ -104,6 +104,13 @@ public sealed partial class App : System.Windows.Application
 
             var promptTemplatesService = scope.ServiceProvider.GetRequiredService<PromptTemplateService>();
             await promptTemplatesService.EnsureInitialPromptTemplatesAsync();
+
+            // Idempotenter Backfill der kanonischen Repository-Schlüssel samt Konfliktmarkierung
+            // bewusst NACH MigrateAsync: Die Spalten existieren erst nach der Schema-Migration.
+            // Der Backfill ist nie zerstörerisch — Altbestände mit Mehrfachzuordnungen werden
+            // sichtbar markiert statt die Migration scheitern zu lassen.
+            var uniquenessService = scope.ServiceProvider.GetRequiredService<RepositoryUniquenessService>();
+            await uniquenessService.EnsureCanonicalAddressesAsync();
         }
 
         // Re-Arm persistierter zeitgesteuerter Prompts bewusst NACH MigrateAsync: Bei einem Update,
@@ -267,7 +274,13 @@ public sealed partial class App : System.Windows.Application
         services.AddScoped<TodoService>();
         services.AddScoped<WorkItemService>();
         services.AddScoped<IActiveWorkItemsService>(sp => sp.GetRequiredService<WorkItemService>());
+        services.AddScoped<RepositoryCanonicalizer>();
+        services.AddScoped<RepositoryUniquenessService>();
         services.AddScoped<ProjectService>();
+        services.AddScoped<OrchestrationPromptService>();
+        services.AddScoped<ProjectOrchestrationService>();
+        services.AddScoped<ProjectOrchestrationEventStore>();
+        services.AddScoped<ProjectOrchestrationAuditService>();
         services.AddScoped<LogService>();
         services.AddScoped<RepositoryStartScriptService>();
         services.AddScoped<RepositoryInitializationService>();

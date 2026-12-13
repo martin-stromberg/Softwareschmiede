@@ -101,6 +101,15 @@ public sealed class SoftwareschmiedeDbContext : DbContext
     /// <summary>Instanzübergreifende Aufgabenleases.</summary>
     public DbSet<ScmTaskLease> ScmTaskLeases => Set<ScmTaskLease>();
 
+    /// <summary>Globale Orchestrierungs-Prompt-Datensätze.</summary>
+    public DbSet<OrchestrationPrompt> OrchestrationPrompts => Set<OrchestrationPrompt>();
+
+    /// <summary>Projektbezogener durabler Ereignisspeicher der Orchestrierung.</summary>
+    public DbSet<ProjectOrchestrationEvent> ProjectOrchestrationEvents => Set<ProjectOrchestrationEvent>();
+
+    /// <summary>Projektbezogene Audit-Einträge der Orchestrierung.</summary>
+    public DbSet<ProjectOrchestrationAuditEntry> ProjectOrchestrationAuditEntries => Set<ProjectOrchestrationAuditEntry>();
+
     /// <inheritdoc/>
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -132,6 +141,8 @@ public sealed class SoftwareschmiedeDbContext : DbContext
             e.Property(p => p.Status).HasConversion<string>();
             // DateTimeOffset als Unix-Millisekunden (long) speichern, damit SQLite ORDER BY funktioniert.
             e.Property(p => p.CreatedAt).HasConversion(UnixMillisConverter);
+            e.Property(p => p.OrchestrationSessionId).HasMaxLength(128);
+            e.Property(p => p.OrchestrationPaused).HasDefaultValue(false);
             e.HasMany(p => p.Repositories)
                 .WithOne(r => r.Project)
                 .HasForeignKey(r => r.ProjectId)
@@ -150,6 +161,18 @@ public sealed class SoftwareschmiedeDbContext : DbContext
                 .HasMaxLength(255);
             e.Property(r => r.IssuePreparationEnabled)
                 .HasDefaultValue(false);
+            e.Property(r => r.CanonicalAddress)
+                .HasMaxLength(1024);
+            e.Property(r => r.UniquenessConflict)
+                .HasDefaultValue(false);
+            // Datenbankseitige Eindeutigkeit der kanonischen Repository-Adresse. Der gefilterte
+            // Unique-Index nimmt konfliktmarkierte Altbestandszeilen aus, damit historische
+            // Mehrfachzuordnungen die Migration nicht sprengen; neue Duplikate werden zusätzlich
+            // anwendungsseitig über alle Zeilen (inkl. konfliktmarkierter) abgelehnt.
+            e.HasIndex(r => r.CanonicalAddress)
+                .IsUnique()
+                .HasFilter("[CanonicalAddress] IS NOT NULL AND [UniquenessConflict] = 0")
+                .HasDatabaseName("UX_GitRepositories_CanonicalAddress");
             e.HasOne(r => r.StartConfiguration)
                 .WithOne(c => c.GitRepository)
                 .HasForeignKey<RepositoryStartConfiguration>(c => c.GitRepositoryId)
@@ -554,6 +577,96 @@ public sealed class SoftwareschmiedeDbContext : DbContext
             e.HasIndex(dc => dc.CacheKey).IsUnique();
             e.HasIndex(dc => dc.DiffResultId).IsUnique();
             e.HasIndex(dc => dc.ExpiresAt);
+        });
+
+        // OrchestrationPrompt (globaler Orchestrierungs-Prompt nach dem PromptTemplate-Muster)
+        modelBuilder.Entity<OrchestrationPrompt>(e =>
+        {
+            e.HasKey(x => x.Id);
+            e.Property(x => x.Key)
+                .IsRequired()
+                .HasMaxLength(200);
+            e.HasIndex(x => x.Key).IsUnique();
+            e.Property(x => x.PromptText)
+                .IsRequired();
+            e.Property(x => x.TextSha256)
+                .HasMaxLength(64);
+            e.Property(x => x.UpdatedUtc).HasConversion(UnixMillisConverter);
+        });
+
+        // ProjectOrchestrationEvent (projektbezogener durabler Ereignisspeicher)
+        modelBuilder.Entity<ProjectOrchestrationEvent>(e =>
+        {
+            e.HasKey(x => x.Id);
+            e.Property(x => x.EventKey)
+                .IsRequired()
+                .HasMaxLength(700);
+            e.Property(x => x.EventType)
+                .IsRequired()
+                .HasMaxLength(200);
+            e.Property(x => x.Kind)
+                .IsRequired()
+                .HasMaxLength(100);
+            e.Property(x => x.DeliveryId)
+                .HasMaxLength(128);
+            e.Property(x => x.NormalizedPayload)
+                .IsRequired();
+            e.Property(x => x.RawPayloadSha256)
+                .HasMaxLength(64);
+            e.Property(x => x.Status).HasConversion<string>();
+            e.Property(x => x.OccurredUtc).HasConversion(UnixMillisConverter);
+            e.Property(x => x.IngestedUtc).HasConversion(UnixMillisConverter);
+            e.Property(x => x.DeliveredUtc).HasConversion(NullableUnixMillisConverter);
+            e.Property(x => x.CompletedUtc).HasConversion(NullableUnixMillisConverter);
+            // Die lokale Zustellsequenz ist je Projekt strikt monoton und lückenlos; der Unique-Index
+            // ist der datenbankseitige Rückhalt der Vergabe in derselben SQLite-Transaktion.
+            e.HasIndex(x => new { x.ProjectId, x.LocalSequence }).IsUnique();
+            e.HasIndex(x => new { x.ProjectId, x.EventKey }).IsUnique();
+            e.HasIndex(x => x.BatchId);
+            e.HasIndex(x => new { x.ProjectId, x.Status });
+            e.HasOne(x => x.Project)
+                .WithMany()
+                .HasForeignKey(x => x.ProjectId)
+                .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        // ProjectOrchestrationAuditEntry (projektbezogenes Audit)
+        modelBuilder.Entity<ProjectOrchestrationAuditEntry>(e =>
+        {
+            e.HasKey(x => x.Id);
+            e.Property(x => x.CanonicalRepositoryAddress)
+                .IsRequired()
+                .HasMaxLength(1024);
+            e.Property(x => x.RepositoryNodeId)
+                .HasMaxLength(200);
+            e.Property(x => x.SessionId)
+                .HasMaxLength(128);
+            e.Property(x => x.CliRunId)
+                .HasMaxLength(128);
+            e.Property(x => x.ToolName)
+                .IsRequired()
+                .HasMaxLength(200);
+            e.Property(x => x.RequestId)
+                .HasMaxLength(128);
+            e.Property(x => x.ConfirmationId)
+                .HasMaxLength(128);
+            e.Property(x => x.Outcome)
+                .IsRequired()
+                .HasMaxLength(100);
+            e.Property(x => x.ErrorCode)
+                .HasMaxLength(100);
+            e.Property(x => x.CorrelationId)
+                .IsRequired()
+                .HasMaxLength(128);
+            e.Property(x => x.TimestampUtc).HasConversion(UnixMillisConverter);
+            e.HasIndex(x => x.ProjectId);
+            e.HasIndex(x => x.CanonicalRepositoryAddress);
+            e.HasIndex(x => x.TimestampUtc);
+            e.HasIndex(x => x.BatchId);
+            e.HasOne(x => x.Project)
+                .WithMany()
+                .HasForeignKey(x => x.ProjectId)
+                .OnDelete(DeleteBehavior.Cascade);
         });
 
         PinLegacySchemaNames(modelBuilder);

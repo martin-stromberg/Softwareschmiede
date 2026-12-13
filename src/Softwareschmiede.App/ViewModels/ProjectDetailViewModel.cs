@@ -105,6 +105,16 @@ public sealed class ProjectDetailViewModel : ViewModelBase, IDisposable
         private set => SetProperty(ref _errorMessage, value);
     }
 
+    private string? _repositoryConflictWarning;
+
+    /// <summary>Sichtbarer Warnhinweis auf unaufgelöste Mehrfachzuordnungen von Repositories
+    /// dieses Projekts aus Altbeständen; <see langword="null"/>, wenn kein Konflikt besteht.</summary>
+    public string? RepositoryConflictWarning
+    {
+        get => _repositoryConflictWarning;
+        private set => SetProperty(ref _repositoryConflictWarning, value);
+    }
+
     /// <summary>Liste der Aufgaben des Projekts.</summary>
     public ObservableCollection<WorkItem> WorkItems { get; } = new();
 
@@ -328,6 +338,9 @@ public sealed class ProjectDetailViewModel : ViewModelBase, IDisposable
     /// <summary>Öffnet das Repository im Browser.</summary>
     public ICommand OpenRepositoryCommand { get; }
 
+    /// <summary>Entfernt die Zuordnung des ausgewählten Repositories zu diesem Projekt (Konfliktauflösung).</summary>
+    public ICommand RemoveRepositoryAssignmentCommand { get; }
+
     /// <summary>Öffnet den Dialog zur nachträglichen Bearbeitung des Arbeitsverzeichnisses des zugewiesenen Repositories.</summary>
     public ICommand WorkingDirectoryEditCommand { get; }
 
@@ -381,6 +394,7 @@ public sealed class ProjectDetailViewModel : ViewModelBase, IDisposable
         FilterCommand = new RelayCommand(() => IsFilterOverlayVisible = !IsFilterOverlayVisible);
         AssignRepositoryCommand = new AsyncRelayCommand(AssignRepositoryAsync, () => _projectId != Guid.Empty);
         OpenRepositoryCommand = new RelayCommand(OpenRepository, () => _selectedRepository != null);
+        RemoveRepositoryAssignmentCommand = new AsyncRelayCommand(RemoveRepositoryAssignmentAsync, () => _selectedRepository != null);
         WorkingDirectoryEditCommand = new AsyncRelayCommand(WorkingDirectoryEditAsync, () => _selectedRepository != null);
         EditSourceBranchCommand = new AsyncRelayCommand(EditSourceBranchAsync, () => _selectedRepository != null);
         SaveSourceBranchCommand = new AsyncRelayCommand(SaveSourceBranchAsync, () => _isEditingSourceBranch);
@@ -416,6 +430,7 @@ public sealed class ProjectDetailViewModel : ViewModelBase, IDisposable
                 ProjectName = Project.Name;
                 ProjectDescription = Project.Description;
                 SelectedRepository = Project.Repositories.FirstOrDefault();
+                RepositoryConflictWarning = BuildRepositoryConflictWarning(Project);
             }
 
             // Die Backmerge-Option ist nicht kritisch: Steht der Einstellungsdienst nicht zur
@@ -453,6 +468,24 @@ public sealed class ProjectDetailViewModel : ViewModelBase, IDisposable
         {
             IsLoading = false;
         }
+    }
+
+    /// <summary>Baut den verständlichen Konflikthinweis für Repositories des Projekts mit
+    /// unaufgelöster Mehrfachzuordnung. Der Hinweis benennt die betroffenen Repositories und den
+    /// Auflösungsweg; bis zur Auflösung gelten sie als nicht eindeutig zugeordnet.</summary>
+    private static string? BuildRepositoryConflictWarning(Project project)
+    {
+        var conflicted = project.Repositories.Where(r => r.UniquenessConflict).ToList();
+        if (conflicted.Count == 0)
+        {
+            return null;
+        }
+
+        var names = string.Join(", ", conflicted.Select(r => $"'{r.RepositoryName}'"));
+        return $"Mehrfachzuordnung aus einem älteren Datenbestand: {(conflicted.Count == 1 ? "Das Repository" : "Die Repositories")} {names} "
+               + $"{(conflicted.Count == 1 ? "ist" : "sind")} zusätzlich mindestens einem anderen Projekt zugeordnet und "
+               + "bis zur Auflösung nicht eindeutig zugeordnet — SCM-Ereignisse dieser Repositories werden nicht verarbeitet. "
+               + "Lösen Sie den Konflikt, indem Sie die Zuordnung in allen bis auf ein Projekt entfernen.";
     }
 
     private async Task CreateWorkItemAsync(CancellationToken ct)
@@ -620,6 +653,37 @@ public sealed class ProjectDetailViewModel : ViewModelBase, IDisposable
         catch (Exception ex)
         {
             _logger.LogError(ex, "Fehler beim Öffnen der Repository-URL.");
+            SetError(ex);
+        }
+    }
+
+    /// <summary>Entfernt die Zuordnung des ausgewählten Repositories zu diesem Projekt nach
+    /// Rückbestätigung. Dies ist der Auflösungsweg für Mehrfachzuordnungs-Konflikte: Nach dem
+    /// Entfernen wird die Konfliktmarkierung service-seitig neu bewertet.</summary>
+    private async Task RemoveRepositoryAssignmentAsync(CancellationToken ct)
+    {
+        if (_selectedRepository == null)
+            return;
+
+        var repository = _selectedRepository;
+        if (!_dialogService.ConfirmDialog(
+                $"Soll die Zuordnung des Repositorys '{repository.RepositoryName}' zu diesem Projekt wirklich entfernt werden? Das Repository selbst bleibt bestehen.",
+                "Zuordnung entfernen"))
+            return;
+
+        try
+        {
+            await _projectService.RemoveRepositoryAsync(repository.Id, ct);
+            if (!_disposed && !ct.IsCancellationRequested)
+                await LoadAsync(ct);
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Fehler beim Entfernen der Repository-Zuordnung {RepositoryId}.", repository.Id);
             SetError(ex);
         }
     }

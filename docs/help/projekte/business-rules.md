@@ -128,3 +128,15 @@
 - Benutzer kann sofort mit der Eingabe beginnen, ohne zuerst ein Textfeld anklicken zu müssen
 
 **Umsetzung:** `ProjectDetailView.xaml.cs` im `Loaded` Event-Handler wird `ProjectNameTextBox.Focus()` aufgerufen
+
+## Repository-Eindeutigkeit
+
+**Beschreibung:** Ein Repository kann nur einem einzigen Projekt zugeordnet sein — geprüft über die kanonisierte Adresse, nicht die rohe Eingabe.
+
+**Verhalten:**
+- Schreibweisen wie `https://github.com/owner/repo.git`, `git@github.com:owner/repo.git` und `owner/repo` sind dieselbe Adresse; Groß-/Kleinschreibung ist unerheblich.
+- Doppelte Zuordnungen werden bei Anlage, Suggestion und Import mit verständlicher Meldung abgelehnt — auch wenn die bestehende Zuordnung zu einem archivierten Projekt gehört.
+- Historische Mehrfachzuordnungen aus Altbeständen werden beim Anwendungsstart kanonisiert und als sichtbarer Konflikt in der Projektdetailansicht erklärt; sie nehmen bis zur Auflösung nicht an der SCM-Ereignisverarbeitung teil.
+- Auflösung über „Zuordnung entfernen": Sobald nur noch eine Zuordnung besteht, gilt sie automatisch wieder als eindeutig.
+
+Details: [Repository-Eindeutigkeit und Orchestrierungs-Datenhaltung](repository-eindeutigkeit.md)

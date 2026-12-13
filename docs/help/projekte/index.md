@@ -8,6 +8,7 @@ Projekte sind die zentrale Organisationseinheit der Softwareschmiede. Jedes Proj
 - [Ablauf für Anwender](ablauf-anwender.md)
 - [Technischer Ablauf](ablauf-technisch.md)
 - [Repository-Suggestions](repository-suggestions.md)
+- [Repository-Eindeutigkeit und Orchestrierungs-Datenhaltung](repository-eindeutigkeit.md)
 - [Repository-Auswahl-Dialog](dialog-repository-auswahl.md)
 - [Dialog „Arbeitsverzeichnis bearbeiten"](dialog-arbeitsverzeichnis-bearbeiten.md)
 - [Basis-Branch-Konfiguration](basis-branch-konfiguration.md)
