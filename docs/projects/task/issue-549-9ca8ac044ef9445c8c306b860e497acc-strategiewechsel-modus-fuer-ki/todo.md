@@ -16,7 +16,7 @@ Issue: #549
 - [x] Planungscommit erstellt
 - [x] Entwicklungsschritte-Tracking angelegt (`steps.md`, `status.html`)
 - [x] Entwicklungsschleife abgeschlossen
-- [ ] Abschluss geprüft und aufgeräumt
+- [x] Abschluss geprüft und aufgeräumt
 - [ ] Abschlusscommit erstellt
 
 ## Entwicklungsschleife
@@ -30,6 +30,10 @@ Issue: #549
 - [x] Schritt 7: Verarbeitungsmodus-Schalter — abgenommen in Runde 2 (`acceptance-schritt-7.md`, Runde 1 mit 2 Abweichungen archiviert in `acceptance-schritt-7.1.md`), Merge-Commit `80f2a95f`; fail-closed Gating, Drain „Abschluss findet statt", Neuverarbeitungsschutz über exakte Event-/Delivery-Marken, FlaUI-E2E mit 3 Screenshots; stabile Lane 3429/0/3, IntegrationTests 474/474.
 - [x] Schritt 8: Projekt-UI — abgenommen in Runde 2 (`acceptance-schritt-8.md`, Runde 1 mit 1 Abweichung archiviert in `acceptance-schritt-8.1.md`), Merge-Commit `f066961a`; Session-Einsicht, Zwischenprompts mit FIFO, Projektprompt, Pause, Audit-Einsicht, FlaUI-E2E mit 7 Screenshots; stabile Lane 3436/0/3. Prüfvermerk für Schritt 9: erweiterter FlaUI-E2E (64-KiB-Ablehnung Zwischenprompt) muss dort einmal real grün laufen (Umgebungsblocker gesperrte Desktopsitzung).
 - [x] Schritt 9: End-to-End-Härtung — abgenommen in Runde 1 (`acceptance-schritt-9.md`), Merge-Commit `3fddf18f`; Retention (90/30/30/7 Tage) app- und serverseitig retentionfest inkl. Marker-Backfill, COPILOT_HOME-Löschung nur nach durablem Abschluss, Nicht-Ziel-Architekturtests, FlaUI-E2E final real grün (1/1) mit 7 Screenshots; stabile Lane 3446/0/3, StatusServer 292/292, IntegrationTests 474/474.
+
+## Nachbereitung Merge origin/staging
+
+- Merge `9ce5e9bb`: Snapshot-Unions (App/StatusServer), Doku-Unions; semantische Nacharbeiten: ScmConsumerSequences-Backfill per COALESCE gehärtet (Upgrade-Sicherheit), Statistik-Migrationstest-Seeds modellunabhaengig als rohe SQL-Inserts mit realistischem EventJson, eindeutige EventStreamKeys in Catalog-Testseeds. Post-Merge-Verifikation: Build 0 Fehler, stabile Lane 3484/0/3, StatusServer 576/0/4, IntegrationTests 477/477. Tracking-Nachzug: Schritt-5-Status in steps.md.
 
 ## Hinweise
 
