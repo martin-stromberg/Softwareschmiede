@@ -120,6 +120,9 @@ public sealed class CopilotOrchestrationAgentBackend : IOrchestrationAgentBacken
             await inner.PromptAsync(SessionId, prompt, ct).ConfigureAwait(false);
         }
 
+        public IReadOnlyList<OrchestratedAcpUpdateObservation> DrainUpdates()
+            => inner.DrainUpdates();
+
         public async ValueTask DisposeAsync()
         {
             await inner.TerminateAsync().ConfigureAwait(false);

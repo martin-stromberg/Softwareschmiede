@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Text.Json;
 using Softwareschmiede.Application.Services;
 using Softwareschmiede.Infrastructure.Orchestration;
 
@@ -54,6 +55,12 @@ internal sealed class FakeOrchestrationAgentBackend : IOrchestrationAgentBackend
     /// <summary>Scriptbares Prompt-Verhalten: wird je Prompt mit dem Sitzungskontext aufgerufen.
     /// Ausnahmen simulieren Kommunikations-/Zustellfehler. <see langword="null"/> = sofortiges Turn-Ende.</summary>
     public Func<FakePromptContext, Task>? PromptHandler { get; set; }
+
+    /// <summary>Ob das Fake nach jedem quittierten Prompt eine kurze synthetische Agentenmeldung
+    /// als beobachtetes ACP-Update erzeugt (für Verlaufs-/UI-Tests).</summary>
+    public bool EmitAgentResponseUpdates { get; set; }
+
+    private readonly ConcurrentQueue<OrchestratedAcpUpdateObservation> _updates = [];
 
     /// <summary>Kontext eines eintreffenden Prompts für das scriptbare Verhalten.</summary>
     /// <param name="SessionId">Die ACP-SessionId.</param>
@@ -120,6 +127,30 @@ internal sealed class FakeOrchestrationAgentBackend : IOrchestrationAgentBackend
             {
                 await handler(new FakePromptContext(SessionId, prompt, _launch));
             }
+
+            if (_backend.EmitAgentResponseUpdates)
+            {
+                _backend._updates.Enqueue(new OrchestratedAcpUpdateObservation(
+                    SessionId,
+                    "agent_message_chunk",
+                    CreateTextUpdate("agent_message_chunk", "Test-Agent hat den Prompt verarbeitet."),
+                    IsReplay: false,
+                    DateTimeOffset.UtcNow));
+            }
+        }
+
+        public IReadOnlyList<OrchestratedAcpUpdateObservation> DrainUpdates()
+        {
+            var drained = new List<OrchestratedAcpUpdateObservation>();
+            while (_backend._updates.TryDequeue(out var update))
+                drained.Add(update);
+            return drained;
+        }
+
+        private static JsonElement CreateTextUpdate(string kind, string text)
+        {
+            using var document = JsonDocument.Parse("{\"sessionUpdate\":" + JsonSerializer.Serialize(kind) + ",\"content\":{\"type\":\"text\",\"text\":" + JsonSerializer.Serialize(text) + "}}");
+            return document.RootElement.Clone();
         }
 
         public ValueTask DisposeAsync()

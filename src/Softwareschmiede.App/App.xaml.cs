@@ -297,6 +297,8 @@ public sealed partial class App : System.Windows.Application
         services.AddScoped<ProjectOrchestrationService>();
         services.AddScoped<ProjectOrchestrationEventStore>();
         services.AddScoped<ProjectOrchestrationAuditService>();
+        services.AddScoped<ProjectOrchestrationInsightService>();
+        services.AddScoped<ProjectOrchestrationUserPromptService>();
         services.AddScoped<OrchestrationMcpToolService>();
         services.AddScoped<IOrchestrationExecutionGateway, OrchestrationExecutionGateway>();
         services.AddSingleton<OrchestrationMcpServer>();
@@ -438,9 +440,18 @@ public sealed partial class App : System.Windows.Application
         services.AddScoped<ScmProcessingModeService>();
         services.AddSingleton<SmartOrchestrationRuntimeStatus>();
         services.AddSingleton<IOrchestrationPluginCertificationService, OrchestrationPluginCertificationService>();
-        services.AddSingleton<IOrchestrationAgentBackend>(sp => new CopilotOrchestrationAgentBackend(
-            sp.GetRequiredService<IOrchestrationMcpServer>(),
-            sp.GetRequiredService<ILogger<CopilotOrchestrationAgentBackend>>()));
+        services.AddSingleton<IOrchestrationAgentBackend>(sp =>
+        {
+            // Ausschließlich im explizit instrumentierten E2E-Testmodus wird der externe
+            // Agentenprozess durch den prozesslosen Aufzeichnungs-Agenten ersetzt. Produktiv
+            // oder ohne expliziten Aufzeichnungspfad bleibt Copilot das einzige Backend.
+            var recordingPath = Environment.GetEnvironmentVariable("SOFTWARESCHMIEDE_TEST_ORCHESTRATION_LOG");
+            if (TestModeDetector.IsTestMode() && !string.IsNullOrWhiteSpace(recordingPath))
+                return new RecordingOrchestrationAgentBackend(recordingPath);
+            return new CopilotOrchestrationAgentBackend(
+                sp.GetRequiredService<IOrchestrationMcpServer>(),
+                sp.GetRequiredService<ILogger<CopilotOrchestrationAgentBackend>>());
+        });
         services.AddSingleton<ProjectOrchestrationSessionManager>();
         services.AddSingleton<ScmSmartWorkOrderPullService>();
         services.AddHostedService(sp => sp.GetRequiredService<ScmSmartWorkOrderPullService>());

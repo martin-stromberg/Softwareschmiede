@@ -37,6 +37,12 @@ public interface IOrchestrationAgentSession : IAsyncDisposable
     /// des Agenten-Turns zurück. Ein Kommunikations- oder Prozessfehler wird als Ausnahme
     /// signalisiert — die Zustellung gilt dann als nicht quittiert.</summary>
     Task SendPromptAndWaitTurnEndAsync(string prompt, CancellationToken ct);
+
+    /// <summary>Entnimmt alle seit der letzten Entnahme beobachteten ACP-Session-Updates.
+    /// Die methode ist bewusst destruktiv lesend: Der Orchestrierungshost persistiert die
+    /// kuratierten Updates durable und verhindert so sowohl Verlust als auch doppelte
+    /// Verlaufsübernahme. Updates aus einem <c>session/load</c>-Replay tragen ihre Markierung.</summary>
+    IReadOnlyList<OrchestratedAcpUpdateObservation> DrainUpdates();
 }
 
 /// <summary>Plugin-/testseitig austauschbare Fabrik isolierter Orchestrierungs-Agentenprozesse.</summary>

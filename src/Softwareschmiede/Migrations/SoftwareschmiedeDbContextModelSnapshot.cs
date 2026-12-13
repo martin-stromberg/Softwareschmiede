@@ -15,7 +15,7 @@ partial class SoftwareschmiedeDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261213114509_AddScmProcessingMode";
+    public override string LastMigrationId => "20261213141534_AddProjectOrchestrationUiState";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -1039,6 +1039,87 @@ partial class SoftwareschmiedeDbContextModelSnapshot : ModelSnapshot
                 b.ToTable("ProjectOrchestrationStreamWatermarks");
             });
 
+        modelBuilder.Entity("Softwareschmiede.Domain.Entities.ProjectOrchestrationTranscriptEntry", b =>
+            {
+                b.Property<Guid>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("TEXT");
+
+                b.Property<Guid?>("BatchId")
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("EntryType")
+                    .IsRequired()
+                    .HasMaxLength(50)
+                    .HasColumnType("TEXT");
+
+                b.Property<Guid>("ProjectId")
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("SessionId")
+                    .HasMaxLength(128)
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("Text")
+                    .IsRequired()
+                    .HasColumnType("TEXT");
+
+                b.Property<long>("TimestampUtc")
+                    .HasColumnType("INTEGER");
+
+                b.HasKey("Id");
+
+                b.HasIndex("BatchId");
+
+                b.HasIndex("ProjectId", "TimestampUtc");
+
+                b.ToTable("ProjectOrchestrationTranscriptEntries");
+            });
+
+        modelBuilder.Entity("Softwareschmiede.Domain.Entities.ProjectOrchestrationUserPrompt", b =>
+            {
+                b.Property<Guid>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("TEXT");
+
+                b.Property<int>("AttemptCount")
+                    .HasColumnType("INTEGER");
+
+                b.Property<long?>("CompletedUtc")
+                    .HasColumnType("INTEGER");
+
+                b.Property<long>("CreatedUtc")
+                    .HasColumnType("INTEGER");
+
+                b.Property<string>("DeliveryError")
+                    .HasColumnType("TEXT");
+
+                b.Property<Guid>("ProjectId")
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("PromptText")
+                    .IsRequired()
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("SessionId")
+                    .HasMaxLength(128)
+                    .HasColumnType("TEXT");
+
+                b.Property<long?>("StartedUtc")
+                    .HasColumnType("INTEGER");
+
+                b.Property<string>("Status")
+                    .IsRequired()
+                    .HasMaxLength(32)
+                    .HasColumnType("TEXT");
+
+                b.HasKey("Id");
+
+                b.HasIndex("ProjectId", "Status", "CreatedUtc");
+
+                b.ToTable("ProjectOrchestrationUserPrompts");
+            });
+
         modelBuilder.Entity("Softwareschmiede.Domain.Entities.PromptTemplate", b =>
             {
                 b.Property<Guid>("Id")
@@ -1903,6 +1984,28 @@ partial class SoftwareschmiedeDbContextModelSnapshot : ModelSnapshot
             });
 
         modelBuilder.Entity("Softwareschmiede.Domain.Entities.ProjectOrchestrationStreamWatermark", b =>
+            {
+                b.HasOne("Softwareschmiede.Domain.Entities.Project", "Project")
+                    .WithMany()
+                    .HasForeignKey("ProjectId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+
+                b.Navigation("Project");
+            });
+
+        modelBuilder.Entity("Softwareschmiede.Domain.Entities.ProjectOrchestrationTranscriptEntry", b =>
+            {
+                b.HasOne("Softwareschmiede.Domain.Entities.Project", "Project")
+                    .WithMany()
+                    .HasForeignKey("ProjectId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+
+                b.Navigation("Project");
+            });
+
+        modelBuilder.Entity("Softwareschmiede.Domain.Entities.ProjectOrchestrationUserPrompt", b =>
             {
                 b.HasOne("Softwareschmiede.Domain.Entities.Project", "Project")
                     .WithMany()

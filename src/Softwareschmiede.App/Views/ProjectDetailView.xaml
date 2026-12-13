@@ -177,6 +177,276 @@
                     </Grid>
                 </Border>
 
+                <!-- Orchestrierungsbereich (ausschließlich im smarten Verarbeitungsmodus) -->
+                <Border Background="{DynamicResource SurfaceBrush}"
+                        BorderBrush="{DynamicResource BorderBrush}"
+                        BorderThickness="1"
+                        CornerRadius="12"
+                        Padding="20"
+                        Margin="0 10"
+                        AutomationProperties.Name="OrchestrationSection"
+                        Visibility="{Binding IsOrchestrationSectionVisible, Converter={StaticResource BoolToVisibilityConverter}}">
+                    <StackPanel>
+                        <Grid Margin="0,0,0,12">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Grid.Column="0">
+                                <TextBlock Text="🤖 Orchestrierung"
+                                           AutomationProperties.Name="OrchestrationSection"
+                                           FontSize="18"
+                                           FontWeight="SemiBold"
+                                           Foreground="{DynamicResource PrimaryTextBrush}" />
+                                <TextBlock Text="Sessionzustand, Verlauf, Zwischenprompts, projektbezogener Prompt, Pause und Audit der smarten Orchestrierung."
+                                           Foreground="{DynamicResource SecondaryTextBrush}"
+                                           TextWrapping="Wrap"
+                                           Margin="0,4,0,0" />
+                            </StackPanel>
+                            <Button Grid.Column="1"
+                                    Content="Aktualisieren"
+                                    AutomationProperties.Name="RefreshOrchestration"
+                                    Command="{Binding RefreshOrchestrationCommand}"
+                                    Padding="10,4"
+                                    VerticalAlignment="Top" />
+                        </Grid>
+
+                        <!-- Sessionstatus -->
+                        <Border Background="{DynamicResource BackgroundBrush}"
+                                BorderBrush="{DynamicResource BorderBrush}"
+                                BorderThickness="1"
+                                CornerRadius="8"
+                                Padding="12"
+                                Margin="0,0,0,12">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Grid.Column="0" Text="Status:" Foreground="{DynamicResource SecondaryTextBrush}" Margin="0,0,8,0" />
+                                <TextBlock Grid.Column="1"
+                                           Text="{Binding OrchestrationStatusText}"
+                                           AutomationProperties.AutomationId="OrchestrationStatus"
+                                           FontWeight="SemiBold"
+                                           Foreground="{DynamicResource PrimaryTextBrush}"
+                                           Margin="0,0,16,0" />
+                                <TextBlock Grid.Column="2" Text="Session:" Foreground="{DynamicResource SecondaryTextBrush}" Margin="0,0,8,0" />
+                                <TextBlock Grid.Column="3"
+                                           Text="{Binding OrchestrationSessionText}"
+                                           AutomationProperties.AutomationId="OrchestrationSessionId"
+                                           Foreground="{DynamicResource PrimaryTextBrush}"
+                                           TextTrimming="CharacterEllipsis" />
+                            </Grid>
+                        </Border>
+                        <TextBlock Text="{Binding OrchestrationActivityText}"
+                                   AutomationProperties.AutomationId="OrchestrationActivity"
+                                   Foreground="{DynamicResource SecondaryTextBrush}"
+                                   TextWrapping="Wrap"
+                                   Margin="0,0,0,8" />
+                        <TextBlock Text="{Binding OrchestrationErrorText}"
+                                   AutomationProperties.AutomationId="OrchestrationError"
+                                   Foreground="{DynamicResource ErrorBrush}"
+                                   TextWrapping="Wrap"
+                                   Margin="0,0,0,8"
+                                   Visibility="{Binding OrchestrationErrorText, Converter={StaticResource NullOrEmptyToVisibilityConverter}}" />
+                        <TextBlock Text="{Binding OrchestrationOperationMessage}"
+                                   AutomationProperties.AutomationId="OrchestrationOperationMessage"
+                                   Foreground="{DynamicResource AccentBrush}"
+                                   TextWrapping="Wrap"
+                                   Margin="0,0,0,10"
+                                   Visibility="{Binding OrchestrationOperationMessage, Converter={StaticResource NullOrEmptyToVisibilityConverter}}" />
+
+                        <!-- Verlauf -->
+                        <TextBlock Text="Session-Verlauf (chronologisch)"
+                                   FontWeight="SemiBold"
+                                   Foreground="{DynamicResource PrimaryTextBrush}"
+                                   Margin="0,0,0,6" />
+                        <ListBox ItemsSource="{Binding OrchestrationTranscriptLines}"
+                                 AutomationProperties.Name="OrchestrationTranscript"
+                                 Background="{DynamicResource BackgroundBrush}"
+                                 BorderBrush="{DynamicResource BorderBrush}"
+                                 MinHeight="100"
+                                 MaxHeight="180"
+                                 Margin="0,0,0,12"
+                                 ScrollViewer.VerticalScrollBarVisibility="Auto">
+                            <ListBox.ItemTemplate>
+                                <DataTemplate>
+                                    <TextBlock Text="{Binding}" TextWrapping="Wrap" Foreground="{DynamicResource PrimaryTextBrush}" />
+                                </DataTemplate>
+                            </ListBox.ItemTemplate>
+                        </ListBox>
+
+                        <!-- Zwischenprompt -->
+                        <TextBlock Text="Zwischenprompt an die laufende Session"
+                                   FontWeight="SemiBold"
+                                   Foreground="{DynamicResource PrimaryTextBrush}"
+                                   Margin="0,0,0,6" />
+                        <TextBox Text="{Binding IntermediatePromptText, UpdateSourceTrigger=PropertyChanged}"
+                                 AutomationProperties.Name="IntermediatePromptInput"
+                                 AcceptsReturn="True"
+                                 TextWrapping="Wrap"
+                                 MinHeight="64"
+                                 MaxHeight="100"
+                                 VerticalScrollBarVisibility="Auto"
+                                 Background="{DynamicResource BackgroundBrush}"
+                                 Foreground="{DynamicResource PrimaryTextBrush}"
+                                 BorderBrush="{DynamicResource BorderBrush}"
+                                 Padding="8"
+                                 Margin="0,0,0,4" />
+                        <Grid Margin="0,0,0,12">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Grid.Column="0"
+                                       Text="{Binding IntermediatePromptSizeText}"
+                                       AutomationProperties.AutomationId="IntermediatePromptSize"
+                                       Foreground="{DynamicResource SecondaryTextBrush}"
+                                       VerticalAlignment="Center" />
+                            <Button Grid.Column="1"
+                                    Content="Zwischenprompt senden"
+                                    AutomationProperties.Name="SendIntermediatePrompt"
+                                    Command="{Binding SendIntermediatePromptCommand}"
+                                    Background="{DynamicResource AccentBrush}"
+                                    Foreground="White"
+                                    BorderThickness="0"
+                                    Padding="10,4" />
+                        </Grid>
+
+                        <!-- Zwischenprompt-Warteschlange -->
+                        <TextBlock Text="Zwischenprompt-Verlauf und FIFO-Zustände"
+                                   FontWeight="SemiBold"
+                                   Foreground="{DynamicResource PrimaryTextBrush}"
+                                   Margin="0,0,0,6" />
+                        <ListBox ItemsSource="{Binding OrchestrationUserPromptLines}"
+                                 AutomationProperties.Name="IntermediatePromptList"
+                                 Background="{DynamicResource BackgroundBrush}"
+                                 BorderBrush="{DynamicResource BorderBrush}"
+                                 MinHeight="60"
+                                 MaxHeight="120"
+                                 Margin="0,0,0,12"
+                                 ScrollViewer.VerticalScrollBarVisibility="Auto">
+                            <ListBox.ItemTemplate>
+                                <DataTemplate>
+                                    <TextBlock Text="{Binding}" TextWrapping="Wrap" Foreground="{DynamicResource PrimaryTextBrush}" />
+                                </DataTemplate>
+                            </ListBox.ItemTemplate>
+                        </ListBox>
+
+                        <!-- Projektbezogener Orchestrierungs-Prompt -->
+                        <TextBlock Text="Projektbezogener Orchestrierungs-Prompt"
+                                   FontWeight="SemiBold"
+                                   Foreground="{DynamicResource PrimaryTextBrush}"
+                                   Margin="0,0,0,6" />
+                        <TextBlock Text="Leer bedeutet kein zusätzlicher Prompt. Änderungen werden validiert gespeichert und beim nächsten Sessionstart wirksam."
+                                   Foreground="{DynamicResource SecondaryTextBrush}"
+                                   TextWrapping="Wrap"
+                                   Margin="0,0,0,4" />
+                        <TextBox Text="{Binding OrchestrationPromptText, UpdateSourceTrigger=PropertyChanged}"
+                                 AutomationProperties.Name="OrchestrationPromptInput"
+                                 AcceptsReturn="True"
+                                 TextWrapping="Wrap"
+                                 MinHeight="64"
+                                 MaxHeight="100"
+                                 VerticalScrollBarVisibility="Auto"
+                                 Background="{DynamicResource BackgroundBrush}"
+                                 Foreground="{DynamicResource PrimaryTextBrush}"
+                                 BorderBrush="{DynamicResource BorderBrush}"
+                                 Padding="8"
+                                 Margin="0,0,0,4" />
+                        <StackPanel Orientation="Horizontal" Margin="0,0,0,12">
+                            <TextBlock Text="{Binding OrchestrationPromptSizeText}"
+                                       AutomationProperties.AutomationId="OrchestrationPromptSize"
+                                       Foreground="{DynamicResource SecondaryTextBrush}"
+                                       VerticalAlignment="Center"
+                                       Margin="0,0,12,0" />
+                            <Button Content="Prompt speichern"
+                                    AutomationProperties.Name="SaveOrchestrationPrompt"
+                                    Command="{Binding SaveOrchestrationPromptCommand}"
+                                    Background="{DynamicResource AccentBrush}"
+                                    Foreground="White"
+                                    BorderThickness="0"
+                                    Padding="10,4"
+                                    Margin="0,0,8,0" />
+                            <Button Content="Zurücksetzen"
+                                    AutomationProperties.Name="ResetOrchestrationPrompt"
+                                    Command="{Binding ResetOrchestrationPromptCommand}"
+                                    Padding="10,4" />
+                        </StackPanel>
+
+                        <!-- Pause -->
+                        <Border Background="{DynamicResource BackgroundBrush}"
+                                BorderBrush="{DynamicResource BorderBrush}"
+                                BorderThickness="1"
+                                CornerRadius="8"
+                                Padding="12"
+                                Margin="0,0,0,12">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Grid.Column="0">
+                                    <TextBlock Text="Projektbezogene Pause"
+                                               FontWeight="SemiBold"
+                                               Foreground="{DynamicResource PrimaryTextBrush}" />
+                                    <TextBlock Text="{Binding OrchestrationPauseText}"
+                                               AutomationProperties.AutomationId="OrchestrationPauseStatus"
+                                               Foreground="{DynamicResource SecondaryTextBrush}"
+                                               TextWrapping="Wrap"
+                                               Margin="0,4,0,0" />
+                                </StackPanel>
+                                <Button Grid.Column="1"
+                                        Content="{Binding OrchestrationPauseButtonText}"
+                                        AutomationProperties.Name="ToggleOrchestrationPause"
+                                        Command="{Binding ToggleOrchestrationPauseCommand}"
+                                        Padding="10,4"
+                                        VerticalAlignment="Center" />
+                            </Grid>
+                        </Border>
+
+                        <!-- Audit -->
+                        <TextBlock Text="Audit-Einsicht"
+                                   FontWeight="SemiBold"
+                                   Foreground="{DynamicResource PrimaryTextBrush}"
+                                   Margin="0,0,0,6" />
+                        <Grid Margin="0,0,0,6">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBox Grid.Column="0"
+                                     Text="{Binding OrchestrationAuditFilterText, UpdateSourceTrigger=PropertyChanged}"
+                                     AutomationProperties.Name="OrchestrationAuditFilter"
+                                     Background="{DynamicResource BackgroundBrush}"
+                                     Foreground="{DynamicResource PrimaryTextBrush}"
+                                     BorderBrush="{DynamicResource BorderBrush}"
+                                     Padding="8,5"
+                                     Margin="0,0,8,0" />
+                            <Button Grid.Column="1"
+                                    Content="Audit filtern"
+                                    AutomationProperties.Name="ApplyOrchestrationAuditFilter"
+                                    Command="{Binding RefreshOrchestrationAuditCommand}"
+                                    Padding="10,4" />
+                        </Grid>
+                        <ListBox ItemsSource="{Binding OrchestrationAuditLines}"
+                                 AutomationProperties.Name="OrchestrationAuditList"
+                                 Background="{DynamicResource BackgroundBrush}"
+                                 BorderBrush="{DynamicResource BorderBrush}"
+                                 MinHeight="100"
+                                 MaxHeight="180"
+                                 ScrollViewer.VerticalScrollBarVisibility="Auto">
+                            <ListBox.ItemTemplate>
+                                <DataTemplate>
+                                    <TextBlock Text="{Binding}" TextWrapping="Wrap" Foreground="{DynamicResource PrimaryTextBrush}" />
+                                </DataTemplate>
+                            </ListBox.ItemTemplate>
+                        </ListBox>
+                    </StackPanel>
+                </Border>
+
                 <!-- Konflikt-Warnung: unaufgelöste Mehrfachzuordnung von Repositories aus Altbeständen -->
                 <Border x:Name="RepositoryConflictWarningTile"
                         Background="{DynamicResource SurfaceBrush}"
