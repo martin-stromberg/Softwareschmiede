@@ -25,7 +25,7 @@ Issue: #549
 - [x] Schritt 2: Serverseitiger Ereignisausbau I — abgenommen in Runde 1 (`acceptance-schritt-2.md`), Merge-Commit `d80c887e`; 13 Ereignistypen testbelegt durch produktiven HTTP-Webhook-Weg, Vertrag v2 mit Mischstand-Nachweisen, Migrationsdiagnose mit FlaUI-Screenshots, stabile Lane 3243/0/3, StatusServer 281/281, IntegrationTests 464/464.
 - [x] Schritt 3: Serverseitiger Ereignisausbau II — abgenommen in Runde 1 (`acceptance-schritt-3.md`), Merge-Commit `5255a32a`; Reconciliation mit Timeline-Normierung, monotone serverseitige Sequenz persistent, Consumer-Trennung fail-closed inkl. Mischstand; StatusServer 291/291, stabile Lane 3243/0/3, IntegrationTests 464/464.
 - [x] Schritt 4: Datenhaltungs- und Integritätsgrundlagen der App — abgenommen in Runde 1 (`acceptance-schritt-4.md`), Merge-Commit `7d60ef4f`; Repository-Eindeutigkeit DB-erzwungen mit Kanonisierung, Prompt-Entität statt AppSetting, durabler Ereignisspeicher mit lückenloser monotoner Sequenz, Audit-Schema; stabile Lane 3289/0/3, IntegrationTests 472/472, FlaUI-E2E mit 4 Screenshots.
-- [ ] Schritt 5: Interner MCP-Server
+- [x] Schritt 5: Interner MCP-Server — abgenommen in Runde 2 (`acceptance-schritt-5.md`, Runde 1 mit 8 Abweichungen archiviert in `acceptance-schritt-5.1.md`), Merge-Commit `afaa364c`; Loopback-only-Server, Hash-only-Token, alle 11 Werkzeuge × beide Handshake-Pfade über echten HTTP-Stack testbelegt, Sicherheitsschranke inkl. send_prompt, reale Copilot-Zertifizierung 18/18 gegen realen Server; stabile Lane 3354/0/3, IntegrationTests 474/474.
 - [ ] Schritt 6: Produktive Orchestrierungs-Session
 - [ ] Schritt 7: Verarbeitungsmodus-Schalter
 - [ ] Schritt 8: Projekt-UI
