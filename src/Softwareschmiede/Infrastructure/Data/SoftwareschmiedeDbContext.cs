@@ -107,6 +107,9 @@ public sealed class SoftwareschmiedeDbContext : DbContext
     /// <summary>Projektbezogener durabler Ereignisspeicher der Orchestrierung.</summary>
     public DbSet<ProjectOrchestrationEvent> ProjectOrchestrationEvents => Set<ProjectOrchestrationEvent>();
 
+    /// <summary>Durable monotone Verarbeitungsmarken der serverseitigen smarten Ereignisströme.</summary>
+    public DbSet<ProjectOrchestrationStreamWatermark> ProjectOrchestrationStreamWatermarks => Set<ProjectOrchestrationStreamWatermark>();
+
     /// <summary>Projektbezogene Audit-Einträge der Orchestrierung.</summary>
     public DbSet<ProjectOrchestrationAuditEntry> ProjectOrchestrationAuditEntries => Set<ProjectOrchestrationAuditEntry>();
 
@@ -153,6 +156,10 @@ public sealed class SoftwareschmiedeDbContext : DbContext
             e.Property(p => p.OrchestrationSessionId).HasMaxLength(128);
             e.Property(p => p.OrchestrationPaused).HasDefaultValue(false);
             e.Property(p => p.OrchestrationPausedUntilUtc).HasConversion(NullableUnixMillisConverter);
+            e.Property(p => p.OrchestrationTransitionState)
+                .HasConversion<string>()
+                .HasMaxLength(32)
+                .HasDefaultValue(ProjectOrchestrationTransitionState.None);
             e.HasMany(p => p.Repositories)
                 .WithOne(r => r.Project)
                 .HasForeignKey(r => r.ProjectId)
@@ -634,6 +641,28 @@ public sealed class SoftwareschmiedeDbContext : DbContext
             e.HasIndex(x => new { x.ProjectId, x.EventKey }).IsUnique();
             e.HasIndex(x => x.BatchId);
             e.HasIndex(x => new { x.ProjectId, x.Status });
+            e.HasOne(x => x.Project)
+                .WithMany()
+                .HasForeignKey(x => x.ProjectId)
+                .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        // ProjectOrchestrationStreamWatermark (monotone Verarbeitungsmarke je serverseitigem Strom)
+        modelBuilder.Entity<ProjectOrchestrationStreamWatermark>(e =>
+        {
+            e.HasKey(x => x.Id);
+            e.Property(x => x.StreamKey)
+                .IsRequired()
+                .HasMaxLength(1024);
+            e.Property(x => x.StreamKeySha256)
+                .IsRequired()
+                .HasMaxLength(64);
+            e.Property(x => x.LastEventKey)
+                .IsRequired()
+                .HasMaxLength(700);
+            e.Property(x => x.UpdatedUtc).HasConversion(UnixMillisConverter);
+            e.HasIndex(x => x.StreamKeySha256).IsUnique();
+            e.HasIndex(x => x.ProjectId);
             e.HasOne(x => x.Project)
                 .WithMany()
                 .HasForeignKey(x => x.ProjectId)

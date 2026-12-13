@@ -8,6 +8,21 @@ Die Einstellungsansicht (`SettingsView`) lädt beim Öffnen alle verfügbaren SC
 
 ## Ablauf
 
+### 0. Verarbeitungsmodus laden, umschalten und absichern
+
+Der globale Verarbeitungsmodus wird beim Laden über `AppSettingService.GetScmProcessingModeAsync` gelesen. Fehlende oder ungültige Werte liefern `ClassicMonitoring`; nur für interne Alt-/Teststände ohne expliziten produktiven Moduswert wird der frühere interne Schalter einmalig als smart kompatibel interpretiert. Sobald `scm.processing.mode` geschrieben ist, ist ausschließlich dieser produktive Schlüssel führend.
+
+Beim Speichern ruft `SettingsViewModel.SaveAsync` vor den übrigen Settings-Schreibvorgängen `ScmProcessingModeService.ChangeModeAsync` auf:
+
+1. **Smarte Aktivierung:** `ValidateSmartActivationAsync` sammelt alle Verweigerungsgründe: nicht vollständige oder nicht abfragbare GitHub-App, fehlgeschlagene/unvollständige Rechte-/Webhook-Migrationsdiagnose (`MetadataError`, `RequiresMigration`, benannte `MissingRequirements`), mindestens eine Repository-Mehrfachzuordnung oder eine nicht exakt zertifizierte native Copilot CLI 1.0.125. Erst bei erfolgreichem Gate werden `scm.processing.mode` und `scm.processing.orchestration.plugin` gemeinsam geschrieben.
+2. **Smart→klassisch:** Der Dienst schreibt zuerst im Settings-Speicher den klassischen Modus, den Pluginstand und `scm.processing.classic.resume-watermark-utc` mit dem aktuellen UTC-Zeitpunkt; erst danach startet `ProjectOrchestrationSessionManager.BeginControlledCompletionAsync` nicht blockierend den Drain.
+3. **Drain:** Betroffene Projekte werden persistent auf `ProjectOrchestrationTransitionState.Completing` gesetzt. Der vorhandene oder neu erstellte Host erhält zusätzlich eine idempotente in-memory Drain-Markierung. Ein laufender Prompt-Turn wird nicht abgebrochen. Vor jeder neuen Batchbildung prüft der Host Pause, persistenten Zustand und Drain-Markierung; im Drain werden nur Pending-Ereignisse mit durable `RedeliveryUncertaintyMarker` erneut gebündelt. Nach Abschluss dieser Recovery-/laufenden Zustellungen endet der Host, entsorgt Agentensession und MCP-Zugang, setzt den Projektstatus auf `None` und schreibt einen Audit-Lifecycle-Eintrag. `RestoreSessionsAsync` stellt `Completing`-Projekte auch im klassischen Modus nach einem Neustart wieder her.
+4. **Watermark:** `ScmEventMonitoringService` wendet `ApplyClassicResumeWatermarkFloor` auf Content-Checkpoints und Notifications-Inbox an; `ScmCheckpointSupport.EnumerateRepositoryAsync` erhält den Floor als optionalen Parameter. Effektiv gilt `max(einzelner Checkpoint-Lookback, Umschaltzeitpunkt)`. Backmerge und Issue-Aufbereitung übergeben bewusst keinen Floor, weil sie keine klassischen Ereignisverarbeitungspfade sind.
+5. **Harte Modusgrenzen:** Im smarten Modus kehren `ScmEventMonitoringService.RunOnceAsync` und `ScmWorkOrderPullService.RunOnceAsync` vor Plugin-/Inbox-/Enumerationsarbeit zurück; `ScmSmartWorkOrderPullService` und `ProjectOrchestrationSessionManager` sind umgekehrt nur im smarten Modus aktiv und deklarieren ausschließlich `ConsumerKind.SmartOrchestration`.
+6. **Nachweise:** `SmartOrchestrationIngestionService.UpdateStreamWatermarkAsync` schreibt nach erfolgreicher durabler Aufnahme (auch idempotentem Duplikat) monoton die höchste serverseitige Sequenz je normiertem StreamKey (`StreamKeySha256` als Eindeutigkeitsindex). `SmartOrchestrationRuntimeStatus` hält offene smarte Laufzeitfehler thread-sicher in der laufenden Anwendung; die Settings zeigen ihn an, ohne den Modus zu ändern oder einen Pull-Fallback zu aktivieren.
+
+Die klassischen Ausführungsoptionen werden in der View über `IsClassicExecutionOptionsVisible` ausgeblendet, ohne ihre Persistenz zu löschen. Der Panelstatus „aktiviert (smart)" basiert auf `_persistedProcessingMode`, nicht auf einer noch ungespeicherten Auswahl.
+
 ### 1. Laden der Einstellungen beim Öffnen
 
 Auslöser: Anwender öffnet die Einstellungsansicht.

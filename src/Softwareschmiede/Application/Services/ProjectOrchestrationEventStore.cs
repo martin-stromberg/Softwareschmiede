@@ -144,8 +144,8 @@ public sealed class ProjectOrchestrationEventStore(SoftwareschmiedeDbContext db,
     /// <param name="ct">Abbruchtoken.</param>
     /// <returns>Die Batch-ID samt zugestellten Ereignissen; leer, wenn nichts vorgehalten wird.</returns>
     public Task<(Guid? BatchId, IReadOnlyList<ProjectOrchestrationEvent> Events)> CreateDeliveryBatchAsync(
-        Guid projectId, int maxEvents = MaximumBatchEvents, CancellationToken ct = default)
-        => CreateDeliveryBatchAsync(projectId, maxEvents, MaximumBatchNormalizedPayloadUtf8Bytes, ct);
+        Guid projectId, int maxEvents = MaximumBatchEvents, CancellationToken ct = default, bool recoveryOnly = false)
+        => CreateDeliveryBatchAsync(projectId, maxEvents, MaximumBatchNormalizedPayloadUtf8Bytes, ct, recoveryOnly);
 
     /// <summary>Bildet einen Zustell-Batch unter Einhaltung beider verbindlicher Batchgrenzen:
     /// höchstens <paramref name="maxEvents"/> Ereignisse und höchstens
@@ -155,7 +155,7 @@ public sealed class ProjectOrchestrationEventStore(SoftwareschmiedeDbContext db,
     /// Zustellsequenz. Ein einzelnes übergroßes erstes Ereignis bildet als definierte Ausnahme
     /// einen Eigenbatch, damit die Zustellung niemals verklemmt.</summary>
     public async Task<(Guid? BatchId, IReadOnlyList<ProjectOrchestrationEvent> Events)> CreateDeliveryBatchAsync(
-        Guid projectId, int maxEvents, int maxNormalizedPayloadUtf8Bytes, CancellationToken ct = default)
+        Guid projectId, int maxEvents, int maxNormalizedPayloadUtf8Bytes, CancellationToken ct = default, bool recoveryOnly = false)
     {
         if (maxEvents is < 1 or > MaximumBatchEvents)
             throw new InvalidOperationException("Ein Ereignis-Batch umfasst verbindlich höchstens 32 Ereignisse.");
@@ -165,8 +165,16 @@ public sealed class ProjectOrchestrationEventStore(SoftwareschmiedeDbContext db,
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
         // Mehr Kandidaten laden als der Batch maximal umfasst, damit das Byte-Budget
         // sequenzgetreu ausgeschöpft werden kann, ohne kleinere Folgeereignisse vorzuziehen.
-        var candidates = await db.ProjectOrchestrationEvents
-            .Where(x => x.ProjectId == projectId && x.Status == ProjectOrchestrationEventStatus.Pending)
+        var query = db.ProjectOrchestrationEvents
+            .Where(x => x.ProjectId == projectId && x.Status == ProjectOrchestrationEventStatus.Pending);
+        if (recoveryOnly)
+        {
+            // Im kontrollierten Abschluss dürfen ausschließlich früher bereits zugestellte und
+            // wegen ungeklärtem Verarbeitungsstand zurückgestellte Ereignisse erneut gebündelt
+            // werden. Neue, niemals zugestellte Pending-Ereignisse bleiben strikt ausgeschlossen.
+            query = query.Where(x => x.ProcessingError == RedeliveryUncertaintyMarker);
+        }
+        var candidates = await query
             .OrderBy(x => x.LocalSequence)
             .Take(maxEvents)
             .ToListAsync(ct);

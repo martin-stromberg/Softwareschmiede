@@ -1,6 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using Softwareschmiede.Domain.Enums;
 using Softwareschmiede.Infrastructure.Data;
 using Softwareschmiede.Infrastructure.Orchestration;
 
@@ -75,12 +76,12 @@ public sealed class ProjectOrchestrationSessionManager : IAsyncDisposable, IDisp
         }
     }
 
-    /// <summary>Prüft, ob die interne Aktivierung des smarten Orchestrierungspfads gesetzt ist.</summary>
+    /// <summary>Prüft, ob der produktive globale Verarbeitungsmodus die smarte Orchestrierung aktiviert.</summary>
     public async Task<bool> IsEnabledAsync(CancellationToken ct = default)
     {
         using var scope = _scopeFactory.CreateScope();
         var settings = scope.ServiceProvider.GetRequiredService<AppSettingService>();
-        return await settings.GetSmartOrchestrationInternalEnabledAsync(ct).ConfigureAwait(false);
+        return await settings.GetScmProcessingModeAsync(ct).ConfigureAwait(false) == ScmProcessingMode.SmartOrchestration;
     }
 
     /// <summary>Meldet die durable Aufnahme eines smarten Ereignisses: stellt sicher, dass genau
@@ -92,8 +93,69 @@ public sealed class ProjectOrchestrationSessionManager : IAsyncDisposable, IDisp
             return;
         }
 
+        using (var scope = _scopeFactory.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<SoftwareschmiedeDbContext>();
+            var completing = await db.Projects.AsNoTracking()
+                .Where(x => x.Id == projectId)
+                .Select(x => x.OrchestrationTransitionState == ProjectOrchestrationTransitionState.Completing)
+                .FirstOrDefaultAsync(ct).ConfigureAwait(false);
+            if (completing)
+            {
+                // Eine alte Session im kontrollierten Abschluss wird nicht wiederbelebt. Das neue
+                // Ereignis bleibt durable vorgehalten; erst eine spätere neue Session darf es nach
+                // abgeschlossenem Übergang verarbeiten.
+                _logger.LogInformation("Ein smartes Ereignis für Projekt {ProjektId} wird nicht zugestellt, weil dort der kontrollierte Abschluss läuft.", projectId);
+                return;
+            }
+        }
+
         var host = EnsureHost(projectId);
         host.NotifyEventsAvailable();
+    }
+
+    /// <summary>Leitet den kontrollierten Abschluss aller aktiven oder ereignisbelegten
+    /// Orchestrierungs-Sessions ein. Bereits zugestellte Verarbeitung läuft zu Ende; neue
+    /// Ereignisse werden nicht mehr zugestellt. Der Aufruf blockiert nicht auf den Turn-Abschluss.</summary>
+    /// <returns>Die Anzahl markierter Projekte.</returns>
+    public async Task<int> BeginControlledCompletionAsync(CancellationToken ct = default)
+    {
+        List<Guid> projectIds;
+        using (var scope = _scopeFactory.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<SoftwareschmiedeDbContext>();
+            var withSessions = await db.Projects
+                .Where(x => x.OrchestrationSessionId != null)
+                .Select(x => x.Id)
+                .ToListAsync(ct).ConfigureAwait(false);
+            var withEvents = await db.ProjectOrchestrationEvents
+                .Where(x => x.Status == ProjectOrchestrationEventStatus.Pending
+                            || x.Status == ProjectOrchestrationEventStatus.Delivered
+                            || x.Status == ProjectOrchestrationEventStatus.Processing)
+                .Select(x => x.ProjectId)
+                .Distinct()
+                .ToListAsync(ct).ConfigureAwait(false);
+            projectIds = withSessions.Union(withEvents).Distinct().ToList();
+            if (projectIds.Count == 0)
+                return 0;
+
+            var projects = await db.Projects
+                .Where(x => projectIds.Contains(x.Id))
+                .ToListAsync(ct).ConfigureAwait(false);
+            foreach (var project in projects)
+                project.OrchestrationTransitionState = ProjectOrchestrationTransitionState.Completing;
+            await db.SaveChangesAsync(ct).ConfigureAwait(false);
+            projectIds = projects.Select(x => x.Id).ToList();
+        }
+
+        foreach (var projectId in projectIds)
+        {
+            var host = EnsureHost(projectId);
+            host.BeginControlledCompletion();
+        }
+
+        _logger.LogInformation("Der kontrollierte Orchestrierungsabschluss wurde für {Anzahl} Projekte eingeleitet.", projectIds.Count);
+        return projectIds.Count;
     }
 
     /// <summary>Stellt nach einem Anwendungsneustart die zuvor aktiven Sessions wieder her:
@@ -104,40 +166,51 @@ public sealed class ProjectOrchestrationSessionManager : IAsyncDisposable, IDisp
     /// vorgehalten statt verloren zu gehen.</summary>
     public async Task RestoreSessionsAsync(CancellationToken ct = default)
     {
-        if (!await IsEnabledAsync(ct).ConfigureAwait(false))
-        {
-            _logger.LogDebug("Die interne smarte Orchestrierung ist nicht aktiviert; keine Session-Wiederherstellung.");
-            return;
-        }
-
+        var smartEnabled = await IsEnabledAsync(ct).ConfigureAwait(false);
         List<Guid> projectIds;
+        HashSet<Guid> completingProjectIds;
         using (var scope = _scopeFactory.CreateScope())
         {
             var db = scope.ServiceProvider.GetRequiredService<SoftwareschmiedeDbContext>();
-            projectIds = await db.Projects.AsNoTracking()
-                .Where(x => x.OrchestrationSessionId != null)
+            completingProjectIds = (await db.Projects.AsNoTracking()
+                .Where(x => x.OrchestrationTransitionState == ProjectOrchestrationTransitionState.Completing)
                 .Select(x => x.Id)
-                .ToListAsync(ct).ConfigureAwait(false);
-            var withEvents = await db.ProjectOrchestrationEvents.AsNoTracking()
-                .Where(x => x.Status == Domain.Enums.ProjectOrchestrationEventStatus.Pending
-                            || x.Status == Domain.Enums.ProjectOrchestrationEventStatus.Delivered
-                            || x.Status == Domain.Enums.ProjectOrchestrationEventStatus.Processing)
-                .Select(x => x.ProjectId)
-                .Distinct()
-                .ToListAsync(ct).ConfigureAwait(false);
-            projectIds = projectIds.Union(withEvents).Distinct().ToList();
+                .ToListAsync(ct).ConfigureAwait(false)).ToHashSet();
+            projectIds = completingProjectIds.ToList();
+            if (smartEnabled)
+            {
+                var withSessions = await db.Projects.AsNoTracking()
+                    .Where(x => x.OrchestrationSessionId != null)
+                    .Select(x => x.Id)
+                    .ToListAsync(ct).ConfigureAwait(false);
+                var withEvents = await db.ProjectOrchestrationEvents.AsNoTracking()
+                    .Where(x => x.Status == ProjectOrchestrationEventStatus.Pending
+                                || x.Status == ProjectOrchestrationEventStatus.Delivered
+                                || x.Status == ProjectOrchestrationEventStatus.Processing)
+                    .Select(x => x.ProjectId)
+                    .Distinct()
+                    .ToListAsync(ct).ConfigureAwait(false);
+                projectIds = projectIds.Union(withSessions).Union(withEvents).Distinct().ToList();
+            }
+        }
+
+        if (projectIds.Count == 0)
+        {
+            _logger.LogDebug("Keine Orchestrierungs-Sessions zur Wiederherstellung vorhanden (smarter Modus: {SmartAktiv}).", smartEnabled);
+            return;
         }
 
         foreach (var projectId in projectIds)
         {
             var host = EnsureHost(projectId);
-            host.NotifyEventsAvailable();
+            if (completingProjectIds.Contains(projectId))
+                host.BeginControlledCompletion();
+            else
+                host.NotifyEventsAvailable();
         }
 
-        if (projectIds.Count > 0)
-        {
-            _logger.LogInformation("{Anzahl} Orchestrierungs-Sessions werden nach dem Anwendungsneustart wiederhergestellt.", projectIds.Count);
-        }
+        _logger.LogInformation("{Anzahl} Orchestrierungs-Sessions werden nach dem Anwendungsneustart wiederhergestellt (davon {AbschlussAnzahl} im kontrollierten Abschluss).",
+            projectIds.Count, completingProjectIds.Count);
     }
 
     private ProjectOrchestrationSessionHost EnsureHost(Guid projectId)

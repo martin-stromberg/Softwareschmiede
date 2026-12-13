@@ -1,7 +1,10 @@
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using Softwareschmiede.Domain.Entities;
+using Softwareschmiede.Domain.Enums;
 using Softwareschmiede.Domain.Interfaces;
 using Softwareschmiede.Domain.ValueObjects;
 using Softwareschmiede.Infrastructure.Data;
@@ -113,9 +116,12 @@ public sealed class SmartOrchestrationIngestionService(
         var localRepository = candidates[0];
         try
         {
-            var accountMode = await settings.GetScmAccountModeAsync(ct);
+            // Der Kontomodus ist eine untergeordnete Dimension der klassischen Überwachung und
+            // im smarten Modus keine anwenderwirksame Auswahl. Für die rein technische lokale
+            // Repository-Auflösung wird daher deterministisch der Standardkontext verwendet;
+            // eine Keyword-/Kontomodus-Auslöseprüfung existiert in diesem Pfad nicht.
             var resolvedRepository = await source.GetEventRepositoryAsync(
-                new ScmRepositoryContext(localRepository.Id, plugin.PluginPrefix, localRepository.RepositoryUrl, accountMode), ct);
+                new ScmRepositoryContext(localRepository.Id, plugin.PluginPrefix, localRepository.RepositoryUrl, ScmAccountMode.UserAccount), ct);
             if (!string.Equals(resolvedRepository.Host, eventRepository.Host, StringComparison.OrdinalIgnoreCase)
                 || !string.Equals(resolvedRepository.RepositoryId, eventRepository.RepositoryId, StringComparison.Ordinal)
                 || !string.Equals(
@@ -180,6 +186,7 @@ public sealed class SmartOrchestrationIngestionService(
                 order.ServerSequence != 0 ? order.ServerSequence : normalized.ServerSequence,
                 normalized.DeliveryId);
             var result = await eventStore.IngestAsync(projectId, input, ct);
+            await UpdateStreamWatermarkAsync(order, projectId, normalized.EventKey, input.ServerSequence, ct);
             logger.LogDebug("Das Ereignis {EventKey} des smarten SCM-Arbeitsauftrags {OrderId} wurde durable aufgenommen (Duplikat: {Duplikat}, Sequenz: {Sequenz}).",
                 normalized.EventKey, order.OrderId, result.IsDuplicate, result.Event.LocalSequence);
             return new SmartIngestionResult(SmartIngestionOutcome.Completed, projectId);
@@ -191,5 +198,57 @@ public sealed class SmartOrchestrationIngestionService(
             return new SmartIngestionResult(SmartIngestionOutcome.Failed, projectId,
                 "Die durable Aufnahme in den projektbezogenen Ereignisspeicher ist fehlgeschlagen: " + ex.GetType().Name);
         }
+    }
+
+    /// <summary>Führt die durable monotone Verarbeitungsmarke des logischen serverseitigen
+    /// Ereignisstroms nach. Sie ist bewusst unabhängig vom Zustell-/Turn-Lifecycle: Bereits die
+    /// erfolgreiche durable Aufnahme zählt als smart verarbeitete Transportmarke, damit ein später
+    /// klassischer Wiederanlauf diesen Zeitraum nicht erneut verarbeitet.</summary>
+    private async Task UpdateStreamWatermarkAsync(
+        ScmWorkOrderDto order,
+        Guid projectId,
+        string eventKey,
+        long? serverSequence,
+        CancellationToken ct)
+    {
+        if (serverSequence is not long sequence)
+            return;
+        var repository = order.Event?.NormalizedEvent?.Repository;
+        if (repository is null)
+            return;
+
+        var streamKey = string.Join('|', new[]
+        {
+            order.ProviderInstallationKey,
+            order.Event.Reference.Repository.Host.ToLowerInvariant(),
+            repository.NodeId,
+        }.Select(Uri.EscapeDataString));
+        var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(streamKey))).ToLowerInvariant();
+        var row = await db.ProjectOrchestrationStreamWatermarks
+            .FirstOrDefaultAsync(x => x.StreamKeySha256 == hash, ct);
+        if (row is null)
+        {
+            row = new ProjectOrchestrationStreamWatermark
+            {
+                Id = Guid.NewGuid(),
+                StreamKey = streamKey,
+                StreamKeySha256 = hash,
+                ProjectId = projectId,
+                LastServerSequence = -1,
+                UpdatedUtc = DateTimeOffset.UtcNow,
+            };
+            db.ProjectOrchestrationStreamWatermarks.Add(row);
+        }
+
+        if (sequence < row.LastServerSequence)
+            return;
+        if (sequence == row.LastServerSequence && string.Equals(row.LastEventKey, eventKey, StringComparison.Ordinal))
+            return;
+
+        row.ProjectId = projectId;
+        row.LastServerSequence = sequence;
+        row.LastEventKey = eventKey;
+        row.UpdatedUtc = DateTimeOffset.UtcNow;
+        await db.SaveChangesAsync(ct);
     }
 }

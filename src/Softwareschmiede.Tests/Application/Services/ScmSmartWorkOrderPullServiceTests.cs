@@ -60,6 +60,7 @@ public sealed class SmartWorkOrderPullServiceTests
             services.AddScoped<ProjectOrchestrationAuditService>();
             services.AddScoped<OrchestrationPromptService>();
             services.AddScoped<SmartOrchestrationIngestionService>();
+            services.AddSingleton<SmartOrchestrationRuntimeStatus>();
             services.AddScoped<WorkItemService>();
             services.AddScoped<TodoService>();
             services.AddScoped<OrchestrationMcpToolService>();
@@ -105,6 +106,7 @@ public sealed class SmartWorkOrderPullServiceTests
             using var scope = Provider.CreateScope();
             var settings = scope.ServiceProvider.GetRequiredService<AppSettingService>();
             await settings.SetSmartOrchestrationInternalEnabledAsync(smartEnabled, TestContext.Current.CancellationToken);
+            await settings.SetScmProcessingModeAsync(smartEnabled ? Softwareschmiede.Domain.Enums.ScmProcessingMode.SmartOrchestration : Softwareschmiede.Domain.Enums.ScmProcessingMode.ClassicMonitoring, TestContext.Current.CancellationToken);
             await settings.SetRemoteStatusEnabledAsync(true, TestContext.Current.CancellationToken);
             await settings.SetRemoteStatusUrlAsync("https://status.example.org/status", TestContext.Current.CancellationToken);
             Credentials.SetCredential(AppSettingService.RemoteStatusRelayTokenCredentialTarget, "relay-secret");
@@ -379,10 +381,33 @@ public sealed class SmartWorkOrderPullServiceTests
         harness.Completions.Should().BeEmpty();
     }
 
-    /// <summary>Ohne interne Aktivierung bleibt der smarte Pull vollständig inaktiv —
-    /// der klassische Modus bleibt unverändert der einzige Pfad.</summary>
+    /// <summary>Bei aktivem smarten Modus ohne vollständige Status-Server-Verbindung entsteht ein
+    /// sichtbarer offener Fehlerzustand. Der Dienst fällt dabei niemals klassisch zurück.</summary>
     [Fact]
-    public async Task RunOnceAsync_ShouldStayInactive_WithoutInternalEnablement()
+    public async Task RunOnceAsync_ShouldExposeOpenError_WithoutClassicFallback_WhenServerConnectionMissing()
+    {
+        await using var fixture = new Fixture();
+        using (var scope = fixture.Provider.CreateScope())
+        {
+            var settings = scope.ServiceProvider.GetRequiredService<AppSettingService>();
+            await settings.SetScmProcessingModeAsync(ScmProcessingMode.SmartOrchestration, TestContext.Current.CancellationToken);
+        }
+        var harness = new SmartPullApiHarness();
+        var sut = CreateService(fixture, harness);
+
+        await sut.RunOnceAsync(TestContext.Current.CancellationToken);
+
+        harness.PendingRequestCount.Should().Be(0, "ohne verwendbare Serververbindung darf kein Lesevorgang stattfinden");
+        var snapshot = fixture.Provider.GetRequiredService<SmartOrchestrationRuntimeStatus>().Snapshot();
+        snapshot.HasError.Should().BeTrue();
+        snapshot.ErrorMessage.Should().Contain("kein klassischer Pull-/Inbox-Fallback");
+        snapshot.SinceUtc.Should().NotBeNull();
+    }
+
+    /// <summary>Im klassischen Verarbeitungsmodus bleibt der smarte Pull vollständig inaktiv —
+    /// der klassische Modus bleibt dann der einzige Verarbeitungspfad.</summary>
+    [Fact]
+    public async Task RunOnceAsync_ShouldStayInactive_InClassicProcessingMode()
     {
         await using var fixture = new Fixture();
         await fixture.ConfigureSettingsAsync(smartEnabled: false);

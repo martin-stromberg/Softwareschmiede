@@ -15,7 +15,7 @@ partial class SoftwareschmiedeDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261213072145_AddOrchestrationMcpServer";
+    public override string LastMigrationId => "20261213114509_AddScmProcessingMode";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -817,6 +817,13 @@ partial class SoftwareschmiedeDbContextModelSnapshot : ModelSnapshot
                     .HasMaxLength(128)
                     .HasColumnType("TEXT");
 
+                b.Property<string>("OrchestrationTransitionState")
+                    .IsRequired()
+                    .ValueGeneratedOnAdd()
+                    .HasMaxLength(32)
+                    .HasColumnType("TEXT")
+                    .HasDefaultValue("None");
+
                 b.Property<string>("Status")
                     .IsRequired()
                     .HasColumnType("TEXT");
@@ -990,6 +997,46 @@ partial class SoftwareschmiedeDbContextModelSnapshot : ModelSnapshot
                 b.HasIndex("ProjectId", "Status");
 
                 b.ToTable("ProjectOrchestrationEvents");
+            });
+
+        modelBuilder.Entity("Softwareschmiede.Domain.Entities.ProjectOrchestrationStreamWatermark", b =>
+            {
+                b.Property<Guid>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("LastEventKey")
+                    .IsRequired()
+                    .HasMaxLength(700)
+                    .HasColumnType("TEXT");
+
+                b.Property<long>("LastServerSequence")
+                    .HasColumnType("INTEGER");
+
+                b.Property<Guid>("ProjectId")
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("StreamKey")
+                    .IsRequired()
+                    .HasMaxLength(1024)
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("StreamKeySha256")
+                    .IsRequired()
+                    .HasMaxLength(64)
+                    .HasColumnType("TEXT");
+
+                b.Property<long>("UpdatedUtc")
+                    .HasColumnType("INTEGER");
+
+                b.HasKey("Id");
+
+                b.HasIndex("ProjectId");
+
+                b.HasIndex("StreamKeySha256")
+                    .IsUnique();
+
+                b.ToTable("ProjectOrchestrationStreamWatermarks");
             });
 
         modelBuilder.Entity("Softwareschmiede.Domain.Entities.PromptTemplate", b =>
@@ -1845,6 +1892,17 @@ partial class SoftwareschmiedeDbContextModelSnapshot : ModelSnapshot
             });
 
         modelBuilder.Entity("Softwareschmiede.Domain.Entities.ProjectOrchestrationEvent", b =>
+            {
+                b.HasOne("Softwareschmiede.Domain.Entities.Project", "Project")
+                    .WithMany()
+                    .HasForeignKey("ProjectId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+
+                b.Navigation("Project");
+            });
+
+        modelBuilder.Entity("Softwareschmiede.Domain.Entities.ProjectOrchestrationStreamWatermark", b =>
             {
                 b.HasOne("Softwareschmiede.Domain.Entities.Project", "Project")
                     .WithMany()

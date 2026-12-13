@@ -131,9 +131,9 @@ Der aktuelle reale Zertifizierungsnachweis liegt als `copilot-orchestration-cert
 - Es werden keine Benutzer-Agenten oder Benutzer-MCPs übernommen; das ist eine bewusste Sicherheitsentscheidung und kein Konfigurationsmangel.
 - Für die klassische interaktive Copilot-Nutzung gelten weiterhin die bestehende Plugin-Dokumentation und der bestehende Terminalpfad.
 
-## Projektverankerte Orchestrierungs-Session (interner Aufbau)
+## Projektverankerte Orchestrierungs-Session
 
-Auf dem oben beschriebenen Fundament existiert eine produktiv implementierte, **ausschließlich intern aktivierbare** projektverankerte Smart-Orchestrierung. Sie ist standardmäßig inaktiv, besitzt keinen UI-Schalter und verändert den klassischen Verarbeitungsweg nicht. Die interne Aktivierung erfolgt über die Anwendungseinstellungen `scm.orchestration.smart.internal.enabled` und `scm.orchestration.smart.appbotlogin` und ist erst mit der serverseitigen Bereitstellung der smarten Arbeitsaufträge fachlich wirksam.
+Auf dem oben beschriebenen Fundament existiert die produktiv implementierte projektverankerte Smart-Orchestrierung. Standardmäßig bleibt die Anwendung im klassischen Verarbeitungsmodus. Die produktive Aktivierung erfolgt über **Einstellungen → Automatisierung → Aufgaben ausführen → Verarbeitungsmodus → Smarte Orchestrierung** und ist fail-closed: Voraussetzung sind eine vollständig eingerichtete und migrierte GitHub-App, keine Repository-Mehrfachzuordnungen sowie die zertifizierte native Copilot CLI 1.0.125. Der frühere interne Schalter `scm.orchestration.smart.internal.enabled` ist kein produktiver Parallelweg mehr; er wird nur noch für Alt-/Teststände ohne expliziten produktiven Modus kompatibel gelesen. `scm.orchestration.smart.appbotlogin` bleibt eine technische Absenderkonfiguration.
 
 Das verbindliche Betriebsmodell:
 

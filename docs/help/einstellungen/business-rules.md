@@ -26,6 +26,35 @@
 - `SettingsViewModel.SaveAsync()` — Speicherung des Plugin-Namens via `AppSettingService.SetSettingAsync()` (Zeile 226)
 - `AppSettingService` — Konstanten `DefaultScmPluginKey` und `DefaultAiPluginKey`
 
+## Globaler SCM-Verarbeitungsmodus
+
+**Beschreibung:** Eingehende SCM-Ereignisse werden global entweder klassisch überwacht oder smart projektverankert orchestriert. Der Modus steht über den klassischen Dimensionen Beobachtungsweg und Kontomodus.
+
+**Bedingungen:**
+
+- Standard- und Migrationswert ist `ClassicMonitoring`; fehlende oder unbekannte Persistenzwerte sind klassisch
+- Smarte Aktivierung ist nur zulässig, wenn die GitHub-App vollständig eingerichtet ist, die Rechte-/Webhook-Migrationsdiagnose erfolgreich und ohne fehlende Voraussetzungen vorliegt, keine Repository-Mehrfachzuordnung besteht und das ausgewählte Orchestrierungs-Plugin zertifiziert nachweisbar ist
+- In Version 1 ist ausschließlich `github-copilot-cli` mit nativer Copilot CLI 1.0.125 zertifiziert; npm-/cmd-Shims oder abweichende Versionen werden nicht akzeptiert
+- Der globale Orchestrierungs-Prompt ist optional, aber auf höchstens 64 KiB UTF-8 begrenzt
+
+**Verhalten:**
+
+- Eine verweigerte smarte Aktivierung zeigt alle erkannten Gründe und verändert den bisher wirksamen Modus nicht; es entsteht keine halb gespeicherte Modusentscheidung
+- Im smarten Modus sind klassischer Pull-/Inbox-Abruf, Kontomodus, Trigger-/Verzögerungs-Keyword und klassische Prompt-Anhänge außer Kraft und ausgeblendet; ihre persistierten Werte bleiben erhalten
+- Ein smarter Laufzeitfehler wird sichtbar gemeldet und führt niemals zu klassischem Pull-Fallback oder automatischem Moduswechsel
+- Beim smart→klassisch-Wechsel wird zuerst der klassische Modus samt Resume-Watermark durable gespeichert, danach der kontrollierte Orchestrierungsabschluss gestartet. Klassische `sinceUtc`-Berechnungen fallen nicht vor diesen Watermark zurück
+- Bereits laufende bzw. wegen Kommunikationsfehler/Neustart rückgestellte zugestellte Orchestrierungsereignisse werden abgeschlossen; neue, niemals zugestellte Pending-Ereignisse werden im Drain nicht mehr gestartet. Externe CLI-/Aufgabenläufe außerhalb der Orchestrierungssession werden nicht beendet
+
+**Umsetzung:**
+
+- `ScmProcessingModeService` — einzige produktive Schreibstelle, Gating, Übergangsorchestrierung und Anzeigetext
+- `AppSettingService.GetScmProcessingModeAsync()` — fail-safe klassische Auswertung und eingeschränkte Legacy-Kompatibilität des internen Schalters ohne expliziten produktiven Wert
+- `OrchestrationPluginCertificationService` — fail-closed native Copilot-Probe
+- `SmartOrchestrationIngestionService` — monotone `ProjectOrchestrationStreamWatermark`-Fortschreibung
+- `ProjectOrchestrationSessionManager.BeginControlledCompletionAsync()` / `ProjectOrchestrationSessionHost.BeginControlledCompletion()` — persistenter bzw. in-memory Drain
+- `ScmEventMonitoringService`, `ScmWorkOrderPullService`, `ScmSmartWorkOrderPullService` — harte modusbasierte Ein-/Aus-Schlüsse
+- `SettingsViewModel` / `SettingsView` — modusabhängige Sichtbarkeit, Validierung und verständliche Fehleranzeige
+
 ## Plugin-Einstellungen-Verwaltung
 
 **Beschreibung:** Jedes Plugin kann eine Liste von konfigurierbare Einstellungsgruppen definieren. Diese Einstellungen sind Plugin-spezifisch und werden vom Plugin selbst via `GetSettingGroups()` definiert.

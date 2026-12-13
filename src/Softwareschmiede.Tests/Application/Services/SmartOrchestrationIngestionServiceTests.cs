@@ -142,6 +142,36 @@ public sealed class SmartOrchestrationIngestionServiceTests
         stored.Status.Should().Be(ProjectOrchestrationEventStatus.Pending,
             "die Aufnahme endet durable im Speicher — vor jeder Zustellung");
         stored.ServerSequence.Should().Be(5);
+        var watermark = await db.ProjectOrchestrationStreamWatermarks.SingleAsync(TestContext.Current.CancellationToken);
+        watermark.ProjectId.Should().Be(fixture.Project.Id);
+        watermark.LastServerSequence.Should().Be(5, "die monotone serverseitige Transportmarke wird bereits mit der durable Aufnahme geschrieben");
+        watermark.LastEventKey.Should().Be(stored.EventKey);
+        watermark.StreamKey.Should().Contain("github.com").And.Contain("R_node");
+    }
+
+    /// <summary>Die durable serverseitige Strommarke ist monoton: Eine ältere Sequenz darf die
+    /// höhere Marke nicht zurücksetzen; eine höhere Sequenz setzt sie fort.</summary>
+    [Fact]
+    public async Task IngestAsync_ShouldKeepStreamWatermarkMonotonic()
+    {
+        await using var fixture = new Fixture();
+        await fixture.SeedRepositoryAsync();
+        using var scope = fixture.Provider.CreateScope();
+        var sut = scope.ServiceProvider.GetRequiredService<SmartOrchestrationIngestionService>();
+        var db = scope.ServiceProvider.GetRequiredService<SoftwareschmiedeDbContext>();
+
+        await sut.IngestAsync(CreateOrder(CreateNormalizedEvent(eventKey: "ev-seq-5")), TestContext.Current.CancellationToken);
+        var older = CreateOrder(CreateNormalizedEvent(eventKey: "ev-seq-4")) with { ServerSequence = 4 };
+        await sut.IngestAsync(older, TestContext.Current.CancellationToken);
+        var watermark = await db.ProjectOrchestrationStreamWatermarks.SingleAsync(TestContext.Current.CancellationToken);
+        watermark.LastServerSequence.Should().Be(5, "eine nachträglich ältere Serversequenz darf die Marke nicht zurücksetzen");
+        watermark.LastEventKey.Should().Be("ev-seq-5");
+
+        var newer = CreateOrder(CreateNormalizedEvent(eventKey: "ev-seq-7")) with { ServerSequence = 7 };
+        await sut.IngestAsync(newer, TestContext.Current.CancellationToken);
+        watermark = await db.ProjectOrchestrationStreamWatermarks.SingleAsync(TestContext.Current.CancellationToken);
+        watermark.LastServerSequence.Should().Be(7);
+        watermark.LastEventKey.Should().Be("ev-seq-7");
     }
 
     /// <summary>Ein Duplikat desselben EventKeys ist eine idempotente Transportbestätigung:

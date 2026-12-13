@@ -2,6 +2,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Softwareschmiede.Domain.Entities;
+using Softwareschmiede.Domain.Enums;
 using Softwareschmiede.Infrastructure.Data;
 using Softwareschmiede.Infrastructure.Orchestration;
 
@@ -41,6 +42,7 @@ public sealed class ProjectOrchestrationSessionHost : IAsyncDisposable
     private string? _sessionKey;
     private int _consecutiveFailures;
     private long _recoveryHintUpToSequence;
+    private volatile bool _controlledCompletionRequested;
     private bool _disposed;
 
     /// <summary>Erstellt den Host eines Projekts.</summary>
@@ -81,70 +83,130 @@ public sealed class ProjectOrchestrationSessionHost : IAsyncDisposable
         }
     }
 
-    /// <summary>Die langlaufende Zustellschleife des Hosts. Sie endet nur mit dem Abbruchtoken
-    /// (Anwendungsende bzw. kontrolliertes Beenden durch den Manager).</summary>
+    /// <summary>Leitet den kontrollierten Abschluss ein. Ein bereits laufender Turn wird nicht
+    /// abgebrochen; nach seiner Rückkehr werden keine neuen, niemals zugestellten Ereignisse mehr
+    /// gebündelt. Die Methode ist idempotent und nicht blockierend.</summary>
+    public void BeginControlledCompletion()
+    {
+        _controlledCompletionRequested = true;
+        NotifyEventsAvailable();
+    }
+
+    /// <summary>Ob dieser Host im kontrollierten Abschluss ist (diagnostisch/testbar).</summary>
+    public bool IsControlledCompletionRequested => _controlledCompletionRequested;
+
+    /// <summary>Die langlaufende Zustellschleife des Hosts. Sie endet mit dem Abbruchtoken
+    /// (Anwendungsende) oder nach kontrolliertem Abschluss des Moduswechsels.</summary>
     public async Task RunAsync(CancellationToken ct)
     {
-        while (!ct.IsCancellationRequested)
+        try
         {
-            try
+            while (!ct.IsCancellationRequested)
             {
-                await DeliverPendingEventsAsync(ct).ConfigureAwait(false);
-                _consecutiveFailures = 0;
-            }
-            catch (OperationCanceledException) when (ct.IsCancellationRequested)
-            {
-                break;
-            }
-            catch (Exception ex)
-            {
-                // Jeder Fehler des Session-/Zustellpfads führt zum kontrollierten Neustart:
-                // Die Session wird entsorgt und beim nächsten Durchlauf mit neuem Token und
-                // session/load der persistierten Id wieder aufgebaut. Nicht behandelbare
-                // Dauerfehler bleiben sichtbar offen (Log + Audit), ein Fallback in den
-                // klassischen Modus existiert nicht.
-                _consecutiveFailures++;
-                _logger.LogError(ex, "Orchestrierungs-Session für Projekt {ProjektId} fehlgeschlagen (Versuch {Versuch}); kontrollierter Neustart folgt.", _projectId, _consecutiveFailures);
-                await TeardownSessionAsync().ConfigureAwait(false);
-                await RecordLifecycleAuditAsync("session-error", ex.GetType().Name, null).ConfigureAwait(false);
-                var backoff = TimeSpan.FromTicks(Math.Min(MinimumBackoff.Ticks * (1L << Math.Min(_consecutiveFailures - 1, 6)), MaximumBackoff.Ticks));
                 try
                 {
-                    await Task.Delay(backoff, ct).ConfigureAwait(false);
+                    await DeliverPendingEventsAsync(ct).ConfigureAwait(false);
+                    _consecutiveFailures = 0;
                 }
                 catch (OperationCanceledException) when (ct.IsCancellationRequested)
                 {
                     break;
                 }
-                continue;
-            }
+                catch (Exception ex)
+                {
+                    // Jeder Fehler des Session-/Zustellpfads führt zum kontrollierten Neustart:
+                    // Die Session wird entsorgt und beim nächsten Durchlauf mit neuem Token und
+                    // session/load der persistierten Id wieder aufgebaut. Auch im kontrollierten
+                    // Abschluss gilt das für bereits zugestellte Recovery-Ereignisse; neue Pending-
+                    // Ereignisse bleiben dabei ausgeschlossen. Nicht behandelbare Dauerfehler bleiben
+                    // sichtbar offen (Log + Audit), ein Fallback in den klassischen Modus existiert nicht.
+                    _consecutiveFailures++;
+                    _logger.LogError(ex, "Orchestrierungs-Session für Projekt {ProjektId} fehlgeschlagen (Versuch {Versuch}); kontrollierter Neustart folgt.", _projectId, _consecutiveFailures);
+                    await TeardownSessionAsync().ConfigureAwait(false);
+                    await RecordLifecycleAuditAsync("session-error", ex.GetType().Name, null).ConfigureAwait(false);
+                    var backoff = TimeSpan.FromTicks(Math.Min(MinimumBackoff.Ticks * (1L << Math.Min(_consecutiveFailures - 1, 6)), MaximumBackoff.Ticks));
+                    try
+                    {
+                        await Task.Delay(backoff, ct).ConfigureAwait(false);
+                    }
+                    catch (OperationCanceledException) when (ct.IsCancellationRequested)
+                    {
+                        break;
+                    }
+                    continue;
+                }
 
-            try
-            {
-                // Neben der ereignisgetriebenen Weckung prüft die Schleife periodisch Pausenende
-                // und neu vorgehaltene Ereignisse (z. B. nach App-Neustart ohne Notify).
-                await _wake.WaitAsync(_idleWaitInterval, ct).ConfigureAwait(false);
+                if (_controlledCompletionRequested)
+                {
+                    break;
+                }
+
+                try
+                {
+                    // Neben der ereignisgetriebenen Weckung prüft die Schleife periodisch Pausenende
+                    // und neu vorgehaltene Ereignisse (z. B. nach App-Neustart ohne Notify).
+                    await _wake.WaitAsync(_idleWaitInterval, ct).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested)
+                {
+                    break;
+                }
             }
-            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        }
+        finally
+        {
+            if (_controlledCompletionRequested)
             {
-                break;
+                await TeardownSessionAsync().ConfigureAwait(false);
+                await CompleteControlledCompletionAsync().ConfigureAwait(false);
+                await RecordLifecycleAuditAsync("session-controlled-completion", null, null).ConfigureAwait(false);
             }
         }
     }
 
     private async Task DeliverPendingEventsAsync(CancellationToken ct)
     {
+        // Vor jeder Sessionbeschaffung den persistenten Übergang prüfen. Wenn der kontrollierte
+        // Abschluss bereits eingeleitet ist und keine früher zugestellte Verarbeitung mehr offen
+        // ist, darf keine neue Agentensession nur zum sofortigen Beenden gestartet werden.
+        using (var scope = _scopeFactory.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<SoftwareschmiedeDbContext>();
+            var completing = await db.Projects.AsNoTracking()
+                .Where(x => x.Id == _projectId)
+                .Select(x => x.OrchestrationTransitionState == ProjectOrchestrationTransitionState.Completing)
+                .FirstOrDefaultAsync(ct).ConfigureAwait(false);
+            if (completing)
+            {
+                _controlledCompletionRequested = true;
+                var hasInflightWork = await db.ProjectOrchestrationEvents.AsNoTracking()
+                    .AnyAsync(x => x.ProjectId == _projectId
+                        && (x.Status == ProjectOrchestrationEventStatus.Delivered
+                            || x.Status == ProjectOrchestrationEventStatus.Processing
+                            || (x.Status == ProjectOrchestrationEventStatus.Pending
+                                && x.ProcessingError == ProjectOrchestrationEventStore.RedeliveryUncertaintyMarker)), ct).ConfigureAwait(false);
+                if (_session is null && !hasInflightWork)
+                {
+                    return;
+                }
+            }
+        }
+
         await EnsureSessionAsync(ct).ConfigureAwait(false);
         while (!ct.IsCancellationRequested)
         {
             bool paused;
+            bool completing;
             Guid? batchId;
             IReadOnlyList<ProjectOrchestrationEvent> events;
             using (var scope = _scopeFactory.CreateScope())
             {
                 var projectService = scope.ServiceProvider.GetRequiredService<ProjectOrchestrationService>();
+                completing = await projectService.GetTransitionStateAsync(_projectId, ct).ConfigureAwait(false) == ProjectOrchestrationTransitionState.Completing;
+                if (completing)
+                    _controlledCompletionRequested = true;
                 paused = await projectService.IsPausedAsync(_projectId, ct).ConfigureAwait(false);
-                if (paused)
+                if (paused && !completing)
                 {
                     // Die Pause unterbindet neue Orchestrierungsschritte. In Verarbeitung
                     // befindliches ist hier bereits abgeschlossen, weil die Schleife streng
@@ -158,7 +220,8 @@ public sealed class ProjectOrchestrationSessionHost : IAsyncDisposable
                     _projectId,
                     ProjectOrchestrationEventStore.MaximumBatchEvents,
                     ProjectOrchestrationEventStore.MaximumBatchNormalizedPayloadUtf8Bytes,
-                    ct).ConfigureAwait(false);
+                    ct,
+                    recoveryOnly: completing).ConfigureAwait(false);
             }
 
             if (batchId is null)
@@ -315,6 +378,32 @@ public sealed class ProjectOrchestrationSessionHost : IAsyncDisposable
 
         _session = session;
         _sessionKey = sessionKey;
+    }
+
+    /// <summary>Schließt den persistenten Übergang nach dem kontrollierten Beenden ab. Die alte
+    /// Session-Id wird verworfen, weil die Agentensession beendet ist; nicht zugestellte durable
+    /// Ereignisse bleiben unangetastet vorgehalten.</summary>
+    private async Task CompleteControlledCompletionAsync()
+    {
+        try
+        {
+            using var scope = _scopeFactory.CreateScope();
+            var db = scope.ServiceProvider.GetRequiredService<SoftwareschmiedeDbContext>();
+            var project = await db.Projects.FindAsync([_projectId], CancellationToken.None).ConfigureAwait(false);
+            if (project is null)
+                return;
+            if (project.OrchestrationTransitionState == ProjectOrchestrationTransitionState.Completing)
+                project.OrchestrationTransitionState = ProjectOrchestrationTransitionState.None;
+            project.OrchestrationSessionId = null;
+            await db.SaveChangesAsync(CancellationToken.None).ConfigureAwait(false);
+            _logger.LogInformation("Kontrollierter Orchestrierungsabschluss für Projekt {ProjektId} abgeschlossen.", _projectId);
+        }
+        catch (Exception ex)
+        {
+            // Der Übergang darf nicht unklar enden: Der offene Zustand bleibt persistent erhalten
+            // und wird beim nächsten Start erneut behandelt; der Fehler ist im Log sichtbar.
+            _logger.LogError(ex, "Der kontrollierte Orchestrierungsabschluss für Projekt {ProjektId} konnte nicht persistent abgeschlossen werden.", _projectId);
+        }
     }
 
     private async Task TeardownSessionAsync()

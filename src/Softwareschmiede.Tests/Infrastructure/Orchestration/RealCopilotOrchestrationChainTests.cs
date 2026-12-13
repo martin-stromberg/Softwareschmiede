@@ -91,6 +91,7 @@ public sealed class RealCopilotOrchestrationChainTests
             db.SaveChanges();
             var settings = scope.ServiceProvider.GetRequiredService<AppSettingService>();
             await settings.SetSmartOrchestrationInternalEnabledAsync(true, TestContext.Current.CancellationToken);
+            await settings.SetScmProcessingModeAsync(Softwareschmiede.Domain.Enums.ScmProcessingMode.SmartOrchestration, TestContext.Current.CancellationToken);
         }
 
         var mcpServer = new OrchestrationMcpServer(

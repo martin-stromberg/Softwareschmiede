@@ -85,6 +85,7 @@ internal sealed class OrchestrationSessionHarness : IAsyncDisposable
         using var scope = Provider.CreateScope();
         var settings = scope.ServiceProvider.GetRequiredService<AppSettingService>();
         await settings.SetSmartOrchestrationInternalEnabledAsync(true);
+        await settings.SetScmProcessingModeAsync(Softwareschmiede.Domain.Enums.ScmProcessingMode.SmartOrchestration);
     }
 
     /// <summary>Setzt den globalen Orchestrierungs-Prompt.</summary>
