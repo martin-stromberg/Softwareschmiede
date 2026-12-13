@@ -41,6 +41,8 @@ public sealed class ProjectOrchestrationSessionManager : IAsyncDisposable, IDisp
     /// <param name="logger">Logger.</param>
     /// <param name="sessionRootBase">Wurzelverzeichnis der geschützten Sessionverzeichnisse;
     /// <see langword="null"/> nutzt den Standardpfad im lokalen Anwendungsdatenverzeichnis.</param>
+    /// <param name="hostIdleWaitInterval">Warteintervall bei inaktiven Session-Hosts;
+    /// <see langword="null"/> nutzt den produktiven Standardwert.</param>
     public ProjectOrchestrationSessionManager(
         IServiceScopeFactory scopeFactory,
         IOrchestrationMcpServer mcpServer,

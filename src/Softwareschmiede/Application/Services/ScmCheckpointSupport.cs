@@ -110,6 +110,8 @@ internal static class ScmCheckpointSupport
     /// <param name="enumerated">Bereits in diesem Lauf enumerierte Checkpoint-Schlüssel (Dedup).</param>
     /// <param name="handle">Verarbeitung der enumerierten Referenzen; läuft innerhalb des
     /// Watermark-Commits — Fehler verhindern den Commit und gelten als Enumerationsfehler.</param>
+    /// <param name="watermarkFloorUtcMs">Optionale Untergrenze (Unix-ms), unter die der Watermark
+    /// niemals zurückfallen darf; <see langword="null"/> ohne Untergrenze.</param>
     /// <param name="ct">Abbruchtoken.</param>
     /// <returns><see langword="false"/>, wenn die Enumeration fehlschlug (Fehler wurde aufgezeichnet).</returns>
     internal static async Task<bool> EnumerateRepositoryAsync(

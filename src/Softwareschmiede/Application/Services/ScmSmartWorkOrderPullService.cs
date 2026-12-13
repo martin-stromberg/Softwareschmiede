@@ -26,6 +26,8 @@ public sealed class ScmSmartWorkOrderPullService(
     ILogger<ScmSmartWorkOrderPullService> logger)
     : PeriodicBackgroundService(options.Value.PollInterval, time, logger, "Smarte SCM-Arbeitsauftragsabholung fehlgeschlagen.")
 {
+    private readonly TimeProvider _time = time;
+
     private const int MaxPendingOrders = 10;
     private const int LeaseDurationSeconds = 180;
 
@@ -53,7 +55,7 @@ public sealed class ScmSmartWorkOrderPullService(
         {
             runtimeStatus.ReportError(
                 "Die smarte Orchestrierung ist aktiv, aber die Verbindung zum Status-Server ist nicht vollständig konfiguriert oder ungültig. Es wird kein klassischer Pull-/Inbox-Fallback aktiviert.",
-                time.GetUtcNow());
+                _time.GetUtcNow());
             return;
         }
 
@@ -99,7 +101,7 @@ public sealed class ScmSmartWorkOrderPullService(
             logger.LogWarning(ex, "Die offenen smarten SCM-Arbeitsaufträge konnten nicht vom Status-Server abgerufen werden.");
             runtimeStatus.ReportError(
                 "Der Status-Server für die smarte Orchestrierung ist derzeit nicht erreichbar oder lehnt die Anfrage ab. Es werden keine Ereignisse über den klassischen Pull-/Inbox-Weg geholt.",
-                time.GetUtcNow());
+                _time.GetUtcNow());
             return false;
         }
 
@@ -109,7 +111,7 @@ public sealed class ScmSmartWorkOrderPullService(
                 pending.ProtocolVersion, ScmWorkOrderPullProtocolVersion.Current);
             runtimeStatus.ReportError(
                 $"Der Status-Server verwendet die nicht unterstützte Arbeitsauftrags-Protokollversion {pending.ProtocolVersion}. Die smarte Orchestrierung bleibt ohne klassischen Fallback offen gestört.",
-                time.GetUtcNow());
+                _time.GetUtcNow());
             return false;
         }
 
@@ -162,7 +164,7 @@ public sealed class ScmSmartWorkOrderPullService(
                             logger.LogWarning(ex, "Der nicht lokale smarte SCM-Arbeitsauftrag {OrderId} konnte nicht sofort freigegeben werden; der Lease-Ablauf übernimmt.", order.OrderId);
                             runtimeStatus.ReportError(
                                 "Die Freigabe eines nicht zuständigen smarten Arbeitsauftrags konnte nicht an den Status-Server übertragen werden. Der Lease-Ablauf übernimmt; ein klassischer Fallback bleibt deaktiviert.",
-                                time.GetUtcNow());
+                                _time.GetUtcNow());
                         }
                         break;
 
@@ -188,7 +190,7 @@ public sealed class ScmSmartWorkOrderPullService(
                             logger.LogWarning(ex, "Die Endmeldung des smarten SCM-Arbeitsauftrags {OrderId} konnte nicht übertragen werden; die Lease-Ablauf-Semantik übernimmt.", order.OrderId);
                             runtimeStatus.ReportError(
                                 "Die Endmeldung eines smarten Arbeitsauftrags konnte nicht an den Status-Server übertragen werden. Die idempotente Aufnahme verhindert Doppelverarbeitung; ein klassischer Fallback bleibt deaktiviert.",
-                                time.GetUtcNow());
+                                _time.GetUtcNow());
                         }
 
                         if (result.Outcome == SmartIngestionOutcome.Completed && result.ProjectId is Guid projectId && !result.PolicyRejected)
@@ -222,7 +224,7 @@ public sealed class ScmSmartWorkOrderPullService(
                 logger.LogWarning(ex, "Der smarte SCM-Arbeitsauftrag {OrderId} konnte wegen eines Kommunikationsfehlers nicht verarbeitet werden.", order.OrderId);
                 runtimeStatus.ReportError(
                     "Ein smarter Arbeitsauftrag konnte wegen eines Kommunikationsfehlers nicht verarbeitet werden. Der Server-Lease sorgt für eine erneute Zustellung; ein klassischer Pull-Fallback bleibt deaktiviert.",
-                    time.GetUtcNow());
+                    _time.GetUtcNow());
             }
         }
 

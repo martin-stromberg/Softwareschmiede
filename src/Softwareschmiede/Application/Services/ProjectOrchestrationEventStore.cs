@@ -161,6 +161,9 @@ public sealed class ProjectOrchestrationEventStore(SoftwareschmiedeDbContext db,
     /// <param name="projectId">Das Projekt.</param>
     /// <param name="maxEvents">Maximale Ereignisanzahl des Batches (verbindlich höchstens 32).</param>
     /// <param name="ct">Abbruchtoken.</param>
+    /// <param name="recoveryOnly"><see langword="true"/> bündelt ausschließlich früher bereits
+    /// zugestellte und wegen ungeklärtem Verarbeitungsstand zurückgestellte Ereignisse erneut;
+    /// niemals zugestellte Pending-Ereignisse bleiben ausgeschlossen.</param>
     /// <returns>Die Batch-ID samt zugestellten Ereignissen; leer, wenn nichts vorgehalten wird.</returns>
     public Task<(Guid? BatchId, IReadOnlyList<ProjectOrchestrationEvent> Events)> CreateDeliveryBatchAsync(
         Guid projectId, int maxEvents = MaximumBatchEvents, CancellationToken ct = default, bool recoveryOnly = false)

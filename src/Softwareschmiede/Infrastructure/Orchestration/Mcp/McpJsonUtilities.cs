@@ -143,7 +143,8 @@ internal static class McpJsonUtilities
     public static JsonNode? Redact(JsonNode? node, IReadOnlyCollection<string> secretValues)
     {
         if (node is null) return null;
-        var copy = JsonNode.Parse(node.ToJsonString());
+        var copy = JsonNode.Parse(node.ToJsonString())
+            ?? throw new InvalidOperationException("Die serialisierte Kopie ist nicht erneut parsebar.");
         RedactInPlace(copy, secretValues, null);
         return copy;
     }

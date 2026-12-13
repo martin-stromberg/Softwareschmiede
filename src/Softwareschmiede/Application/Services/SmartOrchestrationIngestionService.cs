@@ -231,14 +231,15 @@ public sealed class SmartOrchestrationIngestionService(
     {
         if (serverSequence is not long sequence)
             return;
-        var repository = order.Event?.NormalizedEvent?.Repository;
-        if (repository is null)
+        var scmEvent = order.Event;
+        var repository = scmEvent?.NormalizedEvent?.Repository;
+        if (scmEvent is null || repository is null)
             return;
 
         var streamKey = string.Join('|', new[]
         {
             order.ProviderInstallationKey,
-            order.Event.Reference.Repository.Host.ToLowerInvariant(),
+            scmEvent.Reference.Repository.Host.ToLowerInvariant(),
             repository.NodeId,
         }.Select(Uri.EscapeDataString));
         var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(streamKey))).ToLowerInvariant();
