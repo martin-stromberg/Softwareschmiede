@@ -1,0 +1,60 @@
+namespace Softwareschmiede.Infrastructure.Orchestration;
+
+/// <summary>Starteingabe für einen isolierten Orchestrierungs-Agentenprozess.</summary>
+/// <param name="ProjectId">Das orchestrierte Projekt.</param>
+/// <param name="SystemPromptMarkdown">Der vollständige anwendungsverwaltete Systemprompt,
+/// der primär über das Agent-Profil etabliert wird.</param>
+/// <param name="SessionKey">Die vom Host vergebene korrelierende Session-Kennung dieses
+/// Prozessstarts, an die der interne MCP-Zugang gebunden wird. Sie ist bewusst nicht die
+/// ACP-SessionId (die erst nach <c>session/new</c> bekannt ist), sondern der technische
+/// Bindungs- und Widerrufskontext des Tokens.</param>
+/// <param name="SessionRootPath">Geschütztes Wurzelverzeichnis der Session. Bei einem Neustart
+/// mit <c>session/load</c> wird dasselbe Verzeichnis wiederverwendet, damit das kontrollierte
+/// <c>COPILOT_HOME</c> und die Session-Historie erhalten bleiben.</param>
+public sealed record OrchestrationAgentProcessLaunch(
+    Guid ProjectId,
+    string SystemPromptMarkdown,
+    string SessionKey,
+    string SessionRootPath);
+
+/// <summary>Eine laufende, isolierte Orchestrierungs-Agenten-Session. Die Implementierung
+/// serialisiert nicht: Der aufrufende Host garantiert die sequenzielle Nutzung.</summary>
+public interface IOrchestrationAgentSession : IAsyncDisposable
+{
+    /// <summary>Die aktuelle ACP-SessionId; <see langword="null"/> vor dem ersten session/new.</summary>
+    string? SessionId { get; }
+
+    /// <summary>Erzeugt eine neue ACP-Session (session/new) und liefert ihre SessionId.</summary>
+    Task<string> StartNewSessionAsync(CancellationToken ct);
+
+    /// <summary>Lädt eine frühere ACP-Session (session/load). Erneut eintreffende historische
+    /// Updates werden von der zertifizierten ACP-Hülle idempotent verarbeitet. Wirft eine
+    /// <see cref="OrchestrationSessionLoadException"/>, wenn die Session nicht ladbar ist
+    /// (fachlich veraltet, beschädigt oder dem Agenten unbekannt).</summary>
+    Task LoadSessionAsync(string sessionId, CancellationToken ct);
+
+    /// <summary>Sendet einen Prompt und kehrt erst mit dem quittierten Prompt-Frame am Ende
+    /// des Agenten-Turns zurück. Ein Kommunikations- oder Prozessfehler wird als Ausnahme
+    /// signalisiert — die Zustellung gilt dann als nicht quittiert.</summary>
+    Task SendPromptAndWaitTurnEndAsync(string prompt, CancellationToken ct);
+}
+
+/// <summary>Plugin-/testseitig austauschbare Fabrik isolierter Orchestrierungs-Agentenprozesse.</summary>
+public interface IOrchestrationAgentBackend
+{
+    /// <summary>Startet einen neuen isolierten Agentenprozess samt interner MCP-Anbindung.
+    /// Der Aufruf erzeugt den sessionbezogenen MCP-Zugang (Token) selbständig.</summary>
+    Task<IOrchestrationAgentSession> StartAsync(OrchestrationAgentProcessLaunch launch, CancellationToken ct);
+}
+
+/// <summary>Die angeforderte frühere Session ist nicht ladbar (fachlich veraltet, beschädigt,
+/// dem Agenten unbekannt oder durch CLI-Update/COPILOT_HOME-Wechsel unbrauchbar). Der Host
+/// behandelt dies einheitlich als kontrollierten Neuaufbau.</summary>
+public sealed class OrchestrationSessionLoadException : Exception
+{
+    /// <summary>Erstellt die Ausnahme.</summary>
+    public OrchestrationSessionLoadException(string message, Exception? innerException = null)
+        : base(message, innerException)
+    {
+    }
+}

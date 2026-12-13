@@ -17,6 +17,7 @@ using Softwareschmiede.Domain.Interfaces;
 using Softwareschmiede.Domain.Options;
 using Softwareschmiede.Infrastructure.Acp;
 using Softwareschmiede.Infrastructure.Data;
+using Softwareschmiede.Infrastructure.Orchestration;
 using Softwareschmiede.Infrastructure.Orchestration.Mcp;
 using Softwareschmiede.Infrastructure.Plugins;
 using Softwareschmiede.Infrastructure.Services;
@@ -127,6 +128,20 @@ public sealed partial class App : System.Windows.Application
         }
 
         _host.Services.GetRequiredService<ScmEventStartupGate>().Ready();
+
+        // Wiederherstellung zuvor aktiver Orchestrierungs-Sessions nach dem Anwendungsneustart
+        // (nur wirksam bei intern aktivierter smarter Orchestrierung): vorherige Sessions werden
+        // geladen und erhalten den Neustart als Initialprompt; unverarbeitete Ereignisse gehen
+        // nicht verloren, weil der durable projektbezogene Speicher führend ist.
+        try
+        {
+            var orchestrationSessions = _host.Services.GetRequiredService<ProjectOrchestrationSessionManager>();
+            await orchestrationSessions.RestoreSessionsAsync();
+        }
+        catch (Exception ex)
+        {
+            Log.Logger.Error(ex, "Orchestrierungs-Sessions konnten nicht wiederhergestellt werden. Die Anwendung läuft ohne deren Wiederherstellung weiter.");
+        }
 
         // Auto-Shutdown-Orchestrator frühzeitig aktivieren, damit die Event-Abonnements
         // (RunningCountChanged, LaufdatenChanged) bereits vor dem ersten UI-Schalter stehen.
@@ -416,6 +431,15 @@ public sealed partial class App : System.Windows.Application
         services.AddSingleton<ScmWorkOrderPullClient>();
         services.AddSingleton<ScmWorkOrderPullService>();
         services.AddHostedService(sp => sp.GetRequiredService<ScmWorkOrderPullService>());
+        // Smarte Orchestrierung (Schritt 6, intern aktivierbar): projektverankerte langlebige
+        // Orchestrierungs-Sessions, smarte Ingestion und eigener Consumer-Pull-Dienst.
+        services.AddScoped<SmartOrchestrationIngestionService>();
+        services.AddSingleton<IOrchestrationAgentBackend>(sp => new CopilotOrchestrationAgentBackend(
+            sp.GetRequiredService<IOrchestrationMcpServer>(),
+            sp.GetRequiredService<ILogger<CopilotOrchestrationAgentBackend>>()));
+        services.AddSingleton<ProjectOrchestrationSessionManager>();
+        services.AddSingleton<ScmSmartWorkOrderPullService>();
+        services.AddHostedService(sp => sp.GetRequiredService<ScmSmartWorkOrderPullService>());
         // Ereignisgesteuerter Auslöser der SCM-Startprüfung (freiwerdende Plätze, Pausen).
         services.AddSingleton<ScmStartCheckTrigger>();
         services.AddSingleton<ScmStartCheckService>();

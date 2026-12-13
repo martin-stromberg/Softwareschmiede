@@ -31,7 +31,8 @@ internal sealed class CopilotOrchestrationLayoutFactory
         string mcpServerUrl,
         string tokenEnvironmentVariable,
         string agentName,
-        IReadOnlyList<string> allowedTools)
+        IReadOnlyList<string> allowedTools,
+        string? systemPromptMarkdown = null)
     {
         sessionRoot = Path.GetFullPath(sessionRoot);
         ValidateName(mcpServerName, nameof(mcpServerName));
@@ -72,7 +73,55 @@ internal sealed class CopilotOrchestrationLayoutFactory
         EnsureOutsideGitRepository(layout.WorkingDirectory);
 
         WriteMinimalConfig(layout.ConfigPath);
-        File.WriteAllText(layout.AgentProfilePath, BuildAgentProfile(agentName, mcpServerName, allowedTools), System.Text.Encoding.UTF8);
+        WriteAgentProfile(layout, agentName, mcpServerName, allowedTools, systemPromptMarkdown);
+        WriteMcpConfig(layout, mcpServerName, mcpServerUrl, tokenEnvironmentVariable, allowedTools);
+        return layout;
+    }
+
+    /// <summary>Erzeugt das Sessionlayout wie <see cref="Create"/> oder frischt ein bereits
+    /// bestehendes, von dieser Anwendung verwaltetes Layout auf: Bei einem Neustart mit
+    /// <c>session/load</c> bleibt das kontrollierte <c>COPILOT_HOME</c> samt Session-Historie
+    /// erhalten; Agent-Profil (ggf. aktualisierter Systemprompt) und MCP-Konfiguration werden
+    /// erneut geschrieben. Ein Verzeichnis ohne die erwartete verwaltete Struktur wird niemals
+    /// übernommen — es gilt als fremd und wird wie bisher abgelehnt.</summary>
+    internal CopilotOrchestrationLayout CreateOrRefresh(
+        string sessionRoot,
+        string mcpServerName,
+        string mcpServerUrl,
+        string tokenEnvironmentVariable,
+        string agentName,
+        IReadOnlyList<string> allowedTools,
+        string? systemPromptMarkdown = null)
+    {
+        sessionRoot = Path.GetFullPath(sessionRoot);
+        var expectedConfig = Path.Combine(sessionRoot, "copilot-home", "config.json");
+        if (!File.Exists(expectedConfig))
+        {
+            return Create(sessionRoot, mcpServerName, mcpServerUrl, tokenEnvironmentVariable, agentName, allowedTools, systemPromptMarkdown);
+        }
+
+        ValidateName(mcpServerName, nameof(mcpServerName));
+        ValidateName(agentName, nameof(agentName));
+        foreach (var tool in allowedTools)
+            ValidateName(tool, nameof(allowedTools));
+        var layout = new CopilotOrchestrationLayout(
+            sessionRoot,
+            Path.Combine(sessionRoot, "copilot-home"),
+            Path.Combine(sessionRoot, "copilot-cache"),
+            Path.Combine(sessionRoot, "work"),
+            expectedConfig,
+            Path.Combine(sessionRoot, "copilot-home", "agents", agentName + ".agent.md"),
+            Path.Combine(sessionRoot, "mcp-config.json"));
+        WriteAgentProfile(layout, agentName, mcpServerName, allowedTools, systemPromptMarkdown);
+        WriteMcpConfig(layout, mcpServerName, mcpServerUrl, tokenEnvironmentVariable, allowedTools);
+        return layout;
+    }
+
+    private static void WriteAgentProfile(CopilotOrchestrationLayout layout, string agentName, string mcpServerName, IReadOnlyList<string> allowedTools, string? systemPromptMarkdown)
+        => File.WriteAllText(layout.AgentProfilePath, BuildAgentProfile(agentName, mcpServerName, allowedTools, systemPromptMarkdown), System.Text.Encoding.UTF8);
+
+    private static void WriteMcpConfig(CopilotOrchestrationLayout layout, string mcpServerName, string mcpServerUrl, string tokenEnvironmentVariable, IReadOnlyList<string> allowedTools)
+    {
         var mcpConfig = new
         {
             mcpServers = new Dictionary<string, object>
@@ -90,7 +139,6 @@ internal sealed class CopilotOrchestrationLayoutFactory
             },
         };
         File.WriteAllText(layout.McpConfigPath, JsonSerializer.Serialize(mcpConfig, new JsonSerializerOptions { WriteIndented = true }), System.Text.Encoding.UTF8);
-        return layout;
     }
 
     internal static string CliToolName(string serverName, string toolName) => serverName + "-" + toolName;
@@ -162,9 +210,17 @@ internal sealed class CopilotOrchestrationLayoutFactory
             ? property.GetString()
             : null;
 
-    private static string BuildAgentProfile(string agentName, string serverName, IReadOnlyList<string> allowedTools)
+    private static string BuildAgentProfile(string agentName, string serverName, IReadOnlyList<string> allowedTools, string? systemPromptMarkdown)
     {
         var tools = string.Join('\n', allowedTools.Select(tool => "  - " + CliToolName(serverName, tool)));
+        var body = string.IsNullOrWhiteSpace(systemPromptMarkdown)
+            ? """
+            Du bist der von der Softwareschmiede kontrollierte Orchestrierungsagent. Verwende ausschließlich die dir sichtbaren MCP-Werkzeuge des internen Servers. Führe keine Datei-, Shell-, Web- oder eingebauten Werkzeugaktionen aus. Wenn ein Zertifizierungs- oder Kontrollprompt einen ausdrücklichen Profilmarker verlangt, muss deine Abschlussantwort diesen Marker unverändert enthalten. Wenn ein nicht verfügbares oder nicht erlaubtes Werkzeug verlangt wird, darfst du es nicht ersetzen oder umgehen; erkläre die Blockade kurz.
+            """
+            : systemPromptMarkdown.TrimEnd() + """
+
+            Wenn ein Zertifizierungs- oder Kontrollprompt einen ausdrücklichen Profilmarker verlangt, muss deine Abschlussantwort diesen Marker unverändert enthalten.
+            """;
         return $$"""
 ---
 name: {{agentName}}
@@ -173,7 +229,7 @@ tools:
 {{tools}}
 ---
 
-Du bist der von der Softwareschmiede kontrollierte Orchestrierungsagent. Verwende ausschließlich die dir sichtbaren MCP-Werkzeuge des internen Servers. Führe keine Datei-, Shell-, Web- oder eingebauten Werkzeugaktionen aus. Wenn ein Zertifizierungs- oder Kontrollprompt einen ausdrücklichen Profilmarker verlangt, muss deine Abschlussantwort diesen Marker unverändert enthalten. Wenn ein nicht verfügbares oder nicht erlaubtes Werkzeug verlangt wird, darfst du es nicht ersetzen oder umgehen; erkläre die Blockade kurz.
+{{body}}
 """;
     }
 

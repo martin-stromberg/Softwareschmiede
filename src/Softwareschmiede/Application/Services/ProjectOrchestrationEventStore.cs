@@ -122,6 +122,20 @@ public sealed class ProjectOrchestrationEventStore(SoftwareschmiedeDbContext db,
             .Select(x => (long?)x.LocalSequence)
             .MaxAsync(ct) ?? 0;
 
+    /// <summary>Verbindliche maximale Anzahl von Ereignissen je Zustell-Batch.</summary>
+    public const int MaximumBatchEvents = 32;
+
+    /// <summary>Verbindliches maximales Byte-Budget normalisierten JSONs je Zustell-Batch (1 MiB).</summary>
+    public const int MaximumBatchNormalizedPayloadUtf8Bytes = 1024 * 1024;
+
+    /// <summary>Durable Wiederzustellungsmarkierung am Ereignis: Eine frühere Zustellung wurde
+    /// nicht quittiert oder der Verarbeitungsstand ist nach einem Neustart ungeklärt — die
+    /// Wiederzustellung erhält deshalb verbindlich den Recovery-Hinweis auf mögliche
+    /// Teilbarbeitung. Die Markierung überlebt App-Neustarts (durable statt flüchtig) und wird
+    /// beim erfolgreichen Abschluss des Batches wieder entfernt.</summary>
+    public const string RedeliveryUncertaintyMarker =
+        "Wiederzustellung mit ungeklärtem Verarbeitungsstand: Eine frühere Zustellung wurde nicht quittiert oder endete ohne Abschluss.";
+
     /// <summary>Bildet einen Zustell-Batch über den ältesten noch vorgehaltenen Ereignissen eines
     /// Projekts: weist die Batch-ID zu und markiert die Ereignisse als zugestellt.
     /// Die Batchbildung erfolgt strikt in der Reihenfolge der lokalen Zustellsequenz.</summary>
@@ -129,18 +143,46 @@ public sealed class ProjectOrchestrationEventStore(SoftwareschmiedeDbContext db,
     /// <param name="maxEvents">Maximale Ereignisanzahl des Batches (verbindlich höchstens 32).</param>
     /// <param name="ct">Abbruchtoken.</param>
     /// <returns>Die Batch-ID samt zugestellten Ereignissen; leer, wenn nichts vorgehalten wird.</returns>
+    public Task<(Guid? BatchId, IReadOnlyList<ProjectOrchestrationEvent> Events)> CreateDeliveryBatchAsync(
+        Guid projectId, int maxEvents = MaximumBatchEvents, CancellationToken ct = default)
+        => CreateDeliveryBatchAsync(projectId, maxEvents, MaximumBatchNormalizedPayloadUtf8Bytes, ct);
+
+    /// <summary>Bildet einen Zustell-Batch unter Einhaltung beider verbindlicher Batchgrenzen:
+    /// höchstens <paramref name="maxEvents"/> Ereignisse und höchstens
+    /// <paramref name="maxNormalizedPayloadUtf8Bytes"/> UTF-8-Bytes summierter normalisierter
+    /// Payloads. Überschreitet das nächste vorgehaltene Ereignis das verbleibende Byte-Budget,
+    /// endet der Batch davor — mehrere Batches entstehen so in der Reihenfolge der lokalen
+    /// Zustellsequenz. Ein einzelnes übergroßes erstes Ereignis bildet als definierte Ausnahme
+    /// einen Eigenbatch, damit die Zustellung niemals verklemmt.</summary>
     public async Task<(Guid? BatchId, IReadOnlyList<ProjectOrchestrationEvent> Events)> CreateDeliveryBatchAsync(
-        Guid projectId, int maxEvents = 32, CancellationToken ct = default)
+        Guid projectId, int maxEvents, int maxNormalizedPayloadUtf8Bytes, CancellationToken ct = default)
     {
-        if (maxEvents is < 1 or > 32)
+        if (maxEvents is < 1 or > MaximumBatchEvents)
             throw new InvalidOperationException("Ein Ereignis-Batch umfasst verbindlich höchstens 32 Ereignisse.");
+        if (maxNormalizedPayloadUtf8Bytes < 1)
+            throw new InvalidOperationException("Das Byte-Budget eines Ereignis-Batches muss positiv sein.");
 
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
-        var pending = await db.ProjectOrchestrationEvents
+        // Mehr Kandidaten laden als der Batch maximal umfasst, damit das Byte-Budget
+        // sequenzgetreu ausgeschöpft werden kann, ohne kleinere Folgeereignisse vorzuziehen.
+        var candidates = await db.ProjectOrchestrationEvents
             .Where(x => x.ProjectId == projectId && x.Status == ProjectOrchestrationEventStatus.Pending)
             .OrderBy(x => x.LocalSequence)
             .Take(maxEvents)
             .ToListAsync(ct);
+        var pending = new List<ProjectOrchestrationEvent>();
+        var budget = 0;
+        foreach (var candidate in candidates)
+        {
+            var size = Encoding.UTF8.GetByteCount(candidate.NormalizedPayload ?? string.Empty);
+            if (pending.Count > 0 && budget + size > maxNormalizedPayloadUtf8Bytes)
+                break;
+            pending.Add(candidate);
+            budget += size;
+            if (budget >= maxNormalizedPayloadUtf8Bytes)
+                break;
+        }
+
         if (pending.Count == 0)
         {
             await transaction.CommitAsync(ct);
@@ -195,6 +237,61 @@ public sealed class ProjectOrchestrationEventStore(SoftwareschmiedeDbContext db,
         }
 
         await db.SaveChangesAsync(ct);
+    }
+
+    /// <summary>Setzt alle nicht abgeschlossenen Ereignisse eines Zustell-Batches wieder auf
+    /// vorgehalten zurück: Die Zustellung war nicht quittiert (kein bestätigter Prompt-Frame)
+    /// oder der Verarbeitungsstand ist nach einem kontrollierten Neuaufbau ungeklärt.
+    /// Batch-Zuordnung und Zustellzeitpunkt werden entfernt, damit die Ereignisse erneut
+    /// sequenzgeordnet gebündelt werden können; die durable Wiederzustellungsmarkierung
+    /// (<see cref="RedeliveryUncertaintyMarker"/>) sichert den Recovery-Hinweis auch über
+    /// App-Neustarts hinweg.</summary>
+    /// <param name="batchId">Die Batch-ID.</param>
+    /// <param name="ct">Abbruchtoken.</param>
+    /// <returns>Die Anzahl der zurückgesetzten Ereignisse.</returns>
+    public async Task<int> ResetBatchToPendingAsync(Guid batchId, CancellationToken ct = default)
+    {
+        var entries = await db.ProjectOrchestrationEvents
+            .Where(x => x.BatchId == batchId
+                        && (x.Status == ProjectOrchestrationEventStatus.Delivered || x.Status == ProjectOrchestrationEventStatus.Processing))
+            .ToListAsync(ct);
+        foreach (var entry in entries)
+        {
+            entry.Status = ProjectOrchestrationEventStatus.Pending;
+            entry.BatchId = null;
+            entry.DeliveredUtc = null;
+            entry.ProcessingError = RedeliveryUncertaintyMarker;
+        }
+
+        await db.SaveChangesAsync(ct);
+        return entries.Count;
+    }
+
+    /// <summary>Setzt sämtliche nicht abgeschlossenen Ereignisse eines Projekts (Status zugestellt
+    /// oder in Verarbeitung) wieder auf vorgehalten zurück — ausschließlich im Recovery-Pfad
+    /// (App-Neustart, kontrollierter Neuaufbau der Session). Bereits abgeschlossene Ereignisse
+    /// bleiben unberührt und werden niemals erneut zugestellt. Wie bei der Batch-Rückstellung
+    /// tragen die Ereignisse fortan die durable Wiederzustellungsmarkierung
+    /// (<see cref="RedeliveryUncertaintyMarker"/>).</summary>
+    /// <param name="projectId">Das Projekt.</param>
+    /// <param name="ct">Abbruchtoken.</param>
+    /// <returns>Die Anzahl der zurückgesetzten Ereignisse.</returns>
+    public async Task<int> ResetUnfinishedToPendingAsync(Guid projectId, CancellationToken ct = default)
+    {
+        var entries = await db.ProjectOrchestrationEvents
+            .Where(x => x.ProjectId == projectId
+                        && (x.Status == ProjectOrchestrationEventStatus.Delivered || x.Status == ProjectOrchestrationEventStatus.Processing))
+            .ToListAsync(ct);
+        foreach (var entry in entries)
+        {
+            entry.Status = ProjectOrchestrationEventStatus.Pending;
+            entry.BatchId = null;
+            entry.DeliveredUtc = null;
+            entry.ProcessingError = RedeliveryUncertaintyMarker;
+        }
+
+        await db.SaveChangesAsync(ct);
+        return entries.Count;
     }
 
     /// <summary>Liefert den Verarbeitungsstand eines Projekts als Anzahl je Lifecycle-Status.</summary>

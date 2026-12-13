@@ -1,0 +1,293 @@
+using FluentAssertions;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
+using Moq;
+using Softwareschmiede.Application.Services;
+using Softwareschmiede.Domain.Entities;
+using Softwareschmiede.Domain.Enums;
+using Softwareschmiede.Domain.Interfaces;
+using Softwareschmiede.Domain.ValueObjects;
+using Softwareschmiede.Infrastructure.Data;
+using Softwareschmiede.StatusContracts;
+
+namespace Softwareschmiede.Tests.Application.Services;
+
+/// <summary>Tests der smarten Transport-Aufnahme: durable atomare Aufnahme als Endmeldung,
+/// idempotente Duplikate, protokollierte deterministische Absender-Verwerfungen, reserviertes
+/// NotApplicable nur bei lokaler Nichtzuständigkeit sowie Failed bei Repository-Konflikten
+/// und Fehlern vor dem durablen Commit.</summary>
+public sealed class SmartOrchestrationIngestionServiceTests
+{
+    private sealed class Fixture : IAsyncDisposable
+    {
+        private readonly string _databasePath = string.Empty;
+        internal ServiceProvider Provider { get; }
+        internal Mock<IGitPlugin> Git { get; } = new();
+        internal ScmEventRepository Repository { get; } = new("test-scm", "github.com", "R_1", "owner", "repo", "U_1", "U_1", "owner", true);
+        internal Project Project { get; } = new() { Id = Guid.NewGuid(), Name = "p", CreatedAt = DateTimeOffset.UtcNow };
+        internal GitRepository LocalRepository { get; }
+
+        internal Fixture()
+        {
+            Git.SetupGet(x => x.PluginPrefix).Returns("test-scm");
+            Git.SetupGet(x => x.PluginName).Returns("Test SCM");
+            Git.As<IScmEventSource>().Setup(x => x.GetEventRepositoryAsync(It.IsAny<ScmRepositoryContext>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(Repository);
+            LocalRepository = new GitRepository
+            {
+                Id = Guid.NewGuid(),
+                ProjectId = Project.Id,
+                PluginType = "test-scm",
+                RepositoryUrl = "owner/repo",
+                RepositoryName = "repo",
+                Active = true,
+            };
+            var services = new ServiceCollection();
+            _databasePath = Path.Combine(Path.GetTempPath(), "sws-smart-ingest-" + Guid.NewGuid().ToString("N") + ".db");
+            services.AddDbContext<SoftwareschmiedeDbContext>(o => o.UseSqlite($"Data Source={_databasePath}"));
+            services.AddLogging(b => b.AddProvider(NullLoggerProvider.Instance));
+            var plugins = new Mock<IPluginManager>();
+            plugins.Setup(x => x.GetSourceCodeManagementPlugins()).Returns([Git.Object]);
+            services.AddSingleton(plugins.Object);
+            services.AddSingleton(TimeProvider.System);
+            services.AddScoped<AppSettingService>();
+            services.AddScoped<ProjectOrchestrationEventStore>();
+            services.AddScoped<ProjectOrchestrationAuditService>();
+            services.AddScoped<SmartOrchestrationIngestionService>();
+            Provider = services.BuildServiceProvider();
+            using var migrateScope = Provider.CreateScope();
+            migrateScope.ServiceProvider.GetRequiredService<SoftwareschmiedeDbContext>().Database.Migrate();
+        }
+
+        internal async Task SeedRepositoryAsync(GitRepository? additional = null)
+        {
+            using var scope = Provider.CreateScope();
+            var db = scope.ServiceProvider.GetRequiredService<SoftwareschmiedeDbContext>();
+            db.Projects.Add(Project);
+            db.GitRepositories.Add(LocalRepository);
+            if (additional is not null)
+                db.GitRepositories.Add(additional);
+            await db.SaveChangesAsync();
+        }
+
+        internal async Task<SoftwareschmiedeDbContext> CreateDbAsync()
+        {
+            var scope = Provider.CreateScope();
+            return scope.ServiceProvider.GetRequiredService<SoftwareschmiedeDbContext>();
+        }
+
+        public async ValueTask DisposeAsync()
+        {
+            Provider.Dispose();
+            await Task.CompletedTask;
+            try
+            {
+                if (File.Exists(_databasePath))
+                    File.Delete(_databasePath);
+            }
+            catch (IOException)
+            {
+            }
+        }
+    }
+
+    private static ScmNormalizedEvent CreateNormalizedEvent(
+        ScmEventActor? sender = null,
+        string eventKey = "ev-" + nameof(CreateNormalizedEvent),
+        string ownerNodeId = "U_owner")
+    {
+        var repository = new ScmNormalizedRepository("R_node", "42", "owner/repo", "main",
+            new ScmEventActor(ownerNodeId, "7", "owner", "User"));
+        return new ScmNormalizedEvent(
+            1, eventKey, 5, "delivery-1", "issues.opened", "issueOpened", null, null, null, null, null,
+            repository, "inst-1", sender ?? new ScmEventActor(ownerNodeId, "7", "owner", "User"),
+            new ScmNormalizedReference("issue", 7, "I_7", "https://x", "t"),
+            DateTimeOffset.UtcNow, null, null, null, null, null, "Rumpf", "{}", false, "sha", null, null, null);
+    }
+
+    private static ScmWorkOrderDto CreateOrder(ScmNormalizedEvent normalized)
+    {
+        var serverRepository = new ScmEventRepository("test-scm", "github.com", "R_1", "owner", "repo", "U_1", "U_1", "owner", true);
+        var now = DateTimeOffset.UtcNow;
+        var observation = new ScmEventObservation(
+            new ScmEventReference(serverRepository, ScmReferenceKind.Issue, 7),
+            ScmContentKind.Description, "I_7", null, now, now, null, "U_1", "owner", null, null,
+            "text", "https://github.com/owner/repo/issues/7", now, NormalizedEvent: normalized);
+        return new ScmWorkOrderDto(Guid.NewGuid(), "test-scm", "installation", "issues.opened",
+            "Issue", 7, "I_7", observation.Url, now, 0, now, null, observation, 5,
+            ScmWorkOrderConsumerKind.SmartOrchestration);
+    }
+
+    /// <summary>Die Aufnahme ist bei einem berechtigten Absender durable und der Transportauftrag
+    /// gilt unmittelbar als abgeschlossen — unabhängig von Pause oder späterer Zustellung.</summary>
+    [Fact]
+    public async Task IngestAsync_ShouldCompleteDurably_ForAuthorizedSender()
+    {
+        await using var fixture = new Fixture();
+        await fixture.SeedRepositoryAsync();
+        using var scope = fixture.Provider.CreateScope();
+        var sut = scope.ServiceProvider.GetRequiredService<SmartOrchestrationIngestionService>();
+        var db = scope.ServiceProvider.GetRequiredService<SoftwareschmiedeDbContext>();
+        var order = CreateOrder(CreateNormalizedEvent());
+
+        var result = await sut.IngestAsync(order, TestContext.Current.CancellationToken);
+
+        result.Outcome.Should().Be(SmartIngestionOutcome.Completed, "die durable Aufnahme ist die Transport-Endmeldung");
+        result.ProjectId.Should().Be(fixture.Project.Id);
+        result.PolicyRejected.Should().BeFalse();
+        var stored = await db.ProjectOrchestrationEvents.SingleAsync(TestContext.Current.CancellationToken);
+        stored.ProjectId.Should().Be(fixture.Project.Id);
+        stored.Status.Should().Be(ProjectOrchestrationEventStatus.Pending,
+            "die Aufnahme endet durable im Speicher — vor jeder Zustellung");
+        stored.ServerSequence.Should().Be(5);
+    }
+
+    /// <summary>Ein Duplikat desselben EventKeys ist eine idempotente Transportbestätigung:
+    /// erneut Completed, ohne Doppelaufnahme.</summary>
+    [Fact]
+    public async Task IngestAsync_ShouldCompleteIdempotently_ForDuplicates()
+    {
+        await using var fixture = new Fixture();
+        await fixture.SeedRepositoryAsync();
+        using var scope = fixture.Provider.CreateScope();
+        var sut = scope.ServiceProvider.GetRequiredService<SmartOrchestrationIngestionService>();
+        var db = scope.ServiceProvider.GetRequiredService<SoftwareschmiedeDbContext>();
+        var order = CreateOrder(CreateNormalizedEvent(eventKey: "ev-duplikat"));
+
+        (await sut.IngestAsync(order, TestContext.Current.CancellationToken)).Outcome.Should().Be(SmartIngestionOutcome.Completed);
+        var duplicate = await sut.IngestAsync(order, TestContext.Current.CancellationToken);
+
+        duplicate.Outcome.Should().Be(SmartIngestionOutcome.Completed, "Duplikate melden idempotent Completed");
+        (await db.ProjectOrchestrationEvents.CountAsync(TestContext.Current.CancellationToken)).Should().Be(1,
+            "kein Ereignis wird doppelt aufgenommen");
+    }
+
+    /// <summary>Ein nicht berechtigter Absender wird niemals zugestellt: deterministische
+    /// Verwerfung mit nachvollziehbarer Audit-Protokollierung, transportseitig Completed.</summary>
+    [Fact]
+    public async Task IngestAsync_ShouldRejectAndAudit_UnauthorizedSender()
+    {
+        await using var fixture = new Fixture();
+        await fixture.SeedRepositoryAsync();
+        using var scope = fixture.Provider.CreateScope();
+        var sut = scope.ServiceProvider.GetRequiredService<SmartOrchestrationIngestionService>();
+        var db = scope.ServiceProvider.GetRequiredService<SoftwareschmiedeDbContext>();
+        var attacker = CreateNormalizedEvent(
+            sender: new ScmEventActor("U_fremder", "99", "evil-user", "User"),
+            eventKey: "ev-angriff");
+        var order = CreateOrder(attacker);
+
+        var result = await sut.IngestAsync(order, TestContext.Current.CancellationToken);
+
+        result.Outcome.Should().Be(SmartIngestionOutcome.Completed, "deterministische Verwerfungen werden transportseitig abgeschlossen");
+        result.PolicyRejected.Should().BeTrue();
+        (await db.ProjectOrchestrationEvents.CountAsync(TestContext.Current.CancellationToken)).Should().Be(0,
+            "das verworfene Ereignis wird niemals aufgenommen oder zugestellt");
+        var audit = await db.Set<ProjectOrchestrationAuditEntry>().SingleAsync(TestContext.Current.CancellationToken);
+        audit.Outcome.Should().Be("rejected");
+        audit.ToolName.Should().Be("ingestion_sender_policy");
+        audit.ErrorCode.Should().Contain("sender-not-authorized");
+        audit.ProjectId.Should().Be(fixture.Project.Id);
+    }
+
+    /// <summary>Allowlistete GitHub-Automatisierungskonten mit verifizierbarem Typ Bot werden aufgenommen.</summary>
+    [Fact]
+    public async Task IngestAsync_ShouldAccept_AllowlistedAutomationBots()
+    {
+        await using var fixture = new Fixture();
+        await fixture.SeedRepositoryAsync();
+        using var scope = fixture.Provider.CreateScope();
+        var sut = scope.ServiceProvider.GetRequiredService<SmartOrchestrationIngestionService>();
+        var db = scope.ServiceProvider.GetRequiredService<SoftwareschmiedeDbContext>();
+        var bot = CreateNormalizedEvent(
+            sender: new ScmEventActor("B_1", "11", "dependabot[bot]", "Bot"),
+            eventKey: "ev-dependabot");
+
+        var result = await sut.IngestAsync(CreateOrder(bot), TestContext.Current.CancellationToken);
+
+        result.Outcome.Should().Be(SmartIngestionOutcome.Completed);
+        result.PolicyRejected.Should().BeFalse();
+        (await db.ProjectOrchestrationEvents.CountAsync(TestContext.Current.CancellationToken)).Should().Be(1);
+    }
+
+    /// <summary>Lokale Nichtzuständigkeit (unbekanntes Repository) ist das einzige NotApplicable —
+    /// der Auftrag wird wieder freigegeben.</summary>
+    [Fact]
+    public async Task IngestAsync_ShouldRelease_WhenRepositoryLocallyUnknown()
+    {
+        await using var fixture = new Fixture();
+        // Kein lokales Repository registriert.
+        using var scope = fixture.Provider.CreateScope();
+        var sut = scope.ServiceProvider.GetRequiredService<SmartOrchestrationIngestionService>();
+
+        var result = await sut.IngestAsync(CreateOrder(CreateNormalizedEvent()), TestContext.Current.CancellationToken);
+
+        result.Outcome.Should().Be(SmartIngestionOutcome.NotApplicable);
+    }
+
+    /// <summary>Eine unaufgelöste Mehrfachzuordnung ist ein Failed vor dem Commit mit
+    /// redigierter, verständlicher Konfliktdiagnose — kein stilles Verwerfen, kein NotApplicable.</summary>
+    [Fact]
+    public async Task IngestAsync_ShouldFailWithConflictDiagnosis_WhenRepositoryAssignmentAmbiguous()
+    {
+        await using var fixture = new Fixture();
+        var secondProjectRepository = new GitRepository
+        {
+            Id = Guid.NewGuid(),
+            ProjectId = fixture.Project.Id,
+            PluginType = "test-scm",
+            RepositoryUrl = "owner/repo",
+            RepositoryName = "repo",
+            Active = true,
+        };
+        await fixture.SeedRepositoryAsync(secondProjectRepository);
+        using var scope = fixture.Provider.CreateScope();
+        var sut = scope.ServiceProvider.GetRequiredService<SmartOrchestrationIngestionService>();
+        var db = scope.ServiceProvider.GetRequiredService<SoftwareschmiedeDbContext>();
+
+        var result = await sut.IngestAsync(CreateOrder(CreateNormalizedEvent()), TestContext.Current.CancellationToken);
+
+        result.Outcome.Should().Be(SmartIngestionOutcome.Failed, "Repository-Konflikte sind Failed vor dem Commit — niemals NotApplicable");
+        result.Error.Should().Contain("Mehrfachzuordnung");
+        result.Error.Should().Contain("owner/repo", "die redigierte Konfliktdiagnose benennt das betroffene Repository");
+        (await db.ProjectOrchestrationEvents.CountAsync(TestContext.Current.CancellationToken)).Should().Be(0);
+    }
+
+    /// <summary>Ein Fehler der lokalen Repository-Auflösung ist Failed vor dem Commit
+    /// (serverseitiges Retry), niemals ein stilles NotApplicable.</summary>
+    [Fact]
+    public async Task IngestAsync_ShouldFail_WhenRepositoryResolutionThrows()
+    {
+        await using var fixture = new Fixture();
+        fixture.Git.As<IScmEventSource>().Setup(x => x.GetEventRepositoryAsync(It.IsAny<ScmRepositoryContext>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new InvalidOperationException("Token abgelaufen"));
+        await fixture.SeedRepositoryAsync();
+        using var scope = fixture.Provider.CreateScope();
+        var sut = scope.ServiceProvider.GetRequiredService<SmartOrchestrationIngestionService>();
+
+        var result = await sut.IngestAsync(CreateOrder(CreateNormalizedEvent()), TestContext.Current.CancellationToken);
+
+        result.Outcome.Should().Be(SmartIngestionOutcome.Failed);
+        result.Error.Should().Contain("fehlgeschlagen");
+    }
+
+    /// <summary>Ein Auftrag ohne normalisiertes Ereignis ist eine Server-Vertragsverletzung
+    /// der smarten Consumer-Art und endet als Failed — nicht als Freigabe.</summary>
+    [Fact]
+    public async Task IngestAsync_ShouldFail_WhenNormalizedEventMissing()
+    {
+        await using var fixture = new Fixture();
+        await fixture.SeedRepositoryAsync();
+        using var scope = fixture.Provider.CreateScope();
+        var sut = scope.ServiceProvider.GetRequiredService<SmartOrchestrationIngestionService>();
+        var order = CreateOrder(CreateNormalizedEvent());
+        var withoutNormalized = order with { Event = order.Event with { NormalizedEvent = null } };
+
+        var result = await sut.IngestAsync(withoutNormalized, TestContext.Current.CancellationToken);
+
+        result.Outcome.Should().Be(SmartIngestionOutcome.Failed);
+        result.Error.Should().Contain("normalisiertes Ereignis");
+    }
+}

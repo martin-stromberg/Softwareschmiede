@@ -128,6 +128,18 @@ Der aktuelle reale Zertifizierungsnachweis liegt als `copilot-orchestration-cert
 ## Grenzen dieses Schritts
 
 - Die Zertifizierung ist versionsfest. Neuere Copilot-Versionen sind nicht automatisch orchestrierungsfähig, sondern müssen erneut zertifiziert und explizit freigegeben werden.
-- Die Infrastruktur ist noch nicht in den fachlichen Projektverarbeitungsweg eingehängt.
 - Es werden keine Benutzer-Agenten oder Benutzer-MCPs übernommen; das ist eine bewusste Sicherheitsentscheidung und kein Konfigurationsmangel.
 - Für die klassische interaktive Copilot-Nutzung gelten weiterhin die bestehende Plugin-Dokumentation und der bestehende Terminalpfad.
+
+## Projektverankerte Orchestrierungs-Session (interner Aufbau)
+
+Auf dem oben beschriebenen Fundament existiert eine produktiv implementierte, **ausschließlich intern aktivierbare** projektverankerte Smart-Orchestrierung. Sie ist standardmäßig inaktiv, besitzt keinen UI-Schalter und verändert den klassischen Verarbeitungsweg nicht. Die interne Aktivierung erfolgt über die Anwendungseinstellungen `scm.orchestration.smart.internal.enabled` und `scm.orchestration.smart.appbotlogin` und ist erst mit der serverseitigen Bereitstellung der smarten Arbeitsaufträge fachlich wirksam.
+
+Das verbindliche Betriebsmodell:
+
+- **Genau eine langlebige Orchestrierungs-Session je Projekt.** Sie übernimmt alle orchestrierten Arbeiten dieses Projekts sequenziell und darf ausschließlich über die kontrollierte Schnittstelle (interner MCP-Server) wirken. Benutzerinteraktion ist in dieser Session nicht möglich.
+- **Durable Aufnahme vor Endmeldung.** Smart-Work-Orders werden erst nach erfolgreicher durabler Aufnahme in den projektbezogenen Ereignisspeicher transportseitig als abgeschlossen gemeldet. Die Absenderprüfung ist fail-closed: zugelassen sind ausschließlich der verifizierbare Repository-Owner (NodeId-Gleichheit), die eigene GitHub-App als verifizierter `<app-slug>[bot]` und eine versionierte Bot-Allowlist (`github-actions[bot]`, `app/github-actions`, `dependabot[bot]`, `github-advanced-security[bot]`). Organisationsmitglieder ohne Owner-Gleichheit werden ebenso abgelehnt wie alle übrigen Konten. Eine deterministische Verwerfung wird geheimnisfrei auditiert und transportseitig abgeschlossen — es gibt keine Endlos-Wiederholung und keine stille Verwerfung.
+- **Batch-Disziplin.** Ereignisse werden in Batches von höchstens 32 Ereignissen und höchstens 1 MiB normalisierter JSON-Nutzlast in lokaler Sequenzreihenfolge zugestellt; ein einzelnes übergroßes Ereignis bildet einen definierten Eigenbatch. „Zugestellt" gilt ein Ereignis erst nach quittiertem Prompt-Turn-Ende; nicht quittierte Zustellungen werden wieder vorgehalten und idempotent erneut zugestellt.
+- **Pause ohne Verlust.** In Verarbeitung befindliche Batches werden zu Ende verarbeitet; während der Pause wird nichts zugestellt; vorgehaltene Ereignisse bleiben durable und werden nach dem Pausenende gebündelt zugestellt.
+- **Recovery.** Nach einem Neustart lädt die Anwendung die persistierte Session über `session/load`; nicht verarbeitete Ereignisse bleiben durable vorgehalten und werden mit einem ausdrücklichen Hinweis auf mögliche Teilbarbeitung erneut zugestellt. Ist die Session nicht ladbar, erfolgt ein kontrollierter Neuaufbau mit derselben Wiederherstellungslogik — niemals stilles Weiterarbeiten.
+- **Keine erweiterten Rechte.** Der Orchestrierungs-Agent erhält ausschließlich die kontrollierten Vertragswerkzeuge des internen MCP-Servers (kein Terminal, kein Dateisystem-/Netzwerk-/Git-Zugriff, kein PR-Ablehnen). Ereignisnutzlasten werden im Prompt durchgängig als nicht vertrauenswürdige Daten mit frischem Begrenzungstoken je Batch markiert.
