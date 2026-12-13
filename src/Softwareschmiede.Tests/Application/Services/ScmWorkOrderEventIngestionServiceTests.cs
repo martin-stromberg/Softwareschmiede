@@ -196,6 +196,72 @@ public sealed class ScmWorkOrderEventIngestionServiceTests
         fixture.Git.As<IScmEventSource>().Verify(x => x.GetEventRepositoryAsync(It.IsAny<ScmRepositoryContext>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
+    /// <summary>Keine stille candidates[0]-Willkür: Bei einer Mehrfachzuordnung desselben Repositorys
+    /// endet die Aufnahme mit einer verständlichen Failed-Konfliktdiagnose statt mit der Willkür des
+    /// ersten Kandidaten.</summary>
+    [Fact]
+    public async Task IngestAsync_ShouldFailWithConflictDiagnosis_WhenRepositoryIsAssignedToMultipleProjects()
+    {
+        await using var fixture = new ScmDispatchFixture();
+        await fixture.InitializeAsync();
+        fixture.ConfigureIssue(7);
+        using var scope = fixture.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<SoftwareschmiedeDbContext>();
+        await AddLocalRepositoryAsync(db, fixture);
+        await AddSecondLocalRepositoryAsync(db, fixture);
+        var order = CreateOrder(fixture, "$Softwareschmiede bitte umsetzen");
+        var sut = scope.ServiceProvider.GetRequiredService<ScmWorkOrderEventIngestionService>();
+
+        var result = await sut.IngestAsync(order, TestContext.Current.CancellationToken);
+
+        result.EventId.Should().BeNull("ein nicht eindeutig zugeordnetes Repository nimmt nicht an der Verarbeitung teil");
+        result.ProcessingError.Should().NotBeNullOrEmpty("die Konfliktdiagnose ist die Failed-Begründung");
+        result.ProcessingError.Should().Contain("Mehrfachzuordnung");
+        (await db.ScmIncomingEvents.CountAsync(TestContext.Current.CancellationToken)).Should().Be(0);
+    }
+
+    /// <summary>Ein einzelner, aber konfliktmarkierter Kandidat (Altbestand) wird ebenfalls als
+    /// nicht eindeutig zugeordnet behandelt.</summary>
+    [Fact]
+    public async Task IngestAsync_ShouldFailWithConflictDiagnosis_WhenCandidateIsConflictFlagged()
+    {
+        await using var fixture = new ScmDispatchFixture();
+        await fixture.InitializeAsync();
+        fixture.ConfigureIssue(7);
+        using var scope = fixture.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<SoftwareschmiedeDbContext>();
+        await AddLocalRepositoryAsync(db, fixture);
+        var flagged = await db.GitRepositories.SingleAsync(TestContext.Current.CancellationToken);
+        flagged.UniquenessConflict = true;
+        await db.SaveChangesAsync(TestContext.Current.CancellationToken);
+        var order = CreateOrder(fixture, "$Softwareschmiede bitte umsetzen");
+        var sut = scope.ServiceProvider.GetRequiredService<ScmWorkOrderEventIngestionService>();
+
+        var result = await sut.IngestAsync(order, TestContext.Current.CancellationToken);
+
+        result.EventId.Should().BeNull();
+        result.ProcessingError.Should().Contain("nicht eindeutig zugeordnet");
+    }
+
+    private static async Task AddSecondLocalRepositoryAsync(SoftwareschmiedeDbContext db, ScmDispatchFixture fixture)
+    {
+        var project = new Project { Id = Guid.NewGuid(), Name = "Zweitprojekt" };
+        var repository = new GitRepository
+        {
+            Id = Guid.NewGuid(),
+            ProjectId = project.Id,
+            RepositoryUrl = "owner/repo",
+            RepositoryName = "repo",
+            PluginType = fixture.Repository.ProviderPrefix,
+            Active = true,
+            UniquenessConflict = true,
+        };
+        db.AddRange(project, repository);
+        var first = await db.GitRepositories.FirstAsync(TestContext.Current.CancellationToken);
+        first.UniquenessConflict = true;
+        await db.SaveChangesAsync(TestContext.Current.CancellationToken);
+    }
+
     private static async Task AddLocalRepositoryAsync(SoftwareschmiedeDbContext db, ScmDispatchFixture fixture)
     {
         var project = new Project { Id = Guid.NewGuid(), Name = "SCM" };

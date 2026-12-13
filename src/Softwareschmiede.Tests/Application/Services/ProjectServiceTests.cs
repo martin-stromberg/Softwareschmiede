@@ -32,9 +32,12 @@ public sealed class ProjectServiceTests : IDisposable
 
     private static Mock<IGitPlugin> CreatePluginMockWithRepositories(params AvailableRepository[] repositories)
     {
+        // Der Mock steht stellvertretend für das GitHub-Plugin: Die Eindeutigkeits-/Zuordnungsvergleiche
+        // kanonisieren pluginfamilienbasiert, sodass Listen-Plugin und zugeordnete Zeilen ("GitHub")
+        // denselben Familien-Schlüsselraum teilen müssen.
         var mock = new Mock<IGitPlugin>();
-        mock.Setup(p => p.PluginName).Returns("TestPlugin");
-        mock.Setup(p => p.PluginPrefix).Returns("TestPlugin");
+        mock.Setup(p => p.PluginName).Returns("GitHub");
+        mock.Setup(p => p.PluginPrefix).Returns("GitHub");
         mock.Setup(p => p.GetAvailableRepositoriesAsync(It.IsAny<CancellationToken>()))
             .ReturnsAsync(repositories);
         return mock;

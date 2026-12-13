@@ -20,6 +20,19 @@ public sealed class Project
     /// <summary>Aktueller Status des Projekts.</summary>
     public ProjectStatus Status { get; set; }
 
+    /// <summary>Persistierte SessionId der projektbezogenen Orchestrierungs-Session;
+    /// <see langword="null"/>, solange keine Session besteht. Grundlage der kontrollierten
+    /// <c>session/load</c>-Fortsetzung am eigenen Projekt.</summary>
+    public string? OrchestrationSessionId { get; set; }
+
+    /// <summary>Projektbezogener Orchestrierungs-Prompt (unbegrenztes Textfeld);
+    /// <see langword="null"/> oder leer bedeutet „kein zusätzlicher Prompt".</summary>
+    public string? OrchestrationPrompt { get; set; }
+
+    /// <summary>Projektbezogene Pause der Orchestrierung: unterbindet neue Orchestrierungsschritte,
+    /// ohne laufende Verarbeitung zu zerstören.</summary>
+    public bool OrchestrationPaused { get; set; }
+
     /// <summary>Zugeordnete Git-Repositories.</summary>
     public List<GitRepository> Repositories { get; set; } = [];
 

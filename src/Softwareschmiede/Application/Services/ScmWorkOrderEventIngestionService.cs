@@ -101,6 +101,21 @@ public sealed class ScmWorkOrderEventIngestionService(
         var accountMode = await settings.GetScmAccountModeAsync(ct);
         var triggerKeyword = await settings.GetScmTriggerKeywordAsync(ct);
         var delayKeyword = await settings.GetScmDelayKeywordAsync(ct);
+        // Keine stille candidates[0]-Willkür: Repositories mit unaufgelöster Mehrfachzuordnung
+        // gelten als nicht eindeutig zugeordnet. Die Aufnahme endet mit einer verständlichen,
+        // redigierten Konfliktdiagnose als Failed (serverseitige Retry-Semantik); nach der
+        // Konfliktauflösung kann eine erneute Zustellung wieder erfolgreich aufgenommen werden.
+        var conflictedCandidates = candidates.Where(x => x.UniquenessConflict).ToList();
+        if (candidates.Count > 1 || conflictedCandidates.Count > 0)
+        {
+            var diagnosis = candidates.Count > 1
+                ? $"Das Repository {eventRepository.Owner}/{eventRepository.Name} ist lokal mehreren Projekten zugeordnet (unaufgelöster Mehrfachzuordnungs-Konflikt) und daher nicht eindeutig zugeordnet. Lösen Sie den Konflikt, indem Sie die Zuordnung in allen bis auf ein Projekt entfernen."
+                : $"Das Repository {eventRepository.Owner}/{eventRepository.Name} ist Teil einer unaufgelösten Mehrfachzuordnung aus einem älteren Datenbestand und daher nicht eindeutig zugeordnet. Lösen Sie den Konflikt in der Projektverwaltung.";
+            logger.LogWarning("SCM-Arbeitsauftrag {OrderId} betrifft ein nicht eindeutig zugeordnetes Repository {Owner}/{Name} und endet als Failed.",
+                order.OrderId, eventRepository.Owner, eventRepository.Name);
+            return new ScmWorkOrderIngestionResult(ScmWorkOrderIngestionKind.Offered, null, diagnosis);
+        }
+
         var localRepository = candidates[0];
         var resolvedRepository = await source.GetEventRepositoryAsync(
             new ScmRepositoryContext(localRepository.Id, plugin.PluginPrefix, localRepository.RepositoryUrl, accountMode), ct);

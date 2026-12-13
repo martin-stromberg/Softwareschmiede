@@ -79,6 +79,10 @@
                                                         ButtonText="Arbeitsverzeichnis"
                                                         AutomationName="EditWorkingDirectory"
                                                         ButtonCommand="{Binding WorkingDirectoryEditCommand}" />
+                            <controls:RibbonSmallButton ButtonIcon="✂"
+                                                        ButtonText="Zuordnung entfernen"
+                                                        AutomationName="RemoveRepositoryAssignment"
+                                                        ButtonCommand="{Binding RemoveRepositoryAssignmentCommand}" />
                         </StackPanel>
                     </controls:RibbonGroup.ItemsContent>
                 </controls:RibbonGroup>
@@ -171,6 +175,30 @@
                                  TextWrapping="Wrap"
                                  AcceptsReturn="True" />
                     </Grid>
+                </Border>
+
+                <!-- Konflikt-Warnung: unaufgelöste Mehrfachzuordnung von Repositories aus Altbeständen -->
+                <Border x:Name="RepositoryConflictWarningTile"
+                        Background="{DynamicResource SurfaceBrush}"
+                        BorderBrush="{DynamicResource ErrorBrush}"
+                        BorderThickness="2"
+                        CornerRadius="12"
+                        Padding="20"
+                        Margin="0 10"
+                        Visibility="{Binding RepositoryConflictWarning, Converter={StaticResource NullOrEmptyToVisibilityConverter}}">
+                    <StackPanel>
+                        <TextBlock Text="⚠ Repository-Konflikt"
+                                   AutomationProperties.AutomationId="RepositoryConflictWarningTitle"
+                                   FontSize="18"
+                                   FontWeight="SemiBold"
+                                   Foreground="{DynamicResource ErrorBrush}"
+                                   Margin="0,0,0,8" />
+                        <TextBlock Text="{Binding RepositoryConflictWarning}"
+                                   AutomationProperties.AutomationId="RepositoryConflictWarningText"
+                                   FontSize="13"
+                                   Foreground="{DynamicResource PrimaryTextBrush}"
+                                   TextWrapping="Wrap" />
+                    </StackPanel>
                 </Border>
 
                 <!-- Basis-Branch-Kachel (nur wenn ein Repository zugewiesen ist) -->
@@ -508,5 +536,25 @@
 
             </StackPanel>
         </ScrollViewer>
+
+        <!-- Fehlermeldung (ZIndex über dem Inhalt, damit sie auch bei geöffneten Overlays sichtbar ist).
+             Ohne dieses Banner wären verständliche fachliche Ablehnungen — etwa die Zurückweisung einer
+             doppelten Repository-Zuordnung — für den Benutzer unsichtbar. -->
+        <Border Grid.Row="0"
+                Grid.RowSpan="2"
+                Background="{DynamicResource ErrorBrush}"
+                CornerRadius="8"
+                Padding="16,12"
+                HorizontalAlignment="Center"
+                VerticalAlignment="Bottom"
+                Margin="0,0,0,24"
+                Panel.ZIndex="20"
+                Visibility="{Binding ErrorMessage, Converter={StaticResource NullOrEmptyToVisibilityConverter}}">
+            <TextBlock Text="{Binding ErrorMessage}"
+                       AutomationProperties.AutomationId="ErrorMessageText"
+                       Foreground="White"
+                       FontSize="14"
+                       TextWrapping="Wrap" />
+        </Border>
     </Grid>
 </UserControl>
