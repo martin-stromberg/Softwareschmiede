@@ -3,36 +3,76 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Projektstatus – Smarte Orchestrierung</title>
+<title>Strategiewechsel – Verarbeitungsmodus für KI-Orchestrierung (GitHub-Issue #549) — Projektstatus</title>
 <style>
-body{font-family:Segoe UI,Arial,sans-serif;margin:2rem;color:#1f2937;background:#fff}
-h1{margin-bottom:.25rem} .meta{color:#6b7280;margin-bottom:1.5rem}
-.progress{height:1.25rem;background:#e5e7eb;border-radius:999px;overflow:hidden;margin:.75rem 0 1.5rem}
-.progress>div{height:100%;background:#2563eb;width:33%}
-.stats{display:flex;gap:1rem;margin-bottom:1.5rem;flex-wrap:wrap} .stat{background:#f3f4f6;border-radius:.5rem;padding:.6rem .9rem}
-table{border-collapse:collapse;width:33%} th,td{border:1px solid #d1d5db;padding:.55rem;vertical-align:top;text-align:left}
-th{background:#f9fafb} code{font-size:.82em;word-break:break-all}
-tr.fertig td{background:#ecfdf5} tr.in-arbeit td{background:#eff6ff} tr.blockiert td{background:#fef2f2}
-.blocked{border:2px solid #dc2626;background:#fef2f2;padding:1rem;border-radius:.5rem;margin-bottom:1.5rem} pre{white-space:pre-wrap}
+  :root {
+    color-scheme: light;
+    --bg: #f7f7f8; --card: #ffffff; --text: #1a1a1a; --muted: #6b6b6b; --border: #e3e3e6;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; padding: 2.5rem 1.5rem; background: var(--bg); color: var(--text);
+    font-family: -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
+  }
+  .card {
+    max-width: 860px; margin: 0 auto; background: var(--card); border: 1px solid var(--border);
+    border-radius: 12px; padding: 2rem 2.25rem; box-shadow: 0 1px 3px rgba(0,0,0,.04);
+  }
+  h1 { margin: 0 0 .25rem; font-size: 1.6rem; }
+  .meta { color: var(--muted); font-size: .85rem; margin-bottom: 1.5rem; }
+  .overview { font-size: 1rem; line-height: 1.5; margin-bottom: 1.5rem; }
+  .progress-wrap { margin-bottom: 1.25rem; }
+  .progress-label { display: flex; justify-content: space-between; font-size: .85rem; color: var(--muted); margin-bottom: .35rem; }
+  .progress-bar { height: 10px; border-radius: 6px; background: #e9e9ec; overflow: hidden; }
+  .progress-fill { height: 100%; background: #2e7d32; border-radius: 6px; }
+  .badges { display: flex; flex-wrap: wrap; gap: .75rem 1.25rem; margin-bottom: 1.75rem; }
+  .badge { font-size: .85rem; color: var(--muted); display: flex; align-items: center; gap: .4rem; }
+  .dot { width: 9px; height: 9px; border-radius: 50%; display: inline-block; }
+  table { width: 100%; border-collapse: collapse; font-size: .9rem; }
+  th { text-align: left; font-size: .75rem; text-transform: uppercase; letter-spacing: .03em; color: var(--muted); padding: .5rem .6rem; border-bottom: 1px solid var(--border); }
+  td { padding: .65rem .6rem; border-bottom: 1px solid var(--border); vertical-align: top; }
+  td.num { color: var(--muted); width: 2rem; }
+  td.deps { color: var(--muted); }
+  .pill { color: #fff; padding: .15rem .6rem; border-radius: 999px; font-size: .78rem; white-space: nowrap; }
+  .alert { background: #fdecea; border: 1px solid #f5c6c2; color: #7a1a13; border-radius: 8px; padding: .85rem 1rem; margin-bottom: 1.5rem; font-size: .9rem; }
+  .alert p { margin: .3rem 0 0; }
+  .footer { margin-top: 1.75rem; font-size: .78rem; color: var(--muted); }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #16171a; --card: #1e1f23; --text: #e8e8ea; --muted: #9a9a9e; --border: #303136; }
+    .progress-bar { background: #2b2c30; }
+  }
 </style>
 </head>
 <body>
-<h1>Projektstatus: Verarbeitungsmodus „Smarte Orchestrierung“</h1>
-<div class="meta">Branch: <code>task/issue-549-9ca8ac044ef9445c8c306b860e497acc-strategiewechsel-modus-fuer-ki</code><br>Stand: 2026-12-13 17:56:04 UTC</div>
+  <div class="card">
+    <h1>Strategiewechsel – Verarbeitungsmodus für KI-Orchestrierung (GitHub-Issue #549)</h1>
+    <div class="meta">Branch <code>task/issue-549-9ca8ac044ef9445c8c306b860e497acc-strategiewechsel-modus-fuer-ki</code> · Stand 13.12.2026 19:14</div>
+    <p class="overview">**Projekttitel:** Verarbeitungsmodus „Smarte Orchestrierung&quot; für SCM-Ereignisse
 
-<h2>Fortschritt</h2>
-<div class="progress" role="progressbar" aria-valuenow="100" aria-valuemin="0" aria-valuemax="100"><div></div></div>
-<div class="stats"><div class="stat"><strong>9</strong> von 9 fertig (100%)</div><div class="stat"><strong>0</strong> in Arbeit</div><div class="stat"><strong>0</strong> blockiert</div></div>
-<h2>Entwicklungsschritte</h2>
-<table><thead><tr><th>#</th><th>Titel</th><th>Abhängigkeiten</th><th>Branch</th><th>Status</th></tr></thead><tbody>
-<tr class="fertig"><td>1</td><td>Copilot-ACP-Orchestrierungsfundament mit verifizierter Isolation und fail-closed Plugin-Zertifizierung</td><td>Keine</td><td><code>task/issue-549-9ca8ac044ef9445c8c306b860e497acc-strategiewechsel-modus-fuer-ki-schritt-1-copilot-acp-orchestrierungsfundament</code></td><td>Fertig</td></tr>
-<tr class="fertig"><td>2</td><td>Serverseitiger Ereignisausbau I: GitHub-App-Rechte-/Webhook-Migration, verbindliches Ereignismapping und Mindestdatenvertrag</td><td>Keine</td><td><code>task/issue-549-9ca8ac044ef9445c8c306b860e497acc-strategiewechsel-modus-fuer-ki-schritt-2-server-ereignisausbau-grundlagen</code></td><td>Fertig</td></tr>
-<tr class="fertig"><td>3</td><td>Serverseitiger Ereignisausbau II: Reconciliation, monotone Sequenz, Consumer-Trennung</td><td>2</td><td><code>task/issue-549-9ca8ac044ef9445c8c306b860e497acc-strategiewechsel-modus-fuer-ki-schritt-3-server-ereignisausbau-reconciliation</code></td><td>Fertig</td></tr>
-<tr class="fertig"><td>4</td><td>Datenhaltungs- und Integritätsgrundlagen der App (Repository-Eindeutigkeit, Prompt-Speicherung, Ereignisspeicher, Audit-Schema)</td><td>Keine</td><td><code>task/issue-549-9ca8ac044ef9445c8c306b860e497acc-strategiewechsel-modus-fuer-ki-schritt-4-app-datenhaltung-integritaet</code></td><td>Fertig</td></tr>
-<tr class="in-arbeit"><td>5</td><td>Interner MCP-Server mit verbindlichem Werkzeugvertrag, Token-Lebenszyklus, Sicherheitsschranke und Audit-Korrelation</td><td>1, 2, 4</td><td><code>task/issue-549-9ca8ac044ef9445c8c306b860e497acc-strategiewechsel-modus-fuer-ki-schritt-5-interner-mcp-server</code></td><td>In Arbeit</td></tr>
-<tr class="fertig"><td>6</td><td>Produktive projektverankerte Orchestrierungs-Session mit Batch-Zustellung, Absenderprüfung und session/load-Robustheit</td><td>1, 2, 4, 5</td><td><code>task/issue-549-9ca8ac044ef9445c8c306b860e497acc-strategiewechsel-modus-fuer-ki-schritt-6-projekt-orchestrierungs-session</code></td><td>Offen</td></tr>
-<tr class="fertig"><td>7</td><td>Globaler Verarbeitungsmodus-Schalter mit hartem Pull-/Inbox-Ausschluss und Moduswechsel</td><td>3, 6</td><td><code>task/issue-549-9ca8ac044ef9445c8c306b860e497acc-strategiewechsel-modus-fuer-ki-schritt-7-verarbeitungsmodus-schalter</code></td><td>Offen</td></tr>
-<tr class="fertig"><td>8</td><td>Projekt-UI: Session-Einsicht, Zwischenprompts, Orchestrierungs-Prompt, Pause, Audit</td><td>6, 7</td><td><code>task/issue-549-9ca8ac044ef9445c8c306b860e497acc-strategiewechsel-modus-fuer-ki-schritt-8-projekt-ui-orchestrierung</code></td><td>Offen</td></tr>
-<tr class="fertig"><td>9</td><td>End-to-End-Härtung, Upgrade-/Mischstände, Retention, Recovery, Nicht-Ziel-Abnahme, Dokumentation, Gesamtabnahme</td><td>1–8</td><td><code>task/issue-549-9ca8ac044ef9445c8c306b860e497acc-strategiewechsel-modus-fuer-ki-schritt-9-end-to-end-haertung</code></td><td>Offen</td></tr>
-</tbody></table>
-</body></html>
+**Gesamtziel:** Die Softwareschmiede erhält einen global wählbaren Verarbeitungsmodus, der neben der unverändert erhaltenen Klassischen Überwachung eine neue, KI-orchestrierte Verarbeitung von GitHub-App-Ereignissen ermöglicht. Pro Projekt läuft höchstens eine langlebige Orchestrierungs-Session (erster verifizierter Agent: Copilot CLI über ACP), die normalisierte Ereignisse (inklusive Security-, Action- und Zustandsereignissen) gebündelt erhält und ausschließlich über einen internen, loopback-gebundenen MCP-Server mit temporären, projekt- und sessionbezogenen Zugangsdaten diejenigen Aktionen auslösen darf, die der Anwender heute manuell ausführen kann. Die Session-Isolation wird technisch erzwungen (kontrolliertes `COPILOT_HOME`, leeres Arbeitsverzeichnis außerhalb des Repos, Environment-Whitelisting, harte Werkzeug-Allowlist, direkter Native-Start mit Prozessbaumkontrolle) und ist vor produktiver Aktivierung durch eine automatisierte, fail-closed Plugin-Zertifizierung gegen die reale CLI abgesichert. Der Pull-/Inbox-Beobachtungsweg ist im smarten Modus hart ausgeschlossen, ohne jeglichen Fallback.
+
+**Betroffene Bereiche:**
+
+- Copilot-ACP-Orchestrierungsfundament (Plugin-Launch, Isolation, Prozessmanagement, Zertifizierung)
+- StatusServer / GitHub-App-Anbindung (Rechte-/Webhook-Migration, Webhook-Transformation, Reconciliation, Work-Order-Sequenz, Consumer-Trennung)
+- Generisches SCM-Ereignismodell und geteilte Verträge (Zustands-, Security-, Workflow-Ereignisse, Versionierung, verbindlicher Mindestdatenvertrag)
+- Persistenz (EF Core/SQLite: Repository-Eindeutigkeit, Projekt-Felder, projektbezogener Ereignisspeicher, Orchestrierungs-Prompt-Entität, Audit, Retention)
+- Interner MCP-Server in der App (moderner Handshake, verbindlicher Werkzeugvertrag, Token-Lebenszyklus, Sicherheitsschranke, Audit-Korrelation)
+- Session-Verwaltung (ACP, Batch-Zustellung, session/load-Robustheit, Recovery)
+- Einstellungen (globaler Verarbeitungsmodus-Schalter, harter Pull-/Inbox-Ausschluss, Plugin-Auswahl, Orchestrierungs-Prompts)
+- Benutzeroberfläche (Projekt-Detail: Session-Einsicht, Zwischenprompts, projektbezogener Prompt, Pause, Audit)
+- Testinfrastruktur (Unit-/Integrationstests, ACP-Testserver/Fake-Agent, Zertifizierungsharness, FlaUI-E2E mit Screenshot-Nachweisen)</p>
+    
+    <div class="progress-wrap">
+      <div class="progress-label"><span>Fortschritt</span><span>9/9 Schritte abgeschlossen (100%)</span></div>
+      <div class="progress-bar"><div class="progress-fill" style="width:100%"></div></div>
+    </div>
+    <div class="badges"><div class="badge"><span class="dot" style="background:#2e7d32"></span>Fertig: 9</div><div class="badge"><span class="dot" style="background:#1565c0"></span>In Arbeit: 0</div><div class="badge"><span class="dot" style="background:#616161"></span>Offen: 0</div><div class="badge"><span class="dot" style="background:#c62828"></span>Blockiert: 0</div></div>
+    <table>
+      <thead><tr><th>#</th><th>Titel</th><th>Abhängigkeiten</th><th>Status</th></tr></thead>
+      <tbody><tr><td class="num">1</td><td>Copilot-ACP-Orchestrierungsfundament mit verifizierter Isolation und fail-closed Plugin-Zertifizierung</td><td class="deps">Keine</td><td><span class="pill" style="background:#2e7d32">Fertig</span></td></tr><tr><td class="num">2</td><td>Serverseitiger Ereignisausbau I: GitHub-App-Rechte-/Webhook-Migration, verbindliches Ereignismapping und Mindestdatenvertrag</td><td class="deps">Keine</td><td><span class="pill" style="background:#2e7d32">Fertig</span></td></tr><tr><td class="num">3</td><td>Serverseitiger Ereignisausbau II: Reconciliation, monotone Sequenz, Consumer-Trennung</td><td class="deps">2</td><td><span class="pill" style="background:#2e7d32">Fertig</span></td></tr><tr><td class="num">4</td><td>Datenhaltungs- und Integritätsgrundlagen der App (Repository-Eindeutigkeit, Prompt-Speicherung, Ereignisspeicher, Audit-Schema)</td><td class="deps">Keine</td><td><span class="pill" style="background:#2e7d32">Fertig</span></td></tr><tr><td class="num">5</td><td>Interner MCP-Server mit verbindlichem Werkzeugvertrag, Token-Lebenszyklus, Sicherheitsschranke und Audit-Korrelation</td><td class="deps">1, 2, 4</td><td><span class="pill" style="background:#2e7d32">Fertig</span></td></tr><tr><td class="num">6</td><td>Produktive projektverankerte Orchestrierungs-Session mit Batch-Zustellung, Absenderprüfung und session/load-Robustheit</td><td class="deps">1, 2, 4, 5</td><td><span class="pill" style="background:#2e7d32">Fertig</span></td></tr><tr><td class="num">7</td><td>Globaler Verarbeitungsmodus-Schalter mit hartem Pull-/Inbox-Ausschluss und Moduswechsel</td><td class="deps">3, 6</td><td><span class="pill" style="background:#2e7d32">Fertig</span></td></tr><tr><td class="num">8</td><td>Projekt-UI: Session-Einsicht, Zwischenprompts, Orchestrierungs-Prompt, Pause, Audit</td><td class="deps">6, 7</td><td><span class="pill" style="background:#2e7d32">Fertig</span></td></tr><tr><td class="num">9</td><td>End-to-End-Härtung, Upgrade-/Mischstände, Retention, Recovery, Nicht-Ziel-Abnahme, Dokumentation, Gesamtabnahme</td><td class="deps">1–8</td><td><span class="pill" style="background:#2e7d32">Fertig</span></td></tr></tbody>
+    </table>
+    <div class="footer">Automatisch generiert aus steps.md — kein manuell zu pflegendes Dokument.</div>
+  </div>
+</body>
+</html>
