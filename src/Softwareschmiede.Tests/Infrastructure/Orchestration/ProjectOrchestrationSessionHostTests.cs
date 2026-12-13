@@ -268,6 +268,8 @@ public sealed class ProjectOrchestrationSessionHostTests
         await OrchestrationSessionHarness.WaitForAsync(
             () => harness.Backend.Prompts.Any(p => IsBatchPrompt(p.Prompt) && p.Prompt.Contains("ev-laufend-beim-wechsel")),
             "Beginn des beim Moduswechsel laufenden Turns");
+        Directory.CreateDirectory(harness.SessionRootPath);
+        File.WriteAllText(Path.Combine(harness.SessionRootPath, "copilot-home-state.json"), "{}");
 
         // Das zweite Ereignis wurde noch niemals zugestellt. Es gehört damit nicht zum
         // kontrollierten Drain und muss für die klassische Nachverfolgung durable liegen bleiben.
@@ -296,6 +298,9 @@ public sealed class ProjectOrchestrationSessionHostTests
                 "Recovery-only schließt neue Pending-Ereignisse im kontrollierten Abschluss aus");
         (await harness.GetPersistedSessionIdAsync()).Should().BeNull(
             "die Orchestrierungssession endet nach dem Drain und hinterlässt keine halbe Aktivierung");
+        await OrchestrationSessionHarness.WaitForAsync(
+            () => !Directory.Exists(harness.SessionRootPath),
+            "Entfernung der COPILOT_HOME-Sessiondaten nach dem kontrollierten Session-Ende");
     }
 
     /// <summary>Nach einem Anwendungsneustart wird ein persistenter Completing-Zustand auch im

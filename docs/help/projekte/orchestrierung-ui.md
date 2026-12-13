@@ -34,6 +34,7 @@ Die Schaltfläche **„Aktualisieren"** im Kachelkopf lädt Status, Verlauf, Zwi
 - **Projektbezogener Prompt:** Wird auf der Projektentität (`OrchestrationPrompt`) gespeichert und vom `OrchestrationPromptComposer` beim nächsten Sessionstart in den System-/Initial-Prompt eingebettet.
 - **Pause:** `OrchestrationPaused` am Projekt hält die Zustellung neuer Batches und Zwischenprompts an; das Beenden weckt den vorhandenen Host über `NotifyExistingHost` ohne Session-Neuaufbau.
 - **Audit:** Gefilterte Abfrage über `ProjectOrchestrationInsightService` auf dem projektbezogenen Audit-Schema; das Freitextfilter durchsucht kanonische Repository-Adresse, Werkzeugname, Ergebnis, Fehlercode, Batch- und Korrelations-ID.
+- **Aufbewahrung:** Audit-Einträge älter als 90 Tage und abgeschlossene Ereignisse inklusive Rohpayload älter als 30 Tage entfernt `OrchestrationRetentionService` periodisch. Für gelöschte Ereignisse bleibt ein inhaltsfreier Verarbeitungsmarker mit EventKey/Delivery-ID als Wiederholungsschutz erhalten. Einzelheiten und COPILOT_HOME-Retention beschreibt [Betrieb, Grenzen und Aufbewahrung](orchestrierung-betrieb.md).
 
 ## Business Rules
 
@@ -42,6 +43,7 @@ Die Schaltfläche **„Aktualisieren"** im Kachelkopf lädt Status, Verlauf, Zwi
 - Die Pause verwirft keine Daten: vorgehaltene Ereignisse und wartende Zwischenprompts bleiben durable erhalten.
 - Die Kachel bietet keine interaktive Konversation: Zwischenprompts sind einseitige durable Nachrichten an den nicht-interaktiven Orchestrierungsagenten; Antworten erscheinen ausschließlich im Session-Verlauf.
 - Die Kachel ist kein Fallback in den klassischen Verarbeitungsweg und existiert nur im smarten Modus.
+- Von der Orchestrierung gestartete oder veränderte Aufgaben bleiben in der normalen Aufgabenansicht manuell steuerbar: Pausieren/Fortsetzen, kontrolliertes Beenden, manueller Abschluss und Löschen verwenden dieselben koordinierten Services wie die MCP-Werkzeuge. Konflikte (offene Todos, laufende Ausführung, Pause) werden verständlich gemeldet statt umgangen.
 
 ## Datenmodell (Auszug)
 
@@ -51,5 +53,6 @@ Die Schaltfläche **„Aktualisieren"** im Kachelkopf lädt Status, Verlauf, Zwi
 | `ProjectOrchestrationUserPrompts` | FIFO-Zustand (`Pending`/`Processing`/`Completed`/`Failed`), `AttemptCount`, `DeliveryError`, Zeitstempel |
 | `ProjectOrchestrationTranscriptEntries` | `EntryType` (`system`/`event-batch`/`user`/`agent`/`error`), sequentieller Verlauf je Projekt |
 | `ProjectOrchestrationAuditEntries` | Werkzeugname, Ergebnis, Fehlercode, Batch-/Korrelations-ID, kanonische Repository-Adresse, redigierte Parameter |
+| `ProjectOrchestrationProcessedEventMarkers` | inhaltsfreie Retention-Marker (`ProjectId`, `EventKey`, `DeliveryId`, `ServerSequence`, `IngestedUtc`) nach physischer Löschung abgeschlossener Payload-Datensätze |
 
 Details zum Audit- und Ereignisschema: [Repository-Eindeutigkeit und Orchestrierungs-Datenhaltung](repository-eindeutigkeit.md) sowie [Datenmodell](datenmodell.md).

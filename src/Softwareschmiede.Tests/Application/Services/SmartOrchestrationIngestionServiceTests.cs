@@ -96,12 +96,13 @@ public sealed class SmartOrchestrationIngestionServiceTests
     private static ScmNormalizedEvent CreateNormalizedEvent(
         ScmEventActor? sender = null,
         string eventKey = "ev-" + nameof(CreateNormalizedEvent),
-        string ownerNodeId = "U_owner")
+        string ownerNodeId = "U_owner",
+        string deliveryId = "delivery-1")
     {
         var repository = new ScmNormalizedRepository("R_node", "42", "owner/repo", "main",
             new ScmEventActor(ownerNodeId, "7", "owner", "User"));
         return new ScmNormalizedEvent(
-            1, eventKey, 5, "delivery-1", "issues.opened", "issueOpened", null, null, null, null, null,
+            1, eventKey, 5, deliveryId, "issues.opened", "issueOpened", null, null, null, null, null,
             repository, "inst-1", sender ?? new ScmEventActor(ownerNodeId, "7", "owner", "User"),
             new ScmNormalizedReference("issue", 7, "I_7", "https://x", "t"),
             DateTimeOffset.UtcNow, null, null, null, null, null, "Rumpf", "{}", false, "sha", null, null, null);
@@ -160,14 +161,14 @@ public sealed class SmartOrchestrationIngestionServiceTests
         var sut = scope.ServiceProvider.GetRequiredService<SmartOrchestrationIngestionService>();
         var db = scope.ServiceProvider.GetRequiredService<SoftwareschmiedeDbContext>();
 
-        await sut.IngestAsync(CreateOrder(CreateNormalizedEvent(eventKey: "ev-seq-5")), TestContext.Current.CancellationToken);
-        var older = CreateOrder(CreateNormalizedEvent(eventKey: "ev-seq-4")) with { ServerSequence = 4 };
+        await sut.IngestAsync(CreateOrder(CreateNormalizedEvent(eventKey: "ev-seq-5", deliveryId: "delivery-seq-5")), TestContext.Current.CancellationToken);
+        var older = CreateOrder(CreateNormalizedEvent(eventKey: "ev-seq-4", deliveryId: "delivery-seq-4")) with { ServerSequence = 4 };
         await sut.IngestAsync(older, TestContext.Current.CancellationToken);
         var watermark = await db.ProjectOrchestrationStreamWatermarks.SingleAsync(TestContext.Current.CancellationToken);
         watermark.LastServerSequence.Should().Be(5, "eine nachträglich ältere Serversequenz darf die Marke nicht zurücksetzen");
         watermark.LastEventKey.Should().Be("ev-seq-5");
 
-        var newer = CreateOrder(CreateNormalizedEvent(eventKey: "ev-seq-7")) with { ServerSequence = 7 };
+        var newer = CreateOrder(CreateNormalizedEvent(eventKey: "ev-seq-7", deliveryId: "delivery-seq-7")) with { ServerSequence = 7 };
         await sut.IngestAsync(newer, TestContext.Current.CancellationToken);
         watermark = await db.ProjectOrchestrationStreamWatermarks.SingleAsync(TestContext.Current.CancellationToken);
         watermark.LastServerSequence.Should().Be(7);
@@ -192,6 +193,39 @@ public sealed class SmartOrchestrationIngestionServiceTests
         duplicate.Outcome.Should().Be(SmartIngestionOutcome.Completed, "Duplikate melden idempotent Completed");
         (await db.ProjectOrchestrationEvents.CountAsync(TestContext.Current.CancellationToken)).Should().Be(1,
             "kein Ereignis wird doppelt aufgenommen");
+    }
+
+    /// <summary>Ein inhaltsfreier Retention-Marker reicht als Wiederholungsschutz: Nach Ablauf
+    /// der Payload-Aufbewahrung wird ein sehr später erneut zugestellter Auftrag idempotent
+    /// abgeschlossen, ohne das Ereignis erneut aufzunehmen oder der Orchestrierung zuzustellen.</summary>
+    [Fact]
+    public async Task IngestAsync_ShouldCompleteIdempotently_WhenOnlyRetentionMarkerRemains()
+    {
+        await using var fixture = new Fixture();
+        await fixture.SeedRepositoryAsync();
+        using var scope = fixture.Provider.CreateScope();
+        var sut = scope.ServiceProvider.GetRequiredService<SmartOrchestrationIngestionService>();
+        var db = scope.ServiceProvider.GetRequiredService<SoftwareschmiedeDbContext>();
+        db.ProjectOrchestrationProcessedEventMarkers.Add(new ProjectOrchestrationProcessedEventMarker
+        {
+            ProjectId = fixture.Project.Id,
+            EventKey = "ev-retention-marker",
+            DeliveryId = "delivery-retention-marker",
+            ServerSequence = 5,
+            IngestedUtc = DateTimeOffset.UtcNow.AddDays(-31),
+        });
+        await db.SaveChangesAsync(TestContext.Current.CancellationToken);
+        var order = CreateOrder(CreateNormalizedEvent(eventKey: "ev-retention-marker", deliveryId: "delivery-retention-marker"));
+
+        var result = await sut.IngestAsync(order, TestContext.Current.CancellationToken);
+
+        result.Outcome.Should().Be(SmartIngestionOutcome.Completed,
+            "die Retention-Marke ist eine idempotente Transportbestätigung ohne erneute Verarbeitung");
+        result.ProjectId.Should().Be(fixture.Project.Id);
+        (await db.ProjectOrchestrationEvents.CountAsync(TestContext.Current.CancellationToken)).Should().Be(0,
+            "die gelöschte Payload wird nicht erneut aufgenommen");
+        (await db.Set<ProjectOrchestrationAuditEntry>().CountAsync(TestContext.Current.CancellationToken)).Should().Be(0,
+            "die bereits verarbeitete Zustellung erzeugt keine neue Policy- oder Zustellwirkung");
     }
 
     /// <summary>Ein nicht berechtigter Absender wird niemals zugestellt: deterministische

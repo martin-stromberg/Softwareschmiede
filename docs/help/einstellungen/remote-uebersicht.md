@@ -37,10 +37,12 @@ erforderlich; die Abholung folgt dem vorhandenen Schalter der SCM-Ereignisüberw
    Status-Seite erscheint die Instanz mit ihrem Anzeigenamen.
 6. Sobald zusätzlich die SCM-Ereignisüberwachung aktiv ist, holt die Instanz
    Arbeitsaufträge von signaturvalidierten GitHub-App-Webhooks im 60-Sekunden-
-   Rhythmus ab. Die App deklariert dabei ausdrücklich die klassische Consumer-Art;
-   Aufträge eines späteren smarten Orchestrierungsstroms bleiben ihr verborgen. Aufträge für Repositories dieser Instanz erscheinen anschließend in
-   der normalen SCM-Ereignisübersicht und werden dort wie andere SCM-Ereignisse
-   verarbeitet; Aufträge anderer Instanzen oder Repositories gibt sie wieder frei.
+   Rhythmus ab. Im klassischen Verarbeitungsmodus deklariert die App die
+   klassische Consumer-Art; passende Aufträge erscheinen in der normalen
+   SCM-Ereignisübersicht. Im smarten Verarbeitungsmodus nutzt die Instanz ein
+   Relay-Token der Consumer-Art **Smarte Orchestrierung** und verarbeitet den
+   getrennten smarten Auftragsstrom projektverankert; beide Ströme sind disjunkt,
+   und Aufträge anderer Instanzen oder Repositories werden wieder freigegeben.
 
 ## Beobachtungsweg für GitHub-Ereignisse
 

@@ -10,6 +10,7 @@ Projekte sind die zentrale Organisationseinheit der Softwareschmiede. Jedes Proj
 - [Repository-Suggestions](repository-suggestions.md)
 - [Repository-Eindeutigkeit und Orchestrierungs-Datenhaltung](repository-eindeutigkeit.md)
 - [Orchestrierung in der Projektdetailansicht](orchestrierung-ui.md)
+- [Betrieb, Grenzen und Aufbewahrung der Projekt-Orchestrierung](orchestrierung-betrieb.md)
 - [Repository-Auswahl-Dialog](dialog-repository-auswahl.md)
 - [Dialog „Arbeitsverzeichnis bearbeiten"](dialog-arbeitsverzeichnis-bearbeiten.md)
 - [Basis-Branch-Konfiguration](basis-branch-konfiguration.md)

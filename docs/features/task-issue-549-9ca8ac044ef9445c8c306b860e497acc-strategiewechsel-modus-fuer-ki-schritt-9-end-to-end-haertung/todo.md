@@ -12,16 +12,16 @@ Branch: `task/issue-549-9ca8ac044ef9445c8c306b860e497acc-strategiewechsel-modus-
 | [x] | 5 | Umsetzungsplanung | `plan.md` |
 | [x] | 5a | Offene Punkte prüfen | keine offenen Punkte |
 | [x] | 5b | Plan gegen Anforderung und Testbedarf prüfen | `plan-check.md` |
-| [ ] | 5c | Planungscommit | – |
-| [ ] | 6 | Implementierung | Codeänderungen |
-| [ ] | 7 | Plan-Review | `review.md` |
-| [ ] | 8 | Usability-Review | `review-usability.md` |
-| [ ] | 9 | Code-Review | `review-code.md` |
-| [ ] | 9b | Lizenzprüfung der Abhängigkeiten | `license-check.md` |
-| [ ] | 10 | Tests ausführen inkl. Sichtprüfung | `test-results.md` |
-| [ ] | – | Iteration oder Abschluss entscheiden | – |
-| [ ] | 12 | Dokumentation erstellen | `docs/help/` |
-| [ ] | 12b | README aktualisieren | `README.md` |
-| [ ] | 12c | Release Notes aktualisieren | `docs/RELEASE_NOTES.md` |
-| [ ] | – | Feature-Verzeichnis löschen | – |
-| [ ] | – | Commit durchführen | – |
+| [x] | 5c | Planungscommit | `520a212d` |
+| [x] | 6 | Implementierung | Retention, Marker, Server-Scrubbing, Tests und Matrix |
+| [x] | 7 | Plan-Review | `review.md` |
+| [x] | 8 | Usability-Review | `review-usability.md` |
+| [x] | 9 | Code-Review | `review-code.md` |
+| [x] | 9b | Lizenzprüfung der Abhängigkeiten | `license-check.md` |
+| [x] | 10 | Tests ausführen inkl. Sichtprüfung | `test-results.md`, `evidence/` |
+| [x] | – | Iteration oder Abschluss entscheiden | Abschluss vorbereitet; keine weitere Implementierungsiteration offen |
+| [x] | 12 | Dokumentation erstellen | `docs/help/` |
+| [x] | 12b | README aktualisieren | `README.md` |
+| [x] | 12c | Release Notes aktualisieren | `docs/RELEASE_NOTES.md` |
+| [x] | – | Feature-Verzeichnis löschen | bewusst nicht gelöscht: Matrix und Abnahme verweisen auf committete Lifecycle-/Test-/Screenshot-Artefakte |
+| [x] | – | Commit durchführen | Implementierungscommit auf dem Schritt-9-Branch |

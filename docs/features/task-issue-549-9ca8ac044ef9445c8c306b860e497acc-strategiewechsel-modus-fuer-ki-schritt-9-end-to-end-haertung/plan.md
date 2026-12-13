@@ -32,7 +32,7 @@ Das Gesamtsystem wird ohne neue fachliche Steuerfunktion gehärtet: Retention wi
 
 **Ablauf:** Der automatische Server-Retentiondienst läuft.
 
-**Wirkung:** Alte Webhook-Eingangsbelege samt Rohpayload werden entfernt; jüngere bleiben unverändert. Offene Transportaufträge bleiben von jeder Retention unberührt.
+**Wirkung:** Bei alten Webhook-Eingangsbelegen wird der gespeicherte `RawPayload`-Inhalt nach 30 Tagen entfernt; die inhaltsfreie Delivery-Zeile mit Delivery-ID, technischen Metadaten, SHA-256 und Trunkierungsflag bleibt als Deduplizierungs- und Wiederholungsschutz erhalten. Jüngere Rohpayloads bleiben unverändert. Offene Transportaufträge bleiben von jeder Retention unberührt.
 
 ### 4. COPILOT_HOME-Retention
 
@@ -40,7 +40,7 @@ Das Gesamtsystem wird ohne neue fachliche Steuerfunktion gehärtet: Retention wi
 
 **Ablauf:** Kontrollierter Abschluss bzw. App-Retentionlauf.
 
-**Wirkung:** Beim kontrollierten Ende wird das Sessionverzeichnis nach Teardown entfernt. Verwaiste Verzeichnisse werden frühestens nach 7 Tagen seit letzter Änderung entfernt. Aktive Hosts und Verzeichnisse mit persistierter SessionId werden nie entfernt.
+**Wirkung:** Beim kontrollierten Ende wird das Sessionverzeichnis erst entfernt, nachdem Teardown und der durable Abschluss des Übergangs erfolgt sind. Verwaiste Verzeichnisse werden frühestens nach 7 Tagen seit letzter Änderung entfernt. Aktive Hosts und Verzeichnisse mit persistierter SessionId werden nie entfernt.
 
 ### 5. Recovery-/Mischstandsmatrix
 
@@ -72,8 +72,8 @@ Das Gesamtsystem wird ohne neue fachliche Steuerfunktion gehärtet: Retention wi
    - Klassischer und smarter Eingang prüfen Marker als exakte Verarbeitungsidentität.
 
 2. **Server-Retention implementieren**
-   - Store-/Service-Logik für `GitHubWebhookDeliveries` älter als 30 Tage.
-   - In vorhandenen oder eigenen Hintergrunddienst einhängen; Tests für Grenzalter und Payloadlöschung.
+   - Store-/Service-Logik zum Scrubben der `RawPayload`-Inhalte von `GitHubWebhookDeliveries` älter als 30 Tage unter Erhalt der inhaltsfreien Dedup-/Nachweisdaten.
+   - Eigenen providerbezogenen Hintergrunddienst einhängen; Tests für Grenzalter, Payloadlöschung und Erhalt der Deduplizierungsmetadaten.
 
 3. **Härtungs- und Vertragstests ergänzen**
    - Retention-, Mischstands-/Wire-, Nicht-Ziel-/Architektur- und manuelle Regressionstests konsolidiert ergänzen.

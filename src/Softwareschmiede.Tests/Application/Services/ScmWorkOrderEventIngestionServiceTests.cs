@@ -297,6 +297,31 @@ public sealed class ScmWorkOrderEventIngestionServiceTests
         (await db.WorkItems.CountAsync(TestContext.Current.CancellationToken)).Should().Be(0);
     }
 
+    /// <summary>Retention-Regression: Auch wenn die payloadtragende smarte Ereigniszeile bereits
+    /// nach 30 Tagen physikalisch entfernt wurde, verhindert die verbleibende inhaltsfreie
+    /// Verarbeitungsmarke eine erneute klassische Verarbeitung desselben EventKeys.</summary>
+    [Fact]
+    public async Task IngestAsync_ShouldNotReprocess_WhenOnlyRetentionSafeSmartMarkerRemains()
+    {
+        await using var fixture = new ScmDispatchFixture();
+        await fixture.InitializeAsync();
+        fixture.ConfigureIssue(7);
+        using var scope = fixture.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<SoftwareschmiedeDbContext>();
+        await AddLocalRepositoryAsync(db, fixture);
+        var order = CreateOrder(fixture, "$Softwareschmiede bitte umsetzen");
+        await AddSmartProcessedEventMarkerAsync(db, order.Event.EventKey, "delivery-retained");
+        var sut = scope.ServiceProvider.GetRequiredService<ScmWorkOrderEventIngestionService>();
+
+        var result = await sut.IngestAsync(order, TestContext.Current.CancellationToken);
+
+        result.EventId.Should().BeNull("die inhaltsfreie retentionfeste Marke ersetzt die gelöschte Ereigniszeile als Neuverarbeitungsschutz");
+        result.ProcessingError.Should().BeNull();
+        (await db.ScmIncomingEvents.CountAsync(TestContext.Current.CancellationToken)).Should().Be(0);
+        (await db.WorkItems.CountAsync(TestContext.Current.CancellationToken)).Should().Be(0);
+        fixture.Git.As<IScmEventSource>().Verify(x => x.ReadIssueAsync(It.IsAny<ScmEventReference>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
     /// <summary>Keine Unterdrückung nicht verarbeiteter Ereignisse: Liegen im projektbezogenen
     /// Speicher nur ANDERE smart verarbeitete Ereignisse (das vorliegende wurde z. B. von der
     /// Absender-Policy verworfen oder das Projekt existierte damals nicht), wird der klassische
@@ -330,6 +355,21 @@ public sealed class ScmWorkOrderEventIngestionServiceTests
             repository, "inst-1", new ScmEventActor("U_owner", "7", "owner", "User"),
             new ScmNormalizedReference("issue", 7, "I_7", "https://x", "t"),
             DateTimeOffset.UtcNow, null, null, null, null, null, "Rumpf", "{}", false, "sha", null, null, null);
+    }
+
+    private static async Task AddSmartProcessedEventMarkerAsync(SoftwareschmiedeDbContext db, string eventKey, string deliveryId)
+    {
+        var projectId = await db.GitRepositories.Select(x => x.ProjectId).FirstAsync(TestContext.Current.CancellationToken);
+        db.ProjectOrchestrationProcessedEventMarkers.Add(new ProjectOrchestrationProcessedEventMarker
+        {
+            Id = Guid.NewGuid(),
+            ProjectId = projectId,
+            EventKey = eventKey,
+            DeliveryId = deliveryId,
+            ServerSequence = 5,
+            IngestedUtc = DateTimeOffset.UtcNow,
+        });
+        await db.SaveChangesAsync(TestContext.Current.CancellationToken);
     }
 
     private static async Task AddSmartIngestedEventAsync(SoftwareschmiedeDbContext db, string eventKey, string deliveryId)

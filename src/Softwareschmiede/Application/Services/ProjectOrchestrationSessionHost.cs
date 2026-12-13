@@ -176,8 +176,12 @@ public sealed class ProjectOrchestrationSessionHost : IAsyncDisposable
             if (_controlledCompletionRequested)
             {
                 await TeardownSessionAsync().ConfigureAwait(false);
-                await CompleteControlledCompletionAsync().ConfigureAwait(false);
+                var completionPersisted = await CompleteControlledCompletionAsync().ConfigureAwait(false);
                 await RecordLifecycleAuditAsync("session-controlled-completion", null, null).ConfigureAwait(false);
+                if (completionPersisted)
+                {
+                    DeleteSessionRootAfterControlledCompletion();
+                }
             }
         }
     }
@@ -573,7 +577,9 @@ public sealed class ProjectOrchestrationSessionHost : IAsyncDisposable
     /// <summary>Schließt den persistenten Übergang nach dem kontrollierten Beenden ab. Die alte
     /// Session-Id wird verworfen, weil die Agentensession beendet ist; nicht zugestellte durable
     /// Ereignisse bleiben unangetastet vorgehalten.</summary>
-    private async Task CompleteControlledCompletionAsync()
+    /// <returns><see langword="true"/>, wenn kein durabler Session-Verweis mehr besteht und die
+    /// lokalen Sessiondaten freigegeben werden dürfen; sonst <see langword="false"/>.</returns>
+    private async Task<bool> CompleteControlledCompletionAsync()
     {
         try
         {
@@ -581,18 +587,44 @@ public sealed class ProjectOrchestrationSessionHost : IAsyncDisposable
             var db = scope.ServiceProvider.GetRequiredService<SoftwareschmiedeDbContext>();
             var project = await db.Projects.FindAsync([_projectId], CancellationToken.None).ConfigureAwait(false);
             if (project is null)
-                return;
+                return true;
             if (project.OrchestrationTransitionState == ProjectOrchestrationTransitionState.Completing)
                 project.OrchestrationTransitionState = ProjectOrchestrationTransitionState.None;
             project.OrchestrationSessionId = null;
             await db.SaveChangesAsync(CancellationToken.None).ConfigureAwait(false);
             _logger.LogInformation("Kontrollierter Orchestrierungsabschluss für Projekt {ProjektId} abgeschlossen.", _projectId);
+            return true;
         }
         catch (Exception ex)
         {
             // Der Übergang darf nicht unklar enden: Der offene Zustand bleibt persistent erhalten
             // und wird beim nächsten Start erneut behandelt; der Fehler ist im Log sichtbar.
+            // Erst nach diesem durable abgeschlossenen Übergang darf das COPILOT_HOME-Verzeichnis
+            // entfernt werden, damit ein Wiederherstellungslauf nicht auf eine bereits gelöschte,
+            // aber weiterhin referenzierte Session zeigt.
             _logger.LogError(ex, "Der kontrollierte Orchestrierungsabschluss für Projekt {ProjektId} konnte nicht persistent abgeschlossen werden.", _projectId);
+            return false;
+        }
+    }
+
+    /// <summary>Entfernt die sessionbezogenen <c>COPILOT_HOME</c>-Daten nach dem durable
+    /// abgeschlossenen kontrollierten Session-Ende. Der durable projektbezogene Ereignis- und Verarbeitungsstand in der
+    /// Anwendungsdatenbank ist davon bewusst unabhängig; er bleibt für einen späteren Neustart
+    /// oder Moduswechsel erhalten. Das Löschen ist best effort, weil die periodische Retention
+    /// ein verwaist gebliebenes Verzeichnis spätestens nach sieben Tagen erzwingt.</summary>
+    private void DeleteSessionRootAfterControlledCompletion()
+    {
+        try
+        {
+            if (Directory.Exists(_sessionRootPath))
+            {
+                Directory.Delete(_sessionRootPath, recursive: true);
+                _logger.LogInformation("Die Sessiondaten der kontrolliert beendeten Orchestrierung für Projekt {ProjektId} wurden entfernt.", _projectId);
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            _logger.LogWarning(ex, "Die Sessiondaten der kontrolliert beendeten Orchestrierung für Projekt {ProjektId} konnten nicht sofort entfernt werden; die periodische Retention versucht es erneut.", _projectId);
         }
     }
 

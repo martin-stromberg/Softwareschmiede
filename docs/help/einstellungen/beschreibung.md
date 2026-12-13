@@ -77,6 +77,8 @@ Die smarte Aktivierung ist fail-closed: Beim Speichern müssen die GitHub-App-An
 
 Beim Rückwechsel von smart nach klassisch wird der Umschaltzeitpunkt als Resume-Watermark gespeichert; bereits smart verarbeitete Ereignisse werden dadurch nicht erneut klassisch eingelesen. Laufende bzw. bereits zugestellte Orchestrierungsarbeiten werden kontrolliert abgeschlossen („Abschluss findet statt"), neue Orchestrierungszustellungen werden nicht mehr begonnen. Bereits laufende klassische Aufgaben oder CLI-Ausführungen werden durch den Moduswechsel nicht beendet.
 
+Die betrieblichen Grenzen, Recovery-Zusagen, manuellen Eingriffe und die automatische 90-/30-/7-Tage-Aufbewahrung der Orchestrierungsdaten beschreibt [Betrieb, Grenzen und Aufbewahrung der Projekt-Orchestrierung](../projekte/orchestrierung-betrieb.md).
+
 Die Checkbox **„Aufgaben automatisch starten"** schaltet die klassische Ereignisüberwachung ein oder aus. Die Auswahlbox **„Überwachungsmodus"** legt im klassischen Modus den Eingangskanal fest:
 
 - **Benutzerkonto** — (Standard) die registrierten Projekt-Repositories werden repository-weit überwacht; Auslöser ist das Trigger-Keyword

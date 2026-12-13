@@ -57,7 +57,11 @@ Durabler projektbezogener Ereignisspeicher: `EventKey` (deduplizierend je Projek
 
 ### `ProjectOrchestrationAuditEntry`
 
-Projektbezogener Audit-Eintrag orchestrierter Werkzeugaufrufe mit Pflichtfeldern `CanonicalRepositoryAddress` (indiziert), `ToolName`, `Outcome`, `CorrelationId`, `TimestampUtc` sowie optional `SessionId`/`CliRunId`/`BatchId`/`RequestId` (max. 128 Zeichen) und redigierten Parametern.
+Projektbezogener Audit-Eintrag orchestrierter Werkzeugaufrufe mit Pflichtfeldern `CanonicalRepositoryAddress` (indiziert), `ToolName`, `Outcome`, `CorrelationId`, `TimestampUtc` sowie optional `SessionId`/`CliRunId`/`BatchId`/`RequestId` (max. 128 Zeichen) und redigierten Parametern. Audit-Einträge werden 90 Tage aufbewahrt.
+
+### `ProjectOrchestrationProcessedEventMarker`
+
+Inhaltsfreier Wiederholungsschutz nach Ablauf der 30-tägigen Aufbewahrung abgeschlossener Orchestrierungsereignisse. Der Marker enthält ausschließlich `ProjectId`, `EventKey`, `DeliveryId`, `ServerSequence` und `IngestedUtc`; Normalized-/Rohpayload und Sessioninhalte werden physisch gelöscht. Weitere Betriebsgrenzen: [Orchestrierung — Betrieb und Aufbewahrung](orchestrierung-betrieb.md).
 
 ## Beziehungen
 

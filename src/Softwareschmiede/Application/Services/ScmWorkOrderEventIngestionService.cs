@@ -110,7 +110,14 @@ public sealed class ScmWorkOrderEventIngestionService(
         // Fehler vor dem durablen Commit), stehen nicht im projektbezogenen Speicher und müssen
         // klassisch nachverarbeitet werden dürfen. Wie die Kern-Deduplizierung hängt auch diese
         // Entscheidung nicht von der Verfügbarkeit der Repository-/Referenzauflösung ab.
+        // Zusätzlich zu den noch retentionbehafteten Ereigniszeilen werden die minimalen,
+        // inhaltsfreien Verarbeitungsmarken geprüft; sie überleben die 30-Tage-Retention
+        // und verhindern Doppelverarbeitung auch nach langem Serverrückstau/Reconciliation.
         var smartEventKeyMatch = await db.ProjectOrchestrationEvents.AsNoTracking()
+            .Where(x => x.EventKey == observation.EventKey)
+            .Select(x => (Guid?)x.Id)
+            .FirstOrDefaultAsync(ct);
+        var retainedEventKeyMatch = await db.ProjectOrchestrationProcessedEventMarkers.AsNoTracking()
             .Where(x => x.EventKey == observation.EventKey)
             .Select(x => (Guid?)x.Id)
             .FirstOrDefaultAsync(ct);
@@ -121,10 +128,17 @@ public sealed class ScmWorkOrderEventIngestionService(
                 .Where(x => x.DeliveryId == deliveryId)
                 .Select(x => (Guid?)x.Id)
                 .FirstOrDefaultAsync(ct);
-        if (smartEventKeyMatch is not null || smartDeliveryMatch is not null)
+        var retainedDeliveryMatch = string.IsNullOrEmpty(deliveryId)
+            ? null
+            : await db.ProjectOrchestrationProcessedEventMarkers.AsNoTracking()
+                .Where(x => x.DeliveryId == deliveryId)
+                .Select(x => (Guid?)x.Id)
+                .FirstOrDefaultAsync(ct);
+        if (smartEventKeyMatch is not null || smartDeliveryMatch is not null
+            || retainedEventKeyMatch is not null || retainedDeliveryMatch is not null)
         {
             logger.LogDebug("SCM-Arbeitsauftrag {OrderId} wurde bereits smart verarbeitet (Ereignis {SmartEventId}) und wird klassisch nicht erneut verarbeitet.",
-                order.OrderId, smartEventKeyMatch ?? smartDeliveryMatch);
+                order.OrderId, smartEventKeyMatch ?? smartDeliveryMatch ?? retainedEventKeyMatch ?? retainedDeliveryMatch);
             return new ScmWorkOrderIngestionResult(ScmWorkOrderIngestionKind.Offered, null);
         }
 

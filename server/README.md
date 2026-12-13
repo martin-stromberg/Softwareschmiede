@@ -181,7 +181,6 @@ App-JWT, wertet die registrierten Repository-Berechtigungen und abonnierten
 Webhook-Namen aus und kombiniert sie mit den bereits durable in
 `GitHubWebhookDeliveries` beobachteten Ereignisarten. Die Antwort benennt je
 Zielereignisart fehlende Berechtigungen/Abonnements, markiert beobachtete bzw.
-Zielereignisart fehlende Berechtigungen/Abonnements, markiert beobachtete bzw.
 konfiguriert zustellfähige Ereignisse und enthält den manuellen GitHub-Migrationsweg
 einschließlich der notwendigen Genehmigung neuer Berechtigungen an bestehenden
 Installationen. Bei unvollständigen Anbindungen oder einem Fehler der
@@ -270,6 +269,10 @@ derselben Transaktion zusätzlich ein SCM-neutraler Arbeitsauftrag in `ScmWorkOr
 unbekannte Aktionen und `check_run`/`check_suite` werden nach durable Rohablage ohne
 Auftrag verworfen. Der Server protokolliert Annahme, Duplikate und Verwerfungen nur
 mit technischen Kennungen und Payload-Größe — niemals mit Secret oder Payload-Inhalt.
+Zur Datenminimierung scrubbt der Retention-Hintergrunddienst den gespeicherten
+`RawPayload`-Inhalt 30 Tage nach Empfang; die inhaltsfreie Delivery-Zeile mit
+Delivery-Kennung, technischen Metadaten, SHA-256 und Trunkierungsflag bleibt als
+Deduplizierungs- und Wiederholungsschutz erhalten.
 
 ### SCM-Ereignis-Transformation und Arbeitsauftrags-Puffer
 
@@ -400,8 +403,9 @@ Speicher abrufbar — installationsbezogen (`GetInstallationsAsync`/
 1. In der Admin-UI unter **Tokens** ein Token mit sprechendem Label anlegen
    (z. B. Name der App-Instanz) und als Consumer-Art für die bestehende App
    **Klassische Überwachung** wählen; den einmalig angezeigten Klartext kopieren.
-   **Smarte Orchestrierung** ist für die spätere smarte Instanzanbindung
-   reserviert und erzeugt einen getrennten Auftragsstrom.
+   **Smarte Orchestrierung** wird für eine Instanz im produktiven smarten
+   Verarbeitungsmodus gewählt und erzeugt einen vom klassischen Strom disjunkten
+   Auftragsstrom.
 2. In der App unter `Einstellungen → Automatisierung → Remote-Übersicht →
    Relay-Token` hinterlegen (wird im Credential Store der App gehalten, nie im
    Klartext angezeigt).

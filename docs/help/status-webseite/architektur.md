@@ -24,7 +24,9 @@
 | `GitHubAppMigrationDiagnosticsService` | Scoped-Service | Vergleicht live gelesene GitHub-App-Berechtigungen/Webhook-Abonnements mit beobachteten Zustellungen und erzeugt die nicht geheime Migrationsdiagnose für Admin-API und Einstellungen |
 | `GitHubWebhookEventTransformer` | Scoped-Service | GitHub-spezifische Transformation der 13 logischen Ereignistypen in eine `ScmEventObservation` mit eingebettetem `ScmNormalizedEvent` (Version 2), ohne Nachladen von GitHub-Ressourcen |
 | `ScmWorkOrderStore` | Scoped-Service im SCM-neutralen Namespace | Auftragsfabrik, installationsbezogene fachliche Deduplizierung, günstige Fälligkeitsabfrage, atomare Reservierung/Verlängerung/Freigabe, atomare Completion sowie Retry/Failure und Retention-Cleanup |
-| `ScmWorkOrderRetentionBackgroundService` | `BackgroundService` | Entfernt Endstatus-Aufträge nach 30 Tagen periodisch; Fehler werden geloggt und später erneut versucht |
+| `GitHubWebhookDeliveryRetentionService` | Scoped-Service | Leert Rohpayloads von Webhook-Eingangsbelegen nach 30 Tagen, ohne die inhaltsfreie Delivery-Zeile mit Delivery-ID/Metadaten/SHA-256 als Deduplizierungsschutz zu löschen |
+| `GitHubWebhookDeliveryRetentionBackgroundService` | `BackgroundService` | Ruft die GitHub-spezifische Webhook-Rohpayload-Retention periodisch in ihrer providerbezogenen Komponente auf; Fehler werden geloggt und später erneut versucht |
+| `ScmWorkOrderRetentionBackgroundService` | `BackgroundService` | Entfernt Endstatus-Aufträge nach 30 Tagen periodisch und bleibt SCM-neutral; Fehler werden geloggt und später erneut versucht |
 | `AuthPagesComposer` / `AdminPagesComposer` / `PageShell` | statische Renderer | Serverseitig gerenderte, JS-freie HTML-Seiten (inkl. Update-Sektion und Neustart-Ergebnisseite) |
 | `StatusRelayHub` | SignalR-Hub | Annahme der Snapshots; Token-Prüfung im `OnConnectedAsync` |
 | `StatusServerUpdateService` | Scoped-Service (Adapter `Update/`) | Admin-Aktionen über `IAutoUpdateOrchestrator`: Status, Einstellungen anwenden, manueller Check/Download/Install (Enabled-Override), Lock-Reset |
@@ -91,7 +93,9 @@
    atomar, `POST …/claims/release` gibt die eigene Lease frei und
    `POST …/completion` meldet `Completed`/`Failed` owner-gebunden zurück.
    Übertragen wird das geteilte, versionierte DTO mit typisierter generischer
-   `ScmEventObservation`, niemals eine GitHub-Rohpayload. Clientseitig gewinnt
+   `ScmEventObservation`; Vertragsversion 2 enthält zusätzlich die gekappte
+   Rohpayload als Transportbeleg, aber keine GitHub-spezifischen Serverentitäten
+   oder Geheimnisse. Clientseitig gewinnt
    der `ScmWorkOrderPullService` der Softwareschmiede genau eine Instanz je
    Auftrag, reicht nur die generische Beobachtung in den bestehenden
    SCM-Ereigniskern und meldet erst den terminalen Kernausgang zurück;
@@ -142,6 +146,8 @@ graph TD
     GWT --> SWOS[ScmWorkOrderStore]
     GWIS --> DB
     SWOS --> DB
+    GWRET[GitHubWebhookDeliveryRetentionBackgroundService] --> GWDR[GitHubWebhookDeliveryRetentionService]
+    GWDR --> DB
     RET[ScmWorkOrderRetentionBackgroundService] --> SWOS
     SWPS[ScmWorkOrderPullService] -->|HTTP-Pull + Bearer Relay-Token| SWOE[ScmWorkOrderEndpoints]
     SWOE --> RTV

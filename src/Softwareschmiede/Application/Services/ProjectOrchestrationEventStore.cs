@@ -98,6 +98,25 @@ public sealed class ProjectOrchestrationEventStore(SoftwareschmiedeDbContext db,
         };
 
         db.ProjectOrchestrationEvents.Add(entry);
+        var markerExists = await db.ProjectOrchestrationProcessedEventMarkers
+            .AnyAsync(x => x.ProjectId == projectId && x.EventKey == input.EventKey, ct);
+        if (!markerExists)
+        {
+            // Die inhaltsfreie Verarbeitungsmarke entsteht atomar mit der payloadtragenden
+            // durable Aufnahme. Sie ist der einzige retentionfeste Beleg, dass genau dieses
+            // Ereignis bereits smart verarbeitet wurde; die fachliche Ereigniszeile darf
+            // später gelöscht werden, ohne den Neuverarbeitungsschutz zu verlieren.
+            db.ProjectOrchestrationProcessedEventMarkers.Add(new ProjectOrchestrationProcessedEventMarker
+            {
+                Id = Guid.NewGuid(),
+                ProjectId = projectId,
+                EventKey = input.EventKey,
+                DeliveryId = input.DeliveryId,
+                ServerSequence = input.ServerSequence,
+                IngestedUtc = now,
+            });
+        }
+
         await db.SaveChangesAsync(ct);
         await transaction.CommitAsync(ct);
         logger.LogDebug("Orchestrierungsereignis {EventKey} für Projekt {ProjektId} mit lokaler Sequenz {Sequenz} durable aufgenommen.",
@@ -317,16 +336,11 @@ public sealed class ProjectOrchestrationEventStore(SoftwareschmiedeDbContext db,
     /// <summary>Retention-fähige Löschung abgeschlossener Ereignisse, deren Verarbeitung vor dem
     /// angegebenen Zeitpunkt abgeschlossen wurde.</summary>
     public async Task<int> DeleteCompletedBeforeAsync(Guid projectId, DateTimeOffset completedBeforeUtc, CancellationToken ct = default)
-    {
-        var entries = await db.ProjectOrchestrationEvents
+        => await db.ProjectOrchestrationEvents
             .Where(x => x.ProjectId == projectId
                         && x.Status == ProjectOrchestrationEventStatus.Completed
                         && x.CompletedUtc < completedBeforeUtc)
-            .ToListAsync(ct);
-        db.ProjectOrchestrationEvents.RemoveRange(entries);
-        await db.SaveChangesAsync(ct);
-        return entries.Count;
-    }
+            .ExecuteDeleteAsync(ct);
 
     /// <summary>Bereitet die durable Rohpayload-Ablage vor: SHA-256-Hash der vollständigen
     /// Originalpayload (vor der Trunkierung) sowie Trunkierung auf 256 KiB UTF-8 ohne
