@@ -1212,7 +1212,7 @@ public sealed class ProjectDetailViewModel : ViewModelBase, IDisposable
                 return;
             }
 
-            var request = BuildIssueCreateRequest(alert);
+            var request = AlertIssueCreateMapping.BuildIssueCreateRequest(alert);
             var createdIssueResult = await issueCreateProvider.CreateIssueAsync(_selectedRepository.RepositoryUrl, request, ct);
             if (!createdIssueResult.IsSuccess || createdIssueResult.Issue == null)
             {
@@ -1255,30 +1255,6 @@ public sealed class ProjectDetailViewModel : ViewModelBase, IDisposable
         var toRemove = OpenRequirement.FirstOrDefault(a => string.Equals(a.SourceKey, sourceKey, StringComparison.OrdinalIgnoreCase));
         if (toRemove != null)
             OpenRequirement.Remove(toRemove);
-    }
-
-    private static IssueCreateRequest BuildIssueCreateRequest(ScmAlert alert)
-    {
-        var title = $"Code scanning alert: {alert.Title}";
-        var location = alert.FilePath is null
-            ? "-"
-            : alert.StartLine is null ? alert.FilePath : $"{alert.FilePath}:{alert.StartLine}";
-        var body = string.Join(Environment.NewLine, new[]
-        {
-            "Automatisch aus einem GitHub-Code-Scanning-Alert erstellt.",
-            string.Empty,
-            $"Alert-Typ: {alert.AlertType}",
-            $"Severity: {alert.Severity ?? "-"}",
-            $"Status: {alert.State ?? "-"}",
-            $"Tool: {alert.ToolName ?? "-"}",
-            $"Rule: {alert.RuleName ?? alert.RuleId ?? "-"}",
-            $"Betroffener Ort: {location}",
-            $"Alert-URL: {alert.AlertUrl ?? "-"}",
-            string.Empty,
-            alert.Description ?? "-"
-        });
-
-        return new IssueCreateRequest(title, body);
     }
 
     private void UpdateCanLoadIssues()

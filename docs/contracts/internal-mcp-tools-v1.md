@@ -25,7 +25,7 @@ Fehler:
 {"ok":false,"error":{"code":"VALIDATION_FAILED","message":"...","retryable":false,"details":{}}}
 ```
 
-Stabile Fehlercodes: `VALIDATION_FAILED`, `UNAUTHORIZED`, `TOKEN_REVOKED`, `PROJECT_CONFLICT`, `NOT_FOUND`, `PAUSED`, `NOT_RUNNING`, `ALREADY_ACTIVE`, `OPEN_TODOS`, `CONFIRMATION_REQUIRED`, `CONFIRMATION_EXPIRED`, `IDEMPOTENCY_CONFLICT`, `PAYLOAD_TOO_LARGE`, `INTERNAL_ERROR`.
+Stabile Fehlercodes: `VALIDATION_FAILED`, `UNAUTHORIZED`, `TOKEN_REVOKED`, `PROJECT_CONFLICT`, `NOT_FOUND`, `PAUSED`, `NOT_RUNNING`, `ALREADY_ACTIVE`, `OPEN_TODOS`, `CONFIRMATION_REQUIRED`, `CONFIRMATION_EXPIRED`, `CONFIRMATION_INVALID`, `IDEMPOTENCY_CONFLICT`, `PAYLOAD_TOO_LARGE`, `INTERNAL_ERROR`.
 
 `retryable` ist `true`, wenn eine spätere Wiederholung fachlich sinnvoll ist; Validierungs-, Autorisierungs-, Idempotenz- und Bestätigungsfehler sind nicht retrybar, vorübergehende interne oder Providerfehler können retrybar sein.
 
@@ -45,7 +45,7 @@ Jedes mutierende Werkzeug verlangt `requestId` (string, Pflicht, maximal 128 Zei
 
 ## Bestätigungsschranke
 
-Bei `stop_cli` und `complete_work_item` gegen eine Aufgabe mit laufender KI-Ausführung wird die erste Anfrage nicht ausgeführt. `send_prompt` unterliegt bewusst nicht der Bestätigungsschranke: Der Prompt ist der reguläre, nicht-destruktive Interaktionskanal mit der laufenden Ausführung (die Ausführung wird weder unterbrochen noch beendet); die Schranke schützt ausschließlich lebenszyklusverändernde Eingriffe. Antwort: `CONFIRMATION_REQUIRED` mit `details.confirmationId` und `details.expiresAt`. Erst ein neuer Aufruf mit neuer `requestId`, `confirm=true` und derselben `confirmationId` führt aus. Die Kennung ist an Session, Projekt, Werkzeug, Aufgabe und fachliche Aktionspayload gebunden, gilt genau einmal und verfällt nach 5 Minuten. Zweitverwendung, falsche oder fehlende Kennung: erneutes `CONFIRMATION_REQUIRED` (die Bestätigung ist einmalig und wird niemals stillschweigend verlängert); abgelaufene Kennung: `CONFIRMATION_EXPIRED`.
+Bei `stop_cli`, `complete_work_item` und `send_prompt` gegen eine Aufgabe mit laufender KI-Ausführung wird die erste Anfrage nicht ausgeführt. Antwort: `CONFIRMATION_REQUIRED` mit `details.confirmationId` und `details.expiresAt`. Erst ein neuer Aufruf mit neuer `requestId`, `confirm=true` und derselben `confirmationId` führt aus. Die Kennung ist an Session, Projekt, Werkzeug, Aufgabe und fachliche Aktionspayload gebunden, gilt genau einmal und verfällt nach 5 Minuten. Ungültige, unbekannte, fremdwerkzeugige, nutzlastabweichende oder bereits verwendete Kennungen werden mit `CONFIRMATION_INVALID` abgelehnt (die Bestätigung ist einmalig und wird niemals stillschweigend verlängert — eine neue Bestätigung entsteht ausschließlich über einen erneuten Aufruf ohne `confirm`); abgelaufene Kennung: `CONFIRMATION_EXPIRED`. Da `send_prompt` nur bei laufender Ausführung zustellen kann, unterliegt faktisch jede erfolgreiche Zustellung der Schranke; ohne laufende Ausführung gilt weiterhin `NOT_RUNNING` ohne Bestätigungsfluss.
 
 ## Werkzeuge
 
@@ -128,9 +128,9 @@ Argumente: `requestId`, `paused` bool, `pausedUntilUtc?` string oder `null`.
 
 ### `send_prompt`
 
-Argumente: `requestId`, `workItemId`, `promptText`.
+Argumente: `requestId`, `workItemId`, `promptText`, bei laufender KI-Ausführung zusätzlich `confirm?`, `confirmationId?` nach der Bestätigungsschranke.
 
-Ergebnis bei echter Zustellung: `state:"delivered"`. `WaitingForSession`/spätere Zustellung ist nicht erfolgreich und wird als eigener Zustand bzw. `NOT_RUNNING` gemeldet. Pausierte Aufgabe: `PAUSED`; keine laufende Ausführung: `NOT_RUNNING`; Überschreitung der Promptgrenze: `PAYLOAD_TOO_LARGE`.
+Ergebnis bei echter Zustellung: `state:"delivered"`. `WaitingForSession`/spätere Zustellung ist nicht erfolgreich und wird als eigener Zustand bzw. `NOT_RUNNING` gemeldet. Pausierte Aufgabe (aufgabenbezogene Pause über `PausedUntilUtc`, deckungsgleich mit dem manuellen Pfad) oder pausierte Projektorchestrierung: `PAUSED`; keine laufende Ausführung: `NOT_RUNNING`; Überschreitung der Promptgrenze: `PAYLOAD_TOO_LARGE`.
 
 ## Audit und Korrelation
 

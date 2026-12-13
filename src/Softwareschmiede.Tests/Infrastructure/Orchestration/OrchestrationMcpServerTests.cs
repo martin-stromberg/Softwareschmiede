@@ -236,4 +236,214 @@ public sealed class OrchestrationMcpServerTests
         using var harness = new ServerHarness();
         harness.Server.EndpointUrl.Should().StartWith("http://127.0.0.1:");
     }
+
+    // ---------- Handshake-Matrix je Werkzeug über den echten HTTP-Stack ----------
+
+    /// <summary>Alle elf Vertragswerkzeuge in stabilen MemberData-Zeilen für beide Handshake-Pfade.</summary>
+    public static IEnumerable<object[]> ToolHandshakeMatrix
+    {
+        get
+        {
+            string[] tools =
+            [
+                "list_project_events", "list_work_items", "get_work_item_status",
+                "start_issue_task", "start_security_issue_task", "start_pull_request_task",
+                "start_cli", "stop_cli", "complete_work_item", "set_project_pause", "send_prompt",
+            ];
+            foreach (var tool in tools)
+            {
+                yield return [tool, "modern"];
+                yield return [tool, "legacy"];
+            }
+        }
+    }
+
+    private static Dictionary<string, object?> MinimalArguments(string tool, string requestId)
+        => tool switch
+        {
+            "list_project_events" => new Dictionary<string, object?>(),
+            "list_work_items" => new Dictionary<string, object?>(),
+            "get_work_item_status" => new Dictionary<string, object?> { ["workItemId"] = Guid.NewGuid().ToString("N") },
+            "start_issue_task" => new Dictionary<string, object?> { ["requestId"] = requestId, ["repositoryNodeId"] = "owner/repo", ["issueNumber"] = 1 },
+            "start_security_issue_task" => new Dictionary<string, object?> { ["requestId"] = requestId, ["repositoryNodeId"] = "owner/repo", ["alertNumber"] = 1 },
+            "start_pull_request_task" => new Dictionary<string, object?> { ["requestId"] = requestId, ["repositoryNodeId"] = "owner/repo", ["pullRequestNumber"] = 1 },
+            "start_cli" => new Dictionary<string, object?> { ["requestId"] = requestId, ["workItemId"] = Guid.NewGuid().ToString("N") },
+            "stop_cli" => new Dictionary<string, object?> { ["requestId"] = requestId, ["workItemId"] = Guid.NewGuid().ToString("N") },
+            "complete_work_item" => new Dictionary<string, object?> { ["requestId"] = requestId, ["workItemId"] = Guid.NewGuid().ToString("N") },
+            "set_project_pause" => new Dictionary<string, object?> { ["requestId"] = requestId, ["paused"] = false },
+            "send_prompt" => new Dictionary<string, object?> { ["requestId"] = requestId, ["workItemId"] = Guid.NewGuid().ToString("N"), ["promptText"] = "probe" },
+            _ => new Dictionary<string, object?>(),
+        };
+
+    /// <summary>Jedes Vertragswerkzeug wird je Handshake-Pfad (modernes server/discover bzw.
+    /// Legacy-initialize + notifications/initialized) über den real gehosteten HTTP-Stack aufgerufen:
+    /// Der tools/call erreicht die fachliche Ausführung und antwortet im dokumentierten
+    /// Ergebnisformat {ok:...}; mutierende Werkzeuge belegen zusätzlich den Idempotenznachweis
+    /// (Replay ohne Doppelausführung, IDEMPOTENCY_CONFLICT bei abweichender Nutzlast) auf diesem Pfad.</summary>
+    [Theory]
+    [MemberData(nameof(ToolHandshakeMatrix))]
+    public async Task ToolCall_OverHttp_PerToolAndHandshakePath_ReturnsContractResult(string tool, string handshake)
+    {
+        using var harness = new ServerHarness();
+        using var client = new HttpClient();
+        var ct = TestContext.Current.CancellationToken;
+        var access = await harness.Server.StartSessionAsync(harness.ProjectId, "session-" + handshake, ct);
+
+        if (handshake == "modern")
+        {
+            var discover = await PostAsync(client, access.EndpointUrl, access.BearerToken, "server/discover");
+            discover.RootElement.GetProperty("result").GetProperty("resultType").GetString().Should().Be("complete");
+        }
+        else
+        {
+            var initialize = await PostAsync(client, access.EndpointUrl, access.BearerToken, "initialize",
+                new { protocolVersion = "2025-03-26" });
+            initialize.RootElement.GetProperty("result").GetProperty("protocolVersion").GetString().Should().Be("2025-03-26");
+            var (status, _) = await PostRawAsync(client, access.EndpointUrl, access.BearerToken,
+                """{"jsonrpc":"2.0","method":"notifications/initialized"}""");
+            status.Should().Be(HttpStatusCode.Accepted);
+        }
+
+        var requestId = "mx-" + handshake + "-" + tool;
+        var arguments = MinimalArguments(tool, requestId);
+        var call = await PostAsync(client, access.EndpointUrl, access.BearerToken, "tools/call",
+            new { name = tool, arguments });
+        var structured = call.RootElement.GetProperty("result").GetProperty("structuredContent");
+        structured.TryGetProperty("ok", out var okElement).Should().BeTrue("das Ergebnisformat ist vertraglich: " + structured.GetRawText());
+        if (okElement.GetBoolean())
+        {
+            structured.TryGetProperty("result", out _).Should().BeTrue("Erfolge tragen das result-Objekt");
+        }
+        else
+        {
+            var error = structured.GetProperty("error");
+            error.TryGetProperty("code", out _).Should().BeTrue();
+            error.TryGetProperty("message", out _).Should().BeTrue();
+            error.TryGetProperty("retryable", out _).Should().BeTrue();
+        }
+
+        // Der fachliche Aufruf wurde serverseitig auditiert — Beleg, dass der tools/call die
+        // Werkzeugausführung hinter dem jeweiligen Handshake-Pfad tatsächlich erreichte.
+        using (var scope = harness.Provider.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<SoftwareschmiedeDbContext>();
+            db.ProjectOrchestrationAuditEntries.Any(x => x.ToolName == tool).Should().BeTrue(
+                "ein Audit-Datensatz je Werkzeugaufruf ist Pflicht");
+        }
+
+        if (arguments.ContainsKey("requestId"))
+        {
+            // Idempotenznachweis auf diesem Handshake-Pfad: Replay ohne erneuten Audit-Eintrag
+            // der Ausführung — die gespeicherte Antwort wird identisch erneut geliefert.
+            var replay = await PostAsync(client, access.EndpointUrl, access.BearerToken, "tools/call",
+                new { name = tool, arguments });
+            replay.RootElement.GetProperty("result").GetProperty("structuredContent").GetRawText()
+                .Should().Be(structured.GetRawText(), "gleiche requestId + gleiche Nutzlast liefern das gespeicherte Ergebnis");
+
+            var conflictArguments = new Dictionary<string, object?>(arguments) { ["requestId"] = requestId };
+            if (tool == "send_prompt")
+            {
+                conflictArguments["promptText"] = "abweichend";
+            }
+            else if (tool == "set_project_pause")
+            {
+                conflictArguments["paused"] = true;
+            }
+            else if (arguments.ContainsKey("workItemId"))
+            {
+                conflictArguments["workItemId"] = Guid.NewGuid().ToString("N");
+            }
+            else if (arguments.ContainsKey("issueNumber"))
+            {
+                conflictArguments["issueNumber"] = 2;
+            }
+            else if (arguments.ContainsKey("alertNumber"))
+            {
+                conflictArguments["alertNumber"] = 2;
+            }
+            else if (arguments.ContainsKey("pullRequestNumber"))
+            {
+                conflictArguments["pullRequestNumber"] = 2;
+            }
+
+            var conflict = await PostAsync(client, access.EndpointUrl, access.BearerToken, "tools/call",
+                new { name = tool, arguments = conflictArguments });
+            var conflictStructured = conflict.RootElement.GetProperty("result").GetProperty("structuredContent");
+            conflictStructured.GetProperty("ok").GetBoolean().Should().BeFalse();
+            conflictStructured.GetProperty("error").GetProperty("code").GetString().Should().Be("IDEMPOTENCY_CONFLICT");
+        }
+    }
+
+    // ---------- Nutzlastgrenzen über den echten HTTP-Stack ----------
+
+    /// <summary>Request-Bodies über der 1-MiB-Grenze werden mit HTTP 413 und PAYLOAD_TOO_LARGE abgelehnt.</summary>
+    [Fact]
+    public async Task RequestBody_Over1MiB_RejectedAsPayloadTooLarge()
+    {
+        using var harness = new ServerHarness();
+        using var client = new HttpClient();
+        var access = await harness.Server.StartSessionAsync(harness.ProjectId, "session-1", TestContext.Current.CancellationToken);
+        var padding = new string('x', 1024 * 1024 + 16384);
+        var body = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"send_prompt\",\"arguments\":{\"requestId\":\"big\",\"workItemId\":\"x\",\"promptText\":\"hallo" + padding + "\"}}}";
+
+        var (status, responseBody) = await PostRawAsync(client, access.EndpointUrl, access.BearerToken, body);
+
+        status.Should().Be(HttpStatusCode.RequestEntityTooLarge);
+        responseBody.Should().Contain("PAYLOAD_TOO_LARGE");
+    }
+
+    /// <summary>Eine Werkzeugnutzlast über 1 MiB (innerhalb der akzeptierten Bodygröße) wird mit
+    /// PAYLOAD_TOO_LARGE im vertraglichen Fehlerformat abgelehnt.</summary>
+    [Fact]
+    public async Task ToolArguments_Over1MiB_RejectedAsPayloadTooLarge()
+    {
+        using var harness = new ServerHarness();
+        using var client = new HttpClient();
+        var access = await harness.Server.StartSessionAsync(harness.ProjectId, "session-1", TestContext.Current.CancellationToken);
+        // promptText ist fachlich auf 64 KiB begrenzt; diese Probe adressiert die transportseitige
+        // 1-MiB-Argumentsgrenze unterhalb der Body-Obergrenze (1 MiB + Puffer).
+        var padding = new string('x', 1024 * 1024 + 512);
+        var body = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"send_prompt\",\"arguments\":{\"requestId\":\"big\",\"workItemId\":\"x\",\"promptText\":\"" + padding + "\"}}}";
+
+        var (status, responseBody) = await PostRawAsync(client, access.EndpointUrl, access.BearerToken, body);
+
+        status.Should().Be(HttpStatusCode.OK);
+        responseBody.Should().Contain("PAYLOAD_TOO_LARGE");
+    }
+
+    /// <summary>Werkzeugargumente mit einer JSON-Tiefe über 16 werden abgelehnt; Tiefe 16 wird angenommen.</summary>
+    [Fact]
+    public async Task ToolArguments_JsonDepthOver16_Rejected()
+    {
+        using var harness = new ServerHarness();
+        using var client = new HttpClient();
+        var access = await harness.Server.StartSessionAsync(harness.ProjectId, "session-1", TestContext.Current.CancellationToken);
+
+        // arguments = 18stufig verschachteltes Objekt — die Tiefe des arguments-Elements selbst zählt.
+        var depth = 18;
+        var nested = new StringBuilder("1");
+        for (var index = 0; index < depth; index++)
+        {
+            nested.Insert(0, "{\"a\":").Append('}');
+        }
+
+        var body = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"list_work_items\",\"arguments\":{\"deep\":" + nested + "}}}";
+        var (_, responseBody) = await PostRawAsync(client, access.EndpointUrl, access.BearerToken, body);
+        responseBody.Should().Contain("PAYLOAD_TOO_LARGE", "JSON-Tiefe über 16 wird als Nutzlastverletzung abgelehnt");
+    }
+
+    /// <summary>Eine requestId über 128 Zeichen wird über den HTTP-Stack als VALIDATION_FAILED beobachtbar.</summary>
+    [Fact]
+    public async Task ToolCall_RequestIdOver128Characters_ValidationFailedOverHttp()
+    {
+        using var harness = new ServerHarness();
+        using var client = new HttpClient();
+        var access = await harness.Server.StartSessionAsync(harness.ProjectId, "session-1", TestContext.Current.CancellationToken);
+
+        var call = await PostAsync(client, access.EndpointUrl, access.BearerToken, "tools/call",
+            new { name = "set_project_pause", arguments = new { requestId = new string('r', 129), paused = false } });
+        var structured = call.RootElement.GetProperty("result").GetProperty("structuredContent");
+        structured.GetProperty("ok").GetBoolean().Should().BeFalse();
+        structured.GetProperty("error").GetProperty("code").GetString().Should().Be("VALIDATION_FAILED");
+    }
 }

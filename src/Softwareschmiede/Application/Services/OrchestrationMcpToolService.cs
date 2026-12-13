@@ -77,10 +77,12 @@ public sealed class OrchestrationMcpToolService(
                 var validationMessage = McpToolContract.ValidateArguments(tool, arguments);
                 if (validationMessage is not null)
                 {
-                    var tooLarge = validationMessage.Contains("maximale Länge", StringComparison.Ordinal);
-                    result = ErrorResult(tooLarge ? "PAYLOAD_TOO_LARGE" : "VALIDATION_FAILED", validationMessage, false);
+                    // Schema-Größenverletzungen (z. B. Kennungen über 128 Zeichen) sind
+                    // VALIDATION_FAILED; PAYLOAD_TOO_LARGE ist den verbindlichen
+                    // 1-MiB-/64-KiB-Grenzen vorbehalten.
+                    result = ErrorResult("VALIDATION_FAILED", validationMessage, false);
                     state.Outcome = "Error";
-                    state.ErrorCode = tooLarge ? "PAYLOAD_TOO_LARGE" : "VALIDATION_FAILED";
+                    state.ErrorCode = "VALIDATION_FAILED";
                 }
                 else
                 {
@@ -110,7 +112,9 @@ public sealed class OrchestrationMcpToolService(
             SessionId = session.SessionId,
             BatchId = session.CurrentBatchId,
             ToolName = toolName,
-            RequestId = arguments["requestId"]?.GetValue<string>(),
+            // Vertragswidrige Überlängen werden auditierbar gekürzt — abgelehnte Aufrufe
+            // müssen auditierbar bleiben, ohne die Audit-Pflichtvalidierung auszulösen.
+            RequestId = TruncateForAudit(arguments["requestId"]?.GetValue<string>()),
             RedactedParameters = parameters.ToJsonString(),
             ConfirmationId = state.ConfirmationId,
             ConfirmationUsed = state.ConfirmationUsed,
@@ -442,7 +446,7 @@ public sealed class OrchestrationMcpToolService(
         var confirmationIdText = arguments["confirmationId"]?.GetValue<string>();
         if (string.IsNullOrWhiteSpace(confirmationIdText) || !Guid.TryParse(confirmationIdText, out var confirmationGuid))
         {
-            return ErrorResult("CONFIRMATION_REQUIRED", "Die Aktion erfordert eine gültige confirmationId.", false);
+            return ErrorResult("CONFIRMATION_INVALID", "Die Bestätigungskennung fehlt oder ist ungültig. Wiederhole die Aktion ohne confirm für eine neue Bestätigung.", false);
         }
 
         state.ConfirmationId = confirmationGuid.ToString("N");
@@ -450,12 +454,12 @@ public sealed class OrchestrationMcpToolService(
             .FirstOrDefaultAsync(x => x.Id == confirmationGuid && x.ProjectId == session.ProjectId && x.SessionId == session.SessionId, ct);
         if (entry is null)
         {
-            return ErrorResult("NOT_FOUND", "Die Bestätigung wurde nicht gefunden.", false);
+            return ErrorResult("CONFIRMATION_INVALID", "Die Bestätigungskennung ist unbekannt oder gehört nicht zu dieser Session.", false);
         }
 
         if (entry.ConsumedUtc.HasValue)
         {
-            return ErrorResult("CONFIRMATION_REQUIRED", "Die Bestätigung ist einmalig und wurde bereits verwendet.", false);
+            return ErrorResult("CONFIRMATION_INVALID", "Die Bestätigung ist einmalig und wurde bereits verwendet.", false);
         }
 
         if (entry.ExpiresUtc <= timeProvider.GetUtcNow())
@@ -465,13 +469,13 @@ public sealed class OrchestrationMcpToolService(
 
         if (!string.Equals(entry.ToolName, toolName, StringComparison.Ordinal))
         {
-            return ErrorResult("CONFIRMATION_REQUIRED", "Die Bestätigung gehört zu einem anderen Werkzeug.", false);
+            return ErrorResult("CONFIRMATION_INVALID", "Die Bestätigung gehört zu einem anderen Werkzeug.", false);
         }
 
         var payloadHash = ComputePayloadHash(arguments);
         if (!string.Equals(entry.ActionPayloadHash, payloadHash, StringComparison.Ordinal))
         {
-            return ErrorResult("CONFIRMATION_REQUIRED", "Die Nutzlast weicht von der bestätigten Aktion ab.", false);
+            return ErrorResult("CONFIRMATION_INVALID", "Die Nutzlast weicht von der bestätigten Aktion ab.", false);
         }
 
         entry.ConsumedUtc = timeProvider.GetUtcNow();
@@ -527,7 +531,7 @@ public sealed class OrchestrationMcpToolService(
                 "stop_cli" => await StopCliAsync(session, tool, arguments, state, ct),
                 "complete_work_item" => await CompleteWorkItemAsync(session, tool, arguments, state, ct),
                 "set_project_pause" => await SetProjectPauseAsync(session, arguments, ct),
-                "send_prompt" => await SendPromptAsync(session, arguments, state, ct),
+                "send_prompt" => await SendPromptAsync(session, tool, arguments, state, ct),
                 _ => ErrorResult("NOT_FOUND", $"Unbekanntes Werkzeug '{tool.Name}'.", false),
             };
         }
@@ -575,10 +579,14 @@ public sealed class OrchestrationMcpToolService(
             return ErrorResult("NOT_FOUND", "Das Issue wurde im Provider nicht gefunden.", false);
         }
 
+        // Dedupe-Nachweis über den kanonischen Quellschlüssel: Die Vorabprüfung bestimmt die
+        // vertraglichen created/deduplicated-Felder eindeutig (eine zeitbasierte Heuristik
+        // könnte frisch wiederverwendete Aufgaben nicht von Neuanlagen unterscheiden).
+        var sourceKey = ScmEventTaskResolver.IssueSourceKey(reference);
+        var preExisting = await db.IssueReferences.AsNoTracking().AnyAsync(x => x.SourceKey == sourceKey, ct);
         var workItem = await workItems.CreateFromIssueEventAsync(
-            session.ProjectId, info, resolution.Repository!.Id, ScmEventTaskResolver.IssueSourceKey(reference), ct);
-        var created = workItem.CreatedAt >= timeProvider.GetUtcNow().AddMinutes(-1);
-        return await StartCreatedWorkItemAsync(workItem, resolution.Repository!, created, ct);
+            session.ProjectId, info, resolution.Repository!.Id, sourceKey, ct);
+        return await StartCreatedWorkItemAsync(workItem, resolution.Repository!, created: !preExisting, ct);
     }
 
     private async Task<JsonObject> StartSecurityIssueTaskAsync(McpSessionContext session, JsonObject arguments, ExecutionState state, CancellationToken ct)
@@ -645,7 +653,7 @@ public sealed class OrchestrationMcpToolService(
             try
             {
                 issueResult = await issueCreateProvider.CreateIssueAsync(
-                    resolution.Repository!.RepositoryUrl, BuildAlertIssueRequest(alert), ct);
+                    resolution.Repository!.RepositoryUrl, AlertIssueCreateMapping.BuildIssueCreateRequest(alert), ct);
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
@@ -704,8 +712,12 @@ public sealed class OrchestrationMcpToolService(
             return ErrorResult("NOT_FOUND", "Der Pull Request wurde im Provider nicht gefunden.", false);
         }
 
+        // Deckungsgleich mit dem manuellen Pfad (ScmEventTaskResolver): Die Repository-ID des
+        // Kontexts ist die providerinterne ID aus den Ereignis-Stammdaten, nicht die Klon-URL.
+        var repositoryId = PullRequestRepositoryId.Normalize(pr.Provider,
+            $"{resolution.EventRepository!.Owner}/{resolution.EventRepository.Name}");
         var context = new ScmRepositoryContext(
-            resolution.Repository!.Id, resolution.Plugin!.PluginPrefix, resolution.Repository.RepositoryUrl,
+            resolution.Repository!.Id, resolution.Plugin!.PluginPrefix, repositoryId,
             await settings.GetScmAccountModeAsync(ct));
         WorkItem workItem;
         bool created;
@@ -765,6 +777,11 @@ public sealed class OrchestrationMcpToolService(
         }
 
         var workItem = lookup.WorkItem!;
+        if (IsWorkItemPaused(workItem) is { } workItemPauseError)
+        {
+            return workItemPauseError;
+        }
+
         var repository = await ResolveWorkItemRepositoryAsync(session, workItem, state, ct);
         if (repository is null)
         {
@@ -841,9 +858,23 @@ public sealed class OrchestrationMcpToolService(
             return await CreateConfirmationRequiredAsync(session, tool, arguments, workItem.Id, state, ct);
         }
 
+        // Offene To-dos blockieren den Abschluss — deckungsgleich mit dem manuellen Pfad
+        // (WorkItemService.CanCompleteTaskAsync bzw. OpenTodosErrorMessageFormat).
+        if (!await workItems.CanCompleteTaskAsync(workItem.Id, ct))
+        {
+            var openCount = await db.Todos.CountAsync(x => x.WorkItemId == workItem.Id && x.CompletedAt == null, ct);
+            return ErrorResult("OPEN_TODOS",
+                string.Format(CultureInfo.InvariantCulture, WorkItemService.OpenTodosErrorMessageFormat, Math.Max(openCount, 1)),
+                false);
+        }
+
         try
         {
             await execution.CompleteAsync(workItem.Id, ct);
+        }
+        catch (InvalidOperationException ex) when (IsOpenTodosError(ex))
+        {
+            return ErrorResult("OPEN_TODOS", ex.Message, false);
         }
         catch (InvalidOperationException ex)
         {
@@ -886,7 +917,7 @@ public sealed class OrchestrationMcpToolService(
         });
     }
 
-    private async Task<JsonObject> SendPromptAsync(McpSessionContext session, JsonObject arguments, ExecutionState state, CancellationToken ct)
+    private async Task<JsonObject> SendPromptAsync(McpSessionContext session, McpToolContract.ToolDefinition tool, JsonObject arguments, ExecutionState state, CancellationToken ct)
     {
         if (await CheckPauseAsync(session, ct) is { } pauseError)
         {
@@ -907,9 +938,22 @@ public sealed class OrchestrationMcpToolService(
 
         var workItem = lookup.WorkItem!;
         state.CanonicalRepositoryAddress = await ResolveCanonicalAddressAsync(workItem, ct);
-        if (!execution.IsRunning(workItem.Id))
+        if (IsWorkItemPaused(workItem) is { } workItemPauseError)
+        {
+            return workItemPauseError;
+        }
+
+        var running = execution.IsRunning(workItem.Id);
+        if (!running)
         {
             return ErrorResult("NOT_RUNNING", "Für diese Aufgabe läuft keine aktive CLI-Session.", false);
+        }
+
+        // Verbindliche Sicherheitsschranke: Bei laufender KI-Ausführung wird die erste
+        // Anfrage nicht ausgeführt, sondern erfordert eine einmalige Bestätigung.
+        if (arguments["confirm"]?.GetValue<bool>() != true)
+        {
+            return await CreateConfirmationRequiredAsync(session, tool, arguments, workItem.Id, state, ct);
         }
 
         if (!await execution.SendPromptAsync(workItem.Id, promptText, ct))
@@ -926,6 +970,27 @@ public sealed class OrchestrationMcpToolService(
         => await orchestration.IsPausedAsync(session.ProjectId, ct)
             ? ErrorResult("PAUSED", "Die projektbezogene Orchestrierung ist pausiert; neue Aktionen werden zurückgewiesen.", true)
             : null;
+
+    /// <summary>Aufgabenbezogene Pause — deckungsgleich mit dem manuellen Pfad
+    /// (<c>DevelopmentProcessService.ThrowIfPaused</c> über <c>PausedUntilUtc.IsCurrentlyPaused</c>).</summary>
+    private static JsonObject? IsWorkItemPaused(WorkItem workItem)
+        => workItem.PausedUntilUtc.IsCurrentlyPaused(DateTimeOffset.UtcNow)
+            ? ErrorResult("PAUSED", "Die Aufgabe ist pausiert und kann keine Prompts oder Starts entgegennehmen.", true,
+                new JsonObject
+                {
+                    ["pausedUntilUtc"] = workItem.PausedUntilUtc!.Value.UtcDateTime.ToString("O", CultureInfo.InvariantCulture),
+                })
+            : null;
+
+    /// <summary>Erkennt den Abschlussblocker durch offene To-dos anhand des verbindlichen
+    /// Meldungsformats des manuellen Pfads (Race-Absicherung zusätzlich zur Vorabprüfung).</summary>
+    private static bool IsOpenTodosError(InvalidOperationException ex)
+    {
+        var marker = "{0}";
+        var format = WorkItemService.OpenTodosErrorMessageFormat;
+        var prefix = format[..format.IndexOf(marker, StringComparison.Ordinal)];
+        return ex.Message.Contains(prefix, StringComparison.Ordinal);
+    }
 
     private async Task<bool> TryStartExecutionAsync(WorkItem workItem, GitRepository repository, CancellationToken ct)
     {
@@ -1242,29 +1307,6 @@ public sealed class OrchestrationMcpToolService(
             ? repository.CanonicalAddress!
             : repository.RepositoryUrl;
 
-    /// <summary>Domänenabbildung Alert → Issue-Anfragetext wie im manuellen UI-Pfad.</summary>
-    private static IssueCreateRequest BuildAlertIssueRequest(ScmAlert alert)
-    {
-        var title = $"Code scanning alert: {alert.Title}";
-        var location = alert.FilePath is null
-            ? "-"
-            : alert.StartLine is null ? alert.FilePath : $"{alert.FilePath}:{alert.StartLine}";
-        var body = string.Join(Environment.NewLine,
-        [
-            $"**Alert:** {alert.Title}",
-            $"**Typ:** {alert.AlertType}",
-            $"**Severity:** {alert.Severity ?? "-"}",
-            $"**Ort:** {location}",
-            $"**Regel:** {alert.RuleId ?? "-"}",
-            $"**Werkzeug:** {alert.ToolName ?? "-"}",
-            string.Empty,
-            alert.Description ?? string.Empty,
-            string.Empty,
-            alert.AlertUrl ?? string.Empty,
-        ]);
-        return new IssueCreateRequest(title, body);
-    }
-
     private static JsonObject RedactAndCopyArguments(JsonObject arguments)
     {
         var copy = new JsonObject();
@@ -1296,6 +1338,9 @@ public sealed class OrchestrationMcpToolService(
 
     private static JsonNode? NullIfEmpty(string? value)
         => string.IsNullOrWhiteSpace(value) ? null : JsonValue.Create(value);
+
+    private static string? TruncateForAudit(string? value)
+        => value is { Length: > 128 } ? string.Concat(value.AsSpan(0, 125), "…") : value;
 
     private static JsonObject SuccessResult(Action<JsonObject> configureResult)
     {
