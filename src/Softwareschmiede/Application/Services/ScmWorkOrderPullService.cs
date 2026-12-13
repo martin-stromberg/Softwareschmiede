@@ -4,6 +4,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Softwareschmiede.Domain.Entities;
+using Softwareschmiede.Domain.Enums;
 using Softwareschmiede.Domain.Interfaces;
 using Softwareschmiede.Infrastructure.Data;
 using Softwareschmiede.StatusContracts;
@@ -49,6 +50,14 @@ public sealed class ScmWorkOrderPullService(
         if (!await settings.GetScmMonitoringEnabledAsync(ct))
         {
             logger.LogDebug("SCM-Arbeitsauftragsabholung ist mit der SCM-Ereignisüberwachung deaktiviert; Durchlauf wird übersprungen.");
+            return;
+        }
+        if (await settings.GetScmProcessingModeAsync(ct) == ScmProcessingMode.SmartOrchestration)
+        {
+            // Harter Modus-Ausschluss: Die Consumer-Trennung bleibt serverseitig führend, aber
+            // bereits die lokale klassische Consumer-Deklaration darf im smarten Modus nicht
+            // stattfinden — auch nicht als Verfügbarkeits-Fallback.
+            logger.LogDebug("Der Verarbeitungsmodus „Smarte Orchestrierung“ ist aktiv; die klassische SCM-Arbeitsauftragsabholung wird hart übersprungen.");
             return;
         }
 

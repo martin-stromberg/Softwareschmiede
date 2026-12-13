@@ -115,7 +115,7 @@ public sealed class ScmIssuePreparationMonitoringService(
                 var lokale = localRepositories.TryGetValue(repository, out var candidates) ? candidates : new List<GitRepository>();
                 await ScmCheckpointSupport.EnumerateRepositoryAsync(
                     scopes, _time, options.Value.PollInterval, source, repository,
-                    "issueaufbereitung-enumeration", enumerated,
+                    "issueaufbereitung-enumeration", enumerated, null,
                     async (discovered, token) =>
                     {
                         // Die Issue-Auswertung ist unabhängig vom Enumerations-Checkpoint: Ein Fehler

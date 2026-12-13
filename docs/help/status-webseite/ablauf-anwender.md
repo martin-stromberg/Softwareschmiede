@@ -85,7 +85,11 @@
 
 1. Klicke in der Navigationszeile auf **Administration → Tokens**.
 2. Gib im Abschnitt **Token anlegen** eine **Bezeichnung** ein (z. B. den Namen
-   der App-Instanz) und klicke **Token anlegen**.
+   der App-Instanz), wähle als **Consumer-Art** für die bestehende App
+   **Klassische Überwachung** und klicke **Token anlegen**. Die Art
+   **Smarte Orchestrierung** ist für eine Instanz im produktiven smarten
+   Verarbeitungsmodus vorgesehen und erzeugt einen serverseitig getrennten
+   SCM-Auftragsstrom.
 3. Der Klartext des Tokens wird **genau jetzt einmalig** in einem gelben Block
    angezeigt — sofort kopieren und in der App unter
    **Einstellungen → Automatisierung → Remote-Übersicht → Relay-Token**

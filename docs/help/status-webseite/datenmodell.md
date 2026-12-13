@@ -43,6 +43,7 @@ Zuordnung über `AspNetUserRoles` (genau eine Rolle je Benutzer).
 | `Id` | long (PK, autoincrement) | Primärschlüssel |
 | `Label` | string (max 200) | Frei vergebene Bezeichnung |
 | `TokenHash` | string (max 100, Unique-Index) | Base64-SHA-256 des Klartexts — der Klartext wird nie gespeichert |
+| `ConsumerKind` | string (`Classic`/`SmartOrchestration`) | serverseitig authoritative Consumer-Art des Maschinentokens; Bestandstokens wurden als `Classic` migriert |
 | `CreatedUtc` | DateTimeOffset (Unix-ms) | Erstellungszeitpunkt |
 | `RevokedUtc` | DateTimeOffset? (Unix-ms) | Widerrufszeitpunkt; `null` = gültig |
 
@@ -77,9 +78,10 @@ Webhook Secret sind bewusst **nicht** Teil dieser Tabelle.
 ### `GitHubWebhookDelivery` (Tabelle `GitHubWebhookDeliveries`)
 
 Authentisch validierter und dauerhaft entgegengenommener GitHub-Webhook-
-Eingangsbeleg. Bei den drei unterstützten Ereignissen entsteht atomar derselben
-Transaktion zusätzlich ein SCM-Arbeitsauftrag; bei allen übrigen Ereignissen bleibt
-die Tabelle der durable Rohbeleg für Diagnose und spätere Erweiterungen.
+Eingangsbeleg. Bei den unterstützten Ereignissen des erweiterten Vertrags entsteht
+atomar derselben Transaktion zusätzlich ein SCM-Arbeitsauftrag; bei allen übrigen
+Ereignissen bleibt die Tabelle der durable Rohbeleg für Diagnose und spätere
+Erweiterungen.
 
 | Eigenschaft | Typ | Beschreibung |
 |-------------|-----|--------------|
@@ -87,8 +89,9 @@ die Tabelle der durable Rohbeleg für Diagnose und spätere Erweiterungen.
 | `ConnectionId` | Guid (FK → `GitHubAppConnections.Id`, Cascade) | Anbindung, deren Webhook Secret erfolgreich geprüft wurde |
 | `DeliveryId` | string (max 100, Unique-Index) | normalisierte Kennung aus `X-GitHub-Delivery`; verhindert doppelte Entgegennahme inkl. paralleler Zustellungen |
 | `EventType` | string (max 100) | Ereignistyp aus `X-GitHub-Event` |
-| `RawPayload` | byte[] (BLOB) | unveränderter roher Request-Body der validierten Zustellung |
-| `PayloadSha256` | string (max 64) | kleingeschriebener SHA-256-Hexdigest der Raw-Payload |
+| `RawPayload` | byte[] (BLOB) | roher Request-Body der validierten Zustellung, bei Bedarf auf 256 KiB trunkiert |
+| `PayloadSha256` | string (max 64) | kleingeschriebener SHA-256-Hexdigest der vollständigen Originalpayload vor einer etwaigen Trunkierung |
+| `RawPayloadTruncated` | boolean | kennzeichnet eine wegen der 256-KiB-Grenze gekürzte Raw-Payload |
 | `ReceivedUtc` | DateTimeOffset (Unix-ms) | Zeitpunkt der ersten dauerhaften Entgegennahme |
 
 ### `GitHubAppInstallation` und `GitHubAppInstallationRepository`
@@ -115,18 +118,34 @@ schlüssel- und abfragebezogene Felder separat gespeichert.
 | `ScmType` / `Host` | string | SCM-Präfix und normalisierter Host |
 | `ProviderInstallationKey` | string, Index | opaque Installationsidentität; Teil der fachlichen Auftragsidentität |
 | `RepositoryId` / `NumericRepositoryId` / `RepositoryOwner` / `RepositoryName` | string | stabile Repository-Identität des generischen Modells |
-| `EventType` | string | logischer Typ wie `issues.opened`, `issue_comment.created` oder `pull_request.opened` |
-| `ReferenceKind` / `ReferenceNumber` / `ReferenceNodeId` / `ReferenceUrl` | string/int | Issue-/Pull-Request-Ursprung der Beobachtung |
+| `EventType` | string | roher logischer Typ im Format `ereignis.aktion`, z. B. `issues.opened`, `pull_request.review_requested`, `dependabot_alert.fixed` oder `workflow_run.completed` |
+| `ReferenceKind` / `ReferenceNumber` / `ReferenceNodeId` / `ReferenceUrl` | string/int | Issue-, Pull-Request-, SecurityAlert- oder WorkflowRun-Ursprung der Beobachtung |
 | `EventTimestampUtc` | DateTimeOffset (Unix-ms) | fachlicher Zeitpunkt des beobachteten Textes |
 | `Status` | string (`Pending`/`Running`/`Completed`/`Failed`) | grober Transportstatus, Index mit `NextAttemptUtc` |
 | `EventKey` | string | inhalts- und versionsbewusster Schlüssel der generischen Beobachtung |
-| `DeduplicationKey` | string, Unique-Index | `ProviderInstallationKey + "/" + EventKey`; verhindert doppelte Aufträge desselben fachlichen Ereignisses |
+| `ConsumerKind` | string (`Classic`/`SmartOrchestration`) | disjunkte Transport-Consumer-Art des Auftrags |
+| `EventStreamKey` | string | logischer Transportstream `(ConsumerKind, ProviderInstallationKey, Host, RepositoryId)` |
+| `ServerSequence` | long | durable monotone Transportsequenz innerhalb von `EventStreamKey`; zusammen Unique-Index |
+| `DeduplicationKey` | string, Unique-Index | `ProviderInstallationKey + "/" + EventKey`; verhindert doppelte Aufträge desselben fachlichen Ereignisses; smarte Schlüssel sind zusätzlich consumer-namespacet |
 | `SourceDeliveryKey` | string? | opaque Kennung des Eingangsbelegs zu Diagnosezwecken |
 | `AttemptCount` / `NextAttemptUtc` | int / DateTimeOffset? | begrenzte Retry-Verarbeitung mit gestufter Wiederholzeit |
 | `LeaseOwner` / `LeaseUntilUtc` | string? / DateTimeOffset? | owner- und zeitgebundene atomare Reservierung der HTTP-Pull-Abholschnittstelle |
 | `LastError` | string? | gekürzte Diagnose des letzten Fehlschlags |
 | `CreatedUtc` / `UpdatedUtc` / `CompletedUtc` / `FailedUtc` | DateTimeOffset (Unix-ms) | Lebenszyklus- und Retention-Zeitpunkte |
 
+
+### `ScmWorkOrderEventStream` (Tabelle `ScmWorkOrderEventStreams`)
+
+Persistenter Sequenzfortschritt je logischem SCM-Transportstream.
+
+| Eigenschaft | Typ | Beschreibung |
+|-------------|-----|--------------|
+| `StreamKey` | string (PK) | `(ConsumerKind, ProviderInstallationKey, Host, RepositoryId)` mit escaping |
+| `LastSequence` | long | zuletzt atomar vergebene `ServerSequence`; Lücken durch deduplizierte oder abgebrochene Anlagen sind zulässig |
+
+Die Sequenzvergabe nutzt ein SQLite-`INSERT ... ON CONFLICT ... DO UPDATE ... RETURNING`
+innerhalb der Auftragstransaktion. Sie ist damit neustartfest, strikt monoton und je
+Stream eindeutig, ohne von `CreatedUtc` abzuhängen.
 ### `GitHubRepositoryCatalogEntry` (Tabelle `GitHubRepositoryCatalogEntries`)
 
 Kumulativ-historischer Katalog aller eindeutig erkannten GitHub-Repositories —
@@ -208,7 +227,6 @@ mit `MonthKey` im Format `yyyy-MM`; je Zeile `MonthStartUtc`/`MonthEndUtc`,
 
 Tägliche Backlog-Stützstellen für die Trendregel: zusammengesetzter PK
 `(RepositoryId, DateKey)` mit `DateKey` im Format `yyyy-MM-dd` und `BacklogEnd`.
-
 ### SecretStorage (separate Datei `data/secrets/secrets.db`)
 
 Geheimnisse der GitHub-App-Anbindungen liegen nicht in `statusserver.db`,
@@ -272,6 +290,7 @@ erDiagram
         long Id PK
         string Label
         string TokenHash UK
+        string ConsumerKind
         long CreatedUtc_unix_ms
         long RevokedUtc_unix_ms
     }
@@ -294,6 +313,7 @@ erDiagram
         string EventType
         blob RawPayload
         string PayloadSha256
+        boolean RawPayloadTruncated
         long ReceivedUtc_unix_ms
     }
     GitHubAppConnections ||--o{ GitHubAppInstallations : "hat"
@@ -316,11 +336,18 @@ erDiagram
         string EventType
         string Status
         string EventKey
+        string ConsumerKind
+        string EventStreamKey
+        long ServerSequence
         string DeduplicationKey UK
         int AttemptCount
         long NextAttemptUtc_unix_ms
         string LeaseOwner
         long LeaseUntilUtc_unix_ms
+    }
+    ScmWorkOrderEventStreams {
+        string StreamKey PK
+        long LastSequence
     }
     GitHubRepositoryCatalogEntries ||--o{ GitHubRepositoryIssues : "besitzt"
     GitHubRepositoryCatalogEntries ||--o{ GitHubRepositoryIssueEvents : "besitzt"
@@ -369,6 +396,5 @@ erDiagram
     GitHubRepositoryStatisticsBacklogPoints {
         long RepositoryId PK, FK
         string DateKey PK
-        int BacklogEnd
-    }
+        int BacklogEnd    }
 ```

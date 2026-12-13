@@ -42,9 +42,12 @@ geschlossen und weitere Benutzer legt ausschließlich die Administration über
   deaktivieren/aktivieren, löschen, Sperrung zurücksetzen.
   Der letzte aktive Administrator kann weder deaktiviert, gelöscht noch herabgestuft werden.
   Stufenänderungen und Deaktivierungen wirken zeitnah auch auf bestehende Sessions.
-- **Relay-Tokens** (`/admin/tokens`): Token mit Label anlegen — der **Klartext wird
-  genau einmal** angezeigt und gehört in die App-Einstellungen (Remote-Übersicht);
-  gespeichert wird nur der SHA-256-Hash. Der Widerruf läuft über eine eigene
+- **Relay-Tokens** (`/admin/tokens`): Token mit Label und Consumer-Art
+  (`Klassische Überwachung` oder `Smarte Orchestrierung`) anlegen — der
+  **Klartext wird genau einmal** angezeigt und gehört in die App-Einstellungen
+  (Remote-Übersicht); gespeichert wird nur der SHA-256-Hash. Die Consumer-Art
+  trennt spätere klassische und smarte SCM-Transportströme serverseitig; für die
+  bestehende App ist `Klassische Überwachung` die richtige Wahl. Der Widerruf läuft über eine eigene
   Bestätigungsseite mit Pflicht-Bestätigung (Checkbox) — ohne Markierung wird
   nichts widerrufen. Widerrufene Tokens bleiben zur
   Nachvollziehbarkeit in der Liste, berechtigen aber nicht mehr zum `/relay`-Connect.
@@ -207,6 +210,7 @@ Unbekannte oder widerrufene Tokens erhalten
 | `DELETE /api/admin/github-apps/{id}` | Anbindung inklusive ihrer gespeicherten Geheimnisse entfernen |
 | `GET /api/admin/github-apps/status` | Gesamtstatus (`totalCount`, `completeCount`, `incompleteCount`, `isComplete`) samt Einzelstatus |
 | `GET /api/admin/github-apps/{id}/status` | Einzelstatus (`hasPrivateKey`, `hasWebhookSecret`, `isComplete`; vorhandene Einträge müssen zusätzlich mit dem aktuellen Master-Schlüssel integritätsgesichert lesbar sein) |
+| `GET /api/admin/github-apps/migration` | Nicht geheime Migrationsdiagnose der erweiterten Ereignis-Zielkonfiguration je Anbindung (Berechtigungen, Webhook-Abonnements, bereits beobachtete Zustellungen, fehlende Anforderungen und manueller Migrationsweg) |
 
 Die serverseitige `id` ist eine neu vergebene GUID und damit auch dann eindeutig,
 wenn dieselbe GitHub-App-ID mehrfach verwaltet wird (z. B. für mehrere Installationen
@@ -215,18 +219,41 @@ derselben App). Die App-ID ist bewusst nicht eindeutig.
 ### Benötigte GitHub-App-Rechte und Webhook-Ereignisse
 
 Für die bei GitHub registrierte App genügen lesende Repository-Berechtigungen:
-**Issues: Read-only**, **Pull requests: Read-only** sowie die von GitHub implizit
-vorgegebene **Metadata: Read-only**. Schreib-, Organisations- oder Kontorechte sind
-nicht erforderlich. Dieselben Leserechte decken die Reconciliation-Endpunkte für
-Repositories, Issues, Issue-Kommentare und Pull Requests ab.
+**Issues: Read-only**, **Pull requests: Read-only**, **Dependabot alerts: Read-only**,
+**Actions: Read-only** sowie die von GitHub implizit vorgegebene
+**Metadata: Read-only**. Schreib-, Organisations- oder Kontorechte sind nicht
+erforderlich. Dieselben Leserechte decken die bisherigen Reconciliation-Endpunkte für
+Repositories, Issues, Issue-Kommentare und Pull Requests ab. Der Bereich **Checks**
+ist in dieser Ausbaustufe bewusst nicht erforderlich.
 
-Unter **Subscribe to events** müssen **Issues**, **Issue comment** und
-**Pull request** ausgewählt werden; fachlich ausgewertet werden jeweils nur
-`opened` bzw. bei Kommentaren `created`. Die Ereignisse `installation` und
-`installation_repositories` sendet GitHub nach seiner Dokumentation bei jeder
-GitHub App automatisch; sie können nicht manuell abonniert werden. Der Webhook sollte
-als Content-Type `application/json` konfiguriert werden, damit der Server den Body
-als GitHub-JSON-Payload verarbeiten kann.
+Unter **Subscribe to events** müssen **Issues**, **Issue comment**, **Pull request**,
+**Pull request review**, **Pull request review comment**, **Dependabot alert** und
+**Workflow run** ausgewählt werden. Fachlich ausgewertet werden die 13 logischen
+Ereignistypen: Issue/PR-Erstellung, Issue-/PR-Kommentare in allen drei PR-Formen,
+Issue-/PR-Zuweisung, Reviewer-Anforderung, Issue-/PR-Schließen, Issue-Wiedereröffnen,
+Dependabot-Erstellung/-Wiedereröffnung, Dependabot-Schließen und handlungsbedürftige
+Workflow-Run-Abschlüsse. `check_run` und `check_suite` erzeugen keine normalisierten
+Ereignisse. Die Ereignisse `installation` und `installation_repositories` sendet GitHub
+nach seiner Dokumentation bei jeder GitHub App automatisch; sie können nicht manuell
+abonniert werden. Der Webhook sollte als Content-Type `application/json` konfiguriert
+werden, damit der Server den Body als GitHub-JSON-Payload verarbeiten kann.
+
+
+### Migrationsdiagnose der erweiterten GitHub-App-Ereignisse
+
+`GET /api/admin/github-apps/migration` liefert je verwalteter Anbindung eine nicht
+geheime Diagnose der Zielkonfiguration. Der Server liest dafür `GET /app` mit dem
+App-JWT, wertet die registrierten Repository-Berechtigungen und abonnierten
+Webhook-Namen aus und kombiniert sie mit den bereits durable in
+`GitHubWebhookDeliveries` beobachteten Ereignisarten. Die Antwort benennt je
+Zielereignisart fehlende Berechtigungen/Abonnements, markiert beobachtete bzw.
+konfiguriert zustellfähige Ereignisse und enthält den manuellen GitHub-Migrationsweg
+einschließlich der notwendigen Genehmigung neuer Berechtigungen an bestehenden
+Installationen. Bei unvollständigen Anbindungen oder einem Fehler der
+Metadatenanfrage bleibt die Antwort verfügbar und trägt eine ehrliche
+`metadataError`-Diagnose, statt still eine migrierte Konfiguration vorzutäuschen.
+Die WPF-Anwendung zeigt dieselbe Diagnose in den Einstellungen als
+„Ereignis-Migration“ an.
 
 ### Schutzform der Geheimnisse
 
@@ -300,29 +327,41 @@ Verhalten im Überblick:
   gespeichert werden. GitHub kann sie deshalb erneut zustellen.
 
 Die Tabelle `GitHubWebhookDeliveries` ist der authentisch validierte Eingangsbeleg
-(Anbindung, Delivery-Kennung, Eventtyp, rohe Payload, SHA-256 der Payload,
-Empfangszeitpunkt). Bei den drei freigegebenen Ereignissen `issues.opened`,
-`issue_comment.created` und `pull_request.opened` entsteht atomar derselben
-Transaktion zusätzlich ein SCM-neutraler Arbeitsauftrag in `ScmWorkOrders`; alle
-übrigen Aktionen werden nach durable Rohablage ohne Auftrag verworfen. Der Server
-protokolliert Annahme, Duplikate und Verwerfungen nur mit technischen Kennungen
-und Payload-Größe — niemals mit Secret oder Payload-Inhalt.
+(Anbindung, Delivery-Kennung, Eventtyp, rohe Payload, SHA-256 der vollständigen
+Originalpayload, Trunkierungsflag, Empfangszeitpunkt). Die Ablage der rohen Payload
+ist auf 256 KiB begrenzt; der Hash wird immer vor der Begrenzung über die vollständige
+Zustellung gebildet. Bei jeder unterstützten fachlichen Kombination entsteht atomar
+derselben Transaktion zusätzlich ein SCM-neutraler Arbeitsauftrag in `ScmWorkOrders`;
+unbekannte Aktionen und `check_run`/`check_suite` werden nach durable Rohablage ohne
+Auftrag verworfen. Der Server protokolliert Annahme, Duplikate und Verwerfungen nur
+mit technischen Kennungen und Payload-Größe — niemals mit Secret oder Payload-Inhalt.
+Zur Datenminimierung scrubbt der Retention-Hintergrunddienst den gespeicherten
+`RawPayload`-Inhalt 30 Tage nach Empfang; die inhaltsfreie Delivery-Zeile mit
+Delivery-Kennung, technischen Metadaten, SHA-256 und Trunkierungsflag bleibt als
+Deduplizierungs- und Wiederholungsschutz erhalten.
 
 ### SCM-Ereignis-Transformation und Arbeitsauftrags-Puffer
 
 Der `GitHubWebhookEventTransformer` bildet die freigegebenen Payloads auf das
-bestehende generische SCM-Ereignismodell `ScmEventObservation` aus
-`Softwareschmiede.Plugin.Contracts` ab. Er lädt keine GitHub-Ressourcen nach:
-Voraussetzung ist die bereits erkannte Installation↔Repository-Zuordnung des
+generische SCM-Ereignismodell `ScmEventObservation` aus
+`Softwareschmiede.Plugin.Contracts` ab und bettet zusätzlich ein versioniertes
+`ScmNormalizedEvent` (`eventContractVersion=2`) ein. Er lädt keine GitHub-Ressourcen
+nach: Voraussetzung ist die bereits erkannte Installation↔Repository-Zuordnung des
 Payloads. Fehlt sie oder ein Pflichtfeld, wird die Zustellung nicht durable
-angenommen (500/Neuzustellung). Die Transformation verwendet dieselben
-Schlüsselfelder wie der Pull-Weg — Provider-Präfix `Softwareschmiede.GitHub`,
-Host `github.com`, Repository-Node-ID, kanonischer Owner/Name, Referenzart und
-Nummer, `Description` bzw. `IssueComment`, Node-ID des Textes,
-`Revision = LastEditedAt ?? CreatedAt` sowie SHA-256 des exakten UTF-8-Bodys.
-Viewer-/Berechtigungsfelder enthalten konservative Platzhalter der Installation
-(`github-app`, `CanWrite=false`); sie sind nicht Teil des `EventKey` und werden
-später in der App erneut aufgelöst.
+angenommen (500/Neuzustellung). Die drei klassischen Textkombinationen behalten
+exakt ihre bisherigen `ContentKey`/`EventKey`-Werte. Neue zustandsbezogene
+Ereignisse verwenden `ScmContentKind.State`, die neuen Referenzarten
+`SecurityAlert`/`WorkflowRun` und fachliche Ereignisschlüssel mit den verbindlichen
+Diskriminatoren; bei Workflow-Runs sind Run-ID und `run_attempt` Teil des Schlüssels.
+
+Das eingebettete Normalmodell enthält Delivery-ID, rohes `event.action`,
+normalisiertes `kind`, Repository samt `default_branch` und Owner-Node-ID,
+Installation, Sender mit Node-/numerischer ID, Referenz, Zeitpunkt, typspezifische
+Akteure sowie PR-, Dependabot- und Workflow-Kontext. Die transportierte Rohpayload
+ist auf 256 KiB gekappt und trägt Trunkierungsflag plus SHA-256 des ungekürzten
+Originals. Viewer-/Berechtigungsfelder enthalten weiterhin konservative Platzhalter
+der Installation (`github-app`, `CanWrite=false`); sie sind nicht Teil des
+`EventKey` und werden später in der App erneut aufgelöst.
 
 `ScmWorkOrders` ist ein SCM-neutraler Transport-Puffer und kein App-WorkItem.
 Jeder Auftrag trägt die serialisierte generische Beobachtung, Repository- und
@@ -352,20 +391,39 @@ Unter `/api/scm/work-orders/v1` liegt die maschinelle Abholschnittstelle für
 Softwareschmiede-Instanzen. Sie verwendet dasselbe Relay-Token-Verfahren wie
 `/relay` (Bearer-Header oder `access_token`-Query) und keine Identity-Cookies.
 Die Verträge liegen versioniert in `src/Softwareschmiede.StatusContracts` und
-tragen das generische SCM-Ereignis typisiert als `ScmEventObservation`; GitHub-
-Rohpayloads werden nicht ausgeliefert.
+tragen das generische SCM-Ereignis typisiert als `ScmEventObservation`. Version 2
+bettet das normalisierte Ereignis samt gekappter Rohpayload ein; es gibt keine
+GitHub-spezifischen DTOs oder Secrets in dieser API. Clients ohne den optionalen
+`eventContractVersion=2`-Parameter erhalten aus Kompatibilitätsgründen nur die drei
+klassischen Textkombinationen; Clients mit dieser Fähigkeit erhalten zusätzlich die
+erweiterten Typen.
 
 | Methode/Pfad | Zweck |
 |--------------|-------|
-| `GET /api/scm/work-orders/v1/pending?maxCount={n}` | fällige unreservierte oder abgelaufen reservierte Aufträge listen (Default 10, maximal 50; Leerabruf als einzelne begrenzte Lesefrage) |
+| `GET /api/scm/work-orders/v1/pending?maxCount={n}&eventContractVersion={v}&consumerKind={art}` | fällige unreservierte oder abgelaufen reservierte Aufträge der tokeneigenen Consumer-Art listen (Default 10, maximal 50; Leerabruf als einzelne begrenzte Lesefrage); ohne `eventContractVersion=2` nur die drei klassischen Kombinationen |
 | `POST /api/scm/work-orders/v1/{orderId}/claims` | Auftrag atomar reservieren oder eigene Lease verlängern (`instanceId`, `leaseDurationSeconds`); parallele Claims haben genau einen Gewinner, Verlierer erhalten 409 ohne Auftrag |
 | `POST /api/scm/work-orders/v1/{orderId}/claims/release` | eigene Reservierung ohne Versuchszähler wieder freigeben |
 | `POST /api/scm/work-orders/v1/{orderId}/completion` | `Completed` oder `Failed` owner-gebunden zurückmelden; `Failed` benötigt `error`, der Server entscheidet nach Retry-Staffel über erneute Fälligkeit oder endgültigen Fehlerstatus |
 
-Leases laufen zeitlich ab; nach Ablauf kann eine andere Instanz den Auftrag
-übernehmen. Endmeldungen eines früheren Besitzers sind danach wirkungslos. Das
-empfohlene spätere Poll-Intervall der App von 30–60 Sekunden ist clientseitig und
-wird von diesem Endpunkt nicht erzwungen.
+Leases laufen zeitlich ab; nach Ablauf kann eine andere Instanz desselben
+Consumer-Stroms den Auftrag übernehmen. Endmeldungen eines früheren Besitzers sind
+danach wirkungslos. Das empfohlene spätere Poll-Intervall der App von 30–60 Sekunden
+ist clientseitig und wird von diesem Endpunkt nicht erzwungen.
+
+Jede Auftragsantwort enthält zusätzlich `consumerKind` und `serverSequence`; die
+Sequenz wird auch in das eingebettete normalisierte Ereignis gespiegelt. Sie ist
+je logischem Stream `(ConsumerKind, ProviderInstallationKey, Host, RepositoryId)`
+persistent, strikt monoton und eindeutig, darf aber Lücken haben. Sie ist eine
+reine Transport- und spätere Moduswechsel-Marke, keine fachliche
+MCP-Zustellsequenz der App. Relay-Tokens besitzen serverseitig eine authoritative
+Consumer-Art. Eine fehlende `consumerKind`-Deklaration bedeutet aus
+Mischstandsgründen `Classic`; ein smartes Token ohne explizite
+`SmartOrchestration`-Deklaration wird deshalb fail-closed mit HTTP 400 abgelehnt.
+Unbekannte oder nicht zum Token passende Deklarationen werden ebenfalls mit HTTP
+400 abgelehnt. Aufträge der jeweils anderen Consumer-Art sind weder auflistbar
+noch claim-/release-/completion-bar; sie erscheinen wie nicht vorhanden. Die
+aktuelle klassische Softwareschmiede deklariert `Classic` ausdrücklich, ältere
+Apps ohne Deklaration erhalten unverändert denselben klassischen Strom.
 
 ### Installationserkennung und Repository-Zuordnung
 
@@ -399,7 +457,7 @@ Der Aktualisierungsweg ist zweigleisig:
 Der Abgleichskern (`GitHubAppInstallationSyncService` zusammen mit
 `GitHubAppInstallationApiClient` und `GitHubAppInstallationStore`) ist bewusst
 eigenständig gehalten, damit die spätere Reconciliation denselben Weg
-wiederverwendet. Nach jedem erfolgreichen Installationsabgleich führt derselbe Hintergrunddienst auch die Aktivitäts-Reconciliation aus: `GitHubWorkOrderReconciliationService` liest die freigegebenen Erstellungsaktivitäten der zugeordneten Repositories über die GitHub-App-API, führt webhook-äquivalente Payloads durch denselben `GitHubWebhookEventTransformer` und ergänzt fehlende SCM-Arbeitsaufträge idempotent. `GitHubReconciliationCheckpoints` merken je Anbindung/Installation/Repository den letzten vollständig erfolgreichen Scan; Fehler wiederholen denselben Bereich. Der primäre Ausfallweg bleibt die GitHub-Wiederzustellung nicht quittierter Deliveries (5xx vor durable Verarbeitung), der API-Abgleich ist das zusätzliche Korrektiv.
+wiederverwendet. Nach jedem erfolgreichen Installationsabgleich führt derselbe Hintergrunddienst auch die Aktivitäts-Reconciliation aus: `GitHubWorkOrderReconciliationService` liest die freigegebenen Erstellungs- und Zustandsaktivitäten der zugeordneten Repositories über die GitHub-App-API, führt webhook-äquivalente Payloads durch denselben `GitHubWebhookEventTransformer` und ergänzt fehlende SCM-Arbeitsaufträge idempotent. Das umfasst Issue-/PR-Timeline-Übergänge (`assigned`, `closed`/`merged`, Issue-`reopened`, PR-`review_requested`), Issue- und Review-Kommentare, eingereichte Reviews, Dependabot-Alert-Erstellung/-Schließung/-Wiedereröffnung sowie spät fehlschlagende Workflow-Runs. `GitHubReconciliationCheckpoints` merken je Anbindung/Installation/Repository den letzten vollständig erfolgreichen Scan; ein Rate-Limit oder ein sonstiger Fehler schreibt keinen Fortschritt, sodass derselbe Bereich mit fünfminütiger Überlappung später vollständig wiederholt wird. Der primäre Ausfallweg bleibt die GitHub-Wiederzustellung nicht quittierter Deliveries (5xx vor durable Verarbeitung), der API-Abgleich ist das zusätzliche Korrektiv.
 
 Für nachgelagerte Verarbeitung ist die Zuordnung über den
 Speicher abrufbar — installationsbezogen (`GetInstallationsAsync`/
@@ -409,7 +467,11 @@ Speicher abrufbar — installationsbezogen (`GetInstallationsAsync`/
 ### Token-Einrichtung und -Rotation
 
 1. In der Admin-UI unter **Tokens** ein Token mit sprechendem Label anlegen
-   (z. B. Name der App-Instanz); den einmalig angezeigten Klartext kopieren.
+   (z. B. Name der App-Instanz) und als Consumer-Art für die bestehende App
+   **Klassische Überwachung** wählen; den einmalig angezeigten Klartext kopieren.
+   **Smarte Orchestrierung** wird für eine Instanz im produktiven smarten
+   Verarbeitungsmodus gewählt und erzeugt einen vom klassischen Strom disjunkten
+   Auftragsstrom.
 2. In der App unter `Einstellungen → Automatisierung → Remote-Übersicht →
    Relay-Token` hinterlegen (wird im Credential Store der App gehalten, nie im
    Klartext angezeigt).

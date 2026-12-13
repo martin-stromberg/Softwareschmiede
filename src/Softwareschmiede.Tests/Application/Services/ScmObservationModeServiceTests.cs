@@ -121,6 +121,10 @@ public sealed class ScmObservationModeServiceTests : IDisposable
                 : GitHubAppAdminResult<GitHubAppAdminConnectionsStatus>.Error(
                     GitHubAppAdminErrorKind.ServerUnavailable, "Der Status-Server ist nicht erreichbar."));
 
+        public Task<GitHubAppAdminResult<GitHubAppAdminMigrationDiagnostics>> GetMigrationDiagnosticsAsync(CancellationToken cancellationToken = default)
+            => Task.FromResult(GitHubAppAdminResult<GitHubAppAdminMigrationDiagnostics>.Error(
+                GitHubAppAdminErrorKind.ServerUnavailable, "Der Status-Server ist nicht erreichbar."));
+
         public Task<GitHubAppAdminResult<GitHubAppAdminSavedConnection>> SaveConnectionAsync(
             GitHubAppAdminConnectionInput input, CancellationToken cancellationToken = default)
             => throw new NotSupportedException();

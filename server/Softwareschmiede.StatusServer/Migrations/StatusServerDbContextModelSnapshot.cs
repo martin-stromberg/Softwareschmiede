@@ -15,7 +15,7 @@ partial class StatusServerDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261211080133_RepositoryIssueStatistics";
+    public override string LastMigrationId => "20261213031955_ScmConsumerSequences";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -721,6 +721,9 @@ partial class StatusServerDbContextModelSnapshot : ModelSnapshot
                     .IsRequired()
                     .HasColumnType("BLOB");
 
+                b.Property<bool>("RawPayloadTruncated")
+                    .HasColumnType("INTEGER");
+
                 b.Property<long>("ReceivedUtc")
                     .HasColumnType("INTEGER");
 
@@ -739,6 +742,11 @@ partial class StatusServerDbContextModelSnapshot : ModelSnapshot
                 b.Property<long>("Id")
                     .ValueGeneratedOnAdd()
                     .HasColumnType("INTEGER");
+
+                b.Property<string>("ConsumerKind")
+                    .IsRequired()
+                    .HasMaxLength(40)
+                    .HasColumnType("TEXT");
 
                 b.Property<long>("CreatedUtc")
                     .HasColumnType("INTEGER");
@@ -792,6 +800,11 @@ partial class StatusServerDbContextModelSnapshot : ModelSnapshot
                 b.Property<long?>("CompletedUtc")
                     .HasColumnType("INTEGER");
 
+                b.Property<string>("ConsumerKind")
+                    .IsRequired()
+                    .HasMaxLength(40)
+                    .HasColumnType("TEXT");
+
                 b.Property<long>("CreatedUtc")
                     .HasColumnType("INTEGER");
 
@@ -807,6 +820,11 @@ partial class StatusServerDbContextModelSnapshot : ModelSnapshot
                 b.Property<string>("EventKey")
                     .IsRequired()
                     .HasMaxLength(500)
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("EventStreamKey")
+                    .IsRequired()
+                    .HasMaxLength(2200)
                     .HasColumnType("TEXT");
 
                 b.Property<long>("EventTimestampUtc")
@@ -890,6 +908,9 @@ partial class StatusServerDbContextModelSnapshot : ModelSnapshot
                     .HasMaxLength(50)
                     .HasColumnType("TEXT");
 
+                b.Property<long>("ServerSequence")
+                    .HasColumnType("INTEGER");
+
                 b.Property<string>("SourceDeliveryKey")
                     .HasMaxLength(200)
                     .HasColumnType("TEXT");
@@ -920,9 +941,28 @@ partial class StatusServerDbContextModelSnapshot : ModelSnapshot
 
                 b.HasIndex("ProviderInstallationKey");
 
+                b.HasIndex("EventStreamKey", "ServerSequence")
+                    .IsUnique();
+
                 b.HasIndex("Status", "NextAttemptUtc");
 
+                b.HasIndex("ConsumerKind", "Status", "NextAttemptUtc");
+
                 b.ToTable("ScmWorkOrders");
+            });
+
+        modelBuilder.Entity("Softwareschmiede.StatusServer.Scm.ScmWorkOrderEventStream", b =>
+            {
+                b.Property<string>("StreamKey")
+                    .HasMaxLength(2200)
+                    .HasColumnType("TEXT");
+
+                b.Property<long>("LastSequence")
+                    .HasColumnType("INTEGER");
+
+                b.HasKey("StreamKey");
+
+                b.ToTable("ScmWorkOrderEventStreams");
             });
 
         modelBuilder.Entity("Microsoft.AspNetCore.Identity.IdentityRoleClaim<string>", b =>

@@ -1,0 +1,273 @@
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
+using Softwareschmiede.Domain.Entities;
+using Softwareschmiede.Domain.Enums;
+using Softwareschmiede.Domain.Interfaces;
+using Softwareschmiede.Domain.ValueObjects;
+using Softwareschmiede.Infrastructure.Data;
+using Softwareschmiede.StatusContracts;
+
+namespace Softwareschmiede.Application.Services;
+
+/// <summary>Ergebnisart der smarten Aufnahme eines serverseitigen SCM-Arbeitsauftrags.</summary>
+public enum SmartIngestionOutcome
+{
+    /// <summary>Der Transportauftrag ist abgeschlossen: durable im projektbezogenen Speicher
+    /// (inklusive idempotentem Duplikat) oder als deterministisch geprüfte Policy-Verwerfung.</summary>
+    Completed,
+
+    /// <summary>Die Aufnahme ist vor dem durablen Commit fehlgeschlagen (serverseitiges Retry);
+    /// bei einer unaufgelösten Repository-Mehrfachzuordnung mit redigierter Konfliktdiagnose.</summary>
+    Failed,
+
+    /// <summary>Der Auftrag gehört nicht zu einem lokal zuständigen Repository dieser Instanz
+    /// und wird wieder freigegeben — ausschließlich bei lokaler Nichtzuständigkeit.</summary>
+    NotApplicable,
+}
+
+/// <summary>Ergebnis der smarten Aufnahme.</summary>
+/// <param name="Outcome">Die Ergebnisart.</param>
+/// <param name="ProjectId">Das zugeordnete Projekt, soweit aufgelöst.</param>
+/// <param name="Error">Geheimnisfreie, redigierte Diagnose bei <see cref="SmartIngestionOutcome.Failed"/>.</param>
+/// <param name="PolicyRejected"><see langword="true"/>, wenn die Aufnahme eine protokollierte
+/// deterministische Absender-Policy-Verwerfung war (transportseitig dennoch Completed).</param>
+public sealed record SmartIngestionResult(SmartIngestionOutcome Outcome, Guid? ProjectId, string? Error = null, bool PolicyRejected = false);
+
+/// <summary>Überführt serverseitige SCM-Arbeitsaufträge der Consumer-Art
+/// <see cref="ScmWorkOrderConsumerKind.SmartOrchestration"/> in den durable projektbezogenen
+/// Ereignisspeicher der Orchestrierung. Der Auftrag ist ein reiner Transportauftrag: Er gilt
+/// als abgeschlossen, sobald das normalisierte Ereignis atomar und durable aufgenommen wurde
+/// (inklusive idempotenter Duplikate) — nicht erst bei Batch-Zustellung, Turn-Ende oder
+/// fachlicher Abarbeitung. Deterministische Absender-Policy-Verwerfungen werden nachvollziehbar
+/// protokolliert (Audit) und als abgeschlossene Filterentscheidung gemeldet; Pause, nicht
+/// laufende Orchestrierungs-Sessions oder spätere Zustellfehler verändern die Transportmeldung
+/// niemals. <c>NotApplicable</c> ist ausschließlich lokaler Nichtzuständigkeit vorbehalten.</summary>
+public sealed class SmartOrchestrationIngestionService(
+    SoftwareschmiedeDbContext db,
+    IPluginManager pluginManager,
+    AppSettingService settings,
+    ProjectOrchestrationEventStore eventStore,
+    ProjectOrchestrationAuditService auditService,
+    ILogger<SmartOrchestrationIngestionService> logger)
+{
+    /// <summary>Prüft Zuständigkeit und Berechtigung und nimmt das normalisierte Ereignis durable auf.</summary>
+    /// <param name="order">Der reservierte Arbeitsauftrag der smarten Consumer-Art.</param>
+    /// <param name="ct">Abbruchtoken.</param>
+    public async Task<SmartIngestionResult> IngestAsync(ScmWorkOrderDto order, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(order);
+        var observation = order.Event ?? throw new InvalidOperationException("Der Arbeitsauftrag enthält keine generische SCM-Beobachtung.");
+        var normalized = observation.NormalizedEvent;
+        if (normalized is null)
+        {
+            // Der smarte Strom transportiert vertraglich immer normalisierte Ereignisse. Ohne
+            // normalisierte Identität ist weder eine Absenderprüfung noch eine durable Aufnahme
+            // zulässig — das ist ein Fehler vor dem durablen Commit, keine Nichtzuständigkeit.
+            logger.LogWarning("Der smarte SCM-Arbeitsauftrag {OrderId} enthält kein normalisiertes Ereignis und endet als Failed.", order.OrderId);
+            return new SmartIngestionResult(SmartIngestionOutcome.Failed, null,
+                "Der Auftrag enthält kein normalisiertes Ereignis (Server-Vertragsverletzung der smarten Consumer-Art).");
+        }
+
+        var eventRepository = observation.Reference.Repository;
+        var plugin = pluginManager.GetSourceCodeManagementPlugins()
+            .FirstOrDefault(x => string.Equals(x.PluginPrefix, eventRepository.ProviderPrefix, StringComparison.OrdinalIgnoreCase));
+        if (plugin is not IScmEventSource source)
+        {
+            logger.LogDebug("Der smarte SCM-Arbeitsauftrag {OrderId} gehört zu unbekanntem Provider {Provider} und wird freigegeben.", order.OrderId, eventRepository.ProviderPrefix);
+            return new SmartIngestionResult(SmartIngestionOutcome.NotApplicable, null);
+        }
+
+        var repositories = await db.GitRepositories.AsNoTracking()
+            .Where(x => x.Active)
+            .ToListAsync(ct);
+        var expectedAlias = ScmRepositoryAliasKey.CanonicalOrRaw(source,
+            $"{eventRepository.Owner}/{eventRepository.Name}", logger);
+        var candidates = repositories
+            .Where(x => ScmPluginMatcher.MatchesPlugin(plugin, x) && !string.IsNullOrWhiteSpace(x.RepositoryUrl))
+            .Where(x => string.Equals(
+                ScmRepositoryAliasKey.CanonicalOrRaw(source, x.RepositoryUrl, logger),
+                expectedAlias,
+                StringComparison.OrdinalIgnoreCase))
+            .ToList();
+        if (candidates.Count == 0)
+        {
+            logger.LogDebug("Der smarte SCM-Arbeitsauftrag {OrderId} gehört zum lokal nicht registrierten Repository {Owner}/{Name} und wird freigegeben.",
+                order.OrderId, eventRepository.Owner, eventRepository.Name);
+            return new SmartIngestionResult(SmartIngestionOutcome.NotApplicable, null);
+        }
+
+        // Unaufgelöste Mehrfachzuordnung: kein stilles Verwerfen und keine Freigabe, sondern
+        // Failed mit verständlicher, redigierter Konfliktdiagnose (serverseitiges Retry; nach
+        // Konfliktauflösung wird eine erneute Zustellung wieder erfolgreich aufgenommen).
+        var conflictedCandidates = candidates.Where(x => x.UniquenessConflict).ToList();
+        if (candidates.Count > 1 || conflictedCandidates.Count > 0)
+        {
+            var diagnosis = candidates.Count > 1
+                ? $"Das Repository {eventRepository.Owner}/{eventRepository.Name} ist lokal mehreren Projekten zugeordnet (unaufgelöster Mehrfachzuordnungs-Konflikt) und daher nicht eindeutig zugeordnet. Lösen Sie den Konflikt, indem Sie die Zuordnung in allen bis auf ein Projekt entfernen."
+                : $"Das Repository {eventRepository.Owner}/{eventRepository.Name} ist Teil einer unaufgelösten Mehrfachzuordnung aus einem älteren Datenbestand und daher nicht eindeutig zugeordnet. Lösen Sie den Konflikt in der Projektverwaltung.";
+            logger.LogWarning("Der smarte SCM-Arbeitsauftrag {OrderId} betrifft ein nicht eindeutig zugeordnetes Repository {Owner}/{Name} und endet als Failed.",
+                order.OrderId, eventRepository.Owner, eventRepository.Name);
+            return new SmartIngestionResult(SmartIngestionOutcome.Failed, null, diagnosis);
+        }
+
+        var localRepository = candidates[0];
+        try
+        {
+            // Der Kontomodus ist eine untergeordnete Dimension der klassischen Überwachung und
+            // im smarten Modus keine anwenderwirksame Auswahl. Für die rein technische lokale
+            // Repository-Auflösung wird daher deterministisch der Standardkontext verwendet;
+            // eine Keyword-/Kontomodus-Auslöseprüfung existiert in diesem Pfad nicht.
+            var resolvedRepository = await source.GetEventRepositoryAsync(
+                new ScmRepositoryContext(localRepository.Id, plugin.PluginPrefix, localRepository.RepositoryUrl, ScmAccountMode.UserAccount), ct);
+            if (!string.Equals(resolvedRepository.Host, eventRepository.Host, StringComparison.OrdinalIgnoreCase)
+                || !string.Equals(resolvedRepository.RepositoryId, eventRepository.RepositoryId, StringComparison.Ordinal)
+                || !string.Equals(
+                    ScmRepositoryAliasKey.CanonicalOrRaw(source, $"{resolvedRepository.Owner}/{resolvedRepository.Name}", logger),
+                    expectedAlias,
+                    StringComparison.OrdinalIgnoreCase))
+            {
+                logger.LogWarning("Die lokale Repository-Auflösung für den smarten SCM-Arbeitsauftrag {OrderId} widerspricht der Auftragsidentität; der Auftrag wird freigegeben.", order.OrderId);
+                return new SmartIngestionResult(SmartIngestionOutcome.NotApplicable, null);
+            }
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+        catch (Exception ex)
+        {
+            // Ein Auflösungsfehler ist ein Fehler vor dem durablen Commit — niemals NotApplicable,
+            // weil die lokale Zuständigkeit grundsätzlich gegeben ist (Retry durch den Server).
+            logger.LogWarning(ex, "Die Repository-Auflösung des smarten SCM-Arbeitsauftrags {OrderId} ist fehlgeschlagen.", order.OrderId);
+            return new SmartIngestionResult(SmartIngestionOutcome.Failed, localRepository.ProjectId,
+                "Die lokale Repository-Auflösung ist vor der durable Aufnahme fehlgeschlagen: " + ex.GetType().Name);
+        }
+
+        var projectId = localRepository.ProjectId;
+        var canonicalAddress = localRepository.CanonicalAddress ?? localRepository.RepositoryUrl;
+
+        // Retentionfeste idempotente Transportbestätigung: Nach der 30-Tage-Retention ist die
+        // payloadtragende Ereigniszeile physikalisch entfernt, die minimale inhaltsfreie
+        // Verarbeitungsmarke bleibt jedoch erhalten. Ein sehr später Serverrückstau oder eine
+        // Reconciliation darf dadurch weder eine erneute inhaltliche Aufnahme noch eine erneute
+        // Orchestrierungszustellung auslösen. Policy-Verwerfungen besitzen bewusst keine solche
+        // Marke, weil sie nie smart verarbeitet wurden.
+        var retainedMatch = await db.ProjectOrchestrationProcessedEventMarkers.AsNoTracking()
+            .Where(x => x.EventKey == normalized.EventKey
+                        || (normalized.DeliveryId != null && x.DeliveryId == normalized.DeliveryId))
+            .Select(x => (Guid?)x.Id)
+            .FirstOrDefaultAsync(ct);
+        if (retainedMatch is not null)
+        {
+            logger.LogDebug("Das Ereignis {EventKey} des smarten SCM-Arbeitsauftrags {OrderId} wurde bereits verarbeitet; die Retention-Marke {MarkerId} bestätigt den Transport idempotent.",
+                normalized.EventKey, order.OrderId, retainedMatch);
+            return new SmartIngestionResult(SmartIngestionOutcome.Completed, projectId);
+        }
+
+        // Verbindliche Absenderprüfung vor jeder Aufnahme. Die Webhook-Authentizität (HMAC)
+        // ist davon getrennt und bleibt dem Server vorbehalten.
+        var verificationContext = new OrchestrationSenderVerificationContext(
+            await settings.GetSmartOrchestrationAppBotLoginAsync(ct));
+        var verdict = OrchestrationSenderPolicy.Evaluate(normalized, verificationContext);
+        if (!verdict.Allowed)
+        {
+            // Deterministische Policy-Verwerfung: nicht zustellen, aber als vollständig geprüfte
+            // Filterentscheidung nachvollziehbar protokollieren und transportseitig abschließen
+            // (kein Endlos-Retry).
+            await auditService.RecordAsync(new ProjectOrchestrationAuditEntry
+            {
+                ProjectId = projectId,
+                CanonicalRepositoryAddress = canonicalAddress,
+                RepositoryNodeId = normalized.Repository.NodeId,
+                ToolName = "ingestion_sender_policy",
+                Outcome = "rejected",
+                ErrorCode = verdict.Reason.Length > 200 ? verdict.Reason[..200] : verdict.Reason,
+                CorrelationId = Guid.NewGuid().ToString("N"),
+            }, ct);
+            logger.LogInformation("Das Ereignis {EventKey} des smarten SCM-Arbeitsauftrags {OrderId} wurde von der Absenderprüfung verworfen: {Grund}",
+                normalized.EventKey, order.OrderId, verdict.Reason);
+            return new SmartIngestionResult(SmartIngestionOutcome.Completed, projectId, null, PolicyRejected: true);
+        }
+
+        // Durable atomare Aufnahme: Der Transportauftrag endet hier — nicht erst bei
+        // Batch-Zustellung oder Turn-Ende. Ein bereits vorhandenes Duplikat desselben
+        // EventKeys ist eine idempotente Transportbestätigung ohne Doppelaufnahme.
+        try
+        {
+            var input = new ProjectOrchestrationEventInput(
+                normalized.EventKey,
+                normalized.EventType ?? order.EventType ?? string.Empty,
+                normalized.Kind ?? string.Empty,
+                JsonSerializer.Serialize(normalized),
+                normalized.OccurredAt,
+                normalized.RawPayload,
+                order.ServerSequence != 0 ? order.ServerSequence : normalized.ServerSequence,
+                normalized.DeliveryId);
+            var result = await eventStore.IngestAsync(projectId, input, ct);
+            await UpdateStreamWatermarkAsync(order, projectId, normalized.EventKey, input.ServerSequence, ct);
+            logger.LogDebug("Das Ereignis {EventKey} des smarten SCM-Arbeitsauftrags {OrderId} wurde durable aufgenommen (Duplikat: {Duplikat}, Sequenz: {Sequenz}).",
+                normalized.EventKey, order.OrderId, result.IsDuplicate, result.Event.LocalSequence);
+            return new SmartIngestionResult(SmartIngestionOutcome.Completed, projectId);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+        catch (Exception ex)
+        {
+            logger.LogError(ex, "Die durable Aufnahme des smarten SCM-Arbeitsauftrags {OrderId} ist fehlgeschlagen.", order.OrderId);
+            return new SmartIngestionResult(SmartIngestionOutcome.Failed, projectId,
+                "Die durable Aufnahme in den projektbezogenen Ereignisspeicher ist fehlgeschlagen: " + ex.GetType().Name);
+        }
+    }
+
+    /// <summary>Führt die durable monotone Verarbeitungsmarke des logischen serverseitigen
+    /// Ereignisstroms nach. Sie ist bewusst unabhängig vom Zustell-/Turn-Lifecycle: Bereits die
+    /// erfolgreiche durable Aufnahme zählt als smart verarbeitete Transportmarke, damit ein später
+    /// klassischer Wiederanlauf diesen Zeitraum nicht erneut verarbeitet.</summary>
+    private async Task UpdateStreamWatermarkAsync(
+        ScmWorkOrderDto order,
+        Guid projectId,
+        string eventKey,
+        long? serverSequence,
+        CancellationToken ct)
+    {
+        if (serverSequence is not long sequence)
+            return;
+        var scmEvent = order.Event;
+        var repository = scmEvent?.NormalizedEvent?.Repository;
+        if (scmEvent is null || repository is null)
+            return;
+
+        var streamKey = string.Join('|', new[]
+        {
+            order.ProviderInstallationKey,
+            scmEvent.Reference.Repository.Host.ToLowerInvariant(),
+            repository.NodeId,
+        }.Select(Uri.EscapeDataString));
+        var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(streamKey))).ToLowerInvariant();
+        var row = await db.ProjectOrchestrationStreamWatermarks
+            .FirstOrDefaultAsync(x => x.StreamKeySha256 == hash, ct);
+        if (row is null)
+        {
+            row = new ProjectOrchestrationStreamWatermark
+            {
+                Id = Guid.NewGuid(),
+                StreamKey = streamKey,
+                StreamKeySha256 = hash,
+                ProjectId = projectId,
+                LastServerSequence = -1,
+                UpdatedUtc = DateTimeOffset.UtcNow,
+            };
+            db.ProjectOrchestrationStreamWatermarks.Add(row);
+        }
+
+        if (sequence < row.LastServerSequence)
+            return;
+        if (sequence == row.LastServerSequence && string.Equals(row.LastEventKey, eventKey, StringComparison.Ordinal))
+            return;
+
+        row.ProjectId = projectId;
+        row.LastServerSequence = sequence;
+        row.LastEventKey = eventKey;
+        row.UpdatedUtc = DateTimeOffset.UtcNow;
+        await db.SaveChangesAsync(ct);
+    }
+}

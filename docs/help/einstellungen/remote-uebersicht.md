@@ -19,7 +19,7 @@ erforderlich; die Abholung folgt dem vorhandenen Schalter der SCM-Ereignisüberw
 | **Funktionsschalter** | Aktiviert/deaktiviert die Remote-Übersicht. Deaktiviert bleiben die Eingabefelder sichtbar, aber gesperrt — Instanz-ID und Verbindungsstatus bleiben einsehbar. |
 | **Server-URL** | Adresse des Status-Servers, z. B. `http://localhost:5055` oder `https://status.example.org`. `http(s)` und `ws(s)` werden akzeptiert und intern auf den Hub-Pfad `/relay` normalisiert. |
 | **Anzeigename** | Frei wählbarer Name, unter dem diese Instanz auf der Status-Seite erscheint (z. B. `Martin-PC`). |
-| **Relay-Token** | Shared Secret, mit dem sich die Instanz am Server authentifiziert. Der Token wird in der Admin-UI des Status-Servers (`/admin/tokens`) erzeugt und dort **genau einmal** im Klartext angezeigt. Er wird beim Speichern im Credential Store abgelegt und **nie wieder angezeigt** — das Feld bleibt beim erneuten Öffnen leer; der Hinweis „Token hinterlegt" zeigt an, dass bereits eines gespeichert ist. Ein neuer Eintrag überschreibt den bisherigen Token. |
+| **Relay-Token** | Shared Secret, mit dem sich die Instanz am Server authentifiziert. Der Token wird in der Admin-UI des Status-Servers (`/admin/tokens`) erzeugt und dort **genau einmal** im Klartext angezeigt. Er wird beim Speichern im Credential Store abgelegt und **nie wieder angezeigt** — das Feld bleibt beim erneuten Öffnen leer; der Hinweis „Token hinterlegt" zeigt an, dass bereits eines gespeichert ist. Ein neuer Eintrag überschreibt den bisherigen Token. Für die bestehende klassische App muss das Token auf dem Server die Consumer-Art **Klassische Überwachung** besitzen. |
 | **Instanz-ID** | Eindeutige, unveränderliche Kennung dieser Installation. Sie wird beim ersten Speichern automatisch erzeugt und ist schreibgeschützt. |
 | **Verbindungsstatus** | Ehrlicher Live-Status: `deaktiviert`, `Konfiguration unvollständig`, `Verbinde…`, `Verbunden` (inkl. Zeitpunkt des letzten Snapshot-Versands) oder `Fehler` mit Grund. Fehler werden rot dargestellt. |
 
@@ -37,9 +37,12 @@ erforderlich; die Abholung folgt dem vorhandenen Schalter der SCM-Ereignisüberw
    Status-Seite erscheint die Instanz mit ihrem Anzeigenamen.
 6. Sobald zusätzlich die SCM-Ereignisüberwachung aktiv ist, holt die Instanz
    Arbeitsaufträge von signaturvalidierten GitHub-App-Webhooks im 60-Sekunden-
-   Rhythmus ab. Aufträge für Repositories dieser Instanz erscheinen anschließend in
-   der normalen SCM-Ereignisübersicht und werden dort wie andere SCM-Ereignisse
-   verarbeitet; Aufträge anderer Instanzen oder Repositories gibt sie wieder frei.
+   Rhythmus ab. Im klassischen Verarbeitungsmodus deklariert die App die
+   klassische Consumer-Art; passende Aufträge erscheinen in der normalen
+   SCM-Ereignisübersicht. Im smarten Verarbeitungsmodus nutzt die Instanz ein
+   Relay-Token der Consumer-Art **Smarte Orchestrierung** und verarbeitet den
+   getrennten smarten Auftragsstrom projektverankert; beide Ströme sind disjunkt,
+   und Aufträge anderer Instanzen oder Repositories werden wieder freigegeben.
 
 ## Beobachtungsweg für GitHub-Ereignisse
 

@@ -26,7 +26,10 @@ Bekannte Schlüssel:
 | `NotificationMode` | Enum | Benachrichtigungsmodus (`Disabled` / `Banner` / `Ton`) |
 | `NotificationAudioPath` | string | Pfad zur Benachrichtigungs-Audiodatei (MP3/WAV) |
 | `LogLevel` | Enum | Logging-Granularität (`Debug` / `Information`) |
-| `scm.monitoring.enabled` | bool | Laufzeit-Schalter "Aufgaben automatisch starten" (Einstellungen → Automatisierung → Aufgaben ausführen) (`AppSettingService.ScmMonitoringEnabledKey`); Standardwert bei fehlendem Eintrag: `true`. Bei `false` beobachten/enumerieren die Hintergrunddienste keine SCM-Quellen und stellen keine Ereignisse automatisch zu; manuelle Queue-Aktionen bleiben funktionsfähig |
+| `scm.monitoring.enabled` | bool | Laufzeit-Schalter "Aufgaben automatisch starten" (Einstellungen → Automatisierung → Aufgaben ausführen) (`AppSettingService.ScmMonitoringEnabledKey`); Standardwert bei fehlendem Eintrag: `true`. Bei `false` beobachten/enumerieren die Hintergrunddienste keine SCM-Quellen und stellen keine Ereignisse automatisch zu; manuelle Queue-Aktionen bleiben funktionsfähig. Wirkt nur im klassischen Verarbeitungsmodus |
+| `scm.processing.mode` | int | Globaler Verarbeitungsmodus als `ScmProcessingMode`-Wert (`AppSettingService.ScmProcessingModeKey`): `0` = `ClassicMonitoring` (Standard), `1` = `SmartOrchestration`. Fehlende/ungültige Werte fallen auf klassisch zurück; Migrationen schreiben für Bestandsinstallationen explizit `0`. Produktiv wird der Wert über `ScmProcessingModeService.ChangeModeAsync` geschrieben |
+| `scm.processing.orchestration.plugin` | string | Plugin-ID des smarten Orchestrierungs-Plugins (`AppSettingService.ScmOrchestrationPluginKey`); Standard bei fehlendem/leerem Eintrag: `github-copilot-cli`. In v1 ist nur dieser zertifizierte Katalogeintrag zulässig |
+| `scm.processing.classic.resume-watermark-utc` | int | Unix-Millisekunden des smart→klassisch-Umschaltzeitpunkts (`AppSettingService.ScmClassicResumeWatermarkUtcKey`). Klassische Pull-/Enumerations-Watermarks werden beim Lesen auf mindestens diesen Zeitpunkt angehoben, damit smart verarbeitete Ereignisse nicht erneut klassisch verarbeitet werden; fehlender/ungültiger Eintrag bedeutet keinen Floor |
 | `scm.trigger.keyword` | string | Trigger-Keyword für SCM-Ereignisse (`AppSettingService.ScmTriggerKeywordKey`); Standard bei fehlendem oder leerem Eintrag: `$Softwareschmiede` (`ScmEventValidationService.DefaultTriggerKeyword`). Leere/Leerraum-Werte sind ungültig und fallen auf den Standard zurück |
 | `scm.monitoring.accountmode` | int | Überwachungsmodus der SCM-Ereignisüberwachung (Einstellungen → Automatisierung → Aufgaben ausführen) als `ScmAccountMode`-Wert (`AppSettingService.ScmAccountModeKey`): `0` = `UserAccount` (repository-weite Enumeration, Trigger-Keyword), `1` = `SeparateAccount` (Notifications-Inbox eines eigenen Bot-Kontos, Auslöser `@`-Erwähnung oder Assignee-Zuweisung an das Konto); Standard bei fehlendem/ungültigem Eintrag: `0`. Bei `1` ist der GitHub-Plugin-Eintrag `AgentToken` Pflicht (GUI-Pflichtprüfung beim Speichern) |
 | `scm.backmerge.mode` | int | Backmerge-Aktivierungsmodus als `ScmBackmergeMode`-Wert (Einstellungen → Automatisierung → Prozessabläufe; `AppSettingService.ScmBackmergeModeKey`): `0` = Deaktiviert, `1` = Global aktiviert, `2` = Projektbezogen aktivierbar; Standard bei fehlendem/ungültigem Eintrag: `0`. Der Backmerge-Prüfzyklus (`ScmBackmergeMonitoringService`) läuft unabhängig von `scm.monitoring.enabled` und `scm.monitoring.accountmode`, stets unter `UserAccount` |
@@ -48,6 +51,29 @@ Bekannte Schlüssel:
 | `plugins.sessionlimit.<AiPluginPrefix>` | string | Letzter vom KI-Plugin gemeldeter Session-Limit-Reset-Zeitpunkt (ISO-8601-Roundtrip, UTC). **Laufzeitstatus, keine Anwender-Konfiguration** — wird ausschließlich von `AiPluginLimitService` geschrieben (`SessionLimitKeyPrefix`); abgelaufene oder ungültige Werte werden beim Lesen ignoriert. Details: [Aufgaben — Datenmodell](../aufgaben/datenmodell.md) |
 | `autoshutdown.toleranceMinutes.minuten` | int | Wartezeit des Auto-Shutdown-Countdowns in Minuten (Seitenleisten-Fußzeile, Feld „Wartezeit (Minuten):"; `AppSettingService.AutoShutdownToleranceMinutesKey`); Standard bei fehlendem Eintrag: `5` (`AutoShutdownDefaultToleranceMinutes`), gespeicherte Werte werden beim Lesen auf 0–1440 (`AutoShutdownMaxToleranceMinutes`) begrenzt |
 | `autoshutdown.force` | bool | Schalter „Herunterfahren erzwingen" des Auto-Shutdowns (`AppSettingService.AutoShutdownForceKey`); Standard bei fehlendem Eintrag: `false`. Wirkt nur unter Windows (`/f`-Flag des Shutdown-Kommandos). Der Aktivierungszustand („Nach Leerlauf PC herunterfahren") wird bewusst **nicht** persistiert |
+
+### `Project.OrchestrationTransitionState`
+
+Zusätzliche persistierte Enum-Spalte am bestehenden `Project`-Aggregat (`ProjectOrchestrationTransitionState`):
+
+|| Wert | Bedeutung |
+||------|-----------|
+|| `None` (`0`) | Kein Übergang aktiv |
+|| `Completing` (`1`) | „Abschluss findet statt" — bereits zugestellte/in Verarbeitung befindliche Orchestrierungsereignisse werden nach einem smart→klassisch-Wechsel noch kontrolliert abgeschlossen; neue, niemals zugestellte Ereignisse werden nicht mehr zugestellt. Nach Abschluss setzt der Host den Wert wieder auf `None`; der Zustand übersteht Anwendungsneustarts |
+
+### `ProjectOrchestrationStreamWatermark`
+
+Durable monotone Verarbeitungsmarke je logischem smarten serverseitigen Ereignisstrom.
+
+|| Eigenschaft | Typ | Beschreibung |
+||-------------|-----|--------------|
+|| `Id` | `Guid` | Primärschlüssel |
+|| `StreamKey` | `string` | Lesbarer, geheimnisfreier Stromschlüssel aus Provider-Installationsschlüssel, Host und Repository-Identität |
+|| `StreamKeySha256` | `string` | SHA-256-Hex-Hash des normierten Schlüssels; eindeutiger fester Index unabhängig von der Schlüssellänge |
+|| `ProjectId` | `Guid` | FK → Projekt, dem der Strom zuletzt eindeutig zugeordnet wurde |
+|| `LastServerSequence` | `long` | Höchste erfolgreich durable aufgenommene serverseitige Transportsequenz; Aktualisierung ist monoton |
+|| `LastEventKey` | `string` | EventKey der höchsten Sequenzmarke |
+|| `UpdatedUtc` | `DateTimeOffset` | UTC-Zeitpunkt der letzten Aktualisierung |
 
 ### `NotificationSetting`
 

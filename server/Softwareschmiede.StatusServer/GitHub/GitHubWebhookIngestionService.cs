@@ -100,17 +100,26 @@ public sealed class GitHubWebhookIngestionService : IGitHubWebhookIngestionServi
         var transformation = await _transformer.TransformAsync(
                 connectionId, normalizedEventType, rawPayload, normalizedDeliveryId, cancellationToken)
             .ConfigureAwait(false);
-        var workOrder = transformation.WorkOrder is null ? null : _workOrders.CreatePendingEntity(transformation.WorkOrder);
+        var workOrders = new List<ScmWorkOrder>();
+        if (transformation.WorkOrder is not null)
+        {
+            foreach (var consumerKind in await _workOrders.ListEnabledConsumerKindsAsync(cancellationToken).ConfigureAwait(false))
+            {
+                workOrders.Add(_workOrders.CreatePendingEntity(transformation.WorkOrder with { ConsumerKind = consumerKind }));
+            }
+        }
 
         var receivedUtc = _timeProvider.GetUtcNow();
+        var storedPayload = GitHubWebhookPayloadLimits.TruncateForStorage(rawPayload);
         var entity = new GitHubWebhookDelivery
         {
             Id = Guid.NewGuid(),
             ConnectionId = connectionId,
             DeliveryId = normalizedDeliveryId,
             EventType = normalizedEventType,
-            RawPayload = rawPayload,
-            PayloadSha256 = Convert.ToHexString(SHA256.HashData(rawPayload)).ToLowerInvariant(),
+            RawPayload = storedPayload,
+            PayloadSha256 = GitHubWebhookPayloadLimits.CreateOriginalSha256(rawPayload),
+            RawPayloadTruncated = storedPayload.Length != rawPayload.Length,
             ReceivedUtc = receivedUtc,
         };
 
@@ -127,7 +136,7 @@ public sealed class GitHubWebhookIngestionService : IGitHubWebhookIngestionServi
             // quittiert dieselbe Lieferung als Duplikat, statt eine zweite Wirkung zu erzeugen.
             await transaction.RollbackAsync(cancellationToken).ConfigureAwait(false);
             _db.Entry(entity).State = EntityState.Detached;
-            if (workOrder is not null)
+            foreach (var workOrder in workOrders)
                 _db.Entry(workOrder).State = EntityState.Detached;
             var winner = await _db.GitHubWebhookDeliveries
                 .AsNoTracking()
@@ -138,9 +147,12 @@ public sealed class GitHubWebhookIngestionService : IGitHubWebhookIngestionServi
             return new GitHubWebhookIngestionResult(winner.Id, winner.ReceivedUtc, IsDuplicate: true);
         }
 
-        if (workOrder is not null
-            && !await _workOrders.ExistsByDeduplicationKeyAsync(workOrder.DeduplicationKey, cancellationToken).ConfigureAwait(false))
+        foreach (var workOrder in workOrders)
         {
+            if (await _workOrders.ExistsByDeduplicationKeyAsync(workOrder.DeduplicationKey, cancellationToken).ConfigureAwait(false))
+                continue;
+
+            await _workOrders.AssignServerSequenceAsync(workOrder, cancellationToken).ConfigureAwait(false);
             _db.ScmWorkOrders.Add(workOrder);
             try
             {

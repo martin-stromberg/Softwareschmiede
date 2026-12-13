@@ -148,6 +148,11 @@ public sealed class RepositoryCatalogServiceTests
             EventKey = Guid.NewGuid().ToString("N"),
             EventVersionKey = Guid.NewGuid().ToString("N"),
             DeduplicationKey = Guid.NewGuid().ToString("N"),
+            // Jede Zeile erhält einen eigenen Transportstrom: der eindeutige Index auf
+            // (EventStreamKey, ServerSequence) aus der Consumer-Sequenz-Nachrüstung verbietet
+            // mehrere Zeilen mit dem leeren Standardstrom und Sequenz 0.
+            EventStreamKey = "test-stream-" + Guid.NewGuid().ToString("N"),
+            ServerSequence = 1,
         });
         await arrangement.Db.Context.SaveChangesAsync(TestContext.Current.CancellationToken);
     }

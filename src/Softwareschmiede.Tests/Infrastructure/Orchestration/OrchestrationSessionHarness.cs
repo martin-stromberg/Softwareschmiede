@@ -1,0 +1,238 @@
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
+using Softwareschmiede.Application.Services;
+using Softwareschmiede.Domain.Entities;
+using Softwareschmiede.Domain.Enums;
+using Softwareschmiede.Domain.Interfaces;
+using Softwareschmiede.Infrastructure.Data;
+using Softwareschmiede.Infrastructure.Orchestration.Mcp;
+
+namespace Softwareschmiede.Tests.Infrastructure.Orchestration;
+
+/// <summary>Gemeinsames Test-Harness der Orchestrierungs-Sessions: InMemory-Persistenz, echter
+/// Loopback-MCP-Server, gefälschtes Agenten-Backend und Manager mit verkürztem
+/// Leerlauf-Intervall für schnelle, deterministische Tests.</summary>
+internal sealed class OrchestrationSessionHarness : IAsyncDisposable
+{
+    private readonly string _root;
+    private string DatabasePath => _databasePath;
+    private readonly string _databasePath;
+
+    public ServiceProvider Provider { get; }
+    public OrchestrationMcpServer McpServer { get; }
+    public FakeOrchestrationAgentBackend Backend { get; }
+    public FakeOrchestrationAgentBackend.PersistedStore AgentStore { get; } = new();
+    public ProjectOrchestrationSessionManager Manager { get; }
+    public Guid ProjectId { get; }
+
+    /// <summary>Der geschützte sessionbezogene COPILOT_HOME-Pfad dieses Projekts im Testharness.</summary>
+    public string SessionRootPath => Path.Combine(_root, ProjectId.ToString("N"));
+
+    public OrchestrationSessionHarness()
+    {
+        var services = new ServiceCollection();
+        _databasePath = Path.Combine(Path.GetTempPath(), "sws-orch-host-" + Guid.NewGuid().ToString("N") + ".db");
+        var databasePath = _databasePath;
+        services.AddDbContext<SoftwareschmiedeDbContext>(o => o.UseSqlite($"Data Source={databasePath}"));
+        services.AddLogging(b => b.AddProvider(NullLoggerProvider.Instance));
+        services.AddSingleton<IPluginManager>(new FakePluginManager());
+        services.AddSingleton<IOrchestrationExecutionGateway, FakeExecutionGateway>();
+        services.AddSingleton(TimeProvider.System);
+        services.AddScoped<WorkItemService>();
+        services.AddScoped<TodoService>();
+        services.AddScoped<AppSettingService>();
+        services.AddScoped<ProjectOrchestrationService>();
+        services.AddScoped<ProjectOrchestrationEventStore>();
+        services.AddScoped<ProjectOrchestrationAuditService>();
+        services.AddScoped<OrchestrationPromptService>();
+        services.AddScoped<OrchestrationMcpToolService>();
+        Provider = services.BuildServiceProvider();
+        using (var scope = Provider.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<SoftwareschmiedeDbContext>();
+            ProjectId = Guid.NewGuid();
+            db.Database.Migrate();
+            db.Projects.Add(new Project { Id = ProjectId, Name = "Orchestrierungs-Projekt", CreatedAt = DateTimeOffset.UtcNow });
+            db.GitRepositories.Add(new GitRepository
+            {
+                Id = Guid.NewGuid(),
+                ProjectId = ProjectId,
+                PluginType = "test-scm",
+                RepositoryUrl = "https://github.com/owner/repo",
+                RepositoryName = "repo",
+                CanonicalAddress = "test-scm|github.com/owner/repo",
+            });
+            db.SaveChanges();
+        }
+
+        McpServer = new OrchestrationMcpServer(
+            Provider.GetRequiredService<IServiceScopeFactory>(),
+            NullLogger<OrchestrationMcpServer>.Instance);
+        Backend = new FakeOrchestrationAgentBackend(AgentStore, McpServer);
+        _root = Path.Combine(Path.GetTempPath(), "orch-test-" + Guid.NewGuid().ToString("N"));
+        Manager = new ProjectOrchestrationSessionManager(
+            Provider.GetRequiredService<IServiceScopeFactory>(),
+            McpServer,
+            Backend,
+            NullLoggerFactory.Instance,
+            NullLogger<ProjectOrchestrationSessionManager>.Instance,
+            _root,
+            TimeSpan.FromMilliseconds(120));
+    }
+
+    /// <summary>Aktiviert die interne smarte Orchestrierung.</summary>
+    public async Task EnableSmartOrchestrationAsync()
+    {
+        using var scope = Provider.CreateScope();
+        var settings = scope.ServiceProvider.GetRequiredService<AppSettingService>();
+        await settings.SetSmartOrchestrationInternalEnabledAsync(true);
+        await settings.SetScmProcessingModeAsync(Softwareschmiede.Domain.Enums.ScmProcessingMode.SmartOrchestration);
+    }
+
+    /// <summary>Setzt den globalen Orchestrierungs-Prompt.</summary>
+    public async Task SetGlobalPromptAsync(string prompt)
+    {
+        using var scope = Provider.CreateScope();
+        await scope.ServiceProvider.GetRequiredService<OrchestrationPromptService>().SetAsync(prompt);
+    }
+
+    /// <summary>Setzt den projektbezogenen Orchestrierungs-Prompt.</summary>
+    public async Task SetProjectPromptAsync(string prompt)
+    {
+        using var scope = Provider.CreateScope();
+        await scope.ServiceProvider.GetRequiredService<ProjectOrchestrationService>().SetOrchestrationPromptAsync(ProjectId, prompt);
+    }
+
+    /// <summary>Nimmt ein Ereignis direkt in den projektbezogenen Speicher auf.</summary>
+    public async Task<long> IngestEventAsync(string eventKey, int payloadSizeBytes = 0, string kind = "issueOpened")
+    {
+        using var scope = Provider.CreateScope();
+        var store = scope.ServiceProvider.GetRequiredService<ProjectOrchestrationEventStore>();
+        var payload = payloadSizeBytes > 0
+            ? "{\"fill\":\"" + new string('x', payloadSizeBytes) + "\"}"
+            : "{\"eventKey\":\"" + eventKey + "\"}";
+        var result = await store.IngestAsync(ProjectId, new ProjectOrchestrationEventInput(
+            eventKey, "issues.opened", kind, payload, DateTimeOffset.UtcNow));
+        return result.Event.LocalSequence;
+    }
+
+    /// <summary>Nimmt einen Benutzer-Zwischenprompt direkt durable auf und weckt den Host.
+    /// Die fachlichen Ablehnungsregeln des UI-seitigen Enqueue-Dienstes sind separat in
+    /// <see cref="UserPromptEnqueueTests"/> testbelegt; hier steht die Laufzeitsequenzierung im Vordergrund.</summary>
+    public async Task<Guid> IngestUserPromptAsync(string promptText)
+    {
+        using var scope = Provider.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<SoftwareschmiedeDbContext>();
+        var prompt = new ProjectOrchestrationUserPrompt
+        {
+            ProjectId = ProjectId,
+            PromptText = promptText,
+            Status = ProjectOrchestrationUserPromptStatus.Pending,
+            CreatedUtc = DateTimeOffset.UtcNow,
+        };
+        db.ProjectOrchestrationUserPrompts.Add(prompt);
+        await db.SaveChangesAsync();
+        await Manager.NotifyUserPromptEnqueuedAsync(ProjectId, TestContext.Current.CancellationToken);
+        return prompt.Id;
+    }
+
+    /// <summary>Setzt oder hebt die projektbezogene Pause.</summary>
+    public async Task SetPausedAsync(bool paused)
+    {
+        using var scope = Provider.CreateScope();
+        await scope.ServiceProvider.GetRequiredService<ProjectOrchestrationService>().SetPausedAsync(ProjectId, paused);
+        Manager.NotifyExistingHost(ProjectId);
+    }
+
+    /// <summary>Liest den Verarbeitungsstand des Projekts.</summary>
+    public async Task<IReadOnlyDictionary<ProjectOrchestrationEventStatus, int>> GetProcessingStateAsync()
+    {
+        using var scope = Provider.CreateScope();
+        return await scope.ServiceProvider.GetRequiredService<ProjectOrchestrationEventStore>().GetProcessingStateAsync(ProjectId);
+    }
+
+    /// <summary>Liest die persistierte SessionId des Projekts.</summary>
+    public async Task<string?> GetPersistedSessionIdAsync()
+    {
+        using var scope = Provider.CreateScope();
+        return await scope.ServiceProvider.GetRequiredService<ProjectOrchestrationService>().GetSessionIdAsync(ProjectId);
+    }
+
+    /// <summary>Setzt die persistierte SessionId des Projekts direkt.</summary>
+    public async Task SetPersistedSessionIdAsync(string sessionId)
+    {
+        using var scope = Provider.CreateScope();
+        await scope.ServiceProvider.GetRequiredService<ProjectOrchestrationService>().SetSessionIdAsync(ProjectId, sessionId);
+    }
+
+    /// <summary>Wartet bis eine Bedingung eintritt; schlägt nach dem Timeout fehl.</summary>
+    public static async Task WaitForAsync(Func<bool> condition, string description, int timeoutMilliseconds = 20000)
+    {
+        var deadline = DateTime.UtcNow.AddMilliseconds(timeoutMilliseconds);
+        while (!condition())
+        {
+            if (DateTime.UtcNow > deadline)
+                throw new TimeoutException($"Die Bedingung '{description}' trat nicht innerhalb von {timeoutMilliseconds} ms ein.");
+            await Task.Delay(40);
+        }
+    }
+
+    /// <summary>Wartet asynchron auf eine Bedingung mit asynchronem Prüfer.</summary>
+    public static async Task WaitForAsync(Func<Task<bool>> condition, string description, int timeoutMilliseconds = 20000)
+    {
+        var deadline = DateTime.UtcNow.AddMilliseconds(timeoutMilliseconds);
+        while (!await condition())
+        {
+            if (DateTime.UtcNow > deadline)
+                throw new TimeoutException($"Die Bedingung '{description}' trat nicht innerhalb von {timeoutMilliseconds} ms ein.");
+            await Task.Delay(40);
+        }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        await Manager.DisposeAsync();
+        McpServer.Dispose();
+        Provider.Dispose();
+        try
+        {
+            if (Directory.Exists(_root))
+                Directory.Delete(_root, recursive: true);
+        }
+        catch (Exception)
+        {
+        }
+
+        try
+        {
+            if (File.Exists(_databasePath))
+                File.Delete(_databasePath);
+        }
+        catch (IOException)
+        {
+        }
+    }
+
+    private sealed class FakePluginManager : IPluginManager
+    {
+        public IReadOnlyList<IGitPlugin> GetSourceCodeManagementPlugins() => [];
+        public IReadOnlyList<IAiPlugin> GetDevelopmentAutomationPlugins() => [];
+        public IGitPlugin GetDefaultSourceCodeManagementPlugin() => throw new InvalidOperationException();
+        public IAiPlugin GetDefaultDevelopmentAutomationPlugin() => throw new InvalidOperationException();
+        public IReadOnlyList<IIdePlugin> GetIdePlugins() => [];
+        public IIdePlugin GetDefaultIdePlugin() => throw new InvalidOperationException();
+    }
+
+    private sealed class FakeExecutionGateway : IOrchestrationExecutionGateway
+    {
+        public bool IsRunning(Guid workItemId) => false;
+        public WorkItemRunStatus? GetLiveRunStatus(Guid workItemId) => null;
+        public ScheduledPromptInfo? GetScheduledPromptStatus(Guid workItemId) => null;
+        public Task StartOrRestartAsync(WorkItem workItem, GitRepository repository, CancellationToken ct) => Task.CompletedTask;
+        public Task StopCliAsync(Guid workItemId, CancellationToken ct) => Task.CompletedTask;
+        public Task CompleteAsync(Guid workItemId, CancellationToken ct) => Task.CompletedTask;
+        public Task<bool> SendPromptAsync(Guid workItemId, string promptText, CancellationToken ct) => Task.FromResult(true);
+    }
+}

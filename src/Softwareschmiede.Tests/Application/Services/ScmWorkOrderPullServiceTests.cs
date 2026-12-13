@@ -68,6 +68,34 @@ public sealed class ScmWorkOrderPullServiceTests
             && x.Status == ScmWorkOrderCompletionKind.Completed && x.Error == null);
     }
 
+    /// <summary>Im global smarten Verarbeitungsmodus ist der klassische Arbeitsauftrags-Pull hart
+    /// ausgeschlossen: Es erfolgt nicht einmal ein pending-Abruf, auch nicht als Verfügbarkeits-Fallback.</summary>
+    [Fact]
+    public async Task RunOnceAsync_ShouldNotPollAtAll_WhenSmartOrchestrationModeIsActive()
+    {
+        await using var fixture = new ScmDispatchFixture();
+        await fixture.InitializeAsync();
+        fixture.ConfigureIssue(7);
+        await AddLocalRepositoryAsync(fixture);
+        await ConfigureRemoteStatusAsync(fixture);
+        using (var scope = fixture.Services.CreateScope())
+        {
+            var settings = scope.ServiceProvider.GetRequiredService<AppSettingService>();
+            await settings.SetScmProcessingModeAsync(ScmProcessingMode.SmartOrchestration, TestContext.Current.CancellationToken);
+        }
+        var harness = new PullApiHarness();
+        harness.Add(CreateOrder(fixture, "$Softwareschmiede bitte umsetzen"));
+        var sut = CreateService(fixture, harness);
+
+        await sut.RunOnceAsync(TestContext.Current.CancellationToken);
+
+        harness.PendingRequestCount.Should().Be(0, "der klassische Pull darf im smarten Modus nicht einmal als Fallback oder Verfügbarkeitsprobe lesen");
+        harness.Completions.Should().BeEmpty();
+        using var verifyScope = fixture.Services.CreateScope();
+        var db = verifyScope.ServiceProvider.GetRequiredService<SoftwareschmiedeDbContext>();
+        (await db.ScmIncomingEvents.CountAsync(TestContext.Current.CancellationToken)).Should().Be(0);
+    }
+
     /// <summary>Eine triggerlose Beobachtung erzeugt bewusst kein Kernereignis. Trotzdem ist der
     /// Transportauftrag nach der vollständigen Validierung erfolgreich abgeschlossen und bleibt nicht hängen.</summary>
     [Fact]

@@ -1,6 +1,8 @@
 using FluentAssertions;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Migrations;
 using Softwareschmiede.StatusServer.Data;
 using Softwareschmiede.StatusServer.Scm;
 
@@ -28,7 +30,7 @@ public sealed class RepositoryIssueStatisticsMigrationTests
             // 1. Explizit auf den letzten Migrationsstand vor diesem Feature migrieren.
             await using (var preContext = CreateContext(connectionString))
             {
-                await preContext.Database.MigrateAsync(PreFeatureMigration, cancellationToken: TestContext.Current.CancellationToken);
+                await preContext.GetService<IMigrator>().MigrateAsync(PreFeatureMigration, TestContext.Current.CancellationToken);
             }
 
             // 2. Repräsentative Bestandsdaten einfügen.
@@ -60,41 +62,39 @@ public sealed class RepositoryIssueStatisticsMigrationTests
                     FullName = "octo/demo",
                     CreatedUtc = DateTimeOffset.UnixEpoch,
                 });
-                seedContext.GitHubWebhookDeliveries.Add(new GitHubWebhookDelivery
-                {
-                    Id = Guid.NewGuid(),
-                    ConnectionId = connectionId,
-                    DeliveryId = "delivery-1",
-                    EventType = "issues",
-                    RawPayload = [1, 2, 3],
-                    PayloadSha256 = new string('a', 64),
-                    ReceivedUtc = DateTimeOffset.UnixEpoch,
-                });
-                seedContext.ScmWorkOrders.Add(new ScmWorkOrder
-                {
-                    Id = workOrderId,
-                    ScmType = "github",
-                    ProviderInstallationKey = "inst-key",
-                    Host = "github.com",
-                    RepositoryId = "octo/demo",
-                    NumericRepositoryId = "123456789",
-                    RepositoryOwner = "octo",
-                    RepositoryName = "demo",
-                    EventType = "issues",
-                    ReferenceKind = "Issue",
-                    ReferenceNumber = 7,
-                    ReferenceNodeId = "node-1",
-                    ReferenceUrl = "https://github.com/octo/demo/issues/7",
-                    EventTimestampUtc = DateTimeOffset.UnixEpoch,
-                    Status = ScmWorkOrderStatus.Pending,
-                    EventJson = "{}",
-                    EventKey = "key-1",
-                    EventVersionKey = "version-1",
-                    DeduplicationKey = "dedup-1",
-                    CreatedUtc = DateTimeOffset.UnixEpoch,
-                    UpdatedUtc = DateTimeOffset.UnixEpoch,
-                });
                 await seedContext.SaveChangesAsync(TestContext.Current.CancellationToken);
+
+                // Webhook-Deliveries und ScmWorkOrders haben nach dem Pre-Feature-Stand zusätzliche
+                // Spalten erhalten (RawPayloadTruncated bzw. ConsumerKind/EventStreamKey/ServerSequence);
+                // der Altbestand wird daher modellunabhängig über rohe SQL-Inserts mit dem damaligen
+                // Spaltenstand eingefügt, damit der Test gegen das reale Pre-Feature-Schema arbeitet.
+                await seedContext.Database.ExecuteSqlAsync($$"""
+                    INSERT INTO "GitHubWebhookDeliveries" (
+                        "Id", "ConnectionId", "DeliveryId", "EventType",
+                        "RawPayload", "PayloadSha256", "ReceivedUtc"
+                    ) VALUES (
+                        {{Guid.NewGuid()}}, {{connectionId}}, 'delivery-1', 'issues',
+                        X'010203', {{new string('a', 64)}}, 0
+                    )
+                    """, cancellationToken: TestContext.Current.CancellationToken);
+                const string eventJson = """{"reference":{"repository":{"host":"github.com","repositoryId":"octo/demo"}}}""";
+                await seedContext.Database.ExecuteSqlAsync($$"""
+                    INSERT INTO "ScmWorkOrders" (
+                        "Id", "ScmType", "ProviderInstallationKey", "Host", "RepositoryId",
+                        "NumericRepositoryId", "RepositoryOwner", "RepositoryName", "EventType",
+                        "ReferenceKind", "ReferenceNumber", "ReferenceNodeId", "ReferenceUrl",
+                        "EventTimestampUtc", "Status", "EventJson", "EventKey", "DeduplicationKey",
+                        "SourceDeliveryKey", "AttemptCount", "NextAttemptUtc", "LeaseOwner", "LeaseUntilUtc",
+                        "LastError", "CreatedUtc", "UpdatedUtc", "CompletedUtc", "FailedUtc", "EventVersionKey"
+                    ) VALUES (
+                        {{workOrderId}}, 'github', 'inst-key', 'github.com', 'octo/demo',
+                        '123456789', 'octo', 'demo', 'issues',
+                        'Issue', 7, 'node-1', 'https://github.com/octo/demo/issues/7',
+                        0, 'Pending', {{eventJson}}, 'key-1', 'dedup-1',
+                        'delivery-1', 0, NULL, NULL, NULL,
+                        NULL, 0, 0, NULL, NULL, 'version-1'
+                    )
+                    """, cancellationToken: TestContext.Current.CancellationToken);
             }
 
             // 3. Auf latest migrieren.

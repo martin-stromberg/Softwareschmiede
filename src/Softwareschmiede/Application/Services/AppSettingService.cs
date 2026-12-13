@@ -117,6 +117,33 @@ public sealed class AppSettingService
     /// <summary>Schlüssel für den Kontomodus der SCM-Ereignisüberwachung (<see cref="ScmAccountMode"/>-Wert als Zahl gespeichert).</summary>
     public const string ScmAccountModeKey = "scm.monitoring.accountmode";
 
+    /// <summary>Schlüssel für den globalen Verarbeitungsmodus eingehender SCM-Ereignisse
+    /// (<see cref="ScmProcessingMode"/>-Wert als Zahl gespeichert). Fehlende Werte bedeuten
+    /// bei regulären Installationen die klassische Überwachung.</summary>
+    public const string ScmProcessingModeKey = "scm.processing.mode";
+
+    /// <summary>Schlüssel für die ausgewählte Plugin-ID der smarten Orchestrierung.</summary>
+    public const string ScmOrchestrationPluginKey = "scm.processing.orchestration.plugin";
+
+    /// <summary>Schlüssel für den globalen UTC-Watermark (Unix-Millisekunden), vor dem der
+    /// pull-/timestamp-basierte klassische Weg nach einem smarten Verarbeitungszeitraum nicht
+    /// mehr lesen darf.</summary>
+    public const string ScmClassicResumeWatermarkUtcKey = "scm.processing.classic.resume-watermark-utc";
+
+    /// <summary>Einzige in v1 zertifizierte Plugin-ID der smarten Orchestrierung.</summary>
+    public const string DefaultOrchestrationPluginId = "github-copilot-cli";
+
+    /// <summary>Schlüssel für die interne, noch nicht UI-exponierte Aktivierung der smarten
+    /// Orchestrierung (Schritt 6; der öffentliche Modus-Schalter folgt in Schritt 7).
+    /// Standard: <see langword="false"/> — der klassische Modus bleibt unverändert.</summary>
+    public const string SmartOrchestrationInternalEnabledKey = "scm.orchestration.smart.internal.enabled";
+
+    /// <summary>Schlüssel für den verifizierten Bot-Login der eigenen GitHub-App
+    /// (<c>&lt;app-slug&gt;[bot]</c>) als Verifizierungskontext der Absenderprüfung.
+    /// Interner, nicht UI-exponierter Wert aus den Installations-/App-Metadaten; leer bedeutet,
+    /// dass die Eigene-App-Regel der Absenderprüfung nicht erfüllbar ist (fail-closed).</summary>
+    public const string SmartOrchestrationAppBotLoginKey = "scm.orchestration.smart.appbotlogin";
+
     /// <summary>Schlüssel für den Beobachtungsmodus der SCM-Ereignisse (<see cref="ScmObservationMode"/>-Wert als Zahl gespeichert).</summary>
     public const string ScmObservationModeKey = "scm.observation.mode";
 
@@ -225,6 +252,35 @@ public sealed class AppSettingService
         _logger.LogDebug("Einstellung '{Schluessel}' gespeichert.", key);
     }
 
+    /// <summary>Speichert mehrere kleine skalare Einstellungen in genau einem Datenbank-Commit.
+    /// Diese Methode ist ausschließlich für eng zusammengehörende Schlüssel-/Wert-Paare vorgesehen;
+    /// große Prompttexte gehören nicht in <see cref="AppSetting.Value"/>.</summary>
+    public async Task SetSettingsAsync(IReadOnlyDictionary<string, string?> values, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(values);
+        if (values.Count == 0)
+            return;
+        var keys = values.Keys.ToArray();
+        var existing = await _db.AppSettings
+            .Where(x => keys.Contains(x.Key))
+            .ToListAsync(ct);
+        foreach (var (key, value) in values)
+        {
+            ArgumentException.ThrowIfNullOrWhiteSpace(key);
+            var setting = existing.FirstOrDefault(x => x.Key == key);
+            if (setting is null)
+            {
+                setting = new AppSetting { Id = Guid.NewGuid(), Key = key };
+                _db.AppSettings.Add(setting);
+                existing.Add(setting);
+            }
+            setting.Value = value;
+            setting.UpdatedAt = DateTimeOffset.UtcNow;
+        }
+        await _db.SaveChangesAsync(ct);
+        _logger.LogDebug("{Anzahl} zusammengehörende Einstellungen gespeichert.", values.Count);
+    }
+
     /// <summary>Speichert eine Ganzzahl-Einstellung.</summary>
     public Task SetIntSettingAsync(string key, int value, CancellationToken ct = default)
         => SetSettingAsync(key, value.ToString(), ct);
@@ -275,6 +331,28 @@ public sealed class AppSettingService
     /// <returns><see langword="true"/>, wenn die Analyse kommentiert werden soll.</returns>
     public async Task<bool> GetScmIssuePreparationCommentEnabledAsync(CancellationToken ct = default)
         => await GetBoolSettingAsync(ScmIssuePreparationCommentEnabledKey, ct) ?? true;
+
+    /// <summary>Ermittelt, ob die interne smarte Orchestrierung aktiviert ist
+    /// (<see cref="SmartOrchestrationInternalEnabledKey"/>). Standard: <see langword="false"/>.</summary>
+    /// <param name="ct">Abbruchtoken.</param>
+    public async Task<bool> GetSmartOrchestrationInternalEnabledAsync(CancellationToken ct = default)
+        => await GetBoolSettingAsync(SmartOrchestrationInternalEnabledKey, ct) ?? false;
+
+    /// <summary>Setzt die interne smarte Orchestrierungs-Aktivierung (nicht UI-exponiert).</summary>
+    public Task SetSmartOrchestrationInternalEnabledAsync(bool enabled, CancellationToken ct = default)
+        => SetBoolSettingAsync(SmartOrchestrationInternalEnabledKey, enabled, ct);
+
+    /// <summary>Liest den verifizierten Bot-Login der eigenen GitHub-App
+    /// (<see cref="SmartOrchestrationAppBotLoginKey"/>); <see langword="null"/>, wenn nicht gesetzt.</summary>
+    public async Task<string?> GetSmartOrchestrationAppBotLoginAsync(CancellationToken ct = default)
+    {
+        var value = await GetSettingAsync(SmartOrchestrationAppBotLoginKey, ct);
+        return string.IsNullOrWhiteSpace(value) ? null : value.Trim();
+    }
+
+    /// <summary>Speichert den verifizierten Bot-Login der eigenen GitHub-App (nicht UI-exponiert).</summary>
+    public Task SetSmartOrchestrationAppBotLoginAsync(string? login, CancellationToken ct = default)
+        => SetSettingAsync(SmartOrchestrationAppBotLoginKey, login, ct);
 
     /// <summary>Bildet den Einstellungsschlüssel der projektbezogenen Backmerge-Freigabe.</summary>
     /// <param name="projectId">Die Projekt-ID.</param>
@@ -333,6 +411,76 @@ public sealed class AppSettingService
             throw new ArgumentOutOfRangeException(nameof(mode), mode, "Unbekannter SCM-Kontomodus.");
 
         return SetIntSettingAsync(ScmAccountModeKey, (int)mode, ct);
+    }
+
+    /// <summary>
+    /// Liest den globalen Verarbeitungsmodus eingehender SCM-Ereignisse. Fehlende Werte bedeuten
+    /// regulär die klassische Überwachung. Der nicht UI-exponierte Schritt-6-Entwicklungsschalter
+    /// wird nur solange als kompatibler Altbestand interpretiert, wie noch kein expliziter
+    /// produktiver Moduswert gespeichert wurde; ungültige produktive Werte fallen fail-closed
+    /// auf klassisch zurück.
+    /// </summary>
+    /// <param name="ct">Abbruchtoken.</param>
+    /// <returns>Der effektive globale Verarbeitungsmodus.</returns>
+    public async Task<ScmProcessingMode> GetScmProcessingModeAsync(CancellationToken ct = default)
+    {
+        var value = await GetSettingAsync(ScmProcessingModeKey, ct);
+        if (value is not null)
+        {
+            return int.TryParse(value, out var mode) && Enum.IsDefined((ScmProcessingMode)mode)
+                ? (ScmProcessingMode)mode
+                : ScmProcessingMode.ClassicMonitoring;
+        }
+
+        return await GetSmartOrchestrationInternalEnabledAsync(ct)
+            ? ScmProcessingMode.SmartOrchestration
+            : ScmProcessingMode.ClassicMonitoring;
+    }
+
+    /// <summary>Speichert den globalen Verarbeitungsmodus unter <see cref="ScmProcessingModeKey"/>.</summary>
+    /// <param name="mode">Der zu speichernde Modus.</param>
+    /// <param name="ct">Abbruchtoken.</param>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="mode"/> ist kein definierter <see cref="ScmProcessingMode"/>-Wert.</exception>
+    public Task SetScmProcessingModeAsync(ScmProcessingMode mode, CancellationToken ct = default)
+    {
+        if (!Enum.IsDefined(mode))
+            throw new ArgumentOutOfRangeException(nameof(mode), mode, "Unbekannter SCM-Verarbeitungsmodus.");
+
+        return SetIntSettingAsync(ScmProcessingModeKey, (int)mode, ct);
+    }
+
+    /// <summary>Liest die ausgewählte Plugin-ID der smarten Orchestrierung. Fehlende oder leere
+    /// Werte fallen auf die einzige in v1 zertifizierte Plugin-ID zurück; ihre tatsächliche
+    /// Zulässigkeit prüft das Zertifizierungs-Gating.</summary>
+    public async Task<string> GetScmOrchestrationPluginIdAsync(CancellationToken ct = default)
+    {
+        var value = await GetSettingAsync(ScmOrchestrationPluginKey, ct);
+        return string.IsNullOrWhiteSpace(value) ? DefaultOrchestrationPluginId : value.Trim();
+    }
+
+    /// <summary>Speichert die ausgewählte Plugin-ID der smarten Orchestrierung.</summary>
+    public Task SetScmOrchestrationPluginIdAsync(string pluginId, CancellationToken ct = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(pluginId);
+        return SetSettingAsync(ScmOrchestrationPluginKey, pluginId.Trim(), ct);
+    }
+
+    /// <summary>Liest den globalen UTC-Watermark (Unix-Millisekunden) für den klassischen
+    /// Wiederanlauf nach einem smarten Verarbeitungszeitraum; <see langword="null"/>, wenn noch
+    /// kein solcher Übergang stattfand.</summary>
+    public async Task<long?> GetScmClassicResumeWatermarkUtcAsync(CancellationToken ct = default)
+    {
+        var value = await GetSettingAsync(ScmClassicResumeWatermarkUtcKey, ct);
+        return long.TryParse(value, out var timestamp) && timestamp >= 0 ? timestamp : null;
+    }
+
+    /// <summary>Speichert den globalen UTC-Watermark (Unix-Millisekunden) für den klassischen
+    /// Wiederanlauf nach einem smarten Verarbeitungszeitraum.</summary>
+    public Task SetScmClassicResumeWatermarkUtcAsync(long timestampUtcMs, CancellationToken ct = default)
+    {
+        if (timestampUtcMs < 0)
+            throw new ArgumentOutOfRangeException(nameof(timestampUtcMs), timestampUtcMs, "Der Watermark darf nicht negativ sein.");
+        return SetSettingAsync(ScmClassicResumeWatermarkUtcKey, timestampUtcMs.ToString(System.Globalization.CultureInfo.InvariantCulture), ct);
     }
 
     /// <summary>

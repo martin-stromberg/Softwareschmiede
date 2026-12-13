@@ -13,7 +13,7 @@ Die Einstellungsseite ermöglicht die zentrale Konfiguration der Anwendung ohne 
 7. **Updates** — Update-Modus (Aus / Nur prüfen / Bei Programmstart prüfen und ausführen) und Update-Pfad (exklusiver Kanal: nur stabile bzw. nur Vorabversionen)
 8. **Datenbank** — Speicherort der Datenbank wählen: automatisch getrennt je Versionsart oder eigener Speicherort, optional mit Übernahme des bisherigen Datenbestands
 9. **Diagnose** — Öffnet das Konsolentestfenster zur Wiedergabe exportierter CLI-Aufzeichnungen
-10. **Automatisierung** — Die drei zyklischen Automatisierungsfunktionen: automatisches Starten von Aufgaben aus SCM-Ereignissen, automatisches Beenden von Aufgaben sowie die Backmerge-Prüfung
+10. **Automatisierung** — Der globale Verarbeitungsmodus eingehender SCM-Ereignisse sowie die zyklischen Automatisierungsfunktionen: automatisches Starten von Aufgaben aus SCM-Ereignissen, automatisches Beenden von Aufgaben, Backmerge-Prüfung und Issue-Aufbereitung
 
 ## Funktionsweise
 
@@ -68,7 +68,18 @@ Das Arbeitsverzeichnis bestimmt, wo die Softwareschmiede lokale Repository-Klons
 
 Die Registerkarte **„Automatisierung"** (direkt nach „Allgemein") bündelt die zyklischen Automatisierungsfunktionen der SCM-Verarbeitung in auf-/zuklappbaren Panels. Jede Panel-Titelleiste zeigt zusätzlich zum Namen an, ob die Funktion gerade **aktiviert** oder **deaktiviert** ist — auch im zugeklappten Zustand. Alle Schalter wirken nach dem Speichern ohne Neustart; die Funktionen lassen sich unabhängig voneinander ein- und ausschalten.
 
-**Panel „Aufgaben ausführen":** Die Checkbox **„Aufgaben automatisch starten"** schaltet die Ereignisüberwachung ein oder aus. Die Auswahlbox **„Überwachungsmodus"** legt den Eingangskanal fest:
+**Panel „Aufgaben ausführen":** Oberhalb der bisherigen Überwachungsdetails legt die Auswahlbox **„Verarbeitungsmodus"** fest, wie eingehende SCM-Ereignisse verarbeitet werden:
+
+- **Klassische Überwachung** — (Standard und Migrationswert bestehender Installationen) der bisherige Verarbeitungsweg bleibt wirksam: klassische Pull-/Inbox- oder klassische GitHub-App-Beobachtung, Kontomodus, Trigger-/Verzögerungs-Keywords und klassische Prompt-Anhänge.
+- **Smarte Orchestrierung** — eingehende SCM-Ereignisse werden ausschließlich über die vollständig eingerichtete und migrierte GitHub-App als smarte Arbeitsaufträge an die projektverankerte Orchestrierung zugestellt. In dieser Version ist ausschließlich die native GitHub Copilot CLI in der zertifizierten Version 1.0.125 als Orchestrierungs-Plugin zulässig. Klassischer Pull-/Inbox-Abruf, Kontomodus, Keywords und klassische Prompt-Anhänge sind im smarten Modus vollständig außer Kraft; ihre gespeicherten Werte bleiben jedoch erhalten und werden beim Rückwechsel wieder wirksam. Auch bei einem Serverausfall wird kein klassischer Fallback aktiviert — stattdessen zeigt die Einstellungsseite den offenen smarten Laufzeitfehler sichtbar an.
+
+Die smarte Aktivierung ist fail-closed: Beim Speichern müssen die GitHub-App-Anbindung vollständig sein, die Rechte-/Webhook-Migrationsdiagnose erfolgreich und ohne fehlende Voraussetzungen vorliegen, keine Repository-Mehrfachzuordnungen bestehen und die native Copilot-CLI exakt in der zertifizierten Version nachweisbar sein. Bei einer Verweigerung werden alle zutreffenden Gründe verständlich angezeigt und der bisher wirksame Modus bleibt unverändert. Der mehrzeilige **globale Orchestrierungs-Prompt** ist optional, wird als eigener persistenter Datensatz bytegenau gegen maximal 64 KiB UTF-8 geprüft und niemals trunkiert.
+
+Beim Rückwechsel von smart nach klassisch wird der Umschaltzeitpunkt als Resume-Watermark gespeichert; bereits smart verarbeitete Ereignisse werden dadurch nicht erneut klassisch eingelesen. Laufende bzw. bereits zugestellte Orchestrierungsarbeiten werden kontrolliert abgeschlossen („Abschluss findet statt"), neue Orchestrierungszustellungen werden nicht mehr begonnen. Bereits laufende klassische Aufgaben oder CLI-Ausführungen werden durch den Moduswechsel nicht beendet.
+
+Die betrieblichen Grenzen, Recovery-Zusagen, manuellen Eingriffe und die automatische 90-/30-/7-Tage-Aufbewahrung der Orchestrierungsdaten beschreibt [Betrieb, Grenzen und Aufbewahrung der Projekt-Orchestrierung](../projekte/orchestrierung-betrieb.md).
+
+Die Checkbox **„Aufgaben automatisch starten"** schaltet die klassische Ereignisüberwachung ein oder aus. Die Auswahlbox **„Überwachungsmodus"** legt im klassischen Modus den Eingangskanal fest:
 
 - **Benutzerkonto** — (Standard) die registrierten Projekt-Repositories werden repository-weit überwacht; Auslöser ist das Trigger-Keyword
 - **Separates Konto** — es wird ausschließlich die GitHub-Benachrichtigungen eines separaten Kontos überwacht; Auslöser ist eine frei stehende `@`-Erwähnung dieses Kontos oder eine Zuweisung eines Issues/Pull Requests an dieses Konto. Dafür muss unter **Einstellungen → Plugins → GitHub → Authentifizierung** ein **„Personal Access Token des separaten Kontos"** hinterlegt sein — ohne ihn bricht das Speichern mit einer Fehlermeldung ab. Im separaten Modus entfällt die repository-weite Enumeration der Ereignisüberwachung

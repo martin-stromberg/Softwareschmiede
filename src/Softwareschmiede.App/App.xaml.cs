@@ -17,6 +17,8 @@ using Softwareschmiede.Domain.Interfaces;
 using Softwareschmiede.Domain.Options;
 using Softwareschmiede.Infrastructure.Acp;
 using Softwareschmiede.Infrastructure.Data;
+using Softwareschmiede.Infrastructure.Orchestration;
+using Softwareschmiede.Infrastructure.Orchestration.Mcp;
 using Softwareschmiede.Infrastructure.Plugins;
 using Softwareschmiede.Infrastructure.Services;
 using Softwareschmiede.Infrastructure.Services.Updates;
@@ -104,6 +106,13 @@ public sealed partial class App : System.Windows.Application
 
             var promptTemplatesService = scope.ServiceProvider.GetRequiredService<PromptTemplateService>();
             await promptTemplatesService.EnsureInitialPromptTemplatesAsync();
+
+            // Idempotenter Backfill der kanonischen Repository-Schlüssel samt Konfliktmarkierung
+            // bewusst NACH MigrateAsync: Die Spalten existieren erst nach der Schema-Migration.
+            // Der Backfill ist nie zerstörerisch — Altbestände mit Mehrfachzuordnungen werden
+            // sichtbar markiert statt die Migration scheitern zu lassen.
+            var uniquenessService = scope.ServiceProvider.GetRequiredService<RepositoryUniquenessService>();
+            await uniquenessService.EnsureCanonicalAddressesAsync();
         }
 
         // Re-Arm persistierter zeitgesteuerter Prompts bewusst NACH MigrateAsync: Bei einem Update,
@@ -119,6 +128,20 @@ public sealed partial class App : System.Windows.Application
         }
 
         _host.Services.GetRequiredService<ScmEventStartupGate>().Ready();
+
+        // Wiederherstellung zuvor aktiver Orchestrierungs-Sessions nach dem Anwendungsneustart
+        // (nur wirksam bei intern aktivierter smarter Orchestrierung): vorherige Sessions werden
+        // geladen und erhalten den Neustart als Initialprompt; unverarbeitete Ereignisse gehen
+        // nicht verloren, weil der durable projektbezogene Speicher führend ist.
+        try
+        {
+            var orchestrationSessions = _host.Services.GetRequiredService<ProjectOrchestrationSessionManager>();
+            await orchestrationSessions.RestoreSessionsAsync();
+        }
+        catch (Exception ex)
+        {
+            Log.Logger.Error(ex, "Orchestrierungs-Sessions konnten nicht wiederhergestellt werden. Die Anwendung läuft ohne deren Wiederherstellung weiter.");
+        }
 
         // Auto-Shutdown-Orchestrator frühzeitig aktivieren, damit die Event-Abonnements
         // (RunningCountChanged, LaufdatenChanged) bereits vor dem ersten UI-Schalter stehen.
@@ -267,7 +290,19 @@ public sealed partial class App : System.Windows.Application
         services.AddScoped<TodoService>();
         services.AddScoped<WorkItemService>();
         services.AddScoped<IActiveWorkItemsService>(sp => sp.GetRequiredService<WorkItemService>());
+        services.AddScoped<RepositoryCanonicalizer>();
+        services.AddScoped<RepositoryUniquenessService>();
         services.AddScoped<ProjectService>();
+        services.AddScoped<OrchestrationPromptService>();
+        services.AddScoped<ProjectOrchestrationService>();
+        services.AddScoped<ProjectOrchestrationEventStore>();
+        services.AddScoped<ProjectOrchestrationAuditService>();
+        services.AddScoped<ProjectOrchestrationInsightService>();
+        services.AddScoped<ProjectOrchestrationUserPromptService>();
+        services.AddScoped<OrchestrationMcpToolService>();
+        services.AddScoped<IOrchestrationExecutionGateway, OrchestrationExecutionGateway>();
+        services.AddSingleton<OrchestrationMcpServer>();
+        services.AddSingleton<IOrchestrationMcpServer>(sp => sp.GetRequiredService<OrchestrationMcpServer>());
         services.AddScoped<LogService>();
         services.AddScoped<RepositoryStartScriptService>();
         services.AddScoped<RepositoryInitializationService>();
@@ -398,6 +433,30 @@ public sealed partial class App : System.Windows.Application
         services.AddSingleton<ScmWorkOrderPullClient>();
         services.AddSingleton<ScmWorkOrderPullService>();
         services.AddHostedService(sp => sp.GetRequiredService<ScmWorkOrderPullService>());
+        // Smarte Orchestrierung und globaler Verarbeitungsmodus: projektverankerte langlebige
+        // Orchestrierungs-Sessions, smarte Ingestion, zentrale Modussteuerung, Zertifizierungsgate
+        // und sichtbarer offener Laufzeitfehler ohne klassischen Fallback.
+        services.AddScoped<SmartOrchestrationIngestionService>();
+        services.AddScoped<ScmProcessingModeService>();
+        services.AddSingleton<SmartOrchestrationRuntimeStatus>();
+        services.AddSingleton<IOrchestrationPluginCertificationService, OrchestrationPluginCertificationService>();
+        services.AddSingleton<IOrchestrationAgentBackend>(sp =>
+        {
+            // Ausschließlich im explizit instrumentierten E2E-Testmodus wird der externe
+            // Agentenprozess durch den prozesslosen Aufzeichnungs-Agenten ersetzt. Produktiv
+            // oder ohne expliziten Aufzeichnungspfad bleibt Copilot das einzige Backend.
+            var recordingPath = Environment.GetEnvironmentVariable("SOFTWARESCHMIEDE_TEST_ORCHESTRATION_LOG");
+            if (TestModeDetector.IsTestMode() && !string.IsNullOrWhiteSpace(recordingPath))
+                return new RecordingOrchestrationAgentBackend(recordingPath);
+            return new CopilotOrchestrationAgentBackend(
+                sp.GetRequiredService<IOrchestrationMcpServer>(),
+                sp.GetRequiredService<ILogger<CopilotOrchestrationAgentBackend>>());
+        });
+        services.AddSingleton<ProjectOrchestrationSessionManager>();
+        services.AddSingleton<OrchestrationRetentionService>();
+        services.AddHostedService(sp => sp.GetRequiredService<OrchestrationRetentionService>());
+        services.AddSingleton<ScmSmartWorkOrderPullService>();
+        services.AddHostedService(sp => sp.GetRequiredService<ScmSmartWorkOrderPullService>());
         // Ereignisgesteuerter Auslöser der SCM-Startprüfung (freiwerdende Plätze, Pausen).
         services.AddSingleton<ScmStartCheckTrigger>();
         services.AddSingleton<ScmStartCheckService>();

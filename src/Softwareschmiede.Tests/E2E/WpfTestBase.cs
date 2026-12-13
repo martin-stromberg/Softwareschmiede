@@ -49,6 +49,7 @@ public abstract class WpfTestBase : IDisposable
         "Softwareschmiede.Codex.ExecutablePath",
         "Softwareschmiede.Devin.ExecutablePath",
         "Softwareschmiede.Devin.SessionMode",
+        "Softwareschmiede:RemoteStatus:RelayToken",
     ];
     private static readonly string[] ProjectsButtonNames = [" Projekte", "Projekte"];
     private static readonly string[] SettingsButtonNames = [" Einstellungen", "Einstellungen"];

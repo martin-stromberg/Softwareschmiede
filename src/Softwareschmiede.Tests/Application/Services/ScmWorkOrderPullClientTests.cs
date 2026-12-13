@@ -15,7 +15,7 @@ public sealed class ScmWorkOrderPullClientTests
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
     private static readonly Uri ApiBase = new("https://status.example.org/status/api/scm/work-orders/v1/");
 
-    /// <summary>Der Pending-Abruf nutzt den versionierten Pfad, das Relay-Token als Bearer-Token und liest den geteilten Vertrag.</summary>
+    /// <summary>Der Pending-Abruf nutzt den versionierten Pfad samt Ereignisvertrags-Fähigkeit, das Relay-Token als Bearer-Token und liest den geteilten Vertrag.</summary>
     [Fact]
     public async Task GetPendingAsync_ShouldUseBearerTokenAndVersionedPath()
     {
@@ -30,7 +30,7 @@ public sealed class ScmWorkOrderPullClientTests
         result.Orders[0].OrderId.Should().Be(order.OrderId);
         result.Orders[0].Event.EventKey.Should().Be(order.Event.EventKey);
         handler.Method.Should().Be(HttpMethod.Get);
-        handler.RequestUri.Should().Be("https://status.example.org/status/api/scm/work-orders/v1/pending?maxCount=7");
+        handler.RequestUri.Should().Be("https://status.example.org/status/api/scm/work-orders/v1/pending?maxCount=7&eventContractVersion=2&consumerKind=Classic");
         handler.Authorization.Should().Be("Bearer relay-secret");
     }
 
@@ -50,6 +50,7 @@ public sealed class ScmWorkOrderPullClientTests
         handler.RequestUri.Should().Be($"https://status.example.org/status/api/scm/work-orders/v1/{orderId:D}/claims");
         handler.Body.Should().Contain("\"instanceId\":\"instance-1\"");
         handler.Body.Should().Contain("\"leaseDurationSeconds\":180");
+        handler.Body.Should().Contain("\"consumerKind\":\"Classic\"");
     }
 
     /// <summary>Die Completion nutzt den owner-gebundenen Endpunkt und serialisiert den groben Endstatus als Vertragsenum.</summary>
@@ -67,6 +68,7 @@ public sealed class ScmWorkOrderPullClientTests
         handler.RequestUri.Should().Be($"https://status.example.org/status/api/scm/work-orders/v1/{orderId:D}/completion");
         handler.Body.Should().Contain("\"status\":\"Failed\"");
         handler.Body.Should().Contain("\"error\":\"Fehlerdiagnose\"");
+        handler.Body.Should().Contain("\"consumerKind\":\"Classic\"");
     }
 
     /// <summary>Die Release-Operation nutzt den eigenen Unterpfad der Claims-Route.</summary>
@@ -81,6 +83,7 @@ public sealed class ScmWorkOrderPullClientTests
 
         result.Released.Should().BeTrue();
         handler.RequestUri.Should().Be($"https://status.example.org/status/api/scm/work-orders/v1/{orderId:D}/claims/release");
+        handler.Body.Should().Contain("\"consumerKind\":\"Classic\"");
     }
 
     private static ScmWorkOrderDto CreateOrder()

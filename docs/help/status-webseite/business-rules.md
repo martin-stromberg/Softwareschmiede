@@ -144,12 +144,17 @@ versionsbewussten `EventKey` immer die opaque Provider-Installation
 (`ProviderInstallationKey`). Überlappende Repositories mehrerer Apps oder
 Installationen werden deshalb niemals zu einem Auftrag zusammengefasst.
 
-**Bedingungen:** Nur `issues.opened`, `issue_comment.created` und
-`pull_request.opened` erzeugen Aufträge. Der serverseitige Weg lädt keine
-GitHub-Ressourcen nach; ohne bekannte Installation↔Repository-Zuordnung schlägt
-die Annahme vor der durable Speicherung fehl. Rohbeleg und Auftrag entstehen
-atomar. Fachlich identische Inhaltsversionen erzeugen über den eindeutigen
-`DeduplicationKey` keinen zweiten Auftrag.
+**Bedingungen:** Die 13 logischen Ereignistypen des erweiterten Vertrags erzeugen
+Aufträge: Issue-/PR-Erstellung, Issue-/PR-Kommentare in allen drei PR-Formen,
+Zuweisungen, Reviewer-Anforderungen, Schließ-/Wiedereröffnungsereignisse,
+Dependabot-Alerts und handlungsbedürftige Workflow-Runs. `check_run`/`check_suite`
+sowie unbekannte oder leere Review-Aktionen erzeugen keine normalisierten Aufträge.
+Der serverseitige Weg lädt keine GitHub-Ressourcen nach; ohne bekannte
+Installation↔Repository-Zuordnung schlägt die Annahme vor der durable Speicherung
+fehl. Rohbeleg und Auftrag entstehen atomar. Fachlich identische Ereignisversionen
+erzeugen über den eindeutigen `DeduplicationKey` keinen zweiten Auftrag; bei
+Zustandsereignissen trägt der eingebettete fachliche Schlüssel die verbindlichen
+Diskriminatoren.
 
 **Umsetzung:** `GitHubWebhookEventTransformer`, `ScmWorkOrderStore`,
 Unique-Index `IX_ScmWorkOrders_DeduplicationKey`.
@@ -181,7 +186,12 @@ App-Instanzen genau einen Gewinner. Der Verlierer erhält 409 ohne Auftragsdaten
 **Bedingungen:**
 - Alle Pull-Operationen verlangen ein gültiges, nicht widerrufenes Relay-Token;
   das Identity-Cookie der Statuswebseite ist für diese Maschinenschnittstelle
-  nicht relevant.
+  nicht relevant. Das Token trägt serverseitig eine authoritative Consumer-Art
+  (`Classic` oder `SmartOrchestration`). Die deklarierte Consumer-Art des Clients
+  muss dazu passen; fehlende Deklaration bedeutet klassisch, ein smartes Token
+  ohne smarte Deklaration wird abgelehnt. Klassische und smarte Aufträge sind
+  disjunkte Transporteinheiten: Fremde Aufträge sind weder sichtbar noch claim-,
+  release- oder completion-bar.
 - Eine Lease besitzt eine begrenzte Laufzeit. Nach ihrem Ablauf darf eine andere
   Instanz denselben Auftrag übernehmen; der bisherige Besitzer verliert damit
   das Recht auf Freigabe oder Endmeldung.
@@ -193,7 +203,8 @@ App-Instanzen genau einen Gewinner. Der Verlierer erhält 409 ohne Auftragsdaten
   erneut fällig wird oder dauerhaft fehlschlägt.
 - Die übertragenen Auftragsdaten sind das versionierte geteilte Vertragsmodell
   mit generischer `ScmEventObservation`; GitHub-spezifische Rohpayloads werden
-  nicht ausgeliefert.
+  nicht ausgeliefert. `serverSequence` ist je Consumer/Installation/Repository
+  monoton und eindeutig und dient nur als Transportmarke.
 
 **Umsetzung:** `ScmWorkOrderEndpoints`, `ScmWorkOrderStore.TryReserveAsync`,
 `ReleaseAsync`, `MarkCompletedAsync`, `RecordFailureAsync`,

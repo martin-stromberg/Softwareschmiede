@@ -559,6 +559,79 @@ public sealed class SettingsView : BaseWindowView
     /// <returns><c>true</c>, wenn das Ausrufezeichen der unvollständigen GitHub-App-Einrichtung sichtbar ist.</returns>
     public bool IsGitHubAppSetupWarningVisible() => IsAreaVisible("GitHubAppSetupWarningIcon");
 
+    /// <returns>Die Zusammenfassung der GitHub-App-Ereignismigration.</returns>
+    public string GetGitHubAppMigrationSummary()
+        => WaitForElement(Window, cf => cf.ByName("GitHubAppMigrationSummary"), Short).HelpText;
+
+    /// <returns>Die nummerierte manuelle Migrationsanleitung oder ein leerer Text.</returns>
+    public string GetGitHubAppMigrationManualSteps()
+        => WaitForElement(Window, cf => cf.ByName("GitHubAppMigrationManualSteps"), Short).HelpText;
+
+    /// <returns><c>true</c>, wenn die manuelle Migrationsanleitung sichtbar ist.</returns>
+    public bool IsGitHubAppMigrationManualVisible() => IsAreaVisible("GitHubAppMigrationManualSteps");
+
+    /// <summary>Liest alle sichtbaren Texte der einzelnen Ereignisdiagnose-Einträge verkettet.</summary>
+    /// <returns>Die verketteten Detailtexte der Migrationsdiagnose.</returns>
+    public string GetGitHubAppMigrationEventDetails()
+    {
+        var list = WaitForElement(Window, cf => cf.ByName("GitHubAppMigrationEventList"), Short);
+        return string.Join('\n', list.FindAllDescendants(cf => cf.ByControlType(ControlType.Text)).Select(element => element.Name));
+    }
+
+    /// <summary>Rollt den Automatisierungstab an das untere Ende, damit die Migration im
+    /// evidenzsichernden Screenshot sichtbar wird.</summary>
+    /// <returns>Diese Instanz.</returns>
+    public SettingsView ScrollAutomationToBottom()
+    {
+        var scrollViewer = WaitForElement(Window, cf => cf.ByName("SettingsAutomationScrollViewer"), Short);
+        if (scrollViewer.Patterns.Scroll.IsSupported)
+            scrollViewer.Patterns.Scroll.Pattern.SetScrollPercent(-1, 100);
+        return this;
+    }
+
+    /// <returns>Der aktuell in der Verarbeitungsmodus-ComboBox ausgewählte Eintrag.</returns>
+    public string GetProcessingMode()
+        => WaitForElement(Window, cf => cf.ByName("Verarbeitungsmodus").And(cf.ByControlType(ControlType.ComboBox)), Short).AsComboBox().SelectedItem?.Name ?? string.Empty;
+
+    /// <summary>Wählt einen Verarbeitungsmodus über die sichtbare ComboBox aus.</summary>
+    /// <param name="label">Der sichtbare Anzeigetext der Option.</param>
+    /// <returns>Diese Instanz.</returns>
+    public SettingsView SelectProcessingMode(string label)
+    {
+        var box = WaitForElement(Window, cf => cf.ByName("Verarbeitungsmodus").And(cf.ByControlType(ControlType.ComboBox)), Short);
+        SelectComboBoxItemByClick(box, label, Short);
+        ElementWaitHelper.WaitForSelectedComboBoxItem(box, label, Short);
+        return this;
+    }
+
+    /// <returns>Der erklärende Hinweistext unter der Verarbeitungsmodus-Auswahl.</returns>
+    public string GetProcessingModeHint()
+        => WaitForElement(Window, cf => cf.ByName("ScmProcessingModeHint"), Short).HelpText;
+
+    /// <returns>Der Ablehnungs-/Voraussetzungstext der smarten Orchestrierung.</returns>
+    public string GetSmartOrchestrationGateText()
+        => Window.FindFirstDescendant(cf => cf.ByName("SmartOrchestrationGateText"))?.HelpText ?? string.Empty;
+
+    /// <returns><c>true</c>, wenn die smarten Orchestrierungsoptionen sichtbar sind.</returns>
+    public bool IsSmartOrchestrationAreaVisible() => IsAreaVisible("OrchestrationPluginCombo");
+
+    /// <returns><c>true</c>, wenn der klassische Kontomodus sichtbar ist.</returns>
+    public bool IsClassicMonitoringModeVisible() => IsAreaVisible("MonitoringMode");
+
+    /// <returns><c>true</c>, wenn der klassische Überwachungsschalter sichtbar ist.</returns>
+    public bool IsClassicMonitoringToggleVisible() => IsAreaVisible("IsScmMonitoringEnabled");
+
+    /// <returns><c>true</c>, wenn die klassische Option paralleler Ausführungen sichtbar ist.</returns>
+    public bool IsMaxParallelExecutionsVisible() => IsAreaVisible("MaxParallelExecutions");
+
+    /// <returns>Das aktuell ausgewählte Orchestrierungs-Plugin.</returns>
+    public string GetOrchestrationPlugin()
+        => WaitForElement(Window, cf => cf.ByName("OrchestrationPluginCombo"), Short).AsComboBox().SelectedItem?.Name ?? string.Empty;
+
+    /// <returns>Der sichtbare UTF-8-Zähler des globalen Orchestrierungs-Prompts.</returns>
+    public string GetOrchestrationPromptByteCount()
+        => WaitForElement(Window, cf => cf.ByName("OrchestrationPromptByteCount"), Short).HelpText;
+
     /// <returns>Der aktuell in der Beobachtungsmodus-ComboBox ausgewählte Eintrag (sichtbarer Text).</returns>
     public string GetScmObservationMode()
         => WaitForElement(Window, cf => cf.ByName("ScmObservationMode"), Short).AsComboBox().SelectedItem?.Name ?? string.Empty;

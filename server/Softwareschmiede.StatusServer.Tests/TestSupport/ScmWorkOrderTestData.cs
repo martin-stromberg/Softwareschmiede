@@ -1,13 +1,25 @@
+using System.Security.Cryptography;
+using System.Text;
+using FluentAssertions;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Softwareschmiede.Domain.ValueObjects;
+using Softwareschmiede.StatusContracts;
 using Softwareschmiede.StatusServer.Scm;
 
 namespace Softwareschmiede.StatusServer.Tests.TestSupport;
 
 internal static class ScmWorkOrderTestData
 {
-    internal static ScmWorkOrderInput CreateInput(string body = "generischer Auftragstext")
+    internal static ScmWorkOrderInput CreateInput(
+        string body = "generischer Auftragstext",
+        ScmWorkOrderConsumerKind consumerKind = ScmWorkOrderConsumerKind.Classic,
+        string? identitySeed = null)
     {
+        var suffix = identitySeed is null
+            ? string.Empty
+            : "-" + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(identitySeed)))[..8].ToLowerInvariant();
+        var remoteNodeId = "content-node" + suffix;
         var repository = new ScmEventRepository(
             "neutralscm",
             "scm.example",
@@ -24,7 +36,7 @@ internal static class ScmWorkOrderTestData
         var observation = new ScmEventObservation(
             reference,
             ScmContentKind.Description,
-            "content-node",
+            remoteNodeId,
             null,
             created,
             created,
@@ -36,19 +48,25 @@ internal static class ScmWorkOrderTestData
             body,
             "https://scm.example/owner/repo/issues/7",
             created.AddMinutes(1));
-        return new ScmWorkOrderInput("installation-1", "issue.opened", "content-node", observation, "delivery-1");
+        return new ScmWorkOrderInput("installation-1", "issue.opened", remoteNodeId, observation, "delivery-1" + suffix, consumerKind);
     }
 
     internal static async Task<ScmWorkOrder> SeedPendingOrderAsync(
         IServiceProvider services,
         string body = "generischer Auftragstext",
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        ScmWorkOrderConsumerKind consumerKind = ScmWorkOrderConsumerKind.Classic)
     {
         var store = services.GetRequiredService<ScmWorkOrderStore>();
         var db = services.GetRequiredService<Softwareschmiede.StatusServer.Data.StatusServerDbContext>();
-        var order = store.CreatePendingEntity(CreateInput(body));
-        db.ScmWorkOrders.Add(order);
-        await db.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+        var input = CreateInput(body, consumerKind, identitySeed: body);
+        (await store.TryAddPendingIfAbsentAsync(input, cancellationToken).ConfigureAwait(false)).Should().BeTrue();
+        var order = await db.ScmWorkOrders.AsNoTracking()
+            .SingleAsync(o => o.DeduplicationKey == ScmWorkOrderStore.CreateDeduplicationKey(
+                input.ProviderInstallationKey,
+                input.Observation.EventKey,
+                input.ConsumerKind), cancellationToken)
+            .ConfigureAwait(false);
         db.ChangeTracker.Clear();
         return order;
     }

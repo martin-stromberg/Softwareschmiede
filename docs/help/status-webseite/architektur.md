@@ -7,7 +7,7 @@
 | Komponente | Typ | Rolle |
 |------------|-----|-------|
 | `Program` | Composition Root | DI-Registrierung (EF Core, Identity, Cookie-Auth, Antiforgery, Forwarded Headers) und Middleware-Pipeline |
-| `StatusServerDbContext` | EF-Core-Kontext (`IdentityDbContext`) | Persistenz von Benutzern/Rollen (Identity-Schema), `RelayTokens`, `ServerSettings`, nicht geheimen `GitHubAppConnections`-Metadaten, durable `GitHubWebhookDeliveries`, Installation↔Repository-Zuordnungen und SCM-neutrale `ScmWorkOrders` in `data/statusserver.db` |
+| `StatusServerDbContext` | EF-Core-Kontext (`IdentityDbContext`) | Persistenz von Benutzern/Rollen (Identity-Schema), `RelayTokens`, `ServerSettings`, nicht geheimen `GitHubAppConnections`-Metadaten, durable `GitHubWebhookDeliveries`, Installation↔Repository-Zuordnungen und SCM-neutrale `ScmWorkOrders` samt consumergetrennten `ScmWorkOrderEventStreams` in `data/statusserver.db` |
 | `StatusServerDatabaseInitializer` | interner Initializer | Migrationen + Rollen-Seeding beim Start |
 | `AuthEndpoints` / `AdminEndpoints` / `GitHubAppAdminEndpoints` / `GitHubWebhookEndpoints` / `ScmWorkOrderEndpoints` | Minimal-API-Endpunkte | Registrierung, Login/Logout, Profil; HTML-Admin-Verwaltung Benutzer/Tokens/Einstellungen; JSON-Admin-API für GitHub-App-Anbindungen; öffentlicher HMAC-validierter Webhook-Eingang; versionierte HTTP-Pull-Abholung, Lease-Steuerung und Statusrückmeldung von SCM-Arbeitsaufträgen |
 | `EndpointSecurityExtensions` | interne Helfer | `RequireAntiforgery`-Filter (CSRF aller POST-Routen), `BuildUserContextAsync` |
@@ -20,10 +20,13 @@
 | `GitHubAppConnectionService` | Scoped-Service | CRUD und Vollständigkeitsstatus der GitHub-App-Anbindungen; trennt Metadaten (SQLite) und Geheimnisse (SecretStorage), serverinterne Secret-Bereitstellung |
 | `GitHubAppAuthService` | Typed HttpClient-Service | Erzeugt RS256-App-JWTs und bezieht GitHub-Installations-Zugriffstoken über `POST /app/installations/{id}/access_tokens` |
 | `GitHubWebhookSignatureValidator` | interner Security-Helfer | HMAC-SHA256 über den rohen Webhook-Body und zeitkonstanter Digest-Vergleich über `SecretComparer` |
-| `GitHubWebhookIngestionService` | Scoped-Service | Orchestriert Transformation sowie durable, über `X-GitHub-Delivery` deduplizierte Entgegennahme validierter Webhooks; Rohbeleg und unterstützter SCM-Auftrag entstehen in einer Transaktion |
-| `GitHubWebhookEventTransformer` | Scoped-Service | GitHub-spezifische Transformation der drei freigegebenen Ereignisse in eine `ScmEventObservation`, ohne Nachladen von GitHub-Ressourcen |
+| `GitHubWebhookIngestionService` | Scoped-Service | Orchestriert Transformation sowie durable, über `X-GitHub-Delivery` deduplizierte Entgegennahme validierter Webhooks; Rohbeleg (256-KiB-Grenze, Original-Hash, Trunkierungsflag) und unterstützter SCM-Auftrag entstehen in einer Transaktion |
+| `GitHubAppMigrationDiagnosticsService` | Scoped-Service | Vergleicht live gelesene GitHub-App-Berechtigungen/Webhook-Abonnements mit beobachteten Zustellungen und erzeugt die nicht geheime Migrationsdiagnose für Admin-API und Einstellungen |
+| `GitHubWebhookEventTransformer` | Scoped-Service | GitHub-spezifische Transformation der 13 logischen Ereignistypen in eine `ScmEventObservation` mit eingebettetem `ScmNormalizedEvent` (Version 2), ohne Nachladen von GitHub-Ressourcen |
 | `ScmWorkOrderStore` | Scoped-Service im SCM-neutralen Namespace | Auftragsfabrik, installationsbezogene fachliche Deduplizierung, günstige Fälligkeitsabfrage, atomare Reservierung/Verlängerung/Freigabe, atomare Completion sowie Retry/Failure und Retention-Cleanup |
-| `ScmWorkOrderRetentionBackgroundService` | `BackgroundService` | Entfernt Endstatus-Aufträge nach 30 Tagen periodisch; Fehler werden geloggt und später erneut versucht |
+| `GitHubWebhookDeliveryRetentionService` | Scoped-Service | Leert Rohpayloads von Webhook-Eingangsbelegen nach 30 Tagen, ohne die inhaltsfreie Delivery-Zeile mit Delivery-ID/Metadaten/SHA-256 als Deduplizierungsschutz zu löschen |
+| `GitHubWebhookDeliveryRetentionBackgroundService` | `BackgroundService` | Ruft die GitHub-spezifische Webhook-Rohpayload-Retention periodisch in ihrer providerbezogenen Komponente auf; Fehler werden geloggt und später erneut versucht |
+| `ScmWorkOrderRetentionBackgroundService` | `BackgroundService` | Entfernt Endstatus-Aufträge nach 30 Tagen periodisch und bleibt SCM-neutral; Fehler werden geloggt und später erneut versucht |
 | `AuthPagesComposer` / `AdminPagesComposer` / `PageShell` | statische Renderer | Serverseitig gerenderte, JS-freie HTML-Seiten (inkl. Update-Sektion und Neustart-Ergebnisseite) |
 | `StatusRelayHub` | SignalR-Hub | Annahme der Snapshots; Token-Prüfung im `OnConnectedAsync` |
 | `StatusServerUpdateService` | Scoped-Service (Adapter `Update/`) | Admin-Aktionen über `IAutoUpdateOrchestrator`: Status, Einstellungen anwenden, manueller Check/Download/Install (Enabled-Override), Lock-Reset |
@@ -87,8 +90,8 @@
    Secret dieser Anbindung aus dem `ProtectedSecretStorage` → HMAC-Prüfung des
    rohen Bodys → bei Erfolg `GitHubWebhookIngestionService` →
    `GitHubWebhookEventTransformer`/`ScmWorkOrderStore` → atomar
-   `GitHubWebhookDeliveries` plus, bei den drei freigegebenen Ereignissen,
-   `ScmWorkOrders`. Delivery-Duplikate werden über den eindeutigen
+   `GitHubWebhookDeliveries` plus, bei jeder unterstützten Kombination des
+   erweiterten Vertrags, `ScmWorkOrders`. Delivery-Duplikate werden über den eindeutigen
    `DeliveryId`-Index quittiert; fachlich identische Inhaltsversionen über den
    installationsbezogenen `DeduplicationKey` nicht erneut als Auftrag angelegt.
    Fehler vor dauerhafter Speicherung bleiben 5xx, damit GitHub erneut zustellt.
@@ -99,7 +102,9 @@
    atomar, `POST …/claims/release` gibt die eigene Lease frei und
    `POST …/completion` meldet `Completed`/`Failed` owner-gebunden zurück.
    Übertragen wird das geteilte, versionierte DTO mit typisierter generischer
-   `ScmEventObservation`, niemals eine GitHub-Rohpayload. Clientseitig gewinnt
+   `ScmEventObservation`; Vertragsversion 2 enthält zusätzlich die gekappte
+   Rohpayload als Transportbeleg, aber keine GitHub-spezifischen Serverentitäten
+   oder Geheimnisse. Clientseitig gewinnt
    der `ScmWorkOrderPullService` der Softwareschmiede genau eine Instanz je
    Auftrag, reicht nur die generische Beobachtung in den bestehenden
    SCM-Ereigniskern und meldet erst den terminalen Kernausgang zurück;
@@ -165,6 +170,8 @@ graph TD
     GWT --> SWOS[ScmWorkOrderStore]
     GWIS --> DB
     SWOS --> DB
+    GWRET[GitHubWebhookDeliveryRetentionBackgroundService] --> GWDR[GitHubWebhookDeliveryRetentionService]
+    GWDR --> DB
     RET[ScmWorkOrderRetentionBackgroundService] --> SWOS
     SWPS[ScmWorkOrderPullService] -->|HTTP-Pull + Bearer Relay-Token| SWOE[ScmWorkOrderEndpoints]
     SWOE --> RTV
@@ -190,8 +197,10 @@ graph TD
 
 Zusätzlich zu den zuvor beschriebenen Komponenten persistiert der
 `StatusServerDbContext` `GitHubReconciliationCheckpoints`. Der Typed-HttpClient
-`GitHubReconciliationApiClient` liest Erstellungsaktivität über die GitHub-App-API;
-der scoped `GitHubWorkOrderReconciliationService` bildet webhook-äquivalente
+`GitHubReconciliationApiClient` liest Erstellungs- und Zustandsaktivität über die
+GitHub-App-API (Issues/PR-Timelines, Kommentare/Reviews, Dependabot-Alerts und
+vollständig paginierte Workflow-Runs); der scoped
+`GitHubWorkOrderReconciliationService` bildet webhook-äquivalente
 Payloads, nutzt denselben `GitHubWebhookEventTransformer` und stellt fehlende
 Aufträge über `ScmWorkOrderStore.TryAddPendingIfAbsentAsync` idempotent ein. Der
 `GitHubReconciliationCheckpointStore` schreibt den Repository-Checkpoint erst nach

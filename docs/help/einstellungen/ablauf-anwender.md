@@ -69,7 +69,19 @@
 
 ## Automatisierung (Registerkarte)
 
-Die Registerkarte **Automatisierung** (direkt nach **Allgemein**) bündelt die zyklischen Automatisierungsfunktionen in drei auf-/zuklappbaren Panels. Jede Panel-Titelleiste zeigt an, ob die Funktion gerade **aktiviert** oder **deaktiviert** ist — auch im zugeklappten Zustand. Alle Schalter wirken nach dem **Speichern** ohne Neustart.
+Die Registerkarte **Automatisierung** (direkt nach **Allgemein**) bündelt den Verarbeitungsmodus und die zyklischen Automatisierungsfunktionen in auf-/zuklappbaren Panels. Jede Panel-Titelleiste zeigt den wirksamen Schaltzustand an — auch im zugeklappten Zustand. Alle Schalter wirken nach dem **Speichern** ohne Neustart.
+
+### Verarbeitungsmodus wählen (Panel „Aufgaben ausführen")
+
+1. Öffnen Sie die Registerkarte **Automatisierung** und klappen Sie das Panel **Aufgaben ausführen** auf
+2. Wählen Sie unter **Verarbeitungsmodus** entweder:
+   - **Klassische Überwachung** — der bisherige Standardweg mit repository-/postfachbezogener Überwachung und Aufgabenstarts
+   - **Smarte Orchestrierung** — projektverankerte Verarbeitung durch die zertifizierte GitHub Copilot CLI über die GitHub-App
+3. Bei **Smarte Orchestrierung** wählen Sie das angezeigte zertifizierte Orchestrierungs-Plugin und ergänzen bei Bedarf den mehrzeiligen **globalen Orchestrierungs-Prompt** (maximal 64 KiB UTF-8; leer ist zulässig)
+4. Klicken Sie **Speichern**
+5. Ist eine Voraussetzung nicht erfüllt, erscheinen alle erkannten Gründe als verständliche Fehlermeldung. Der bisher wirksame Modus bleibt dann unverändert; beheben Sie die genannten Punkte (vollständige GitHub-App, erfolgreiche Rechte-/Webhook-Migration, keine Repository-Mehrfachzuordnungen, zertifizierte native Copilot CLI) und speichern Sie erneut
+
+> **Hinweis:** Im smarten Modus sind Kontomodus, Trigger-Keyword, klassische Prompt-Anhänge und klassischer Pull-/Inbox-Abruf außer Kraft und werden ausgeblendet. Die gespeicherten Werte bleiben erhalten und stehen nach einem Rückwechsel wieder unverändert zur Verfügung. Ein offener smarter Laufzeitfehler wird im selben Bereich angezeigt; er erzeugt niemals einen klassischen Fallback. Beim Rückwechsel nach klassisch werden bereits zugestellte Orchestrierungsarbeiten kontrolliert abgeschlossen und smart verarbeitete Ereignisse nicht erneut klassisch verarbeitet.
 
 ### Ereignisüberwachung einstellen (Panel „Aufgaben ausführen")
 

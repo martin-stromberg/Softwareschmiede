@@ -101,6 +101,37 @@ public sealed class SoftwareschmiedeDbContext : DbContext
     /// <summary>Instanzübergreifende Aufgabenleases.</summary>
     public DbSet<ScmTaskLease> ScmTaskLeases => Set<ScmTaskLease>();
 
+    /// <summary>Globale Orchestrierungs-Prompt-Datensätze.</summary>
+    public DbSet<OrchestrationPrompt> OrchestrationPrompts => Set<OrchestrationPrompt>();
+
+    /// <summary>Projektbezogener durabler Ereignisspeicher der Orchestrierung.</summary>
+    public DbSet<ProjectOrchestrationEvent> ProjectOrchestrationEvents => Set<ProjectOrchestrationEvent>();
+
+    /// <summary>Durable monotone Verarbeitungsmarken der serverseitigen smarten Ereignisströme.</summary>
+    public DbSet<ProjectOrchestrationStreamWatermark> ProjectOrchestrationStreamWatermarks => Set<ProjectOrchestrationStreamWatermark>();
+
+    /// <summary>Minimale inhaltsfreie Verarbeitungsmarken smart aufgenommener Ereignisse,
+    /// die die fachliche Retention der payloadtragenden Ereigniszeilen überleben.</summary>
+    public DbSet<ProjectOrchestrationProcessedEventMarker> ProjectOrchestrationProcessedEventMarkers => Set<ProjectOrchestrationProcessedEventMarker>();
+
+    /// <summary>Projektbezogene Audit-Einträge der Orchestrierung.</summary>
+    public DbSet<ProjectOrchestrationAuditEntry> ProjectOrchestrationAuditEntries => Set<ProjectOrchestrationAuditEntry>();
+
+    /// <summary>Durable, geheimnisfreie Verlaufseinträge der projektbezogenen Orchestrierungs-Sessions.</summary>
+    public DbSet<ProjectOrchestrationTranscriptEntry> ProjectOrchestrationTranscriptEntries => Set<ProjectOrchestrationTranscriptEntry>();
+
+    /// <summary>Durable Benutzer-Zwischenprompts an projektbezogene Orchestrierungs-Sessions.</summary>
+    public DbSet<ProjectOrchestrationUserPrompt> ProjectOrchestrationUserPrompts => Set<ProjectOrchestrationUserPrompt>();
+
+    /// <summary>Serverseitige Hashes sessiongebundener MCP-Bearer-Tokens.</summary>
+    public DbSet<OrchestrationMcpToken> OrchestrationMcpTokens => Set<OrchestrationMcpToken>();
+
+    /// <summary>Durable Idempotenzdatensätze mutierender MCP-Werkzeugaufrufe.</summary>
+    public DbSet<OrchestrationMcpIdempotentRequest> OrchestrationMcpIdempotentRequests => Set<OrchestrationMcpIdempotentRequest>();
+
+    /// <summary>Einmalige Bestätigungskennungen der MCP-Sicherheitsschranke.</summary>
+    public DbSet<OrchestrationMcpConfirmation> OrchestrationMcpConfirmations => Set<OrchestrationMcpConfirmation>();
+
     /// <inheritdoc/>
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -132,6 +163,13 @@ public sealed class SoftwareschmiedeDbContext : DbContext
             e.Property(p => p.Status).HasConversion<string>();
             // DateTimeOffset als Unix-Millisekunden (long) speichern, damit SQLite ORDER BY funktioniert.
             e.Property(p => p.CreatedAt).HasConversion(UnixMillisConverter);
+            e.Property(p => p.OrchestrationSessionId).HasMaxLength(128);
+            e.Property(p => p.OrchestrationPaused).HasDefaultValue(false);
+            e.Property(p => p.OrchestrationPausedUntilUtc).HasConversion(NullableUnixMillisConverter);
+            e.Property(p => p.OrchestrationTransitionState)
+                .HasConversion<string>()
+                .HasMaxLength(32)
+                .HasDefaultValue(ProjectOrchestrationTransitionState.None);
             e.HasMany(p => p.Repositories)
                 .WithOne(r => r.Project)
                 .HasForeignKey(r => r.ProjectId)
@@ -150,6 +188,18 @@ public sealed class SoftwareschmiedeDbContext : DbContext
                 .HasMaxLength(255);
             e.Property(r => r.IssuePreparationEnabled)
                 .HasDefaultValue(false);
+            e.Property(r => r.CanonicalAddress)
+                .HasMaxLength(1024);
+            e.Property(r => r.UniquenessConflict)
+                .HasDefaultValue(false);
+            // Datenbankseitige Eindeutigkeit der kanonischen Repository-Adresse. Der gefilterte
+            // Unique-Index nimmt konfliktmarkierte Altbestandszeilen aus, damit historische
+            // Mehrfachzuordnungen die Migration nicht sprengen; neue Duplikate werden zusätzlich
+            // anwendungsseitig über alle Zeilen (inkl. konfliktmarkierter) abgelehnt.
+            e.HasIndex(r => r.CanonicalAddress)
+                .IsUnique()
+                .HasFilter("[CanonicalAddress] IS NOT NULL AND [UniquenessConflict] = 0")
+                .HasDatabaseName("UX_GitRepositories_CanonicalAddress");
             e.HasOne(r => r.StartConfiguration)
                 .WithOne(c => c.GitRepository)
                 .HasForeignKey<RepositoryStartConfiguration>(c => c.GitRepositoryId)
@@ -554,6 +604,246 @@ public sealed class SoftwareschmiedeDbContext : DbContext
             e.HasIndex(dc => dc.CacheKey).IsUnique();
             e.HasIndex(dc => dc.DiffResultId).IsUnique();
             e.HasIndex(dc => dc.ExpiresAt);
+        });
+
+        // OrchestrationPrompt (globaler Orchestrierungs-Prompt nach dem PromptTemplate-Muster)
+        modelBuilder.Entity<OrchestrationPrompt>(e =>
+        {
+            e.HasKey(x => x.Id);
+            e.Property(x => x.Key)
+                .IsRequired()
+                .HasMaxLength(200);
+            e.HasIndex(x => x.Key).IsUnique();
+            e.Property(x => x.PromptText)
+                .IsRequired();
+            e.Property(x => x.TextSha256)
+                .HasMaxLength(64);
+            e.Property(x => x.UpdatedUtc).HasConversion(UnixMillisConverter);
+        });
+
+        // ProjectOrchestrationEvent (projektbezogener durabler Ereignisspeicher)
+        modelBuilder.Entity<ProjectOrchestrationEvent>(e =>
+        {
+            e.HasKey(x => x.Id);
+            e.Property(x => x.EventKey)
+                .IsRequired()
+                .HasMaxLength(700);
+            e.Property(x => x.EventType)
+                .IsRequired()
+                .HasMaxLength(200);
+            e.Property(x => x.Kind)
+                .IsRequired()
+                .HasMaxLength(100);
+            e.Property(x => x.DeliveryId)
+                .HasMaxLength(128);
+            e.Property(x => x.NormalizedPayload)
+                .IsRequired();
+            e.Property(x => x.RawPayloadSha256)
+                .HasMaxLength(64);
+            e.Property(x => x.Status).HasConversion<string>();
+            e.Property(x => x.OccurredUtc).HasConversion(UnixMillisConverter);
+            e.Property(x => x.IngestedUtc).HasConversion(UnixMillisConverter);
+            e.Property(x => x.DeliveredUtc).HasConversion(NullableUnixMillisConverter);
+            e.Property(x => x.CompletedUtc).HasConversion(NullableUnixMillisConverter);
+            // Die lokale Zustellsequenz ist je Projekt strikt monoton und lückenlos; der Unique-Index
+            // ist der datenbankseitige Rückhalt der Vergabe in derselben SQLite-Transaktion.
+            e.HasIndex(x => new { x.ProjectId, x.LocalSequence }).IsUnique();
+            e.HasIndex(x => new { x.ProjectId, x.EventKey }).IsUnique();
+            e.HasIndex(x => x.BatchId);
+            e.HasIndex(x => new { x.ProjectId, x.Status });
+            e.HasOne(x => x.Project)
+                .WithMany()
+                .HasForeignKey(x => x.ProjectId)
+                .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        // ProjectOrchestrationProcessedEventMarker (retentionfeste, inhaltsfreie Dedup-Marke)
+        modelBuilder.Entity<ProjectOrchestrationProcessedEventMarker>(e =>
+        {
+            e.HasKey(x => x.Id);
+            e.Property(x => x.EventKey)
+                .IsRequired()
+                .HasMaxLength(700);
+            e.Property(x => x.DeliveryId)
+                .HasMaxLength(128);
+            e.Property(x => x.IngestedUtc).HasConversion(UnixMillisConverter);
+            e.HasIndex(x => new { x.ProjectId, x.EventKey }).IsUnique();
+            e.HasIndex(x => x.EventKey);
+            e.HasIndex(x => x.DeliveryId);
+            e.HasOne(x => x.Project)
+                .WithMany()
+                .HasForeignKey(x => x.ProjectId)
+                .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        // ProjectOrchestrationStreamWatermark (monotone Verarbeitungsmarke je serverseitigem Strom)
+        modelBuilder.Entity<ProjectOrchestrationStreamWatermark>(e =>
+        {
+            e.HasKey(x => x.Id);
+            e.Property(x => x.StreamKey)
+                .IsRequired()
+                .HasMaxLength(1024);
+            e.Property(x => x.StreamKeySha256)
+                .IsRequired()
+                .HasMaxLength(64);
+            e.Property(x => x.LastEventKey)
+                .IsRequired()
+                .HasMaxLength(700);
+            e.Property(x => x.UpdatedUtc).HasConversion(UnixMillisConverter);
+            e.HasIndex(x => x.StreamKeySha256).IsUnique();
+            e.HasIndex(x => x.ProjectId);
+            e.HasOne(x => x.Project)
+                .WithMany()
+                .HasForeignKey(x => x.ProjectId)
+                .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        // ProjectOrchestrationAuditEntry (projektbezogenes Audit)
+        modelBuilder.Entity<ProjectOrchestrationAuditEntry>(e =>
+        {
+            e.HasKey(x => x.Id);
+            e.Property(x => x.CanonicalRepositoryAddress)
+                .IsRequired()
+                .HasMaxLength(1024);
+            e.Property(x => x.RepositoryNodeId)
+                .HasMaxLength(200);
+            e.Property(x => x.SessionId)
+                .HasMaxLength(128);
+            e.Property(x => x.CliRunId)
+                .HasMaxLength(128);
+            e.Property(x => x.ToolName)
+                .IsRequired()
+                .HasMaxLength(200);
+            e.Property(x => x.RequestId)
+                .HasMaxLength(128);
+            e.Property(x => x.ConfirmationId)
+                .HasMaxLength(128);
+            e.Property(x => x.Outcome)
+                .IsRequired()
+                .HasMaxLength(100);
+            e.Property(x => x.ErrorCode)
+                .HasMaxLength(100);
+            e.Property(x => x.CorrelationId)
+                .IsRequired()
+                .HasMaxLength(128);
+            e.Property(x => x.TimestampUtc).HasConversion(UnixMillisConverter);
+            e.HasIndex(x => x.ProjectId);
+            e.HasIndex(x => x.CanonicalRepositoryAddress);
+            e.HasIndex(x => x.TimestampUtc);
+            e.HasIndex(x => x.BatchId);
+            e.HasOne(x => x.Project)
+                .WithMany()
+                .HasForeignKey(x => x.ProjectId)
+                .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        // ProjectOrchestrationTranscriptEntry (durable, geheimnisfreie Session-Verlaufsanzeige)
+        modelBuilder.Entity<ProjectOrchestrationTranscriptEntry>(e =>
+        {
+            e.HasKey(x => x.Id);
+            e.Property(x => x.EntryType)
+                .IsRequired()
+                .HasMaxLength(50);
+            e.Property(x => x.Text)
+                .IsRequired();
+            e.Property(x => x.SessionId)
+                .HasMaxLength(128);
+            e.Property(x => x.TimestampUtc).HasConversion(UnixMillisConverter);
+            e.HasIndex(x => new { x.ProjectId, x.TimestampUtc });
+            e.HasIndex(x => x.BatchId);
+            e.HasOne(x => x.Project)
+                .WithMany()
+                .HasForeignKey(x => x.ProjectId)
+                .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        // ProjectOrchestrationUserPrompt (durable FIFO-Warteschlange für Zwischenprompts)
+        modelBuilder.Entity<ProjectOrchestrationUserPrompt>(e =>
+        {
+            e.HasKey(x => x.Id);
+            e.Property(x => x.PromptText)
+                .IsRequired();
+            e.Property(x => x.Status)
+                .HasConversion<string>()
+                .HasMaxLength(32);
+            e.Property(x => x.CreatedUtc).HasConversion(UnixMillisConverter);
+            e.Property(x => x.StartedUtc).HasConversion(NullableUnixMillisConverter);
+            e.Property(x => x.CompletedUtc).HasConversion(NullableUnixMillisConverter);
+            e.Property(x => x.SessionId)
+                .HasMaxLength(128);
+            e.HasIndex(x => new { x.ProjectId, x.Status, x.CreatedUtc });
+            e.HasOne(x => x.Project)
+                .WithMany()
+                .HasForeignKey(x => x.ProjectId)
+                .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        // OrchestrationMcpToken (nur Hash, niemals Klartext-Token)
+        modelBuilder.Entity<OrchestrationMcpToken>(e =>
+        {
+            e.HasKey(x => x.Id);
+            e.Property(x => x.SessionId)
+                .IsRequired()
+                .HasMaxLength(128);
+            e.Property(x => x.TokenHash)
+                .IsRequired()
+                .HasMaxLength(64);
+            e.Property(x => x.CreatedUtc).HasConversion(UnixMillisConverter);
+            e.Property(x => x.RevokedUtc).HasConversion(NullableUnixMillisConverter);
+            e.HasIndex(x => x.TokenHash).IsUnique();
+            e.HasIndex(x => new { x.ProjectId, x.SessionId, x.RevokedUtc });
+            e.HasOne(x => x.Project)
+                .WithMany()
+                .HasForeignKey(x => x.ProjectId)
+                .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        // OrchestrationMcpIdempotentRequest
+        modelBuilder.Entity<OrchestrationMcpIdempotentRequest>(e =>
+        {
+            e.HasKey(x => x.Id);
+            e.Property(x => x.SessionId)
+                .IsRequired()
+                .HasMaxLength(128);
+            e.Property(x => x.ToolName)
+                .IsRequired()
+                .HasMaxLength(200);
+            e.Property(x => x.RequestId)
+                .IsRequired()
+                .HasMaxLength(128);
+            e.Property(x => x.CanonicalPayload)
+                .IsRequired();
+            e.Property(x => x.ResponseJson)
+                .IsRequired();
+            e.Property(x => x.CreatedUtc).HasConversion(UnixMillisConverter);
+            e.HasIndex(x => new { x.ProjectId, x.SessionId, x.ToolName, x.RequestId }).IsUnique();
+            e.HasOne(x => x.Project)
+                .WithMany()
+                .HasForeignKey(x => x.ProjectId)
+                .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        // OrchestrationMcpConfirmation
+        modelBuilder.Entity<OrchestrationMcpConfirmation>(e =>
+        {
+            e.HasKey(x => x.Id);
+            e.Property(x => x.SessionId)
+                .IsRequired()
+                .HasMaxLength(128);
+            e.Property(x => x.ToolName)
+                .IsRequired()
+                .HasMaxLength(200);
+            e.Property(x => x.ActionPayloadHash)
+                .IsRequired()
+                .HasMaxLength(64);
+            e.Property(x => x.CreatedUtc).HasConversion(UnixMillisConverter);
+            e.Property(x => x.ExpiresUtc).HasConversion(UnixMillisConverter);
+            e.Property(x => x.ConsumedUtc).HasConversion(NullableUnixMillisConverter);
+            e.HasIndex(x => new { x.ProjectId, x.SessionId, x.WorkItemId, x.ExpiresUtc });
+            e.HasOne(x => x.Project)
+                .WithMany()
+                .HasForeignKey(x => x.ProjectId)
+                .OnDelete(DeleteBehavior.Cascade);
         });
 
         PinLegacySchemaNames(modelBuilder);

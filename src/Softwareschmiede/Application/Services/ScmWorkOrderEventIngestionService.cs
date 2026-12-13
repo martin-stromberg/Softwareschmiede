@@ -48,6 +48,18 @@ public sealed class ScmWorkOrderEventIngestionService(
     {
         ArgumentNullException.ThrowIfNull(order);
         var observation = order.Event ?? throw new InvalidOperationException("Der Arbeitsauftrag enthält keine generische SCM-Beobachtung.");
+
+        // Der klassische Ereigniskern verarbeitet ausschließlich die drei ursprünglich
+        // freigegebenen Textkombinationen. Erweiterte oder künftig unbekannte normalisierte
+        // Ereignisarten sind Transportdaten für die smarte Orchestrierung und werden hier
+        // deterministisch als nicht zuständig freigegeben, statt als Fehler retryt oder als
+        // Pull-Request falsch interpretiert zu werden.
+        if (order.EventType is not ("issues.opened" or "issue_comment.created" or "pull_request.opened"))
+        {
+            logger.LogDebug("SCM-Arbeitsauftrag {OrderId} mit nicht klassischem Ereignistyp {EventType} wird freigegeben.", order.OrderId, order.EventType);
+            return ScmWorkOrderIngestionResult.NotApplicable;
+        }
+
         var eventRepository = observation.Reference.Repository;
         var plugin = pluginManager.GetSourceCodeManagementPlugins()
             .FirstOrDefault(x => string.Equals(x.PluginPrefix, eventRepository.ProviderPrefix, StringComparison.OrdinalIgnoreCase));
@@ -86,9 +98,68 @@ public sealed class ScmWorkOrderEventIngestionService(
         if (existingEventId is not null)
             return new ScmWorkOrderIngestionResult(ScmWorkOrderIngestionKind.Offered, existingEventId);
 
+        // Neuverarbeitungsschutz über die smarte Event-/Zustellungsmarke: Ereignisse, die bereits
+        // smart durable aufgenommen wurden, dürfen beim Zurückschalten nicht klassisch erneut
+        // verarbeitet werden (Reconciliation-Überlappungsfall: Der serverseitige Abgleich erzeugt
+        // den klassischen Arbeitsauftrag für einen Zustandsübergang aus der smarten Phase
+        // möglicherweise erst nach dem Rückwechsel). Die Prüfung ist bewusst eine exakte
+        // Ereignisidentität — über den vertraglich pull-kompatiblen EventKey der drei klassischen
+        // Textkombinationen sowie über die Webhook-Zustellungs-Id — und keine reine
+        // Sequenzbereichs-Unterdrückung unterhalb der Strommarke: Ereignisse, die smart
+        // NICHT verarbeitet hat (Absender-Policy-Verwerfung, damals nicht vorhandenes Projekt,
+        // Fehler vor dem durablen Commit), stehen nicht im projektbezogenen Speicher und müssen
+        // klassisch nachverarbeitet werden dürfen. Wie die Kern-Deduplizierung hängt auch diese
+        // Entscheidung nicht von der Verfügbarkeit der Repository-/Referenzauflösung ab.
+        // Zusätzlich zu den noch retentionbehafteten Ereigniszeilen werden die minimalen,
+        // inhaltsfreien Verarbeitungsmarken geprüft; sie überleben die 30-Tage-Retention
+        // und verhindern Doppelverarbeitung auch nach langem Serverrückstau/Reconciliation.
+        var smartEventKeyMatch = await db.ProjectOrchestrationEvents.AsNoTracking()
+            .Where(x => x.EventKey == observation.EventKey)
+            .Select(x => (Guid?)x.Id)
+            .FirstOrDefaultAsync(ct);
+        var retainedEventKeyMatch = await db.ProjectOrchestrationProcessedEventMarkers.AsNoTracking()
+            .Where(x => x.EventKey == observation.EventKey)
+            .Select(x => (Guid?)x.Id)
+            .FirstOrDefaultAsync(ct);
+        var deliveryId = observation.NormalizedEvent?.DeliveryId;
+        var smartDeliveryMatch = string.IsNullOrEmpty(deliveryId)
+            ? null
+            : await db.ProjectOrchestrationEvents.AsNoTracking()
+                .Where(x => x.DeliveryId == deliveryId)
+                .Select(x => (Guid?)x.Id)
+                .FirstOrDefaultAsync(ct);
+        var retainedDeliveryMatch = string.IsNullOrEmpty(deliveryId)
+            ? null
+            : await db.ProjectOrchestrationProcessedEventMarkers.AsNoTracking()
+                .Where(x => x.DeliveryId == deliveryId)
+                .Select(x => (Guid?)x.Id)
+                .FirstOrDefaultAsync(ct);
+        if (smartEventKeyMatch is not null || smartDeliveryMatch is not null
+            || retainedEventKeyMatch is not null || retainedDeliveryMatch is not null)
+        {
+            logger.LogDebug("SCM-Arbeitsauftrag {OrderId} wurde bereits smart verarbeitet (Ereignis {SmartEventId}) und wird klassisch nicht erneut verarbeitet.",
+                order.OrderId, smartEventKeyMatch ?? smartDeliveryMatch ?? retainedEventKeyMatch ?? retainedDeliveryMatch);
+            return new ScmWorkOrderIngestionResult(ScmWorkOrderIngestionKind.Offered, null);
+        }
+
         var accountMode = await settings.GetScmAccountModeAsync(ct);
         var triggerKeyword = await settings.GetScmTriggerKeywordAsync(ct);
         var delayKeyword = await settings.GetScmDelayKeywordAsync(ct);
+        // Keine stille candidates[0]-Willkür: Repositories mit unaufgelöster Mehrfachzuordnung
+        // gelten als nicht eindeutig zugeordnet. Die Aufnahme endet mit einer verständlichen,
+        // redigierten Konfliktdiagnose als Failed (serverseitige Retry-Semantik); nach der
+        // Konfliktauflösung kann eine erneute Zustellung wieder erfolgreich aufgenommen werden.
+        var conflictedCandidates = candidates.Where(x => x.UniquenessConflict).ToList();
+        if (candidates.Count > 1 || conflictedCandidates.Count > 0)
+        {
+            var diagnosis = candidates.Count > 1
+                ? $"Das Repository {eventRepository.Owner}/{eventRepository.Name} ist lokal mehreren Projekten zugeordnet (unaufgelöster Mehrfachzuordnungs-Konflikt) und daher nicht eindeutig zugeordnet. Lösen Sie den Konflikt, indem Sie die Zuordnung in allen bis auf ein Projekt entfernen."
+                : $"Das Repository {eventRepository.Owner}/{eventRepository.Name} ist Teil einer unaufgelösten Mehrfachzuordnung aus einem älteren Datenbestand und daher nicht eindeutig zugeordnet. Lösen Sie den Konflikt in der Projektverwaltung.";
+            logger.LogWarning("SCM-Arbeitsauftrag {OrderId} betrifft ein nicht eindeutig zugeordnetes Repository {Owner}/{Name} und endet als Failed.",
+                order.OrderId, eventRepository.Owner, eventRepository.Name);
+            return new ScmWorkOrderIngestionResult(ScmWorkOrderIngestionKind.Offered, null, diagnosis);
+        }
+
         var localRepository = candidates[0];
         var resolvedRepository = await source.GetEventRepositoryAsync(
             new ScmRepositoryContext(localRepository.Id, plugin.PluginPrefix, localRepository.RepositoryUrl, accountMode), ct);

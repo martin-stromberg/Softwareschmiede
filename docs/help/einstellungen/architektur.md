@@ -10,7 +10,11 @@
 | `SettingsViewModel` | ViewModel (MVVM) | Geschäftslogik; lädt Plugin-Listen, verwaltet Einstellungswerte, validiert und speichert |
 | `IPluginManager` | Service-Interface | Liefert verfügbare SCM- und KI-Plugins zur Laufzeit |
 | `PluginSettingsService` | Service | CRUD-Zugriff auf Plugin-Einstellungswerte im Windows Credential Store |
-| `AppSettingService` | Service | Speichert Anwendungseinstellungen (Standard-Plugins, Design-Modus, etc.) in SQLite |
+| `AppSettingService` | Service | Speichert Anwendungseinstellungen (Standard-Plugins, Design-Modus, Verarbeitungsmodus, etc.) in SQLite |
+| `ScmProcessingModeService` | Service | Einzige produktive Schreibstelle des globalen SCM-Verarbeitungsmodus; sammelt smarte Gate-Verweigerungen, persistiert Watermark/Modus und startet den kontrollierten Orchestrierungsabschluss |
+| `OrchestrationPluginCertificationService` | Service | Fail-closed Prüfung des v1-Orchestrierungskatalogs: ausschließlich native Copilot CLI exakt in Version 1.0.125 |
+| `SmartOrchestrationRuntimeStatus` | Singleton | Thread-sicherer sichtbarer offener Fehlerzustand des smarten Pull-/Verbindungspfads; niemals Modus- oder Fallback-Steuerung |
+| `OrchestrationPromptService` | Service | Persistiert den globalen Orchestrierungs-Prompt als eigene Entität mit bytegenauer 64-KiB-UTF-8-Validierung |
 | `DarkModeService` | Service | Wechselt WPF-Theme zwischen `DarkTheme.xaml` und `LightTheme.xaml` |
 | `WorkingDirectorySettingsService` | Service | Verwaltet das lokale Arbeitsverzeichnis für Repository-Klone |
 | `IPlugin` / `IGitPlugin` / `IKiPlugin` | Interfaces | Abstraktion für alle Plugins; jedes Plugin definiert `GetSettingGroups()` |

@@ -214,19 +214,24 @@ eine serverseitig vergebene eindeutige Id unterscheidbar. Serverintern kann der
 Status-Server aus diesen Daten ein GitHub-App-JWT erzeugen und damit
 Installations-Zugriffstoken bei GitHub beziehen.
 
-Signaturvalidierte Webhooks der freigegebenen Ereignisse `issues.opened`,
-`issue_comment.created` und `pull_request.opened` transformiert der Server in
-das generische SCM-Ereignismodell und puffert sie als persistente SCM-
-Arbeitsaufträge. Die Pufferung ist installationsbezogen dedupliziert und
-funktioniert auch ohne verbundene Softwareschmiede-Instanz.
+Signaturvalidierte Webhooks der 13 logischen GitHub-Ereignistypen transformiert
+der Server in das generische SCM-Ereignismodell und puffert sie als persistente
+SCM-Arbeitsaufträge. Neben den drei klassischen Erstellungs-/Kommentarereignissen
+gehören dazu Zuweisungen, Reviewer-Anforderungen, Schließ-/Wiedereröffnungsereignisse,
+Dependabot-Alerts und handlungsbedürftige Workflow-Run-Abschlüsse. Die Pufferung ist
+installationsbezogen dedupliziert und funktioniert auch ohne verbundene
+Softwareschmiede-Instanz. Rohpayloads werden auf 256 KiB gekappt durable abgelegt;
+der Hash bezieht sich auf die vollständige Originalzustellung.
 
 Die versionierte HTTP-Pull-API `/api/scm/work-orders/v1` ermöglicht es einer
 Softwareschmiede-Instanz mit gültigem Relay-Token, fällige Aufträge günstig
 abzufragen, einen Auftrag atomar mit befristeter Lease zu reservieren, diese
 Lease zu verlängern oder wieder freizugeben und nach der Verarbeitung
-`Completed` oder `Failed` samt Diagnose zurückzumelden. Übertragen werden
-ausschließlich versionierte geteilte Verträge mit dem generischen SCM-
-Ereignismodell — keine GitHub-Rohpayloads.
+`Completed` oder `Failed` samt Diagnose zurückzumelden. Übertragen werden versionierte geteilte Verträge mit dem generischen SCM-
+Ereignismodell; Version 2 enthält normalisierte Ereignisdaten und die gekappte
+Rohpayload, aber keine GitHub-spezifischen serverseitigen Entitäten oder Geheimnisse.
+Clients ohne `eventContractVersion=2` erhalten weiterhin nur die drei klassischen
+Kombinationen.
 
 Die Softwareschmiede enthält diesen Client inzwischen als ergänzenden
 Hintergrunddienst: Bei aktivierter SCM-Ereignisüberwachung und konfigurierter
@@ -235,6 +240,9 @@ ab, reserviert sie atomar mit ihrer persistenten Instanz-ID und überführt die
 generische Beobachtung in denselben lokalen Ereigniskern wie Pull-/Inbox-Ereignisse.
 Aufgabenzuordnung, Trigger-Validierung, Verzögerungsdirektiven, Deduplizierung,
 Zustellung und Outbox bleiben dadurch unverändert die einzige Verarbeitungspipeline.
+Nicht klassisch verarbeitbare erweiterte oder künftige Ereignisarten gibt die App
+deterministisch als nicht zuständig frei; sie sind Transportgrundlage späterer
+Orchestrierung und erzeugen keine Fehler oder falschen Aufgaben.
 Nicht zu einem lokalen aktiven Repository gehörende Aufträge gibt die Instanz wieder
 frei; bei einem Absturz übernimmt der Lease-Ablauf des Servers.
 
@@ -317,9 +325,11 @@ werden vorher gesichert und danach restauriert.
 
 Verworfene oder während eines Serverausfalls verpasste Deliveries werden primär
 über die GitHub-Wiederzustellung nicht quittierter Zustellungen nachgeholt. Ergänzend
-prüft der periodische Installationsabgleich die Erstellungsaktivität der zugeordneten
-Repositories über die GitHub-App-API und zieht fehlende SCM-Arbeitsaufträge
-checkpoint-gestützt sowie dedupliziert nach.
+prüft der periodische Installationsabgleich die Erstellungs- und Zustandsaktivität
+der zugeordneten Repositories über die GitHub-App-API und zieht fehlende
+SCM-Arbeitsaufträge checkpoint-gestützt sowie dedupliziert nach — einschließlich
+später Issue-/PR-Zustandsübergänge, Dependabot-Schließungen und erst spät
+fehlschlagender Workflow-Runs.
 
 Die Softwareschmiede startet ihren Pull-Abgleich unmittelbar beim Anwendungsstart
 und wiederholt ihn anschließend alle 60 Sekunden. Jeder Lauf nimmt den sichtbaren

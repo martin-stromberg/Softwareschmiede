@@ -1,5 +1,7 @@
 using System.Diagnostics;
+using System.Globalization;
 using FluentAssertions;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
@@ -9,6 +11,7 @@ using Softwareschmiede.App.Views;
 using Softwareschmiede.Application.Services;
 using Softwareschmiede.Application.Services.Updates;
 using Softwareschmiede.Domain.Abstractions;
+using Softwareschmiede.Domain.Entities;
 using Softwareschmiede.Domain.Enums;
 using Softwareschmiede.Domain.Interfaces;
 using Softwareschmiede.Domain.ValueObjects;
@@ -56,7 +59,11 @@ public sealed class SettingsViewModelTests : IDisposable
     /// <summary>Dispose.</summary>
     public void Dispose() => _db.Dispose();
 
-    private SettingsViewModel CreateSut() =>
+    private SettingsViewModel CreateSut(
+        ScmProcessingModeService? processingModeService = null,
+        OrchestrationPromptService? orchestrationPromptService = null,
+        IOrchestrationPluginCertificationService? orchestrationPluginCertificationService = null,
+        SmartOrchestrationRuntimeStatus? smartOrchestrationRuntimeStatus = null) =>
         new(
             _settingService,
             _workingDirectoryService,
@@ -73,7 +80,11 @@ public sealed class SettingsViewModelTests : IDisposable
             _credentialStore,
             DatabasePathSettingsTestMocks.CreateConfigurationService(),
             DatabasePathSettingsTestMocks.CreateSwitchService(),
-            Mock.Of<IApplicationRestartService>());
+            Mock.Of<IApplicationRestartService>(),
+            processingModeService: processingModeService,
+            orchestrationPromptService: orchestrationPromptService,
+            orchestrationPluginCertificationService: orchestrationPluginCertificationService,
+            smartOrchestrationRuntimeStatus: smartOrchestrationRuntimeStatus);
 
     private static Mock<IGitPlugin> CreateScmPluginMock(string pluginName, IReadOnlyList<PluginSettingGroup>? groups = null)
     {
@@ -1154,6 +1165,160 @@ public sealed class SettingsViewModelTests : IDisposable
         sut.SelectedBackmergeMode = ScmBackmergeModeOption.ForMode(ScmBackmergeMode.ProjectScoped);
         sut.IsProcessRunsFieldEnabled.Should().BeTrue();
         sut.ProcessRunsStatusText.Should().Be("aktiviert");
+    }
+
+    /// <summary>Altbestand ohne expliziten Modus startet klassisch: klassische Dimensionen sind
+    /// sichtbar, smarte Optionen nicht; die zertifizierte Pluginliste enthält nur Copilot.</summary>
+    [Fact]
+    public async Task ProcessingMode_DefaultLoad_IsClassicAndShowsOnlyCertifiedPlugin()
+    {
+        _pluginManagerMock.Setup(m => m.GetSourceCodeManagementPlugins()).Returns([]);
+        _pluginManagerMock.Setup(m => m.GetDevelopmentAutomationPlugins()).Returns([]);
+        var certification = new Mock<IOrchestrationPluginCertificationService>();
+        certification.Setup(x => x.GetCertifiedPlugins()).Returns([
+            new OrchestrationPluginOption(AppSettingService.DefaultOrchestrationPluginId, "GitHub Copilot CLI", "1.0.125")]);
+        var sut = CreateSut(orchestrationPluginCertificationService: certification.Object);
+
+        await ((AsyncRelayCommand)sut.LoadCommand).ExecuteAsync();
+
+        sut.SelectedProcessingMode.Should().Be(ScmProcessingModeOption.Classic);
+        sut.IsClassicMonitoringSelected.Should().BeTrue();
+        sut.IsSmartOrchestrationSelected.Should().BeFalse();
+        sut.IsTriggerKeywordVisible.Should().BeTrue();
+        sut.IsPromptAppendVisible.Should().BeTrue();
+        sut.IsClassicExecutionOptionsVisible.Should().BeTrue();
+        sut.WorkItemsExecuteStatusText.Should().Be("aktiviert");
+        sut.OrchestrationPluginOptions.Should().ContainSingle(x => x.PluginId == AppSettingService.DefaultOrchestrationPluginId);
+        sut.OrchestrationPluginOptions.Should().NotContain(x => x.Label.StartsWith("Nicht zertifiziert", StringComparison.Ordinal));
+        var expectedMaximum = string.Format(CultureInfo.CurrentCulture, "{0:N0}", 65536);
+        sut.GlobalOrchestrationPromptByteCountText.Should().Contain(expectedMaximum,
+            "die Anzeige formatiert die Byte-Obergrenze in der jeweiligen Laufzeitkultur");
+        sut.IsOrchestrationCompletionVisible.Should().BeFalse();
+    }
+
+    /// <summary>Die Auswahl smart ändert sofort nur die Sichtbarkeit; erst Speichern darf persistieren.</summary>
+    [Fact]
+    public async Task ProcessingMode_SelectingSmart_ChangesVisibilityWithoutPersisting()
+    {
+        _pluginManagerMock.Setup(m => m.GetSourceCodeManagementPlugins()).Returns([]);
+        _pluginManagerMock.Setup(m => m.GetDevelopmentAutomationPlugins()).Returns([]);
+        var sut = CreateSut();
+        await ((AsyncRelayCommand)sut.LoadCommand).ExecuteAsync();
+
+        sut.SelectedProcessingMode = ScmProcessingModeOption.Smart;
+
+        sut.IsSmartOrchestrationSelected.Should().BeTrue();
+        sut.IsClassicMonitoringSelected.Should().BeFalse();
+        sut.IsTriggerKeywordVisible.Should().BeFalse();
+        sut.IsDelayKeywordVisible.Should().BeFalse();
+        sut.IsPromptAppendVisible.Should().BeFalse();
+        sut.IsClassicExecutionOptionsVisible.Should().BeFalse();
+        sut.WorkItemsExecuteStatusText.Should().Be("aktiviert", "die ungespeicherte Auswahl darf den wirksamen Funktionsstatus nicht als smart darstellen");
+        sut.SmartOrchestrationGateText.Should().Contain("Voraussetzungen");
+        (await _settingService.GetScmProcessingModeAsync(TestContext.Current.CancellationToken))
+            .Should().Be(ScmProcessingMode.ClassicMonitoring, "die Auswahl allein darf noch nichts speichern");
+    }
+
+    /// <summary>Bei verweigerter smarter Aktivierung bleibt der wirksame Modus klassisch, alle
+    /// Gründe werden im smarten Gate-Text sichtbar und andere Einstellungen werden nicht halb gespeichert.</summary>
+    [Fact]
+    public async Task SaveAsync_SmartActivationDenied_KeepsClassicModeAndShowsAllReasons()
+    {
+        _pluginManagerMock.Setup(m => m.GetSourceCodeManagementPlugins()).Returns([]);
+        _pluginManagerMock.Setup(m => m.GetDevelopmentAutomationPlugins()).Returns([]);
+        var admin = new Mock<IGitHubAppAdminService>();
+        admin.Setup(x => x.GetStatusAsync(It.IsAny<CancellationToken>())).ReturnsAsync(
+            GitHubAppAdminResult<GitHubAppAdminConnectionsStatus>.Error(GitHubAppAdminErrorKind.ServerUnavailable, "Status-Server nicht erreichbar"));
+        admin.Setup(x => x.GetMigrationDiagnosticsAsync(It.IsAny<CancellationToken>())).ReturnsAsync(
+            GitHubAppAdminResult<GitHubAppAdminMigrationDiagnostics>.Error(GitHubAppAdminErrorKind.ServerUnavailable, "Diagnose nicht erreichbar"));
+        var certification = new Mock<IOrchestrationPluginCertificationService>();
+        certification.Setup(x => x.GetCertifiedPlugins()).Returns([
+            new OrchestrationPluginOption(AppSettingService.DefaultOrchestrationPluginId, "GitHub Copilot CLI", "1.0.125")]);
+        certification.Setup(x => x.ValidateAsync(AppSettingService.DefaultOrchestrationPluginId, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new OrchestrationPluginCertificationResult(false, "Copilot-Version ist nicht zertifiziert"));
+        var modeService = new ScmProcessingModeService(
+            _db,
+            _settingService,
+            admin.Object,
+            certification.Object,
+            sessionManager: null!,
+            TimeProvider.System,
+            NullLogger<ScmProcessingModeService>.Instance);
+        var promptService = new OrchestrationPromptService(_db, NullLogger<OrchestrationPromptService>.Instance);
+        var sut = CreateSut(modeService, promptService, certification.Object);
+        await ((AsyncRelayCommand)sut.LoadCommand).ExecuteAsync();
+        sut.SelectedProcessingMode = ScmProcessingModeOption.Smart;
+        sut.ScmTriggerKeyword = "#nicht-speichern";
+
+        await ((AsyncRelayCommand)sut.SaveCommand).ExecuteAsync();
+
+        sut.ErrorMessage.Should().Contain("Smarte Orchestrierung kann nicht aktiviert werden");
+        sut.SmartOrchestrationGateText.Should().Contain("Status-Server nicht erreichbar");
+        sut.SmartOrchestrationGateText.Should().Contain("Diagnose nicht erreichbar");
+        sut.SmartOrchestrationGateText.Should().Contain("Copilot-Version ist nicht zertifiziert");
+        (await _settingService.GetScmProcessingModeAsync(TestContext.Current.CancellationToken))
+            .Should().Be(ScmProcessingMode.ClassicMonitoring, "verweigerte Aktivierung ändert den wirksamen Modus nicht");
+        (await _settingService.GetSettingAsync(AppSettingService.ScmTriggerKeywordKey, TestContext.Current.CancellationToken))
+            .Should().BeNull("bei Gating-Verweigerung werden andere Einstellungen nicht als halb gespeicherter Dialog übernommen");
+        (await _db.OrchestrationPrompts.CountAsync(TestContext.Current.CancellationToken)).Should().Be(0);
+    }
+
+    /// <summary>Der globale Orchestrierungs-Prompt ist eine eigene persistente Entität mit harter
+    /// 64-KiB-UTF-8-Grenze: Überschreitungen werden verworfen, gültige Texte nicht trunkiert.</summary>
+    [Fact]
+    public async Task SaveAsync_OrchestrationPrompt_EnforcesByteLimitAndPersistsSeparately()
+    {
+        _pluginManagerMock.Setup(m => m.GetSourceCodeManagementPlugins()).Returns([]);
+        _pluginManagerMock.Setup(m => m.GetDevelopmentAutomationPlugins()).Returns([]);
+        var promptService = new OrchestrationPromptService(_db, NullLogger<OrchestrationPromptService>.Instance);
+        var sut = CreateSut(orchestrationPromptService: promptService);
+        await ((AsyncRelayCommand)sut.LoadCommand).ExecuteAsync();
+
+        sut.GlobalOrchestrationPrompt = new string('x', OrchestrationPromptValidator.MaximumUtf8Bytes + 1);
+        await ((AsyncRelayCommand)sut.SaveCommand).ExecuteAsync();
+
+        sut.ErrorMessage.Should().Contain("64 KiB");
+        (await _db.OrchestrationPrompts.CountAsync(TestContext.Current.CancellationToken)).Should().Be(0,
+            "ein zu großer Prompt wird vollständig abgelehnt statt trunkiert");
+
+        const string validPrompt = "Projektübergreifend steuern: Kleinste verständliche Einheiten bevorzugen.";
+        sut.GlobalOrchestrationPrompt = validPrompt;
+        await ((AsyncRelayCommand)sut.SaveCommand).ExecuteAsync();
+
+        sut.ErrorMessage.Should().BeNull();
+        var row = await _db.OrchestrationPrompts.SingleAsync(TestContext.Current.CancellationToken);
+        row.PromptText.Should().Be(validPrompt);
+        (await _db.AppSettings.AnyAsync(x => x.Value != null && x.Value.Contains(validPrompt), TestContext.Current.CancellationToken))
+            .Should().BeFalse("der große Prompt gehört nicht in kleine AppSetting-Werte");
+    }
+
+    /// <summary>Smarter Laufzeitfehler und der persistente Übergangszustand sind in den Einstellungen
+    /// sichtbar; der exakte fachliche Übergangstext lautet „Abschluss findet statt“.</summary>
+    [Fact]
+    public async Task LoadAsync_SmartRuntimeErrorAndCompletionTransition_AreVisible()
+    {
+        _pluginManagerMock.Setup(m => m.GetSourceCodeManagementPlugins()).Returns([]);
+        _pluginManagerMock.Setup(m => m.GetDevelopmentAutomationPlugins()).Returns([]);
+        await _settingService.SetScmProcessingModeAsync(ScmProcessingMode.SmartOrchestration, TestContext.Current.CancellationToken);
+        _db.Projects.Add(new Project
+        {
+            Id = Guid.NewGuid(),
+            Name = "Drain-Projekt",
+            CreatedAt = DateTimeOffset.UtcNow,
+            OrchestrationTransitionState = ProjectOrchestrationTransitionState.Completing,
+        });
+        await _db.SaveChangesAsync(TestContext.Current.CancellationToken);
+        var runtime = new SmartOrchestrationRuntimeStatus();
+        runtime.ReportError("Die smarte Orchestrierung ist aktiv, aber der Server ist nicht erreichbar. Es wird kein klassischer Pull-/Inbox-Fallback aktiviert.", DateTimeOffset.UtcNow);
+        var sut = CreateSut(smartOrchestrationRuntimeStatus: runtime);
+
+        await ((AsyncRelayCommand)sut.LoadCommand).ExecuteAsync();
+
+        sut.IsSmartOrchestrationSelected.Should().BeTrue();
+        sut.WorkItemsExecuteStatusText.Should().Be("aktiviert (smart)");
+        sut.SmartOrchestrationRuntimeErrorText.Should().Contain("kein klassischer Pull-/Inbox-Fallback");
+        sut.OrchestrationTransitionStatusText.Should().Be("Abschluss findet statt");
+        sut.IsOrchestrationCompletionVisible.Should().BeTrue();
     }
 }
 

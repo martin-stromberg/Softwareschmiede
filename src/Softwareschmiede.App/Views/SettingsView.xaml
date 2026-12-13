@@ -199,7 +199,8 @@
                     Visibility="{Binding ErrorMessage, Converter={StaticResource NullOrEmptyToVisibilityConverter}}">
                 <TextBlock AutomationProperties.Name="ErrorMessage"
                            AutomationProperties.HelpText="{Binding ErrorMessage}"
-                           Text="{Binding ErrorMessage}" Foreground="White" />
+                           Text="{Binding ErrorMessage}" Foreground="White"
+                           TextWrapping="Wrap" />
             </Border>
         </StackPanel>
 
@@ -406,7 +407,8 @@
                         <TextBlock Background="Transparent" Foreground="{DynamicResource PrimaryTextBrush}">Automatisierung</TextBlock>
                     </StackPanel>
                 </TabItem.Header>
-                <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
+                              AutomationProperties.Name="SettingsAutomationScrollViewer">
                 <StackPanel Margin="16" MaxWidth="640" HorizontalAlignment="Left">
                     <!-- Aufgaben ausführen -->
                     <Expander AutomationProperties.Name="WorkItemsExecuteExpander"
@@ -426,24 +428,128 @@
                             </StackPanel>
                         </Expander.Header>
                         <StackPanel Margin="0,8,0,0">
+                            <TextBlock Text="Verarbeitungsmodus"
+                                       FontWeight="SemiBold"
+                                       Foreground="{DynamicResource PrimaryTextBrush}"
+                                       Margin="0,0,0,4" />
+                            <ComboBox ItemsSource="{Binding ProcessingModeOptions}"
+                                      SelectedItem="{Binding SelectedProcessingMode, UpdateSourceTrigger=PropertyChanged}"
+                                      AutomationProperties.Name="Verarbeitungsmodus"
+                                      HorizontalAlignment="Stretch"
+                                      Padding="8,6">
+                                <ComboBox.ItemTemplate>
+                                    <DataTemplate>
+                                        <TextBlock Text="{Binding Label}" TextWrapping="Wrap" />
+                                    </DataTemplate>
+                                </ComboBox.ItemTemplate>
+                            </ComboBox>
+                            <TextBlock Text="{Binding ProcessingModeHintText}"
+                                       AutomationProperties.Name="ScmProcessingModeHint"
+                                       AutomationProperties.HelpText="{Binding ProcessingModeHintText}"
+                                       TextWrapping="Wrap"
+                                       Margin="0,4,0,0">
+                                <TextBlock.Style>
+                                    <Style TargetType="TextBlock">
+                                        <Setter Property="Foreground" Value="{DynamicResource SecondaryTextBrush}" />
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding IsProcessingModeWarning}" Value="True">
+                                                <Setter Property="Foreground" Value="{DynamicResource ErrorBrush}" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </TextBlock.Style>
+                            </TextBlock>
+                            <TextBlock Text="{Binding OrchestrationTransitionStatusText}"
+                                       AutomationProperties.Name="OrchestrationTransitionStatus"
+                                       AutomationProperties.HelpText="{Binding OrchestrationTransitionStatusText}"
+                                       Visibility="{Binding IsOrchestrationCompletionVisible, Converter={StaticResource BoolToVisibilityConverter}}"
+                                       Foreground="{DynamicResource WarningBrush}"
+                                       FontWeight="SemiBold"
+                                       TextWrapping="Wrap"
+                                       Margin="0,6,0,0" />
+
+                            <StackPanel AutomationProperties.Name="SmartOrchestrationSettingsArea"
+                                        Visibility="{Binding IsSmartOrchestrationSelected, Converter={StaticResource BoolToVisibilityConverter}}">
+                                <TextBlock Text="Orchestrierungs-Plugin"
+                                           FontWeight="SemiBold"
+                                           Foreground="{DynamicResource PrimaryTextBrush}"
+                                           Margin="0,12,0,4" />
+                                <ComboBox ItemsSource="{Binding OrchestrationPluginOptions}"
+                                          SelectedItem="{Binding SelectedOrchestrationPlugin, UpdateSourceTrigger=PropertyChanged}"
+                                          AutomationProperties.Name="OrchestrationPluginCombo"
+                                          HorizontalAlignment="Stretch"
+                                          Padding="8,6">
+                                    <ComboBox.ItemTemplate>
+                                        <DataTemplate>
+                                            <TextBlock Text="{Binding Label}" TextWrapping="Wrap" />
+                                        </DataTemplate>
+                                    </ComboBox.ItemTemplate>
+                                </ComboBox>
+                                <TextBlock Text="Nur erfolgreich zertifizierte Plugin-Versionen sind zulässig. In dieser Version ist ausschließlich die native GitHub Copilot CLI in der zertifizierten Version freigegeben; npm-/cmd-Shims werden nicht akzeptiert."
+                                           Foreground="{DynamicResource SecondaryTextBrush}"
+                                           TextWrapping="Wrap"
+                                           Margin="0,4,0,0" />
+                                <TextBlock Text="{Binding SmartOrchestrationGateText}"
+                                           AutomationProperties.Name="SmartOrchestrationGateText"
+                                           AutomationProperties.HelpText="{Binding SmartOrchestrationGateText}"
+                                           Foreground="{DynamicResource SecondaryTextBrush}"
+                                           TextWrapping="Wrap"
+                                           Margin="0,8,0,0" />
+                                <TextBlock Text="{Binding SmartOrchestrationRuntimeErrorText}"
+                                           AutomationProperties.Name="SmartOrchestrationRuntimeErrorText"
+                                           AutomationProperties.HelpText="{Binding SmartOrchestrationRuntimeErrorText}"
+                                           Foreground="{DynamicResource ErrorBrush}"
+                                           FontWeight="SemiBold"
+                                           TextWrapping="Wrap"
+                                           Margin="0,8,0,0" />
+                                <TextBlock Text="Globaler Orchestrierungs-Prompt"
+                                           FontWeight="SemiBold"
+                                           Foreground="{DynamicResource PrimaryTextBrush}"
+                                           Margin="0,12,0,4" />
+                                <TextBox Text="{Binding GlobalOrchestrationPrompt, UpdateSourceTrigger=PropertyChanged}"
+                                         AutomationProperties.Name="OrchestrationPromptBox"
+                                         AcceptsReturn="True"
+                                         MinHeight="96"
+                                         MaxHeight="180"
+                                         TextWrapping="Wrap"
+                                         VerticalScrollBarVisibility="Auto"
+                                         Padding="8,6"
+                                         BorderBrush="{DynamicResource BorderBrush}" />
+                                <TextBlock Text="Zusätzliche projektübergreifende Steuerungsanweisung für die Orchestrierung. Maximal 64 KiB UTF-8; der Text wird als eigener persistenter Datensatz gespeichert und niemals trunkiert."
+                                           Foreground="{DynamicResource SecondaryTextBrush}"
+                                           TextWrapping="Wrap"
+                                           Margin="0,4,0,0" />
+                                <TextBlock Text="{Binding GlobalOrchestrationPromptByteCountText}"
+                                           AutomationProperties.Name="OrchestrationPromptByteCount"
+                                           AutomationProperties.HelpText="{Binding GlobalOrchestrationPromptByteCountText}"
+                                           Foreground="{DynamicResource SecondaryTextBrush}"
+                                           TextWrapping="Wrap"
+                                           Margin="0,2,0,0" />
+                            </StackPanel>
+
                             <CheckBox IsChecked="{Binding IsScmMonitoringEnabled, Mode=TwoWay}"
                                       AutomationProperties.Name="IsScmMonitoringEnabled"
                                       Content="Aufgaben automatisch starten"
-                                      Foreground="{DynamicResource PrimaryTextBrush}" />
+                                      Foreground="{DynamicResource PrimaryTextBrush}"
+                                      Margin="0,12,0,0"
+                                      Visibility="{Binding IsClassicExecutionOptionsVisible, Converter={StaticResource BoolToVisibilityConverter}}" />
                             <TextBlock Text="Bei deaktivierter Funktion werden keine SCM-Sources abgefragt und keine Aufgaben automatisch gestartet. Bereits eingegangene Ereignisse bleiben erhalten und können weiterhin manuell geöffnet, geprüft oder abgebrochen werden. Die Änderung wirkt ohne Neustart."
                                        Foreground="{DynamicResource SecondaryTextBrush}"
                                        TextWrapping="Wrap"
-                                       Margin="22,4,0,0" />
+                                       Margin="22,4,0,0"
+                                       Visibility="{Binding IsClassicExecutionOptionsVisible, Converter={StaticResource BoolToVisibilityConverter}}" />
                             <TextBlock Text="Überwachungsmodus"
                                        FontWeight="SemiBold"
                                        Foreground="{DynamicResource PrimaryTextBrush}"
-                                       Margin="0,12,0,4" />
+                                       Margin="0,12,0,4"
+                                       Visibility="{Binding IsClassicMonitoringSelected, Converter={StaticResource BoolToVisibilityConverter}}" />
                             <ComboBox SelectedItem="{Binding SelectedAccountMode, UpdateSourceTrigger=PropertyChanged}"
                                       AutomationProperties.Name="MonitoringMode"
                                       ItemsSource="{Binding AccountModeOptions}"
                                       IsEnabled="{Binding IsMonitoringModeEnabled}"
                                       HorizontalAlignment="Stretch"
-                                      Padding="8,6">
+                                      Padding="8,6"
+                                      Visibility="{Binding IsClassicMonitoringSelected, Converter={StaticResource BoolToVisibilityConverter}}">
                                 <ComboBox.ItemTemplate>
                                     <DataTemplate>
                                         <TextBlock Text="{Binding Label}" TextWrapping="Wrap" />
@@ -453,7 +559,8 @@
                             <TextBlock Text="„Benutzerkonto“ überwacht die registrierten Projekt-Repositories direkt und reagiert auf das Trigger-Keyword. „Separates Konto“ überwacht stattdessen die GitHub-Benachrichtigungen eines separaten Kontos und reagiert auf Erwähnungen (@Kontoname); dafür ist unter Plugins → GitHub → Authentifizierung ein eigener Token mit den Scopes notifications und repo erforderlich."
                                        Foreground="{DynamicResource SecondaryTextBrush}"
                                        TextWrapping="Wrap"
-                                       Margin="0,4,0,0" />
+                                       Margin="0,4,0,0"
+                                       Visibility="{Binding IsClassicMonitoringSelected, Converter={StaticResource BoolToVisibilityConverter}}" />
                             <StackPanel AutomationProperties.Name="TriggerKeywordArea"
                                         Visibility="{Binding IsTriggerKeywordVisible, Converter={StaticResource BoolToVisibilityConverter}}">
                                 <TextBlock Text="Trigger-Keyword"
@@ -484,7 +591,8 @@
                                            TextWrapping="Wrap"
                                            Margin="0,4,0,0" />
                             </StackPanel>
-                            <StackPanel AutomationProperties.Name="MaxParallelExecutionsArea">
+                            <StackPanel AutomationProperties.Name="MaxParallelExecutionsArea"
+                                        Visibility="{Binding IsClassicExecutionOptionsVisible, Converter={StaticResource BoolToVisibilityConverter}}">
                                 <TextBlock Text="Maximale parallele Ausführungen"
                                            FontWeight="SemiBold"
                                            Foreground="{DynamicResource PrimaryTextBrush}"
@@ -914,17 +1022,69 @@
                                            Foreground="{DynamicResource SecondaryTextBrush}"
                                            TextWrapping="Wrap"
                                            Margin="22,4,0,0" />
+                                <TextBlock Text="Ereignis-Migration"
+                                           FontWeight="SemiBold"
+                                           Foreground="{DynamicResource PrimaryTextBrush}"
+                                           Margin="22,12,0,4" />
+                                <TextBlock Text="{Binding GitHubAppMigrationSummaryText}"
+                                           AutomationProperties.Name="GitHubAppMigrationSummary"
+                                           AutomationProperties.HelpText="{Binding GitHubAppMigrationSummaryText}"
+                                           Foreground="{DynamicResource SecondaryTextBrush}"
+                                           TextWrapping="Wrap"
+                                           Margin="22,0,0,0" />
+                                <ItemsControl ItemsSource="{Binding GitHubAppMigrationEventItems}"
+                                              AutomationProperties.Name="GitHubAppMigrationEventList"
+                                              Margin="22,6,0,0">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <Border BorderBrush="{DynamicResource BorderBrush}"
+                                                    BorderThickness="1"
+                                                    CornerRadius="4"
+                                                    Padding="8,5"
+                                                    Margin="0,0,0,4">
+                                                <StackPanel>
+                                                    <TextBlock Text="{Binding StatusText}"
+                                                               TextWrapping="Wrap">
+                                                        <TextBlock.Style>
+                                                            <Style TargetType="TextBlock">
+                                                                <Setter Property="Foreground" Value="{DynamicResource ErrorBrush}" />
+                                                                <Style.Triggers>
+                                                                    <DataTrigger Binding="{Binding CanDeliver}" Value="True">
+                                                                        <Setter Property="Foreground" Value="{DynamicResource SecondaryTextBrush}" />
+                                                                    </DataTrigger>
+                                                                </Style.Triggers>
+                                                            </Style>
+                                                        </TextBlock.Style>
+                                                    </TextBlock>
+                                                    <TextBlock Text="{Binding MissingText}"
+                                                               Foreground="{DynamicResource SecondaryTextBrush}"
+                                                               TextWrapping="Wrap"
+                                                               Margin="0,2,0,0" />
+                                                </StackPanel>
+                                            </Border>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                                <TextBlock Text="{Binding GitHubAppMigrationManualText}"
+                                           AutomationProperties.Name="GitHubAppMigrationManualSteps"
+                                           AutomationProperties.HelpText="{Binding GitHubAppMigrationManualText}"
+                                           Foreground="{DynamicResource SecondaryTextBrush}"
+                                           TextWrapping="Wrap"
+                                           Margin="22,6,0,0"
+                                           Visibility="{Binding IsGitHubAppMigrationManualVisible, Converter={StaticResource BoolToVisibilityConverter}}" />
 
                                 <TextBlock Text="Beobachtungsweg für GitHub-Ereignisse"
                                            FontWeight="SemiBold"
                                            Foreground="{DynamicResource PrimaryTextBrush}"
-                                           Margin="22,16,0,4" />
+                                           Margin="22,16,0,4"
+                                           Visibility="{Binding IsClassicMonitoringSelected, Converter={StaticResource BoolToVisibilityConverter}}" />
                                 <ComboBox ItemsSource="{Binding ObservationModeOptions}"
                                           SelectedItem="{Binding SelectedObservationMode, UpdateSourceTrigger=PropertyChanged}"
                                           AutomationProperties.Name="ScmObservationMode"
                                           HorizontalAlignment="Stretch"
                                           Margin="22,0,0,0"
-                                          Padding="8,6">
+                                          Padding="8,6"
+                                          Visibility="{Binding IsClassicMonitoringSelected, Converter={StaticResource BoolToVisibilityConverter}}">
                                     <ComboBox.ItemTemplate>
                                         <DataTemplate>
                                             <TextBlock Text="{Binding Label}" TextWrapping="Wrap" />
@@ -935,7 +1095,8 @@
                                            AutomationProperties.Name="ScmObservationModeHint"
                                            AutomationProperties.HelpText="{Binding ObservationModeHintText}"
                                            TextWrapping="Wrap"
-                                           Margin="22,4,0,0">
+                                           Margin="22,4,0,0"
+                                           Visibility="{Binding IsClassicMonitoringSelected, Converter={StaticResource BoolToVisibilityConverter}}">
                                     <TextBlock.Style>
                                         <Style TargetType="TextBlock">
                                             <Setter Property="Foreground" Value="{DynamicResource SecondaryTextBrush}" />

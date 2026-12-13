@@ -1,7 +1,9 @@
 using System.Text.Json;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
+using Softwareschmiede.Domain.Enums;
 using Softwareschmiede.Domain.ValueObjects;
+using Softwareschmiede.StatusContracts;
 using Softwareschmiede.StatusServer.Data;
 
 namespace Softwareschmiede.StatusServer.Scm;
@@ -40,12 +42,41 @@ public sealed class ScmWorkOrderStore
     /// <summary>Bildet den installationsbezogenen fachlichen Deduplizierungsschlüssel.</summary>
     /// <param name="providerInstallationKey">Die opaque Installationsidentität.</param>
     /// <param name="eventKey">Der inhalts- und versionsbewusste Ereignisschlüssel.</param>
+    /// <param name="consumerKind">Die Consumer-Art des deduplizierten Transportauftrags.</param>
     /// <returns>Der eindeutige deduplizierende Auftragsschlüssel.</returns>
-    public static string CreateDeduplicationKey(string providerInstallationKey, string eventKey)
+    public static string CreateDeduplicationKey(
+        string providerInstallationKey,
+        string eventKey,
+        ScmWorkOrderConsumerKind consumerKind = ScmWorkOrderConsumerKind.Classic)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(providerInstallationKey);
         ArgumentException.ThrowIfNullOrWhiteSpace(eventKey);
-        return providerInstallationKey.Trim() + "/" + eventKey.Trim();
+        var legacyKey = providerInstallationKey.Trim() + "/" + eventKey.Trim();
+        return consumerKind == ScmWorkOrderConsumerKind.Classic
+            ? legacyKey
+            : "consumer/" + consumerKind.ToString() + "/" + legacyKey;
+    }
+
+    /// <summary>Bildet den stabilen Schlüssel des logischen serverseitigen Ereignisstroms.</summary>
+    /// <param name="consumerKind">Die Consumer-Art des Transportstroms.</param>
+    /// <param name="providerInstallationKey">Die opaque Installationsidentität.</param>
+    /// <param name="observation">Die generische Beobachtung.</param>
+    /// <returns>Der Schlüssel des logischen Transport-Ereignisstroms.</returns>
+    public static string CreateEventStreamKey(
+        ScmWorkOrderConsumerKind consumerKind,
+        string providerInstallationKey,
+        ScmEventObservation observation)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(providerInstallationKey);
+        ArgumentNullException.ThrowIfNull(observation);
+        var repository = observation.Reference.Repository;
+        return string.Join('/', new[]
+        {
+            consumerKind.ToString(),
+            providerInstallationKey.Trim(),
+            repository.Host.ToLowerInvariant(),
+            repository.RepositoryId,
+        }.Select(Uri.EscapeDataString));
     }
 
     /// <summary>Bildet den installationsbezogenen Versionsschlüssel ohne Body-Hash.
@@ -54,14 +85,23 @@ public sealed class ScmWorkOrderStore
     /// Webhook und API-Abgleich nachträglich bearbeitet worden sein kann.</summary>
     /// <param name="providerInstallationKey">Die opaque Installationsidentität.</param>
     /// <param name="observation">Die generische Beobachtung.</param>
+    /// <param name="consumerKind">Die Consumer-Art des deduplizierten Transportauftrags.</param>
     /// <returns>Der eindeutige versionierte Auftragsidentitätsschlüssel ohne Inhaltshash.</returns>
-    public static string CreateEventVersionKey(string providerInstallationKey, ScmEventObservation observation)
+    public static string CreateEventVersionKey(
+        string providerInstallationKey,
+        ScmEventObservation observation,
+        ScmWorkOrderConsumerKind consumerKind = ScmWorkOrderConsumerKind.Classic)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(providerInstallationKey);
         ArgumentNullException.ThrowIfNull(observation);
-        return providerInstallationKey.Trim()
-            + "/" + observation.ContentKey
-            + "/" + observation.Revision.ToUniversalTime().ToString("O", System.Globalization.CultureInfo.InvariantCulture);
+        var versionedIdentity = observation.ContentKind == ScmContentKind.State && observation.NormalizedEvent is not null
+            ? observation.EventKey
+            : observation.ContentKey
+                + "/" + observation.Revision.ToUniversalTime().ToString("O", System.Globalization.CultureInfo.InvariantCulture);
+        var legacyKey = providerInstallationKey.Trim() + "/" + versionedIdentity;
+        return consumerKind == ScmWorkOrderConsumerKind.Classic
+            ? legacyKey
+            : "consumer/" + consumerKind.ToString() + "/" + legacyKey;
     }
 
     /// <summary>Berechnet die gestufte Retry-Verzögerung inklusive begrenztem Jitter.</summary>
@@ -98,6 +138,8 @@ public sealed class ScmWorkOrderStore
             Id = Guid.NewGuid(),
             ScmType = repository.ProviderPrefix,
             ProviderInstallationKey = input.ProviderInstallationKey.Trim(),
+            ConsumerKind = input.ConsumerKind,
+            EventStreamKey = CreateEventStreamKey(input.ConsumerKind, input.ProviderInstallationKey, observation),
             Host = repository.Host,
             RepositoryId = repository.RepositoryId,
             NumericRepositoryId = repository.NumericRepositoryId,
@@ -112,8 +154,8 @@ public sealed class ScmWorkOrderStore
             Status = ScmWorkOrderStatus.Pending,
             EventJson = JsonSerializer.Serialize(observation, JsonOptions),
             EventKey = observation.EventKey,
-            EventVersionKey = CreateEventVersionKey(input.ProviderInstallationKey, observation),
-            DeduplicationKey = CreateDeduplicationKey(input.ProviderInstallationKey, observation.EventKey),
+            EventVersionKey = CreateEventVersionKey(input.ProviderInstallationKey, observation, input.ConsumerKind),
+            DeduplicationKey = CreateDeduplicationKey(input.ProviderInstallationKey, observation.EventKey, input.ConsumerKind),
             SourceDeliveryKey = input.SourceDeliveryKey,
             AttemptCount = 0,
             CreatedUtc = now,
@@ -129,6 +171,49 @@ public sealed class ScmWorkOrderStore
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(deduplicationKey);
         return _db.ScmWorkOrders.AsNoTracking().AnyAsync(o => o.DeduplicationKey == deduplicationKey, cancellationToken);
+    }
+
+    /// <summary>Vergibt atomar die nächste persistente Transportsequenz des Auftragsstroms.
+    /// Die Vergabe nutzt einen einzelnen SQLite-Upsert und beteiligt sich an einer bereits
+    /// geöffneten EF-Transaktion des Kontexts, sodass sie mit der durable Auftragsanlage
+    /// gemeinsam committed oder vollständig zurückgerollt wird.</summary>
+    /// <param name="workOrder">Der noch nicht persistierte Auftrag.</param>
+    /// <param name="cancellationToken">Abbruchtoken.</param>
+    /// <returns>Eine abgeschlossene Aufgabe.</returns>
+    public async Task AssignServerSequenceAsync(ScmWorkOrder workOrder, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(workOrder);
+        ArgumentException.ThrowIfNullOrWhiteSpace(workOrder.EventStreamKey);
+        var sequences = await _db.Database.SqlQuery<long>($"""
+            INSERT INTO "ScmWorkOrderEventStreams" ("StreamKey", "LastSequence")
+            VALUES ({workOrder.EventStreamKey}, 1)
+            ON CONFLICT("StreamKey") DO UPDATE
+            SET "LastSequence" = "LastSequence" + 1
+            RETURNING "LastSequence"
+            """).ToListAsync(cancellationToken).ConfigureAwait(false);
+        if (sequences.Count != 1 || sequences[0] <= 0)
+            throw new InvalidOperationException($"Die serverseitige Sequenz des Ereignisstroms '{workOrder.EventStreamKey}' konnte nicht vergeben werden.");
+        workOrder.ServerSequence = sequences[0];
+    }
+
+    /// <summary>Listet die aktiven Consumer-Arten anhand nicht widerrufener Relay-Tokens.
+    /// Ohne aktives Token bleibt aus Kompatibilitätsgründen ausschließlich der klassische
+    /// Strom aktiv; smarte Aufträge entstehen erst nach expliziter Registrierung eines
+    /// smarten Tokens.</summary>
+    /// <param name="cancellationToken">Abbruchtoken.</param>
+    /// <returns>Die aktiven Consumer-Arten.</returns>
+    public async Task<IReadOnlyList<ScmWorkOrderConsumerKind>> ListEnabledConsumerKindsAsync(
+        CancellationToken cancellationToken = default)
+    {
+        var kinds = await _db.RelayTokens.AsNoTracking()
+            .Where(t => t.RevokedUtc == null)
+            .Select(t => t.ConsumerKind)
+            .Distinct()
+            .ToListAsync(cancellationToken)
+            .ConfigureAwait(false);
+        if (kinds.Count == 0)
+            return [ScmWorkOrderConsumerKind.Classic];
+        return kinds.OrderBy(k => k).ToArray();
     }
 
     /// <summary>Fügt eine SCM-neutrale Auftragseingabe als Pending-Auftrag idempotent hinzu.
@@ -152,16 +237,21 @@ public sealed class ScmWorkOrderStore
             return false;
         }
 
+        await using var transaction = await _db.Database.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
+        await AssignServerSequenceAsync(workOrder, cancellationToken).ConfigureAwait(false);
         _db.ScmWorkOrders.Add(workOrder);
         try
         {
             await _db.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+            await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
             return true;
         }
         catch (DbUpdateException ex) when (IsDuplicateWorkOrderException(ex))
         {
             // Check-then-create kann bei zwei gleichzeitigen Reconciliation-/Webhook-Läufen
             // verlieren. Der Unique-Index entscheidet; der Verlierer ist erfolgreich idempotent.
+            // Die Transaktion wird beim Verlassen zurückgerollt, sodass auch keine Sequenz
+            // für einen nicht persistierten Auftrag durable verbraucht wird.
             _db.Entry(workOrder).State = EntityState.Detached;
             return false;
         }
@@ -180,23 +270,87 @@ public sealed class ScmWorkOrderStore
     public Task<ScmWorkOrder?> GetByIdAsync(Guid id, CancellationToken cancellationToken = default)
         => _db.ScmWorkOrders.AsNoTracking().FirstOrDefaultAsync(o => o.Id == id, cancellationToken);
 
+    /// <summary>Listet die aktuell fälligen, nicht aktiv reservierten Aufträge des ursprünglichen
+    /// Ereignisvertrags in Erstellungsreihenfolge.</summary>
+    /// <param name="maxCount">Die maximale Anzahl zurückgegebener Aufträge.</param>
+    /// <param name="cancellationToken">Abbruchtoken.</param>
+    /// <returns>Die abholbaren Aufträge ohne Änderungsverfolgung.</returns>
+    public Task<IReadOnlyList<ScmWorkOrder>> ListAvailableAsync(
+        int maxCount,
+        CancellationToken cancellationToken)
+        => ListAvailableAsync(maxCount, ScmWorkOrderConsumerKind.Classic, cancellationToken);
+
+    /// <summary>Listet die aktuell fälligen Aufträge einer Consumer-Art.</summary>
+    /// <param name="maxCount">Die maximale Anzahl zurückgegebener Aufträge.</param>
+    /// <param name="consumerKind">Die serverseitig authoritative Consumer-Art.</param>
+    /// <param name="cancellationToken">Abbruchtoken.</param>
+    /// <returns>Die abholbaren Aufträge ohne Änderungsverfolgung.</returns>
+    public Task<IReadOnlyList<ScmWorkOrder>> ListAvailableAsync(
+        int maxCount,
+        ScmWorkOrderConsumerKind consumerKind = ScmWorkOrderConsumerKind.Classic,
+        CancellationToken cancellationToken = default)
+        => ListAvailableCoreAsync(maxCount, restrictToLegacyEventContract: false, consumerKind, cancellationToken);
+
     /// <summary>Listet die aktuell fälligen, nicht aktiv reservierten Aufträge in Erstellungsreihenfolge.
     /// Die Abfrage nutzt den vorhandenen Status/Fälligkeitsindex und bleibt bei Leerabrufen eine
     /// einzelne begrenzte Indexabfrage ohne weitere Ressourcen.</summary>
     /// <param name="maxCount">Die maximale Anzahl zurückgegebener Aufträge.</param>
+    /// <param name="includeExtendedEventContract">Ob der Aufrufer den erweiterten Ereignisdatenvertrag 2 deklariert.</param>
     /// <param name="cancellationToken">Abbruchtoken.</param>
     /// <returns>Die abholbaren Aufträge ohne Änderungsverfolgung.</returns>
-    public async Task<IReadOnlyList<ScmWorkOrder>> ListAvailableAsync(int maxCount, CancellationToken cancellationToken = default)
+    public Task<IReadOnlyList<ScmWorkOrder>> ListAvailableForEventContractAsync(
+        int maxCount,
+        bool includeExtendedEventContract,
+        CancellationToken cancellationToken)
+        => ListAvailableForEventContractAsync(
+            maxCount,
+            includeExtendedEventContract,
+            ScmWorkOrderConsumerKind.Classic,
+            cancellationToken);
+
+    /// <summary>Listet die aktuell fälligen Aufträge einer Consumer-Art passend zum deklarierten Ereignisvertrag.</summary>
+    /// <param name="maxCount">Die maximale Anzahl zurückgegebener Aufträge.</param>
+    /// <param name="includeExtendedEventContract">Ob der Aufrufer den erweiterten Ereignisdatenvertrag 2 deklariert.</param>
+    /// <param name="consumerKind">Die serverseitig authoritative Consumer-Art.</param>
+    /// <param name="cancellationToken">Abbruchtoken.</param>
+    /// <returns>Die abholbaren Aufträge ohne Änderungsverfolgung.</returns>
+    public Task<IReadOnlyList<ScmWorkOrder>> ListAvailableForEventContractAsync(
+        int maxCount,
+        bool includeExtendedEventContract,
+        ScmWorkOrderConsumerKind consumerKind = ScmWorkOrderConsumerKind.Classic,
+        CancellationToken cancellationToken = default)
+        => ListAvailableCoreAsync(maxCount, restrictToLegacyEventContract: !includeExtendedEventContract, consumerKind, cancellationToken);
+
+    private async Task<IReadOnlyList<ScmWorkOrder>> ListAvailableCoreAsync(
+        int maxCount,
+        bool restrictToLegacyEventContract,
+        ScmWorkOrderConsumerKind consumerKind,
+        CancellationToken cancellationToken)
     {
         if (maxCount <= 0)
             throw new ArgumentOutOfRangeException(nameof(maxCount), "Die maximale Anzahl muss positiv sein.");
 
         var now = _timeProvider.GetUtcNow();
-        return await _db.ScmWorkOrders.AsNoTracking()
+        var query = _db.ScmWorkOrders.AsNoTracking()
+            .Where(o => o.ConsumerKind == consumerKind)
             .Where(o =>
                 (o.Status == ScmWorkOrderStatus.Pending && (o.NextAttemptUtc == null || o.NextAttemptUtc <= now))
-                || (o.Status == ScmWorkOrderStatus.Running && (o.LeaseUntilUtc == null || o.LeaseUntilUtc <= now)))
-            .OrderBy(o => o.CreatedUtc)
+                || (o.Status == ScmWorkOrderStatus.Running && (o.LeaseUntilUtc == null || o.LeaseUntilUtc <= now)));
+        if (restrictToLegacyEventContract)
+        {
+            // Clients ohne deklarierte Vertragsfähigkeit 2 erhalten ausschließlich die drei
+            // ursprünglichen Kombinationen. Dadurch können unbekannte neue Ereignisarten in
+            // einem Mischstand niemals versehentlich als klassische Textbeobachtungen fehlgedeutet
+            // werden; sie bleiben für neuere Clients bzw. die spätere Aufbereitung erhalten.
+            query = query.Where(o =>
+                o.EventType == "issues.opened"
+                || o.EventType == "issue_comment.created"
+                || o.EventType == "pull_request.opened");
+        }
+
+        return await query
+            .OrderBy(o => o.ServerSequence)
+            .ThenBy(o => o.CreatedUtc)
             .Take(maxCount)
             .ToListAsync(cancellationToken)
             .ConfigureAwait(false);
