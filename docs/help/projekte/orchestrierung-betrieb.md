@@ -1,0 +1,65 @@
+← [Zurück zur Übersicht](index.md)
+
+# Betrieb, Grenzen und Aufbewahrung der Projekt-Orchestrierung
+
+Diese Seite ergänzt die [Orchestrierungs-Kachel](orchestrierung-ui.md) um den kontrollierten Lebenszyklus, die verbindlichen Ressourcen- und Schnittstellengrenzen, manuelle Eingriffe und die automatische Datenaufbewahrung. Sie betrifft ausschließlich den Verarbeitungsmodus **Smarte Orchestrierung**; der klassische Verarbeitungsweg bleibt davon unberührt.
+
+## Kontrollierter Lebenszyklus
+
+1. **Aktivierung:** Der smarte Modus wird nur aktiviert, wenn die GitHub-App vollständig eingerichtet und migriert ist, alle Repository-Zuordnungen eindeutig sind und die native Copilot CLI exakt in der zertifizierten Version 1.0.125 verfügbar ist. Bei Verweigerung bleibt der bisherige Modus wirksam.
+2. **Start je Projekt:** Das erste durable aufgenommene Ereignis startet höchstens eine Orchestrierungs-Session je Projekt. Weitere Ereignisse werden zunächst im projektbezogenen Speicher vorgehalten.
+3. **Zustellung:** Ereignisse werden streng in lokaler Sequenzreihenfolge als Batch zugestellt. „Zugestellt" gilt erst nach dem quittierten Ende des Prompt-Turns; vorher geht keine Bestätigung an den Status-Server.
+4. **Recovery:** Nach einem Anwendungsneustart lädt die Anwendung die persistierte Session über `session/load`. Ist sie nicht ladbar, wird kontrolliert eine neue Session mit ausdrücklichem Wiederherstellungs-Prompt aufgebaut. Nicht quittiert zugestellte Ereignisse werden mit Unsicherheits-/Recovery-Hinweis erneut zugestellt; niemals zugestellte Ereignisse bleiben unverändert vorgehalten.
+5. **Fehler ohne Datenverlust:** Serverausfälle, widerrufene Relay-Zugangsdaten, ein entferntes oder nicht mehr zertifizierungsfähiges Copilot-Plugin sowie Kommunikationsfehler des Agenten erzeugen einen sichtbaren Fehlerzustand bzw. Wiederholungen. Sie aktivieren niemals den klassischen Verarbeitungsweg und löschen keine vorgehaltenen Ereignisse.
+6. **Pause:** Eine projektbezogene Pause hält neue Batch- und Zwischenprompt-Zustellungen an. Bereits vorgehaltene Ereignisse und wartende Zwischenprompts bleiben durable erhalten.
+7. **Rückwechsel nach klassisch:** Der klassische Modus und der Resume-Watermark werden zuerst dauerhaft gespeichert. Danach werden bereits laufende bzw. rückgestellte Orchestrierungsarbeiten kontrolliert abgeschlossen. Neue, noch nie zugestellte Pending-Ereignisse werden im Abschluss nicht mehr gestartet und werden durch den Watermark nicht erneut klassisch verarbeitet.
+
+## Manuelle Eingriffe und Verantwortlichkeiten
+
+Die Orchestrierung darf Aufgaben über die kontrollierte MCP-Schnittstelle starten, pausieren, fortführen, beenden und abschließen. Dieselben koordinierten Services stehen auch der Oberfläche zur Verfügung. Daher bleiben folgende manuelle Eingriffe möglich:
+
+- eine Aufgabe in der Aufgabenansicht pausieren oder deren Pause aufheben,
+- eine laufende Aufgabe kontrolliert beenden,
+- eine Aufgabe manuell abschließen,
+- eine Aufgabe löschen,
+- einen Repository-Konflikt in der Projektdetailansicht auflösen,
+- eine projektbezogene Pause in der Orchestrierungs-Kachel starten oder beenden,
+- einen Zwischenprompt an die laufende Orchestrierungs-Session senden.
+
+Gegenseitige Sperrungen werden eindeutig gemeldet: Offene Todos oder laufende Ausführungen blockieren den Abschluss, mutierende Orchestrierungsaufrufe einer pausierten Aufgabe werden mit `PAUSED` abgelehnt, und sicherheitsrelevante Eingriffe benötigen eine einmalige, zeitlich begrenzte Bestätigung. Die Orchestrierung umgeht diese Regeln nicht.
+
+## Verbindliche Grenzen
+
+| Bereich | Grenze/Verhalten |
+|---|---|
+| Globaler und projektbezogener Orchestrierungs-Prompt | höchstens 64 KiB UTF-8; Überschreitung wird verständlich abgelehnt, niemals trunkiert |
+| Zwischenprompt an eine Session | höchstens 64 KiB UTF-8, nicht leer |
+| Rohpayload je Orchestrierungsereignis | durable höchstens 256 KiB UTF-8; bei Trunkierung bleiben Flag und SHA-256 der vollständigen Originalpayload erhalten |
+| Ereignisbatch | höchstens 32 Ereignisse und höchstens 1 MiB summierte normalisierte Payloads |
+| MCP-Werkzeugargumente und -ergebnisse | höchstens 1 MiB; JSON-Tiefe höchstens 16 |
+| MCP-`requestId` | höchstens 128 Zeichen; mutierende Wiederholung mit derselben Kennung ist idempotent, eine abweichende Payload ist ein Idempotenzkonflikt |
+| `list_project_events` und `list_work_items` | standardmäßig 50 Einträge, begrenzt auf 1–100 mit Paging bzw. `includeCompleted` |
+| Bestätigungen | einmalig verwendbar und nach 5 Minuten abgelaufen |
+
+## Automatische Aufbewahrung und Löschung
+
+Die Anwendung führt einen periodischen Orchestrierungs-Retention-Dienst aus. Er startet verzögert nach dem Anwendungsstart, läuft anschließend regelmäßig und protokolliert nur technische Kennungen und Zähler.
+
+| Datenbestand | Aufbewahrung | Was bleibt erhalten? |
+|---|---:|---|
+| Projektbezogene Audit-Einträge | 90 Tage nach Aufzeichnung | keine Verlängerung durch spätere Läufe |
+| Abgeschlossene projektbezogene Orchestrierungsereignisse inklusive Rohpayload | 30 Tage nach Abschluss | ein inhaltsfreier Verarbeitungsmarker mit Projekt-, EventKey-, Delivery-ID-, Serversequenz- und Aufnahmezeitpunkt bleibt als Wiederholungsschutz erhalten |
+| Verwaiste Session-Verzeichnisse (`COPILOT_HOME`, Cache und Arbeitsverzeichnis) | 7 Tage nach letzter Änderung | aktive Hosts und Verzeichnisse eines Projekts mit persistierter `OrchestrationSessionId` werden niemals gelöscht |
+
+Zusätzlich versucht der Session-Host nach einem kontrollierten Abschluss, das nicht mehr benötigte Session-Verzeichnis sofort zu entfernen. Der periodische Dienst ist die robuste Nachräumung für Abstürze oder nicht löschbare Dateien. Inhalte der isolierten Session-Verzeichnisse werden nicht in Anwendungslogs oder Transkripte übernommen.
+
+Auf dem Status-Server werden Endstatus-Arbeitsaufträge weiterhin 30 Tage nach Endzeitpunkt gelöscht. Serverseitige GitHub-Rohpayloads werden nach 30 Tagen nicht mehr vollständig aufbewahrt: Der Löschdienst entfernt nur den Payload-Inhalt; Delivery-ID, technische Metadaten, SHA-256 und Trunkierungsflag bleiben als Deduplizierungs- und Nachweisdaten erhalten.
+
+## Nicht-Ziele und Sicherheitsgrenzen
+
+- Es gibt keinen zusätzlichen Session-zu-Session-Kanal außerhalb der kontrollierten MCP-Schnittstelle.
+- Die Orchestrierung besitzt keinen eigenen Dateisystem-, Terminal-, Netzwerk- oder SCM-Schreibzugriff. Sie nutzt ausschließlich die internen Vertragswerkzeuge.
+- Der klassische Verarbeitungsweg ist kein Fallback des smarten Modus.
+- Die Anwendung besitzt keine eigene Langzeitkomprimierung oder KI-Zusammenfassung als Ersatz für den ACP-Sessionkontext; Kontextkontinuität beruht auf `session/load` bzw. kontrolliertem Neuaufbau.
+- Laufende klassische CLI-Ausführungen werden durch einen Moduswechsel nicht beendet.
+- `check_run` und `check_suite` erzeugen in Version 1 keine normalisierten Orchestrierungsereignisse.

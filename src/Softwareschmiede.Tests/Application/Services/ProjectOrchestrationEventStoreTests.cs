@@ -306,4 +306,35 @@ public sealed class ProjectOrchestrationEventStoreTests : IDisposable
         remaining.Should().HaveCount(1);
         remaining[0].Status.Should().Be(ProjectOrchestrationEventStatus.Pending);
     }
+
+    /// <summary>Die inhaltsfreie Verarbeitungsmarke entsteht atomar mit der durable Aufnahme
+    /// und überlebt die physische Ereignis-Retention als exakter Neuverarbeitungsschutz.</summary>
+    [Fact]
+    public async Task IngestAndRetention_KeepProcessedEventMarkerWithoutPayload()
+    {
+        using var db = CreateContext();
+        var projectId = await AddProjectAsync(db);
+        var sut = new ProjectOrchestrationEventStore(db, NullLogger<ProjectOrchestrationEventStore>.Instance);
+        var input = CreateInput("retention-marker-event", "{\"secret\":\"payload\"}", serverSequence: 42) with
+        {
+            DeliveryId = "delivery-42",
+        };
+
+        await sut.IngestAsync(projectId, input, TestContext.Current.CancellationToken);
+        var (batchId, _) = await sut.CreateDeliveryBatchAsync(projectId, 1, TestContext.Current.CancellationToken);
+        await sut.CompleteBatchAsync(batchId!.Value, ct: TestContext.Current.CancellationToken);
+
+        var removed = await sut.DeleteCompletedBeforeAsync(projectId, DateTimeOffset.UtcNow.AddMinutes(1), TestContext.Current.CancellationToken);
+
+        removed.Should().Be(1);
+        (await db.ProjectOrchestrationEvents.CountAsync(TestContext.Current.CancellationToken)).Should().Be(0,
+            "die payloadtragende Ereigniszeile wird physikalisch entfernt");
+        var marker = await db.ProjectOrchestrationProcessedEventMarkers.SingleAsync(TestContext.Current.CancellationToken);
+        marker.ProjectId.Should().Be(projectId);
+        marker.EventKey.Should().Be("retention-marker-event");
+        marker.DeliveryId.Should().Be("delivery-42");
+        marker.ServerSequence.Should().Be(42);
+        db.Entry(marker).CurrentValues.Properties.Select(x => x.Name).Should().NotContain(x => x.Contains("Payload"),
+            "die retentionfeste Marke darf keine Payload- oder Inhaltsfelder besitzen");
+    }
 }

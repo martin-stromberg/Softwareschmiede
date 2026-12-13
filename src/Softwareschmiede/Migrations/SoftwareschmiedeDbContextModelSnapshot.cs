@@ -15,7 +15,7 @@ partial class SoftwareschmiedeDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261213141534_AddProjectOrchestrationUiState";
+    public override string LastMigrationId => "20261213154732_AddOrchestrationRetentionMarkers";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -999,6 +999,42 @@ partial class SoftwareschmiedeDbContextModelSnapshot : ModelSnapshot
                 b.ToTable("ProjectOrchestrationEvents");
             });
 
+        modelBuilder.Entity("Softwareschmiede.Domain.Entities.ProjectOrchestrationProcessedEventMarker", b =>
+            {
+                b.Property<Guid>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("DeliveryId")
+                    .HasMaxLength(128)
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("EventKey")
+                    .IsRequired()
+                    .HasMaxLength(700)
+                    .HasColumnType("TEXT");
+
+                b.Property<long>("IngestedUtc")
+                    .HasColumnType("INTEGER");
+
+                b.Property<Guid>("ProjectId")
+                    .HasColumnType("TEXT");
+
+                b.Property<long?>("ServerSequence")
+                    .HasColumnType("INTEGER");
+
+                b.HasKey("Id");
+
+                b.HasIndex("DeliveryId");
+
+                b.HasIndex("EventKey");
+
+                b.HasIndex("ProjectId", "EventKey")
+                    .IsUnique();
+
+                b.ToTable("ProjectOrchestrationProcessedEventMarkers");
+            });
+
         modelBuilder.Entity("Softwareschmiede.Domain.Entities.ProjectOrchestrationStreamWatermark", b =>
             {
                 b.Property<Guid>("Id")
@@ -1973,6 +2009,17 @@ partial class SoftwareschmiedeDbContextModelSnapshot : ModelSnapshot
             });
 
         modelBuilder.Entity("Softwareschmiede.Domain.Entities.ProjectOrchestrationEvent", b =>
+            {
+                b.HasOne("Softwareschmiede.Domain.Entities.Project", "Project")
+                    .WithMany()
+                    .HasForeignKey("ProjectId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+
+                b.Navigation("Project");
+            });
+
+        modelBuilder.Entity("Softwareschmiede.Domain.Entities.ProjectOrchestrationProcessedEventMarker", b =>
             {
                 b.HasOne("Softwareschmiede.Domain.Entities.Project", "Project")
                     .WithMany()

@@ -110,6 +110,10 @@ public sealed class SoftwareschmiedeDbContext : DbContext
     /// <summary>Durable monotone Verarbeitungsmarken der serverseitigen smarten Ereignisströme.</summary>
     public DbSet<ProjectOrchestrationStreamWatermark> ProjectOrchestrationStreamWatermarks => Set<ProjectOrchestrationStreamWatermark>();
 
+    /// <summary>Minimale inhaltsfreie Verarbeitungsmarken smart aufgenommener Ereignisse,
+    /// die die fachliche Retention der payloadtragenden Ereigniszeilen überleben.</summary>
+    public DbSet<ProjectOrchestrationProcessedEventMarker> ProjectOrchestrationProcessedEventMarkers => Set<ProjectOrchestrationProcessedEventMarker>();
+
     /// <summary>Projektbezogene Audit-Einträge der Orchestrierung.</summary>
     public DbSet<ProjectOrchestrationAuditEntry> ProjectOrchestrationAuditEntries => Set<ProjectOrchestrationAuditEntry>();
 
@@ -647,6 +651,25 @@ public sealed class SoftwareschmiedeDbContext : DbContext
             e.HasIndex(x => new { x.ProjectId, x.EventKey }).IsUnique();
             e.HasIndex(x => x.BatchId);
             e.HasIndex(x => new { x.ProjectId, x.Status });
+            e.HasOne(x => x.Project)
+                .WithMany()
+                .HasForeignKey(x => x.ProjectId)
+                .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        // ProjectOrchestrationProcessedEventMarker (retentionfeste, inhaltsfreie Dedup-Marke)
+        modelBuilder.Entity<ProjectOrchestrationProcessedEventMarker>(e =>
+        {
+            e.HasKey(x => x.Id);
+            e.Property(x => x.EventKey)
+                .IsRequired()
+                .HasMaxLength(700);
+            e.Property(x => x.DeliveryId)
+                .HasMaxLength(128);
+            e.Property(x => x.IngestedUtc).HasConversion(UnixMillisConverter);
+            e.HasIndex(x => new { x.ProjectId, x.EventKey }).IsUnique();
+            e.HasIndex(x => x.EventKey);
+            e.HasIndex(x => x.DeliveryId);
             e.HasOne(x => x.Project)
                 .WithMany()
                 .HasForeignKey(x => x.ProjectId)

@@ -146,6 +146,24 @@ public sealed class SmartOrchestrationIngestionService(
         var projectId = localRepository.ProjectId;
         var canonicalAddress = localRepository.CanonicalAddress ?? localRepository.RepositoryUrl;
 
+        // Retentionfeste idempotente Transportbestätigung: Nach der 30-Tage-Retention ist die
+        // payloadtragende Ereigniszeile physikalisch entfernt, die minimale inhaltsfreie
+        // Verarbeitungsmarke bleibt jedoch erhalten. Ein sehr später Serverrückstau oder eine
+        // Reconciliation darf dadurch weder eine erneute inhaltliche Aufnahme noch eine erneute
+        // Orchestrierungszustellung auslösen. Policy-Verwerfungen besitzen bewusst keine solche
+        // Marke, weil sie nie smart verarbeitet wurden.
+        var retainedMatch = await db.ProjectOrchestrationProcessedEventMarkers.AsNoTracking()
+            .Where(x => x.EventKey == normalized.EventKey
+                        || (normalized.DeliveryId != null && x.DeliveryId == normalized.DeliveryId))
+            .Select(x => (Guid?)x.Id)
+            .FirstOrDefaultAsync(ct);
+        if (retainedMatch is not null)
+        {
+            logger.LogDebug("Das Ereignis {EventKey} des smarten SCM-Arbeitsauftrags {OrderId} wurde bereits verarbeitet; die Retention-Marke {MarkerId} bestätigt den Transport idempotent.",
+                normalized.EventKey, order.OrderId, retainedMatch);
+            return new SmartIngestionResult(SmartIngestionOutcome.Completed, projectId);
+        }
+
         // Verbindliche Absenderprüfung vor jeder Aufnahme. Die Webhook-Authentizität (HMAC)
         // ist davon getrennt und bleibt dem Server vorbehalten.
         var verificationContext = new OrchestrationSenderVerificationContext(

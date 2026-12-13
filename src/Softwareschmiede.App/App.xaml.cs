@@ -453,6 +453,8 @@ public sealed partial class App : System.Windows.Application
                 sp.GetRequiredService<ILogger<CopilotOrchestrationAgentBackend>>());
         });
         services.AddSingleton<ProjectOrchestrationSessionManager>();
+        services.AddSingleton<OrchestrationRetentionService>();
+        services.AddHostedService(sp => sp.GetRequiredService<OrchestrationRetentionService>());
         services.AddSingleton<ScmSmartWorkOrderPullService>();
         services.AddHostedService(sp => sp.GetRequiredService<ScmSmartWorkOrderPullService>());
         // Ereignisgesteuerter Auslöser der SCM-Startprüfung (freiwerdende Plätze, Pausen).

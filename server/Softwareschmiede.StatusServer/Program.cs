@@ -89,6 +89,8 @@ builder.Services.AddScoped<GitHubAppConnectionService>();
 builder.Services.AddScoped<IGitHubWebhookIngestionService, GitHubWebhookIngestionService>();
 builder.Services.AddScoped<GitHubWebhookEventTransformer>();
 builder.Services.AddScoped<ScmWorkOrderStore>();
+builder.Services.AddScoped<GitHubWebhookDeliveryRetentionService>();
+builder.Services.AddHostedService<GitHubWebhookDeliveryRetentionBackgroundService>();
 builder.Services.AddHostedService<ScmWorkOrderRetentionBackgroundService>();
 builder.Services.AddHttpClient<GitHubAppAuthService>(client =>
 {

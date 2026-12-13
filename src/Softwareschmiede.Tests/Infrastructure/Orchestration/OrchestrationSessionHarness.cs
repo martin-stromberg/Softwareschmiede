@@ -27,6 +27,9 @@ internal sealed class OrchestrationSessionHarness : IAsyncDisposable
     public ProjectOrchestrationSessionManager Manager { get; }
     public Guid ProjectId { get; }
 
+    /// <summary>Der geschützte sessionbezogene COPILOT_HOME-Pfad dieses Projekts im Testharness.</summary>
+    public string SessionRootPath => Path.Combine(_root, ProjectId.ToString("N"));
+
     public OrchestrationSessionHarness()
     {
         var services = new ServiceCollection();

@@ -499,6 +499,28 @@ public sealed class WorkItemServiceTests : IDisposable
         result.Should().BeNull();
     }
 
+    /// <summary>Regression der manuellen Eingriffe im smarten Verarbeitungsmodus: Der globale
+    /// Moduswechsel verändert die bestehenden Aufgabenverwaltungsaktionen nicht — eine Aufgabe
+    /// bleibt manuell abschließbar und eine andere manuell löschbar.</summary>
+    [Fact]
+    public async Task ManualCompleteAndDelete_RemainAvailable_WhenSmartProcessingModeIsSelected()
+    {
+        var settings = new AppSettingService(_db, NullLogger<AppSettingService>.Instance);
+        await settings.SetScmProcessingModeAsync(ScmProcessingMode.SmartOrchestration, TestContext.Current.CancellationToken);
+        var toComplete = await _sut.CreateAsync(_projectId, "Manuell abzuschließen", null, ct: TestContext.Current.CancellationToken);
+        var toDelete = await _sut.CreateAsync(_projectId, "Manuell zu löschen", null, ct: TestContext.Current.CancellationToken);
+
+        await _sut.CompleteAsync(toComplete.Id, TestContext.Current.CancellationToken);
+        await _sut.DeleteAsync(toDelete.Id, TestContext.Current.CancellationToken);
+
+        var completed = await _sut.GetByIdAsync(toComplete.Id, TestContext.Current.CancellationToken);
+        completed.Should().NotBeNull();
+        completed!.Status.Should().Be(WorkItemStatus.Completed);
+        completed.ExecutionStatus.Should().Be(WorkItemExecutionStatus.Completed);
+        (await _sut.GetByIdAsync(toDelete.Id, TestContext.Current.CancellationToken)).Should().BeNull(
+            "die manuelle Löschung bleibt auch im smarten Verarbeitungsmodus unverändert wirksam");
+    }
+
     /// <summary>SavePromptVorschlagAsync speichert Prompt und Ausführungszeitpunkt.</summary>
     [Fact]
     public async Task SavePromptSuggestionAsync_ShouldPersistPromptAndSchedule_WhenValuesAreProvided()
