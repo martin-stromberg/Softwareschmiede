@@ -12,6 +12,7 @@ using Softwareschmiede.StatusServer.Pages;
 using Softwareschmiede.StatusServer.Relay;
 using Softwareschmiede.StatusServer.Scm;
 using Softwareschmiede.StatusServer.Security;
+using Softwareschmiede.StatusServer.Statistics;
 using Softwareschmiede.StatusServer.Status;
 using Softwareschmiede.StatusServer.Update;
 
@@ -28,17 +29,28 @@ builder.Services.AddSingleton(sp =>
         TimeSpan.FromSeconds(Math.Max(10, options.App.StaleAfterSeconds)));
 });
 builder.Services.AddSingleton<StatusPageComposer>();
-builder.Services.AddHttpClient<GitHubStatusService>((sp, client) =>
+// Der TTL-/ETag-Cache des GitHubStatusService ist bewusst request-übergreifend:
+// Ein typed HttpClient wäre transient und der In-Memory-Cache würde keinen Request
+// überleben (Stale-Fallback und 304-Revalidierung wären in Produktion wirkungslos).
+// Daher Singleton — der Dienst ist dafür thread-sicher ausgelegt (Semaphore-geschützter Cache).
+builder.Services.AddHttpClient("github-status", (sp, client) =>
 {
     var options = sp.GetRequiredService<IOptions<StatusServerOptions>>().Value;
-    client.BaseAddress = new Uri("https://api.github.com/");
+    var apiBaseUrl = string.IsNullOrWhiteSpace(options.GitHub.ApiBaseUrl) ? "https://api.github.com/" : options.GitHub.ApiBaseUrl;
+    client.BaseAddress = new Uri(apiBaseUrl, UriKind.Absolute);
     client.DefaultRequestHeaders.UserAgent.ParseAdd("softwareschmiede-status-server/1.0");
     client.DefaultRequestHeaders.Accept.ParseAdd("application/vnd.github+json");
     client.Timeout = TimeSpan.FromSeconds(20);
-    if (!string.IsNullOrEmpty(options.GitHub.Token))
+    var gitHubToken = GitHubTokenNormalizer.Normalize(options.GitHub.Token);
+    if (gitHubToken is not null)
         client.DefaultRequestHeaders.Authorization =
-            new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", options.GitHub.Token);
+            new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", gitHubToken);
 });
+builder.Services.AddSingleton(sp => new GitHubStatusService(
+    sp.GetRequiredService<IHttpClientFactory>().CreateClient("github-status"),
+    sp.GetRequiredService<IOptions<StatusServerOptions>>(),
+    sp.GetRequiredService<TimeProvider>(),
+    sp.GetRequiredService<ILogger<GitHubStatusService>>()));
 
 // Self-Update über msTools.Updater: Quelle, Orchestrierung und die beiden
 // Bibliotheks-Hintergrunddienste (periodische Prüfung/Download im Zeitfenster,
@@ -59,9 +71,10 @@ builder.Services.AddHttpClient(StatusServerUpdateSourceFactory.HttpClientName, (
     client.BaseAddress = new Uri("https://api.github.com/");
     client.DefaultRequestHeaders.UserAgent.ParseAdd("softwareschmiede-status-server/1.0");
     client.DefaultRequestHeaders.Accept.ParseAdd("application/vnd.github+json");
-    if (!string.IsNullOrEmpty(options.GitHub.Token))
+    var gitHubToken = GitHubTokenNormalizer.Normalize(options.GitHub.Token);
+    if (gitHubToken is not null)
         client.DefaultRequestHeaders.Authorization =
-            new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", options.GitHub.Token);
+            new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", gitHubToken);
 });
 builder.Services.AddSingleton<StatusServerUpdateSourceFactory>();
 builder.Services.AddSingleton<UpdateStatusMapper>();
@@ -126,6 +139,36 @@ builder.Services.AddHttpClient<GitHubReconciliationApiClient>(client =>
     client.Timeout = TimeSpan.FromSeconds(30);
 });
 builder.Services.AddHostedService<GitHubAppInstallationSyncBackgroundService>();
+
+// Repositorybezogene Issue-Statistik: Der named Client "github-statistics" trägt
+// bewusst KEIN statisches DefaultRequestHeaders.Authorization — jede Anfrage setzt
+// Authorization explizit pro Credential oder lässt den Header beim anonymen
+// Kandidaten nachweislich leer. ApiBaseUrl ist nur ein interner Test-/Diagnose-Override.
+builder.Services.Configure<RepositoryStatisticsOptions>(
+    builder.Configuration.GetSection(RepositoryStatisticsOptions.SectionName));
+builder.Services.AddHttpClient(GitHubRepositoryStatisticsApiClient.HttpClientName, (sp, client) =>
+{
+    var options = sp.GetRequiredService<IOptions<RepositoryStatisticsOptions>>().Value;
+    var baseUrl = string.IsNullOrWhiteSpace(options.ApiBaseUrl) ? "https://api.github.com/" : options.ApiBaseUrl;
+    client.BaseAddress = new Uri(baseUrl, UriKind.Absolute);
+    client.DefaultRequestHeaders.UserAgent.ParseAdd("softwareschmiede-status-server/1.0");
+    client.DefaultRequestHeaders.Accept.ParseAdd("application/vnd.github+json");
+    client.Timeout = TimeSpan.FromSeconds(30);
+});
+builder.Services.AddSingleton<GitHubInstallationTokenCache>();
+builder.Services.AddSingleton<GitHubRepositoryIdentityResolutionCache>();
+builder.Services.AddScoped<GitHubRepositoryStatisticsApiClient>();
+builder.Services.AddScoped<GitHubStatisticsAccessService>();
+builder.Services.AddScoped<GitHubRepositoryIdentityResolver>();
+builder.Services.AddScoped<RepositoryStatisticsStore>();
+builder.Services.AddScoped<RepositoryCatalogService>();
+builder.Services.AddHostedService<RepositoryCatalogBackgroundService>();
+builder.Services.AddSingleton<RepositoryStatisticsSyncQueue>();
+builder.Services.AddScoped<RepositoryStatisticsSyncRequestService>();
+builder.Services.AddScoped<RepositoryStatisticsSyncRunner>();
+builder.Services.AddHostedService<RepositoryStatisticsSyncBackgroundService>();
+builder.Services.AddScoped<RepositoryStatisticsViewModelFactory>();
+builder.Services.AddSingleton<RepositoryStatisticsPageComposer>();
 
 builder.Services
     .AddIdentity<ApplicationUser, IdentityRole>(options =>
@@ -215,6 +258,7 @@ app.MapAdminEndpoints();
 app.MapGitHubAppAdminEndpoints();
 app.MapGitHubWebhookEndpoints();
 app.MapScmWorkOrderEndpoints();
+app.MapRepositoryStatisticsEndpoints();
 
 app.MapGet("/", async (
     HttpContext httpContext,
@@ -224,13 +268,35 @@ app.MapGet("/", async (
     IOptions<StatusServerOptions> options,
     UserManager<ApplicationUser> userManager,
     IAntiforgery antiforgery,
+    RepositoryCatalogService repositoryCatalog,
+    ILoggerFactory loggerFactory,
     CancellationToken cancellationToken) =>
 {
-    var repositories = await gitHub.GetRepositoryStatusesAsync(cancellationToken).ConfigureAwait(false);
+    var overview = await gitHub.GetRepositoryStatusOverviewAsync(cancellationToken).ConfigureAwait(false);
+    var instances = cache.GetAll();
+
+    // Katalog-Upserts in der geplanten Reihenfolge: konfigurierte/discovered Repositories,
+    // indizierte Systemquellen, dann die aktuellen App-Snapshots. Fehler der kumulativen
+    // Katalogpflege dürfen die Statusseite selbst nicht verschlechtern.
+    var catalogLogger = loggerFactory.CreateLogger("Softwareschmiede.StatusServer.Statistics.RepositoryCatalogIngestion");
+    IReadOnlyList<Softwareschmiede.StatusServer.Data.GitHubRepositoryCatalogEntry> catalogEntries = [];
+    try
+    {
+        await repositoryCatalog.UpsertFromStatusRepositoriesAsync(overview.Repositories, cancellationToken).ConfigureAwait(false);
+        await repositoryCatalog.EnsureSystemSourcesAsync(cancellationToken).ConfigureAwait(false);
+        await repositoryCatalog.AnalyzeAppSnapshotsAsync(instances, cancellationToken).ConfigureAwait(false);
+        catalogEntries = await repositoryCatalog.ListEntriesAsync(cancellationToken).ConfigureAwait(false);
+    }
+    catch (Exception ex) when (ex is not OperationCanceledException)
+    {
+        catalogLogger.LogWarning(ex, "Repository-Katalog-Pflege beim Rendern der Statusseite fehlgeschlagen.");
+    }
+
     var user = await EndpointSecurityExtensions
         .BuildUserContextAsync(httpContext, userManager, antiforgery)
         .ConfigureAwait(false);
-    var html = composer.Render(cache.GetAll(), repositories, options.Value.Page.RefreshSeconds, user);
+    var html = composer.Render(instances, overview.Repositories, options.Value.Page.RefreshSeconds, user,
+        overview.Discovery, catalogEntries);
     return Results.Content(html, PageShell.HtmlContentType);
 }).RequireAuthorization(StatusRoles.PageAccessPolicy);
 
@@ -240,12 +306,24 @@ app.MapGet("/status.json", async (
     TimeProvider timeProvider,
     CancellationToken cancellationToken) =>
 {
-    var repositories = await gitHub.GetRepositoryStatusesAsync(cancellationToken).ConfigureAwait(false);
+    var overview = await gitHub.GetRepositoryStatusOverviewAsync(cancellationToken).ConfigureAwait(false);
+    // Bei deaktivierter Discovery exakt die bisherige JSON-Form ohne gitHubDiscovery-Feld.
+    if (overview.Discovery is null)
+    {
+        return Results.Json(new
+        {
+            GeneratedUtc = timeProvider.GetUtcNow(),
+            Instances = cache.GetAll(),
+            GitHub = overview.Repositories,
+        });
+    }
+
     return Results.Json(new
     {
         GeneratedUtc = timeProvider.GetUtcNow(),
         Instances = cache.GetAll(),
-        GitHub = repositories,
+        GitHub = overview.Repositories,
+        GitHubDiscovery = overview.Discovery,
     });
 }).RequireAuthorization(StatusRoles.PageAccessPolicy);
 

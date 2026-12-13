@@ -57,6 +57,11 @@ public class StatusWebApplicationFactory : WebApplicationFactory<Program>
         // Periodischer GitHub-Installationsabgleich: in Tests hermetisch halten —
         // der Hintergrunddienst würde sonst echte GitHub-API-Aufrufe versuchen.
         builder.UseSetting("GitHubInstallationSync:Enabled", "false");
+
+        // Repository-Statistik-Hintergrunddienste in Tests hermetisch halten: der
+        // Sync-Worker und der Katalog-Backfill würden sonst echte GitHub-Aufrufe versuchen.
+        builder.UseSetting("RepositoryStatistics:SyncWorkerEnabled", "false");
+        builder.UseSetting("RepositoryStatistics:CatalogHostedServiceEnabled", "false");
     }
 
     /// <inheritdoc/>

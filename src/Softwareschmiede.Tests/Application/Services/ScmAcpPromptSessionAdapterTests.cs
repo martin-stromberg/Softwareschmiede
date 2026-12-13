@@ -167,17 +167,60 @@ public sealed class ScmAcpPromptSessionAdapterTests
         adapter.CliRecognition.Version.Should().Be(new Version(3000, 11, 0));
     }
 
-    private static AcpSession CreateSession(AcpJsonRpcConnection connection, bool simulator = false)
-        => new(new Process(), connection, "fake-acp-session", simulator ? "SCM_SIMULATOR_PROTOCOL_V1" : "Devin CLI", simulator ? null : "3000.11.0", 1);
+    /// <summary>Die reale Devin-ACP-Implementierung meldet sich derzeit als 'affogato'; diese
+    /// protokollseitige Identität muss ebenfalls als unterstützte Devin-v3000-Achse gelten, damit
+    /// die Sitzung nach Turn-Ende tatsächlich Ready wird und ihren Ausführungsplatz freigibt.</summary>
+    [Fact]
+    public void CliRecognition_FromRealDevinAcpAgentInfo_AffogatoRange()
+    {
+        using var agent = FakeAcpAgent.CreateConnected(out var input, out var output);
+        using var connection = new AcpJsonRpcConnection(input, output, leaveOpen: true);
+        using var session = CreateSession(connection, agentName: "affogato", agentVersion: "3000.17.16");
+        using var adapter = CreateAdapter(session);
+
+        adapter.CliRecognition.State.Should().Be(ScmCliRecognitionState.Supported);
+        adapter.CliRecognition.Version.Should().Be(new Version(3000, 17, 16));
+        adapter.ReadyStatus.Should().Be(ScmPromptReadyStatus.Ready);
+    }
+
+    /// <summary>Endet ein Turn trotz noch unbeantworteter Berechtigungsanfrage, ist diese Anfrage
+    /// protokollisch veraltet: Sie wird als cancelled abgeschlossen und darf die wieder bereite
+    /// Sitzung nicht dauerhaft als Busy blockieren.</summary>
+    [Fact]
+    public async Task PromptEnd_UnansweredPermission_IsCancelledAndDoesNotKeepSessionBusy()
+    {
+        using var agent = FakeAcpAgent.CreateConnected(out var input, out var output);
+        agent.RequestPermission = true;
+        agent.HoldPromptOpen = true;
+        using var connection = new AcpJsonRpcConnection(input, output, leaveOpen: true);
+        using var session = CreateSession(connection, simulator: true);
+        using var adapter = CreateAdapter(session, useSimulator: true);
+        adapter.ConfirmReady(adapter.CliRunId).Should().BeTrue();
+
+        var promptTask = session.SendPromptAsync("Permission-Turn", TestContext.Current.CancellationToken);
+        await WaitUntilAsync(() => session.PendingInteraction is not null);
+        adapter.ReadyStatus.Should().Be(ScmPromptReadyStatus.Busy);
+
+        agent.CompletePrompt();
+        await promptTask.WaitAsync(TimeSpan.FromSeconds(3), TestContext.Current.CancellationToken);
+
+        await WaitUntilAsync(() => adapter.ReadyStatus == ScmPromptReadyStatus.Ready && session.PendingInteraction is null);
+        session.PendingInteractions.Should().BeEmpty();
+        await WaitUntilAsync(() => agent.PermissionOutcomeJson?.Contains("cancelled", StringComparison.Ordinal) == true);
+    }
+
+    private static AcpSession CreateSession(AcpJsonRpcConnection connection, bool simulator = false, string? agentName = null, string? agentVersion = null)
+        => new(new Process(), connection, "fake-acp-session", agentName ?? (simulator ? "SCM_SIMULATOR_PROTOCOL_V1" : "Devin CLI"), agentVersion ?? (simulator ? null : "3000.11.0"), 1);
 
     private static ScmAcpPromptSessionAdapter CreateAdapter(IAcpSession session, bool useSimulator = false, string? workdir = null)
         => new(Guid.NewGuid(), Guid.NewGuid(), useSimulator ? "Softwareschmiede.KiSimulator" : "Softwareschmiede.Devin", new AcpSessionSpec
         {
             FileName = "devin",
-            Arguments = "acp --permission-mode accept-edits",
+            Arguments = "acp",
             WorkingDirectory = workdir ?? Path.GetFullPath(AppContext.BaseDirectory),
             PluginName = useSimulator ? "KI-Simulator" : "Devin CLI",
             EnvironmentVariables = CreateEnvironmentVariables(useSimulator),
+            RequestedSessionModeId = useSimulator ? null : "accept-edits",
         }, session, [], () => true);
 
     private static IReadOnlyDictionary<string, string?> CreateEnvironmentVariables(bool useSimulator)

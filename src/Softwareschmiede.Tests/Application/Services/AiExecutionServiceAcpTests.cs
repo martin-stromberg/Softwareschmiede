@@ -1,15 +1,18 @@
 using System.Diagnostics;
 using FluentAssertions;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Softwareschmiede.Application.Services;
 using Softwareschmiede.Domain.Abstractions;
+using Softwareschmiede.Domain.Entities;
 using Softwareschmiede.Domain.Enums;
 using Softwareschmiede.Domain.Interfaces;
 using Softwareschmiede.Domain.ValueObjects;
 using Softwareschmiede.Infrastructure.Acp;
+using Softwareschmiede.Infrastructure.Data;
 using Softwareschmiede.Infrastructure.Terminal;
 using Softwareschmiede.Tests.Helpers;
 
@@ -62,6 +65,36 @@ public sealed class AiExecutionServiceAcpTests
         session.EventLog.Should().Contain(e => e.Kind == AcpSessionEventKind.ToolCall && e.ToolCallId == "tool-1" && e.Status == "completed");
         harness.Service.GetAcpTranscript(workItemId).Should().NotBeNull("der Service muss den Protokollmitschnitt registrieren");
         harness.Service.GetAcpTranscript(workItemId)!.Entries.Should().Contain(e => e.MethodOrType == "session/prompt");
+    }
+
+    /// <summary>Die vergebene ACP-Session-ID wird an der Aufgabe persistiert, damit die Sitzung
+    /// auch nach einem Neustart dieser Anwendung per session/load fortgesetzt werden kann.</summary>
+    [OsInterfaceFact]
+    public async Task StartTerminalSession_AcpMode_PersistsSessionIdOnWorkItem()
+    {
+        using var harness = new Harness();
+        var plugin = new AcpCapableTestPlugin();
+        harness.SetSessionMode(plugin, "ACP");
+        var workItemId = await harness.SeedWorkItemAsync();
+
+        await harness.Service.StartTerminalSessionAsync(workItemId, plugin, AppContext.BaseDirectory, ct: TestContext.Current.CancellationToken);
+
+        await WaitUntilAsync(() => harness.ReadAcpSessionId(workItemId) == "acp-test-session-1");
+    }
+
+    /// <summary>Bei leerem In-Memory-Zwischenspeicher (Anwendungsneustart) wird die an der Aufgabe
+    /// persistierte Session-ID als Fortsetzungs-ID an den Session-Start übergeben.</summary>
+    [OsInterfaceFact]
+    public async Task StartTerminalSession_AcpMode_UsesPersistedSessionIdForResume()
+    {
+        using var harness = new Harness();
+        var plugin = new AcpCapableTestPlugin();
+        harness.SetSessionMode(plugin, "ACP");
+        var workItemId = await harness.SeedWorkItemAsync("persistierte-session");
+
+        await harness.Service.StartTerminalSessionAsync(workItemId, plugin, AppContext.BaseDirectory, ct: TestContext.Current.CancellationToken);
+
+        harness.AcpFactory.LastPreviousSessionId.Should().Be("persistierte-session");
     }
 
     /// <summary>Ein gewählter ACP-Modus ohne SupportsAcp-Capability muss konservativ auf den Konsolenpfad zurückfallen.</summary>
@@ -231,6 +264,7 @@ public sealed class AiExecutionServiceAcpTests
     private sealed class Harness : IDisposable
     {
         private readonly ServiceProvider _provider;
+        private readonly string _dbPath;
         private readonly InMemoryCredentialStore _credentials = new();
         public ThrowingOrDelegatingAcpFactory AcpFactory { get; } = new();
         public AiExecutionService Service { get; }
@@ -241,7 +275,14 @@ public sealed class AiExecutionServiceAcpTests
             services.AddSingleton<ICredentialStore>(_credentials);
             services.AddSingleton<ILogger<PluginSettingsService>>(NullLogger<PluginSettingsService>.Instance);
             services.AddSingleton<PluginSettingsService>();
+            _dbPath = Path.Combine(Path.GetTempPath(), "acp-tests-" + Guid.NewGuid().ToString("N") + ".db");
+            services.AddDbContext<SoftwareschmiedeDbContext>(options =>
+                options.UseSqlite($"Data Source={_dbPath}"));
             _provider = services.BuildServiceProvider();
+            using (var scope = _provider.CreateScope())
+            {
+                scope.ServiceProvider.GetRequiredService<SoftwareschmiedeDbContext>().Database.EnsureCreated();
+            }
             Service = new AiExecutionService(
                 NullLogger<AiExecutionService>.Instance,
                 NullLoggerFactory.Instance,
@@ -258,10 +299,45 @@ public sealed class AiExecutionServiceAcpTests
             _provider.GetRequiredService<PluginSettingsService>().SetValue(plugin, field, value);
         }
 
+        public async Task<Guid> SeedWorkItemAsync(string? acpSessionId = null)
+        {
+            var workItemId = Guid.NewGuid();
+            using var scope = _provider.CreateScope();
+            var db = scope.ServiceProvider.GetRequiredService<SoftwareschmiedeDbContext>();
+            var projectId = Guid.NewGuid();
+            db.Projects.Add(new Project
+            {
+                Id = projectId,
+                Name = "ACP-Testprojekt",
+                Status = ProjectStatus.Active,
+                CreatedAt = DateTimeOffset.UtcNow
+            });
+            db.WorkItems.Add(new WorkItem
+            {
+                Id = workItemId,
+                ProjectId = projectId,
+                Title = "ACP-Testaufgabe",
+                Status = WorkItemStatus.Started,
+                AcpSessionId = acpSessionId
+            });
+            await db.SaveChangesAsync();
+            return workItemId;
+        }
+
+        public string? ReadAcpSessionId(Guid workItemId)
+        {
+            using var scope = _provider.CreateScope();
+            var db = scope.ServiceProvider.GetRequiredService<SoftwareschmiedeDbContext>();
+            return db.WorkItems.Where(x => x.Id == workItemId).Select(x => x.AcpSessionId).FirstOrDefault();
+        }
+
         public void Dispose()
         {
             Service.Dispose();
             _provider.Dispose();
+            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+            if (File.Exists(_dbPath))
+                File.Delete(_dbPath);
         }
     }
 
@@ -270,6 +346,7 @@ public sealed class AiExecutionServiceAcpTests
         private readonly AcpSessionService _inner = new();
         public int StartCallCount { get; private set; }
         public AcpSessionSpec? LastSpec { get; private set; }
+        public string? LastPreviousSessionId { get; private set; }
 
         public Task<AcpSessionStartResult> StartAsync(Guid workItemId, AcpSessionSpec spec,
             AcpTranscriptRecorder? transcriptSink = null, Func<CancellationToken, Task<bool>>? healthCheck = null,
@@ -282,6 +359,7 @@ public sealed class AiExecutionServiceAcpTests
         {
             StartCallCount++;
             LastSpec = spec;
+            LastPreviousSessionId = previousSessionId;
             return _inner.StartAsync(workItemId, spec, previousSessionId, transcriptSink, healthCheck, ct);
         }
     }

@@ -68,9 +68,9 @@ public partial class _20261213031955_ScmConsumerSequences : Migration
                 'Classic/'
                 || replace("ProviderInstallationKey", '/', '%2F')
                 || '/'
-                || lower(json_extract("EventJson", '$.reference.repository.host'))
+                || lower(COALESCE(json_extract("EventJson", '$.reference.repository.host'), "Host"))
                 || '/'
-                || json_extract("EventJson", '$.reference.repository.repositoryId')
+                || COALESCE(json_extract("EventJson", '$.reference.repository.repositoryId'), "RepositoryId")
             WHERE "EventStreamKey" = '';
             WITH ordered AS (
                 SELECT "Id", "EventStreamKey",

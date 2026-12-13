@@ -185,6 +185,8 @@ section h3 { font-size: 13px; font-weight: 600; margin-bottom: 6px; }
 .msg { background: var(--ok-bg); border: 1px solid var(--ok-border); color: var(--ok-fg);
   font-size: 13px; border-radius: 8px; padding: 8px 14px; margin-bottom: 14px; }
 .msg.err { background: var(--err-bg); border-color: var(--err-border); color: var(--err-fg); }
+.msg.info { background: var(--accent-soft-bg); border-color: var(--accent); color: var(--accent-soft-fg); }
+.msg.warn { background: var(--warn-bg); border-color: var(--warn-border); color: var(--warn-fg); }
 form label { display: block; font-size: 13px; font-weight: 600; color: var(--label); margin-bottom: 10px; }
 form input[type="text"], form input[type="password"], form input[type="number"],
 form input[type="time"], form select {
@@ -220,6 +222,10 @@ tr:first-child th { border-top: 0; }
 .chip.err { background: var(--err-bg); color: var(--err-fg); }
 .chip.wait { background: var(--chip-wait-bg); color: var(--chip-wait-fg); }
 a { color: var(--accent); text-decoration: none; }
+/* Aktionsrelevante Inline-Links sind unabhaengig von der Farbe als interaktiv erkennbar
+   (Dark Theme: Linkblau vs. Text hat nur ca. 1,8:1 Kontrast). Dezente Unterstreichung
+   fuer Links in Fliesstext sowie die Statistik-/Kontextlinks der Statistikseite. */
+p a:not(.action-link):not(.btn), a.ext-link, a.stat-link { text-decoration: underline; text-underline-offset: 2px; }
 .token-once { background: var(--warn-bg); border: 1px solid var(--warn-border); color: var(--warn-fg);
   border-radius: 8px; padding: 12px 16px; margin-bottom: 16px; font-size: 13px; }
 .token-once code { display: block; background: var(--surface); border: 1px dashed var(--warn-strong);
@@ -369,12 +375,29 @@ ul.tips li { margin-bottom: 6px; }
     /// der <c>prefers-color-scheme</c>-Media-Query (anonyme Seiten).</param>
     /// <param name="user">Der Benutzerkontext für Navigation und Benutzer-Block;
     /// <c>null</c> rendert die anonyme Variante der Kopfzeile (nur Signet).</param>
+    /// <param name="metaRefreshSeconds">Optionales Meta-Refresh-Intervall in Sekunden
+    /// (JavaScript-freies automatisches Nachladen); <c>null</c> erzeugt keinen Refresh.</param>
+    /// <param name="metaRefreshUrl">Optionales explizites Ziel des Meta-Refreshs. Ohne Angabe
+    /// lädt der Browser die aktuelle URL inklusive Query erneut; mit Angabe kann eine Seite
+    /// gezielt auf ihre kanonische, einmalparameterfreie Adresse zurückkehren.</param>
     public static void BeginPage(StringBuilder sb, string title,
-        ThemePreference theme = ThemePreference.Auto, PageUserContext? user = null)
+        ThemePreference theme = ThemePreference.Auto, PageUserContext? user = null,
+        int? metaRefreshSeconds = null, string? metaRefreshUrl = null)
     {
         sb.Append("<!doctype html><html lang=\"de\" data-theme=\"").Append(ThemeName(theme)).Append("\">");
         sb.Append("<head><meta charset=\"utf-8\">");
         sb.Append("<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">");
+        if (metaRefreshSeconds is { } refreshSeconds && refreshSeconds > 0)
+        {
+            sb.Append("<meta http-equiv=\"refresh\" content=\"").Append(refreshSeconds);
+            if (!string.IsNullOrWhiteSpace(metaRefreshUrl))
+            {
+                sb.Append("; url=").Append(E(metaRefreshUrl));
+            }
+
+            sb.Append("\">");
+        }
+
         sb.Append("<title>").Append(E(title)).Append("</title><style>");
         sb.Append(ThemeCss).Append(Css).Append(NavCss);
         sb.Append("</style></head><body>");
@@ -478,6 +501,28 @@ ul.tips li { margin-bottom: 6px; }
             sb.Append("<div class=\"msg").Append(isError ? " err" : string.Empty)
                 .Append("\">").Append(E(message)).Append("</div>");
         }
+    }
+
+    /// <summary>Rendert eine Statusmeldung mit semantischer Gestaltung.</summary>
+    /// <param name="sb">Der Ausgabepuffer.</param>
+    /// <param name="message">Die Meldung.</param>
+    /// <param name="severity">Die Semantik (<c>success</c>, <c>info</c>, <c>warning</c> oder <c>error</c>).</param>
+    public static void AppendSemanticMessage(StringBuilder sb, string? message, string? severity)
+    {
+        if (string.IsNullOrEmpty(message))
+        {
+            return;
+        }
+
+        var cssClass = severity switch
+        {
+            "error" => " err",
+            "info" => " info",
+            "warning" => " warn",
+            _ => string.Empty,
+        };
+        sb.Append("<div class=\"msg").Append(cssClass)
+            .Append("\">").Append(E(message)).Append("</div>");
     }
 
     /// <summary>Rendert das Antiforgery-Hidden-Feld für ein Formular.</summary>

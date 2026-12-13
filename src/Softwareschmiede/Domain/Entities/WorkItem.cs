@@ -114,6 +114,11 @@ public sealed class WorkItem
     /// oder „Issue #3") — Diagnose-/Protokollwert zu <see cref="ScmCompletionDetectedUtc"/>.</summary>
     public string? ScmCompletionReference { get; set; }
 
+    /// <summary>Zuletzt bekannte ACP-Session-ID dieser Aufgabe. Ermöglicht die Fortsetzung der
+    /// Agentensitzung per <c>session/load</c> auch über einen Neustart dieser Anwendung hinweg;
+    /// <see langword="null"/>, solange die Aufgabe noch keine ACP-Sitzung hatte.</summary>
+    public string? AcpSessionId { get; set; }
+
     /// <summary>Zweck-Markierung der Aufgabe; <see langword="null"/> kennzeichnet eine reguläre
     /// Arbeitsaufgabe. Als Zweck markierte Aufgaben (z. B. <c>"IssueAufbereitung"</c>) werden von der
     /// kanonischen SCM-Ereignisauflösung ausdrücklich ausgeschlossen.</summary>

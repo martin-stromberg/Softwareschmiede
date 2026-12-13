@@ -1739,6 +1739,9 @@ partial class SoftwareschmiedeDbContextModelSnapshot : ModelSnapshot
                     .ValueGeneratedOnAdd()
                     .HasColumnType("TEXT");
 
+                b.Property<string>("AcpSessionId")
+                    .HasColumnType("TEXT");
+
                 b.Property<string>("ActiveRunId")
                     .HasColumnType("TEXT")
                     .HasColumnName("AktiveRunId");

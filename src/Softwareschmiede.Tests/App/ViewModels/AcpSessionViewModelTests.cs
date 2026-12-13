@@ -151,6 +151,22 @@ public sealed class AcpSessionViewModelTests
         viewModel.PromptInput.Should().BeEmpty();
     }
 
+    /// <summary>Der Laufzeitstatus der Session steuert die Arbeitsanzeige: Nur ein aktiver
+    /// Agenten-Turn gilt als arbeitend; Eingabewarten und Turn-Ende blenden die Anzeige wieder aus.</summary>
+    [Fact]
+    public void RuntimeStatus_Running_TogglesAgentWorking()
+    {
+        using var session = new ReplayableFakeAcpSession([]);
+        using var viewModel = new AcpSessionViewModel(session, action => action());
+        viewModel.IsAgentWorking.Should().BeFalse();
+
+        session.SetRuntimeStatus(CliRuntimeStatus.Running);
+        viewModel.IsAgentWorking.Should().BeTrue();
+
+        session.SetRuntimeStatus(CliRuntimeStatus.WaitingForInput);
+        viewModel.IsAgentWorking.Should().BeFalse();
+    }
+
     /// <summary>Das Hydratisierungs-Überlappungsfenster (erst abonnieren, dann EventLog-Snapshot lesen) kann
     /// dieselben Ereignisse doppelt zuspielen. Bereits in eine wachsende Karte eingeschmolzene Chunk-Sequenzen
     /// müssen trotzdem als Duplikat erkannt werden — sonst erscheinen sie als separate Doppelkarten.</summary>
@@ -188,6 +204,98 @@ public sealed class AcpSessionViewModelTests
         condition().Should().BeTrue("der erwartete ViewModel-Zustand muss innerhalb des Zeitlimits erreicht werden");
     }
 
+    /// <summary>Lange oder mehrzeilige Prompts werden zugeklappt mit einzeiliger Vorschau gemappt;
+    /// kurze Prompts bleiben unverändert vollständig sichtbar.</summary>
+    [Fact]
+    public void Map_UserMessage_CollapsibleOnlyWhenLong()
+    {
+        var longText = string.Join('\n', Enumerable.Range(1, 5).Select(i => $"Zeile {i} eines langen Prompts"));
+        using var session = new ReplayableFakeAcpSession(
+        [
+            new AcpSessionEvent { Sequence = 1, Kind = AcpSessionEventKind.UserMessage, Text = "Kurzer Prompt" },
+            new AcpSessionEvent { Sequence = 5, Kind = AcpSessionEventKind.UserMessage, Text = longText },
+        ]);
+        using var viewModel = new AcpSessionViewModel(session, action => action());
+
+        var shortEntry = viewModel.Entries.Single(e => e.Text == "Kurzer Prompt");
+        shortEntry.IsCollapsible.Should().BeFalse("kurze Prompts werden vollständig und ohne Aufklapper dargestellt");
+        shortEntry.CollapsedText.Should().BeNull();
+
+        var longEntry = viewModel.Entries.Single(e => e.Text == longText);
+        longEntry.IsCollapsible.Should().BeTrue("mehrzeilige Prompts starten zugeklappt");
+        longEntry.CollapsedText.Should().NotBeNullOrWhiteSpace();
+        longEntry.CollapsedText.Should().EndWith("…");
+        longEntry.CollapsedText!.Length.Should().BeLessThan(longText.Length);
+        longEntry.CollapsedText.Should().NotContain("\n", "die Vorschau ist eine einzelne Zeile");
+    }
+
+    /// <summary>Auch ein einzeiliger, aber überlanger Prompt wird zugeklappt.</summary>
+    [Fact]
+    public void Map_UserMessage_SingleLineOverThreshold_IsCollapsible()
+    {
+        var longLine = new string('x', 200);
+        using var session = new ReplayableFakeAcpSession(
+        [
+            new AcpSessionEvent { Sequence = 1, Kind = AcpSessionEventKind.UserMessage, Text = longLine },
+        ]);
+        using var viewModel = new AcpSessionViewModel(session, action => action());
+
+        var entry = viewModel.Entries.Single();
+        entry.IsCollapsible.Should().BeTrue();
+        entry.CollapsedText.Should().StartWith(new string('x', 100));
+    }
+
+    /// <summary>Werkzeugaufrufe tragen ihre Ein-Zeilen-Darstellung und das Status-Symbol bereits im Eintrag;
+    /// ein tool_call_update erhält die ursprüngliche Werkzeugzeile und aktualisiert nur das Symbol.</summary>
+    [Fact]
+    public void Map_ToolCall_CompactLineAndStatusGlyph()
+    {
+        using var session = new ReplayableFakeAcpSession(Array.Empty<AcpSessionEvent>());
+        using var viewModel = new AcpSessionViewModel(session, action => action());
+
+        session.FireUpdate(new AcpSessionEvent { Sequence = 1, Kind = AcpSessionEventKind.ToolCall, ToolCallId = "tool-1", Title = "Ran python build.py", Status = "in_progress" });
+        session.FireUpdate(new AcpSessionEvent { Sequence = 2, Kind = AcpSessionEventKind.ToolCall, ToolCallId = "tool-1", Status = "completed" });
+
+        var entry = viewModel.Entries.Should().ContainSingle().Subject;
+        entry.ToolLine.Should().Be("Ran python build.py", "die Werkzeugzeile zeigt den Befehl aus dem Titel");
+        entry.StatusGlyph.Should().Be("\u2713", "abgeschlossene Werkzeuge erhalten das Häkchen-Symbol");
+        entry.StatusAutomationText.Should().Be("Status: abgeschlossen");
+    }
+
+    /// <summary>Mehrzeilige Werkzeugtitel werden auf die erste Zeile komprimiert; ohne Titel
+    /// dient der Inhalt als Zeile.</summary>
+    [Fact]
+    public void Map_ToolCall_ToolLineFallsBackToFirstTextLine()
+    {
+        using var session = new ReplayableFakeAcpSession(
+        [
+            new AcpSessionEvent { Sequence = 1, Kind = AcpSessionEventKind.ToolCall, ToolCallId = "t1", Title = "Zeile1\nZeile2", Status = "running" },
+            new AcpSessionEvent { Sequence = 2, Kind = AcpSessionEventKind.ToolCall, ToolCallId = "t2", Text = "Inhalt ohne Titel", Status = "running" },
+        ]);
+        using var viewModel = new AcpSessionViewModel(session, action => action());
+
+        viewModel.Entries.Single(e => e.ToolCallId == "t1").ToolLine.Should().Be("Zeile1");
+        viewModel.Entries.Single(e => e.ToolCallId == "t2").ToolLine.Should().Be("Inhalt ohne Titel");
+    }
+
+    /// <summary>Status-Symbole: laufend ⟳, abgeschlossen ✓, fehlgeschlagen ✗, abgebrochen ⊘.</summary>
+    [Theory]
+    [InlineData("in_progress", "\u27F3")]
+    [InlineData("pending", "\u27F3")]
+    [InlineData("completed", "\u2713")]
+    [InlineData("failed", "\u2717")]
+    [InlineData("cancelled", "\u2298")]
+    public void Map_ToolCall_StatusGlyphMapping(string status, string expectedGlyph)
+    {
+        using var session = new ReplayableFakeAcpSession(
+        [
+            new AcpSessionEvent { Sequence = 1, Kind = AcpSessionEventKind.ToolCall, ToolCallId = "t1", Title = "Werkzeug", Status = status },
+        ]);
+        using var viewModel = new AcpSessionViewModel(session, action => action());
+
+        viewModel.Entries.Single().StatusGlyph.Should().Be(expectedGlyph);
+    }
+
     /// <summary>Minimale IAcpSession-Implementierung mit frei skriptierbarem Eventlog und manuell
     /// auslösbaren Live-Updates — für Hydratisierungs-/Deduplizierungstests ohne JSON-RPC-Stack.</summary>
     private sealed class ReplayableFakeAcpSession : IAcpSession
@@ -201,7 +309,7 @@ public sealed class AcpSessionViewModelTests
         public string? AgentName => "Devin CLI";
         public string? AgentVersion => "3000.11.0";
         public int ProtocolVersion => 1;
-        public CliRuntimeStatus RuntimeStatus => CliRuntimeStatus.WaitingForInput;
+        public CliRuntimeStatus RuntimeStatus { get; private set; } = CliRuntimeStatus.WaitingForInput;
         public int? ExitCode => null;
         public TerminalSessionFailedEventArgs? Failure => null;
         public IReadOnlyList<AcpSessionEvent> EventLog => _eventLog;
@@ -215,6 +323,12 @@ public sealed class AcpSessionViewModelTests
         public event Action<AcpPendingInteraction>? InteractionRequested;
 
         public void FireUpdate(AcpSessionEvent sessionEvent) => SessionUpdate?.Invoke(sessionEvent);
+
+        public void SetRuntimeStatus(CliRuntimeStatus status)
+        {
+            RuntimeStatus = status;
+            RuntimeStatusChanged?.Invoke(this, new CliRuntimeStatusChangedEventArgs(status));
+        }
 
         public Task WritePromptAsync(string prompt, CancellationToken ct) => Task.CompletedTask;
         public Task SendPromptAsync(string prompt, CancellationToken ct = default) => Task.CompletedTask;

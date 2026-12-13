@@ -497,7 +497,7 @@ public sealed class ScmEventOrchestrator(
             item.Status = ScmIncomingEventStatus.Aufgenommen;
         await db.ScmOutgoingActions.Where(x => x.EventId == eventId && x.Status != "Succeeded")
             .ExecuteUpdateAsync(x => x.SetProperty(p => p.NextAttemptUtc, (long?)null), token);
-        await db.ScmObservationCheckpoints.ExecuteUpdateAsync(x => x.SetProperty(p => p.NextAttemptUtc, (long?)null), token);
+        await ScmObservationCheckpointRetryReset.ResetAsync(db, token);
         return true;
     }, ct);
 

@@ -76,8 +76,33 @@ public partial class End2EndTest
             promptInputBox.Text = string.Empty;
 
             taskDetail.AnswerAcpPermission("Einmal erlauben");
-            taskDetail.WaitForAcpEntryText($"ACP_TEST_DONE: {prompt}");
+            var firstDoneText = $"ACP_TEST_DONE: {prompt}";
+            taskDetail.WaitForAcpEntryText(firstDoneText);
             taskDetail.WaitForAcpEntryText("Status: abgeschlossen");
+            taskDetail.AssertAcpEntryTextSelectableAndCopyable(firstDoneText);
+
+            // Ein langer mehrzeiliger Prompt erscheint als lokales Echo im Verlauf und startet
+            // zugeklappt: erst die einzeilige Vorschau, nach dem Aufklappen der vollständige Text.
+            var longPrompt = string.Join(Environment.NewLine, Enumerable.Range(1, 4).Select(line => $"ACP_TEST_LONGPROMPT_ZEILE{line}"));
+            taskDetail.SendAcpPromptDirect(longPrompt);
+            taskDetail.WaitForAcpEntryText("ACP_TEST_LONGPROMPT_ZEILE1 \u2026");
+            mainWindow.FindFirstDescendant(cf => cf.ByName(longPrompt)).Should().BeNull(
+                "der vollständige lange Prompttext darf im zugeklappten Zustand nicht sichtbar sein");
+            WaitForElement(mainWindow, cf => cf.ByName("Prompt ein-/ausklappen"), Short).ClickInForeground();
+            taskDetail.WaitForAcpEntryText(longPrompt);
+            taskDetail.WaitForAcpPermissionCard();
+            taskDetail.AnswerAcpPermission("Einmal erlauben");
+            taskDetail.WaitForAcpEntryText($"ACP_TEST_DONE: {longPrompt}");
+
+            // Strg+Enter muss denselben Sendepfad auslösen wie der Button. Das kontrollierte
+            // BUSY-Präfix hält den Server-Turn kurz offen, damit die Arbeitsanzeige nicht nur
+            // implementiert, sondern im echten UI-Zustand sichtbar nachgewiesen wird.
+            const string ctrlEnterPrompt = "ACP_TEST_BUSY: StrgEnter";
+            taskDetail.SendAcpPromptWithCtrlEnter(ctrlEnterPrompt);
+            taskDetail.WaitForAcpWorkingIndicator();
+            taskDetail.WaitForAcpPermissionCard();
+            taskDetail.AnswerAcpPermission("Einmal erlauben");
+            taskDetail.WaitForAcpEntryText($"ACP_TEST_DONE: {ctrlEnterPrompt}");
 
             // UI-Neuanbindung: Das neue AcpSessionViewModel muss den vollständigen Verlauf aus dem
             // geordneten Session-Eventlog hydratisieren, auch wenn die Live-Events längst gelaufen sind.

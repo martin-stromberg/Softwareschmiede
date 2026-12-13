@@ -78,15 +78,37 @@ public static class ScmCliAccessEvaluator
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return false; }
     }
 
+    /// <summary>Prüft eine erfasste ACP-Startspec. Ein angeforderter Session-Modus wurde bereits
+    /// erfolgreich über <c>session/set_mode</c> aktiviert, bevor die Session dem SCM-Adapter übergeben wird;
+    /// er ist deshalb Teil des effektiven Startvertrags, auch wenn er kein Prozessargument ist.</summary>
+    public static ScmExchangeAccess EvaluateAcp(string prefix, AcpSessionSpec spec, Guid runId,
+        IReadOnlyList<ScmCliConfigurationFile> files)
+    {
+        var terminalSpec = new TerminalSessionStartSpec
+        {
+            FileName = spec.FileName,
+            Arguments = spec.Arguments,
+            WorkingDirectory = spec.WorkingDirectory,
+            EnvironmentVariables = spec.EnvironmentVariables,
+            PluginName = spec.PluginName,
+            OptionalParameters = spec.OptionalParameters,
+        };
+        return EvaluateCore(prefix, terminalSpec, runId, files, spec.RequestedSessionModeId);
+    }
+
     /// <summary>Prüft Fixture oder erfasste Startdaten; verändert weder Parameter noch Benutzerregeln.</summary>
     public static ScmExchangeAccess Evaluate(string prefix, TerminalSessionStartSpec spec, Guid runId,
         IReadOnlyList<ScmCliConfigurationFile> files)
+        => EvaluateCore(prefix, spec, runId, files, verifiedAcpSessionModeId: null);
+
+    private static ScmExchangeAccess EvaluateCore(string prefix, TerminalSessionStartSpec spec, Guid runId,
+        IReadOnlyList<ScmCliConfigurationFile> files, string? verifiedAcpSessionModeId)
     {
         if (string.IsNullOrWhiteSpace(spec.WorkingDirectory) || !Path.IsPathFullyQualified(spec.WorkingDirectory))
             return new(ScmExchangeAccessStatus.Unknown, "Das tatsächliche CLI-Arbeitsverzeichnis ist nicht bekannt.", string.Empty, runId, string.Empty);
         var workdir = Path.GetFullPath(spec.WorkingDirectory);
         var fingerprint = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(
-            prefix + "\n" + workdir + "\n" + spec.Arguments + "\n" + string.Join("\n", files.Select(file => file.Path + "\n" + file.Content)))));
+            prefix + "\n" + workdir + "\n" + spec.Arguments + "\n" + verifiedAcpSessionModeId + "\n" + string.Join("\n", files.Select(file => file.Path + "\n" + file.Content)))));
         ScmExchangeAccess Result(ScmExchangeAccessStatus status, string reason) => new(status, reason, workdir, runId, fingerprint);
         try
         {
@@ -268,6 +290,8 @@ public static class ScmCliAccessEvaluator
                 spec.EnvironmentVariables.TryGetValue("DEVIN_PERMISSION_MODE", out var envMode) &&
                 !string.IsNullOrWhiteSpace(envMode))
                 mode = envMode;
+            if (!string.IsNullOrWhiteSpace(verifiedAcpSessionModeId))
+                mode = verifiedAcpSessionModeId;
             var supported = prefix switch
             {
                 "Softwareschmiede.Codex" => mode == "workspace-write",

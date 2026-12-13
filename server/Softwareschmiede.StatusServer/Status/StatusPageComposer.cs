@@ -1,8 +1,10 @@
 using System.Net;
 using System.Text;
 using Softwareschmiede.StatusContracts;
+using Softwareschmiede.StatusServer.Data;
 using Softwareschmiede.StatusServer.GitHub;
 using Softwareschmiede.StatusServer.Pages;
+using Softwareschmiede.StatusServer.Statistics;
 
 namespace Softwareschmiede.StatusServer.Status;
 
@@ -29,12 +31,18 @@ public sealed class StatusPageComposer
     /// <param name="gitHub">Die aggregierten GitHub-Repository-Stati.</param>
     /// <param name="refreshSeconds">Das Meta-Refresh-Intervall der Seite.</param>
     /// <param name="user">Der Benutzerkontext für die Navigationszeile (Abmelden, Admin-Links).</param>
+    /// <param name="discovery">Optionaler repository-übergreifender Discovery-Status;
+    /// bei <see langword="null"/> bleibt das HTML unverändert.</param>
+    /// <param name="catalogEntries">Die deduplizierten Repository-Katalogeinträge für den
+    /// kompakten Abschnitt „Repository-Statistiken" und die kontextuellen Statistik-Links.</param>
     /// <returns>Das vollständige HTML-Dokument.</returns>
     public string Render(
         IReadOnlyList<InstanceSnapshotView> instances,
         IReadOnlyList<GitHubRepositoryStatus> gitHub,
         int refreshSeconds,
-        PageUserContext user)
+        PageUserContext user,
+        GitHubRepositoryDiscoveryStatus? discovery = null,
+        IReadOnlyList<GitHubRepositoryCatalogEntry>? catalogEntries = null)
     {
         var now = _timeProvider.GetUtcNow();
         var sb = new StringBuilder(16_000);
@@ -77,12 +85,19 @@ public sealed class StatusPageComposer
 
         if (instances.Count > 0)
         {
-            RenderTasksTable(sb, instances, now, refreshSeconds);
-            RenderScmFeed(sb, instances, now);
+            var catalogLookup = new RepositoryCatalogLookup(catalogEntries);
+            RenderTasksTable(sb, instances, now, refreshSeconds, catalogLookup);
+            RenderScmFeed(sb, instances, now, catalogLookup);
         }
+
+        if (discovery is not null)
+            RenderGitHubDiscovery(sb, discovery, now);
 
         foreach (var repo in gitHub)
             RenderGitHubRepository(sb, repo, now);
+
+        if (catalogEntries is not null)
+            RenderRepositoryCatalog(sb, catalogEntries, now);
 
         sb.Append("<footer class=\"page-foot\"><span>softwareschmiede-status · server-gerendert · read-only</span>")
             .Append("<a class=\"reload\" href=\"\">Seite neu laden</a></footer>");
@@ -157,7 +172,7 @@ public sealed class StatusPageComposer
     }
 
     private static void RenderTasksTable(StringBuilder sb, IReadOnlyList<InstanceSnapshotView> instances,
-        DateTimeOffset now, int refreshSeconds)
+        DateTimeOffset now, int refreshSeconds, RepositoryCatalogLookup catalogLookup)
     {
         var rows = instances
             .SelectMany(i => (i.Snapshot?.WorkItems ?? [])
@@ -179,7 +194,7 @@ public sealed class StatusPageComposer
                 .Append("<th>Instanz</th><th>Repository</th><th>Referenzen</th>")
                 .Append("<th class=\"right\">Letzter Heartbeat</th></tr></thead><tbody>");
             foreach (var (instance, item) in rows)
-                RenderTaskRow(sb, instance, item, now);
+                RenderTaskRow(sb, instance, item, now, catalogLookup);
             sb.Append("</tbody></table>");
 
             var paused = rows.Count(r => r.Item.PausedUntilUtc is { } until && until > now);
@@ -196,7 +211,7 @@ public sealed class StatusPageComposer
     }
 
     private static void RenderTaskRow(StringBuilder sb, InstanceSnapshotView instance,
-        StatusSnapshotWorkItem item, DateTimeOffset now)
+        StatusSnapshotWorkItem item, DateTimeOffset now, RepositoryCatalogLookup catalogLookup)
     {
         sb.Append("<tr").Append(instance.IsStale ? " class=\"dim\"" : string.Empty).Append("><td>");
         if (item.IssueNumber is { } n)
@@ -206,7 +221,15 @@ public sealed class StatusPageComposer
         sb.Append("<td class=\"muted\">").Append(E(SubStatusText(item, now))).Append("</td>");
         sb.Append("<td class=\"muted\">").Append(E(KindPurposeText(item))).Append("</td>");
         sb.Append("<td class=\"muted\">").Append(E(instance.InstanceName ?? ShortId(instance.InstanceId))).Append("</td>");
-        sb.Append("<td class=\"muted\">").Append(E(item.RepositoryName ?? "–")).Append("</td>");
+        sb.Append("<td class=\"muted\">").Append(E(item.RepositoryName ?? "–"));
+        if (ResolveTaskRepositoryEntry(item, catalogLookup) is { } taskRepoEntry)
+        {
+            sb.Append(" <a class=\"stat-link\" href=\"").Append(PageShell.BasePath)
+                .Append("/repositories/").Append(taskRepoEntry.RepositoryId)
+                .Append("/statistics\" title=\"Issue-Statistik des Repositories\">Statistik</a>");
+        }
+
+        sb.Append("</td>");
         sb.Append("<td class=\"refs\">");
         // Fremd-Snapshots können null-Listen liefern — defensiv lesen wie WorkItems/ScmEvents.
         foreach (var pr in item.PullRequests ?? [])
@@ -222,8 +245,47 @@ public sealed class StatusPageComposer
             .Append(FmtAgo(item.LastHeartbeatUtc, now)).Append("</td></tr>");
     }
 
+    /// <summary>Ermittelt den eindeutigen Katalogeintrag einer Aufgabenzeile über die
+    /// Identitäten der Aufgabe: zuerst die <c>IssueUrl</c> (owner/repo aus der GitHub-URL),
+    /// dann die PR-<c>RepositoryId</c> im Format <c>owner/repo</c>, zuletzt ein exakt
+    /// katalogisierter vollständiger Repository-Name. Bare lokale Anzeigenamen werden
+    /// niemals geraten — ohne eindeutige Identität bleibt die Zelle reiner Text.</summary>
+    private static GitHubRepositoryCatalogEntry? ResolveTaskRepositoryEntry(
+        StatusSnapshotWorkItem item, RepositoryCatalogLookup catalogLookup)
+    {
+        if (GitHubRepositoryObservationParser.TryParseFullNameFromUrl(item.IssueUrl) is { } issueFullName
+            && catalogLookup.TryFindByFullName(issueFullName) is { } byIssueUrl)
+        {
+            return byIssueUrl;
+        }
+
+        foreach (var pr in item.PullRequests ?? [])
+        {
+            if (!string.IsNullOrWhiteSpace(pr.RepositoryId)
+                && pr.RepositoryId.Contains('/')
+                && catalogLookup.TryFindByFullName(pr.RepositoryId.Trim()) is { } byPullRequest)
+            {
+                return byPullRequest;
+            }
+
+            // Auch die PR-URL ist eine eindeutige GitHub-Identität.
+            if (GitHubRepositoryObservationParser.TryParseFullNameFromUrl(pr.Url) is { } prFullName
+                && catalogLookup.TryFindByFullName(prFullName) is { } byPrUrl)
+            {
+                return byPrUrl;
+            }
+        }
+
+        if (item.RepositoryName is { } repoName)
+        {
+            return catalogLookup.TryFindByFullName(repoName);
+        }
+
+        return null;
+    }
+
     private static void RenderScmFeed(StringBuilder sb, IReadOnlyList<InstanceSnapshotView> instances,
-        DateTimeOffset now)
+        DateTimeOffset now, RepositoryCatalogLookup catalogLookup)
     {
         var events = instances
             .SelectMany(i => (i.Snapshot?.ScmEvents ?? [])
@@ -253,6 +315,12 @@ public sealed class StatusPageComposer
                 sb.Append("<span class=\"feed-text\">").Append(E(e.Reason ?? "Ereignis")).Append("</span></div>");
                 sb.Append("<div class=\"feed-meta\">");
                 AppendRefChip(sb, reference ?? "Ereignis", e.Url);
+                if (e.Url is { } eventUrl && catalogLookup.TryFindByUrlPrefix(eventUrl) is { } feedRepoEntry)
+                {
+                    sb.Append("<a class=\"stat-link\" href=\"").Append(PageShell.BasePath)
+                        .Append("/repositories/").Append(feedRepoEntry.RepositoryId)
+                        .Append("/statistics\" title=\"Issue-Statistik des Repositories\">Statistik</a>");
+                }
                 sb.Append("<span class=\"inst\">").Append(E(instance.InstanceName ?? ShortId(instance.InstanceId)))
                     .Append("</span>");
                 sb.Append("<span class=\"feed-time\">").Append(FmtAgo(e.ReceivedUtc, now)).Append("</span>");
@@ -280,6 +348,118 @@ public sealed class StatusPageComposer
             : (null, trimmed);
     }
 
+    /// <summary>Rendert den repository-übergreifenden Discovery-Abschnitt — nur bei
+    /// Fehler, Stale-Nutzung, Kappung oder leerem Ergebnis; im störungsfreien Normalfall
+    /// mit erkannten Repositories bleibt die Seite frei von zusätzlichem Noise.</summary>
+    private static void RenderGitHubDiscovery(StringBuilder sb, GitHubRepositoryDiscoveryStatus discovery,
+        DateTimeOffset now)
+    {
+        var hasError = discovery.Error is not null;
+        var isEmpty = discovery.RepositoryCount == 0 && !hasError;
+        if (!hasError && !discovery.UsesStaleData && !discovery.IsTruncated && !isEmpty)
+            return;
+
+        sb.Append("<section><h2>GitHub Repository-Erkennung ")
+            .Append("<span class=\"src gh\">GitHub · ").Append(E(discovery.Mode)).Append("</span></h2>");
+
+        if (hasError)
+        {
+            sb.Append("<div class=\"err-card\"><h3>Die automatische Repository-Erkennung ist fehlgeschlagen</h3><p>")
+                .Append(E(discovery.Error));
+            if (discovery.ErrorUtc is { } errUtc)
+                sb.Append(" (").Append(FmtTime(errUtc, now)).Append(" UTC)");
+            sb.Append("</p><a class=\"reload\" href=\"\">Erneut prüfen</a></div>");
+        }
+
+        if (discovery.UsesStaleData)
+        {
+            sb.Append("<div class=\"card-warn\">Die Erkennungsdaten sind veraltet");
+            if (discovery.FetchedUtc is { } fetched)
+                sb.Append(" — Datenstand ").Append(FmtTime(fetched, now)).Append(" UTC");
+            sb.Append(".</div>");
+        }
+
+        if (discovery.IsTruncated)
+        {
+            sb.Append("<div class=\"card-warn\">Die Erkennung wurde auf ")
+                .Append(discovery.MaxRepositories)
+                .Append(discovery.MaxRepositories == 1
+                    ? " zusätzliches Repository begrenzt"
+                    : " zusätzliche Repositories begrenzt")
+                .Append(" (GitHub:AutoDiscoverMaxRepositories); weitere erkannte Repositories werden nicht angezeigt.</div>");
+        }
+
+        if (isEmpty)
+        {
+            sb.Append("<div class=\"empty\">Die automatische Erkennung hat keine zusätzlichen Repositories gefunden. ")
+                .Append("Filtereinstellungen (Forks, Archive, Sichtbarkeit) können die Erkennungsmenge einschränken.</div>");
+        }
+
+        sb.Append("</section>");
+    }
+
+    /// <summary>Rendert den kompakten Abschnitt „Repository-Statistiken": alle deduplizierten
+    /// Katalog-Repositories mit Anzeigename, historischen Quellen-Chips, „Zuletzt erkannt"
+    /// und numerischem Statistik-Link. Installations-/webhook-/scm-/app-erkannte Repositories
+    /// ohne eigene GitHub-Statussektion erhalten hier ihren Repository-Kontext.</summary>
+    private static void RenderRepositoryCatalog(
+        StringBuilder sb,
+        IReadOnlyList<GitHubRepositoryCatalogEntry> catalogEntries,
+        DateTimeOffset now)
+    {
+        if (catalogEntries.Count == 0)
+        {
+            return;
+        }
+
+        sb.Append("<section><h2>Repository-Statistiken <span class=\"count-chip\">")
+            .Append(catalogEntries.Count).Append(catalogEntries.Count == 1 ? " Repository" : " Repositories")
+            .Append("</span></h2>");
+        sb.Append("<div class=\"gh-card\"><table class=\"stat-catalog\"><thead><tr>")
+            .Append("<th>Repository</th><th>Erkennungsquellen</th><th>Zuletzt erkannt</th><th></th>")
+            .Append("</tr></thead><tbody>");
+        foreach (var entry in catalogEntries.OrderBy(e => e.FullNameNormalized, StringComparer.OrdinalIgnoreCase))
+        {
+            sb.Append("<tr><td>");
+            if (IsSafeHttpUrl(entry.HtmlUrl))
+                sb.Append("<a href=\"").Append(E(entry.HtmlUrl)).Append("\">").Append(E(entry.FullName)).Append("</a>");
+            else
+                sb.Append(E(entry.FullName));
+            sb.Append("</td><td>");
+            foreach (var label in SourceLabels(entry.Sources))
+            {
+                sb.Append("<span class=\"chip\">").Append(E(label)).Append("</span> ");
+            }
+
+            sb.Append("</td><td>").Append(FmtTime(entry.LastSeenUtc, now)).Append(" UTC</td><td>");
+            sb.Append("<a class=\"stat-link\" href=\"").Append(PageShell.BasePath)
+                .Append("/repositories/").Append(entry.RepositoryId).Append("/statistics\">Issue-Statistik</a>");
+            sb.Append("</td></tr>");
+        }
+
+        sb.Append("</tbody></table></div></section>");
+    }
+
+    /// <summary>Lesbare historische Erkennungsquellen eines Katalogeintrags.</summary>
+    internal static IReadOnlyList<string> SourceLabels(int sources)
+    {
+        var labels = new List<string>();
+        var flags = (RepositoryDiscoverySource)sources;
+        if (flags.HasFlag(RepositoryDiscoverySource.Configured))
+            labels.Add("Konfiguration");
+        if (flags.HasFlag(RepositoryDiscoverySource.AutoDiscovered))
+            labels.Add("Auto-Erkennung");
+        if (flags.HasFlag(RepositoryDiscoverySource.AppInstallation))
+            labels.Add("App-Installation");
+        if (flags.HasFlag(RepositoryDiscoverySource.Webhook))
+            labels.Add("Webhook");
+        if (flags.HasFlag(RepositoryDiscoverySource.ScmEvent))
+            labels.Add("SCM-Ereignis");
+        if (flags.HasFlag(RepositoryDiscoverySource.AppSnapshot))
+            labels.Add("App-Snapshot");
+        return labels;
+    }
+
     private static void RenderGitHubRepository(StringBuilder sb, GitHubRepositoryStatus repo, DateTimeOffset now)
     {
         var sourceTag = repo.FetchedUtc is { } f
@@ -294,6 +474,17 @@ public sealed class StatusPageComposer
         sb.Append(" ").Append(sourceTag);
         if (repo.OpenIssuesCount is { } issues)
             sb.Append(" <span class=\"count\">· ").Append(issues).Append(" offene Issues</span>");
+        if (repo.RepositoryId is { } repositoryId && repositoryId > 0)
+        {
+            sb.Append(" <a class=\"stat-link\" href=\"").Append(PageShell.BasePath)
+                .Append("/repositories/").Append(repositoryId).Append("/statistics\">Issue-Statistik</a>");
+        }
+        else
+        {
+            sb.Append(" <span class=\"stat-link-unresolved\" title=\"Die numerische Repository-Id ist noch nicht aufgelöst.\">Issue-Statistik noch nicht verfügbar</span>")
+                .Append(" <span class=\"stat-link-reason\">(numerische Repository-ID wird noch aufgelöst)</span>");
+        }
+
         sb.Append("</h2>");
 
         if (repo.Error is { } error)
@@ -509,6 +700,9 @@ section.inst-section h2 { font-size: 17px; margin-bottom: 12px; }
 .src { font-size: 11px; font-weight: 500; color: var(--src-fg); border-radius: 4px; padding: 1px 7px; }
 .src.gh { background: var(--src-gh); }
 .count { color: var(--muted); font-weight: 500; }
+.stat-link { display: inline-block; padding: 6px 7px; margin: -6px -4px; min-height: 24px; text-decoration: underline; text-underline-offset: 2px; }
+.stat-link-unresolved { color: var(--muted); font-weight: 500; }
+.stat-link-reason { color: var(--muted-faint); font-size: 11.5px; font-weight: 400; }
 .chip { display: inline-block; font-size: 11px; font-weight: 600; padding: 1px 8px; border-radius: 5px; }
 .chip.ref { background: var(--chip-ref-bg); color: var(--chip-ref-fg); }
 a.chip.ref:hover { text-decoration: underline; }
@@ -602,4 +796,50 @@ td a { overflow-wrap: normal; }
   .kv-grid { grid-template-columns: 1fr; }
 }
 """;
+    /// <summary>Eindeutige Zuordnung bekannter Katalog-Repositories für kontextuelle
+    /// Statistik-Links: exakter <c>owner/repo</c>-Vollname (case-insensitiv) sowie
+    /// URL-Präfix der kanonischen Repository-URL. Mehrdeutige oder fehlende Treffer
+    /// erzeugen bewusst keinen Link — nie raten.</summary>
+    private sealed class RepositoryCatalogLookup
+    {
+        private readonly Dictionary<string, GitHubRepositoryCatalogEntry> _byFullName = new(StringComparer.OrdinalIgnoreCase);
+        private readonly List<(string UrlPrefix, GitHubRepositoryCatalogEntry Entry)> _byUrl = [];
+
+        public RepositoryCatalogLookup(IReadOnlyList<GitHubRepositoryCatalogEntry>? entries)
+        {
+            if (entries is null)
+                return;
+
+            foreach (var entry in entries)
+            {
+                if (!string.IsNullOrWhiteSpace(entry.FullNameNormalized))
+                    _byFullName[entry.FullNameNormalized] = entry;
+                if (!string.IsNullOrWhiteSpace(entry.FullName))
+                    _byFullName[entry.FullName] = entry;
+                if (entry.HtmlUrl is { } url && url.StartsWith("https://github.com/", StringComparison.OrdinalIgnoreCase))
+                    _byUrl.Add((url.TrimEnd('/') + "/", entry));
+            }
+
+            // Längste Präfixe zuerst, damit verschachtelte Pfade eindeutig dem
+            // spezifischsten Repository zugeordnet werden.
+            _byUrl.Sort((a, b) => b.UrlPrefix.Length.CompareTo(a.UrlPrefix.Length));
+        }
+
+        public GitHubRepositoryCatalogEntry? TryFindByFullName(string repositoryName)
+        {
+            return _byFullName.GetValueOrDefault(repositoryName.Trim());
+        }
+
+        public GitHubRepositoryCatalogEntry? TryFindByUrlPrefix(string url)
+        {
+            foreach (var (prefix, entry) in _byUrl)
+            {
+                if (url.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+                    return entry;
+            }
+
+            return null;
+        }
+    }
+
 }
