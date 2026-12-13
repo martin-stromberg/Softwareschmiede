@@ -1,0 +1,1278 @@
+using System.Text.Json.Nodes;
+using FluentAssertions;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Time.Testing;
+using Moq;
+using Softwareschmiede.Application.Services;
+using Softwareschmiede.Domain.Entities;
+using Softwareschmiede.Domain.Enums;
+using Softwareschmiede.Domain.Interfaces;
+using Softwareschmiede.Domain.ValueObjects;
+using Softwareschmiede.Infrastructure.Data;
+using Softwareschmiede.Infrastructure.Orchestration.Mcp;
+using Softwareschmiede.Tests.Helpers;
+
+namespace Softwareschmiede.Tests.Application.Services;
+
+/// <summary>Vertrags- und Sicherheitstests des internen MCP-Werkzeugdiensts: Idempotenz,
+/// Bestätigungsschranke, Pause, projektübergreifende Zurückweisung, Nutzlastgrenzen,
+/// serverseitige Audit-Korrelation und Redaktion.</summary>
+public sealed class OrchestrationMcpToolServiceTests
+{
+    private sealed class FakePluginManager : IPluginManager
+    {
+        public List<IGitPlugin> ScmPlugins { get; } = [];
+        public IReadOnlyList<IGitPlugin> GetSourceCodeManagementPlugins() => ScmPlugins;
+        public IReadOnlyList<IAiPlugin> GetDevelopmentAutomationPlugins() => [];
+        public IGitPlugin GetDefaultSourceCodeManagementPlugin() => throw new InvalidOperationException();
+        public IAiPlugin GetDefaultDevelopmentAutomationPlugin() => throw new InvalidOperationException();
+        public IReadOnlyList<IIdePlugin> GetIdePlugins() => [];
+        public IIdePlugin GetDefaultIdePlugin() => throw new InvalidOperationException();
+    }
+
+    private sealed class FakeExecutionGateway : IOrchestrationExecutionGateway
+    {
+        public HashSet<Guid> Running { get; } = [];
+        public List<(Guid WorkItemId, string Prompt)> SentPrompts { get; } = [];
+        public int StopCalls { get; private set; }
+        public int CompleteCalls { get; private set; }
+        public int StartCalls { get; private set; }
+        public bool PromptDeliverySucceeds { get; set; } = true;
+
+        public bool IsRunning(Guid workItemId) => Running.Contains(workItemId);
+        public WorkItemRunStatus? GetLiveRunStatus(Guid workItemId) => Running.Contains(workItemId) ? WorkItemRunStatus.Running : null;
+        public ScheduledPromptInfo? GetScheduledPromptStatus(Guid workItemId) => null;
+        public Task StartOrRestartAsync(WorkItem workItem, GitRepository repository, CancellationToken ct)
+        {
+            StartCalls++;
+            Running.Add(workItem.Id);
+            return Task.CompletedTask;
+        }
+
+        public Task StopCliAsync(Guid workItemId, CancellationToken ct)
+        {
+            StopCalls++;
+            Running.Remove(workItemId);
+            return Task.CompletedTask;
+        }
+
+        public Task CompleteAsync(Guid workItemId, CancellationToken ct)
+        {
+            CompleteCalls++;
+            return Task.CompletedTask;
+        }
+
+        public Task<bool> SendPromptAsync(Guid workItemId, string promptText, CancellationToken ct)
+        {
+            SentPrompts.Add((workItemId, promptText));
+            return Task.FromResult(PromptDeliverySucceeds);
+        }
+    }
+
+    private sealed class Harness : IDisposable
+    {
+        public SoftwareschmiedeDbContext Db { get; }
+        public OrchestrationMcpToolService Service { get; }
+        public FakeExecutionGateway Execution { get; } = new();
+        public FakeTimeProvider Time { get; } = new(DateTimeOffset.Parse("2026-01-01T00:00:00Z"));
+        public FakePluginManager PluginManager { get; } = new();
+        public WorkItemService WorkItems { get; }
+
+        public Harness()
+        {
+            Db = TestDbContextFactory.Create();
+            var todoService = new TodoService(Db, NullLogger<TodoService>.Instance);
+            WorkItems = new WorkItemService(Db, NullLogger<WorkItemService>.Instance, todoService);
+            Service = new OrchestrationMcpToolService(
+                Db,
+                new ProjectOrchestrationAuditService(Db, NullLogger<ProjectOrchestrationAuditService>.Instance),
+                PluginManager,
+                new AppSettingService(Db, NullLogger<AppSettingService>.Instance),
+                new ProjectOrchestrationService(Db, NullLogger<ProjectOrchestrationService>.Instance),
+                WorkItems,
+                Execution,
+                Time,
+                NullLogger<OrchestrationMcpToolService>.Instance);
+        }
+
+        public async Task<GitRepository> AddRepositoryAsync(Guid projectId, string pluginPrefix = "test-scm", bool uniquenessConflict = false)
+        {
+            var repository = new GitRepository
+            {
+                Id = Guid.NewGuid(),
+                ProjectId = projectId,
+                PluginType = pluginPrefix,
+                RepositoryUrl = "https://github.com/owner/repo",
+                RepositoryName = "owner/repo",
+                CanonicalAddress = "github.com/owner/repo",
+                Active = true,
+                UniquenessConflict = uniquenessConflict,
+            };
+            Db.GitRepositories.Add(repository);
+            await Db.SaveChangesAsync(TestContext.Current.CancellationToken);
+            return repository;
+        }
+
+        public async Task<Guid> AddProjectAsync(string name = "Projekt")
+        {
+            var project = new Project { Id = Guid.NewGuid(), Name = name, CreatedAt = DateTimeOffset.UtcNow };
+            Db.Projects.Add(project);
+            await Db.SaveChangesAsync(TestContext.Current.CancellationToken);
+            return project.Id;
+        }
+
+        public async Task<WorkItem> AddWorkItemAsync(Guid projectId)
+        {
+            var workItem = new WorkItem
+            {
+                Id = Guid.NewGuid(),
+                ProjectId = projectId,
+                Title = "Aufgabe",
+                Status = WorkItemStatus.Started,
+                CreatedAt = DateTimeOffset.UtcNow,
+            };
+            Db.WorkItems.Add(workItem);
+            await Db.SaveChangesAsync(TestContext.Current.CancellationToken);
+            return workItem;
+        }
+
+        public McpSessionContext Session(Guid projectId, string sessionId = "session-1", Guid? batchId = null)
+            => new(projectId, sessionId, batchId);
+
+        public void Dispose() => Db.Dispose();
+    }
+
+    private static string? ErrorCode(JsonObject result)
+        => result["ok"]?.GetValue<bool>() == false ? result["error"]?["code"]?.GetValue<string>() : null;
+
+    /// <summary>Mutierende Werkzeuge werden bei identischer requestId und Nutzlast exakt einmal
+    /// ausgeführt; die Wiederholung liefert die gespeicherte Antwort.</summary>
+    [Fact]
+    public async Task MutatingTool_SameRequestId_ReplaysStoredResponse()
+    {
+        using var harness = new Harness();
+        var projectId = await harness.AddProjectAsync();
+        var workItem = await harness.AddWorkItemAsync(projectId);
+        harness.Execution.Running.Add(workItem.Id);
+        var session = harness.Session(projectId);
+        var args = new JsonObject
+        {
+            ["requestId"] = "req-1",
+            ["workItemId"] = workItem.Id.ToString("N"),
+            ["promptText"] = "hallo",
+        };
+
+        var ct = TestContext.Current.CancellationToken;
+        // Bei laufender Ausführung verlangt die erste Anfrage eine Bestätigung; die Ausführung
+        // erfolgt erst über den bestätigten Folgeaufruf mit neuer requestId.
+        var challenge = await harness.Service.ExecuteAsync(session, "send_prompt", (JsonObject)args.DeepClone(), null, ct);
+        ErrorCode(challenge).Should().Be("CONFIRMATION_REQUIRED");
+        var confirmationId = challenge["error"]!["details"]!["confirmationId"]!.GetValue<string>();
+
+        var confirmedArgs = new JsonObject
+        {
+            ["requestId"] = "req-2",
+            ["workItemId"] = workItem.Id.ToString("N"),
+            ["promptText"] = "hallo",
+            ["confirm"] = true,
+            ["confirmationId"] = confirmationId,
+        };
+        var first = await harness.Service.ExecuteAsync(session, "send_prompt", (JsonObject)confirmedArgs.DeepClone(), null, ct);
+        var second = await harness.Service.ExecuteAsync(session, "send_prompt", (JsonObject)confirmedArgs.DeepClone(), null, ct);
+
+        first["ok"]!.GetValue<bool>().Should().BeTrue();
+        second["ok"]!.GetValue<bool>().Should().BeTrue();
+        harness.Execution.SentPrompts.Should().HaveCount(1, "die Wiederholung wird aus dem Idempotenzspeicher beantwortet");
+    }
+
+    /// <summary>Dieselbe requestId mit abweichender Nutzlast wird mit IDEMPOTENCY_CONFLICT abgelehnt.</summary>
+    [Fact]
+    public async Task MutatingTool_SameRequestIdDifferentPayload_ReturnsIdempotencyConflict()
+    {
+        using var harness = new Harness();
+        var projectId = await harness.AddProjectAsync();
+        var workItem = await harness.AddWorkItemAsync(projectId);
+        harness.Execution.Running.Add(workItem.Id);
+        var session = harness.Session(projectId);
+
+        await harness.Service.ExecuteAsync(session, "send_prompt", new JsonObject
+        {
+            ["requestId"] = "req-1",
+            ["workItemId"] = workItem.Id.ToString("N"),
+            ["promptText"] = "eins",
+        }, null, TestContext.Current.CancellationToken);
+        var conflict = await harness.Service.ExecuteAsync(session, "send_prompt", new JsonObject
+        {
+            ["requestId"] = "req-1",
+            ["workItemId"] = workItem.Id.ToString("N"),
+            ["promptText"] = "zwei",
+        }, null, TestContext.Current.CancellationToken);
+
+        ErrorCode(conflict).Should().Be("IDEMPOTENCY_CONFLICT");
+    }
+
+    /// <summary>Unbekannte Felder werden strikt zurückgewiesen.</summary>
+    [Fact]
+    public async Task ToolCall_UnknownField_RejectedAsValidationFailure()
+    {
+        using var harness = new Harness();
+        var projectId = await harness.AddProjectAsync();
+        var result = await harness.Service.ExecuteAsync(harness.Session(projectId), "set_project_pause", new JsonObject
+        {
+            ["requestId"] = "r",
+            ["paused"] = true,
+            ["projectId"] = projectId.ToString("N"),
+        }, null, TestContext.Current.CancellationToken);
+
+        ErrorCode(result).Should().Be("VALIDATION_FAILED", "ein projectId-Parameter ist vertragswidrig — die Projektbindung erfolgt implizit über das Token");
+    }
+
+    /// <summary>Fremde Aufgaben anderer Projekte werden nicht gefunden (projektübergreifende Zurückweisung).</summary>
+    [Fact]
+    public async Task GetWorkItemStatus_ForeignProject_ReturnsNotFound()
+    {
+        using var harness = new Harness();
+        var projectId = await harness.AddProjectAsync();
+        var otherProjectId = await harness.AddProjectAsync("Fremd");
+        var foreign = await harness.AddWorkItemAsync(otherProjectId);
+
+        var result = await harness.Service.ExecuteAsync(harness.Session(projectId), "get_work_item_status", new JsonObject
+        {
+            ["workItemId"] = foreign.Id.ToString("N"),
+        }, null, TestContext.Current.CancellationToken);
+
+        ErrorCode(result).Should().Be("NOT_FOUND");
+    }
+
+    /// <summary>Prompts über 64 KiB werden mit PAYLOAD_TOO_LARGE abgelehnt.</summary>
+    [Fact]
+    public async Task SendPrompt_OversizedPrompt_RejectedAsPayloadTooLarge()
+    {
+        using var harness = new Harness();
+        var projectId = await harness.AddProjectAsync();
+        var workItem = await harness.AddWorkItemAsync(projectId);
+        harness.Execution.Running.Add(workItem.Id);
+
+        var result = await harness.Service.ExecuteAsync(harness.Session(projectId), "send_prompt", new JsonObject
+        {
+            ["requestId"] = "r",
+            ["workItemId"] = workItem.Id.ToString("N"),
+            ["promptText"] = new string('x', 64 * 1024 + 1),
+        }, null, TestContext.Current.CancellationToken);
+
+        ErrorCode(result).Should().Be("PAYLOAD_TOO_LARGE");
+    }
+
+    /// <summary>Bei pausierter projektbezogener Orchestrierung werden Prompts und Starts mit PAUSED zurückgewiesen.</summary>
+    [Fact]
+    public async Task MutatingTools_PausedProject_RejectedAsPaused()
+    {
+        using var harness = new Harness();
+        var projectId = await harness.AddProjectAsync();
+        var workItem = await harness.AddWorkItemAsync(projectId);
+        harness.Execution.Running.Add(workItem.Id);
+        var ct = TestContext.Current.CancellationToken;
+        await harness.Service.ExecuteAsync(harness.Session(projectId), "set_project_pause", new JsonObject
+        {
+            ["requestId"] = "p",
+            ["paused"] = true,
+        }, null, ct);
+
+        var prompt = await harness.Service.ExecuteAsync(harness.Session(projectId), "send_prompt", new JsonObject
+        {
+            ["requestId"] = "r2",
+            ["workItemId"] = workItem.Id.ToString("N"),
+            ["promptText"] = "hallo",
+        }, null, ct);
+
+        ErrorCode(prompt).Should().Be("PAUSED");
+    }
+
+    /// <summary>Eine befristete Pause endet automatisch nach Ablauf; eine unbefristete bleibt aktiv.</summary>
+    [Fact]
+    public async Task TimedPause_ExpiresAutomatically()
+    {
+        using var harness = new Harness();
+        var projectId = await harness.AddProjectAsync();
+        var workItem = await harness.AddWorkItemAsync(projectId);
+        harness.Execution.Running.Add(workItem.Id);
+        var ct = TestContext.Current.CancellationToken;
+        var orchestration = new ProjectOrchestrationService(harness.Db, NullLogger<ProjectOrchestrationService>.Instance);
+        await orchestration.SetPausedAsync(projectId, true, DateTimeOffset.UtcNow.AddMinutes(5), ct);
+        (await orchestration.IsPausedAsync(projectId, ct)).Should().BeTrue();
+        // Der Dienst nutzt DateTimeOffset.UtcNow — die Prüfung erfolgt daher über die Persistenz
+        // mit bereits vergangenem Endzeitpunkt.
+        var project = await harness.Db.Projects.FirstAsync(x => x.Id == projectId, ct);
+        project.OrchestrationPausedUntilUtc = DateTimeOffset.UtcNow.AddMinutes(-1);
+        await harness.Db.SaveChangesAsync(ct);
+        (await orchestration.IsPausedAsync(projectId, ct)).Should().BeFalse("eine abgelaufene befristete Pause gilt automatisch als beendet");
+    }
+
+    /// <summary>stop_cli bei laufender Ausführung erfordert eine Bestätigung mit confirmationId und expiresAt.</summary>
+    [Fact]
+    public async Task StopCli_RunningExecution_RequiresSingleUseConfirmation()
+    {
+        using var harness = new Harness();
+        var projectId = await harness.AddProjectAsync();
+        var workItem = await harness.AddWorkItemAsync(projectId);
+        harness.Execution.Running.Add(workItem.Id);
+        var session = harness.Session(projectId);
+        var ct = TestContext.Current.CancellationToken;
+
+        var challenge = await harness.Service.ExecuteAsync(session, "stop_cli", new JsonObject
+        {
+            ["requestId"] = "s1",
+            ["workItemId"] = workItem.Id.ToString("N"),
+        }, null, ct);
+
+        ErrorCode(challenge).Should().Be("CONFIRMATION_REQUIRED");
+        var confirmationId = challenge["error"]?["details"]?["confirmationId"]?.GetValue<string>();
+        confirmationId.Should().NotBeNullOrWhiteSpace();
+        challenge["error"]?["details"]?["expiresAt"]?.GetValue<string>().Should().NotBeNullOrWhiteSpace();
+        harness.Execution.StopCalls.Should().Be(0, "ohne Bestätigung wird nichts beendet");
+
+        // Bestätigter Folgeaufruf mit neuer requestId beendet die CLI.
+        var confirmed = await harness.Service.ExecuteAsync(session, "stop_cli", new JsonObject
+        {
+            ["requestId"] = "s2",
+            ["workItemId"] = workItem.Id.ToString("N"),
+            ["confirm"] = true,
+            ["confirmationId"] = confirmationId,
+        }, null, ct);
+        confirmed["ok"]!.GetValue<bool>().Should().BeTrue();
+        harness.Execution.StopCalls.Should().Be(1);
+
+        // Die Bestätigung ist einmalig — ein zweiter Verwendungsversuch wird mit
+        // CONFIRMATION_INVALID abgelehnt (nicht erneut CONFIRMATION_REQUIRED).
+        harness.Execution.Running.Add(workItem.Id);
+        var reuse = await harness.Service.ExecuteAsync(session, "stop_cli", new JsonObject
+        {
+            ["requestId"] = "s3",
+            ["workItemId"] = workItem.Id.ToString("N"),
+            ["confirm"] = true,
+            ["confirmationId"] = confirmationId,
+        }, null, ct);
+        ErrorCode(reuse).Should().Be("CONFIRMATION_INVALID");
+    }
+
+    /// <summary>Eine abgelaufene Bestätigung liefert den stabilen Code CONFIRMATION_EXPIRED.</summary>
+    [Fact]
+    public async Task StopCli_ExpiredConfirmation_ReturnsConfirmationExpired()
+    {
+        using var harness = new Harness();
+        var projectId = await harness.AddProjectAsync();
+        var workItem = await harness.AddWorkItemAsync(projectId);
+        harness.Execution.Running.Add(workItem.Id);
+        var session = harness.Session(projectId);
+        var ct = TestContext.Current.CancellationToken;
+        var challenge = await harness.Service.ExecuteAsync(session, "stop_cli", new JsonObject
+        {
+            ["requestId"] = "s1",
+            ["workItemId"] = workItem.Id.ToString("N"),
+        }, null, ct);
+        var confirmationId = challenge["error"]!["details"]!["confirmationId"]!.GetValue<string>();
+        var confirmation = await harness.Db.OrchestrationMcpConfirmations.FirstAsync(ct);
+        confirmation.ExpiresUtc = harness.Time.GetUtcNow().AddMinutes(-1);
+        await harness.Db.SaveChangesAsync(ct);
+
+        var confirmed = await harness.Service.ExecuteAsync(session, "stop_cli", new JsonObject
+        {
+            ["requestId"] = "s2",
+            ["workItemId"] = workItem.Id.ToString("N"),
+            ["confirm"] = true,
+            ["confirmationId"] = confirmationId,
+        }, null, ct);
+
+        ErrorCode(confirmed).Should().Be("CONFIRMATION_EXPIRED");
+    }
+
+    /// <summary>stop_cli ohne laufende Ausführung ist idempotent erfolgreich und benötigt keine Bestätigung.</summary>
+    [Fact]
+    public async Task StopCli_NotRunning_IdempotentSuccess()
+    {
+        using var harness = new Harness();
+        var projectId = await harness.AddProjectAsync();
+        var workItem = await harness.AddWorkItemAsync(projectId);
+        var result = await harness.Service.ExecuteAsync(harness.Session(projectId), "stop_cli", new JsonObject
+        {
+            ["requestId"] = "s1",
+            ["workItemId"] = workItem.Id.ToString("N"),
+        }, null, TestContext.Current.CancellationToken);
+
+        result["ok"]!.GetValue<bool>().Should().BeTrue();
+        result["result"]!["idempotent"]!.GetValue<bool>().Should().BeTrue();
+    }
+
+    /// <summary>Der Audit-Datensatz nutzt ausschließlich die serverseitige Batch-Korrelation;
+    /// LLM-seitige Korrelationsangaben in _meta beeinflussen sie nicht.</summary>
+    [Fact]
+    public async Task Audit_ServerSideBatchCorrelation_NotInfluencedByLlmMeta()
+    {
+        using var harness = new Harness();
+        var projectId = await harness.AddProjectAsync();
+        var batchId = Guid.NewGuid();
+        var session = harness.Session(projectId, batchId: batchId);
+        var meta = JsonNode.Parse("""{"correlation":{"batchId":"00000000-0000-0000-0000-000000000000","trace":"böse"}}""");
+
+        var result = await harness.Service.ExecuteAsync(session, "list_work_items", new JsonObject(), meta, TestContext.Current.CancellationToken);
+
+        result["ok"]!.GetValue<bool>().Should().BeTrue();
+        var entries = await harness.Db.ProjectOrchestrationAuditEntries.ToListAsync(TestContext.Current.CancellationToken);
+        entries.Should().HaveCount(1);
+        entries[0].BatchId.Should().Be(batchId, "die Batch-Korrelation kommt ausschließlich vom serverseitig geführten Zustand");
+        entries[0].SessionId.Should().Be("session-1");
+        entries[0].CorrelationId.Should().NotBeNullOrWhiteSpace();
+    }
+
+    /// <summary>Geheimnisartige Felder und Token-Werte werden im Audit redigiert abgelegt.</summary>
+    [Fact]
+    public async Task Audit_RedactsSensitiveValues()
+    {
+        using var harness = new Harness();
+        var projectId = await harness.AddProjectAsync();
+        var meta = JsonNode.Parse("""{"authorization":"Bearer geheim","nested":{"token":"geheim"}}""");
+
+        await harness.Service.ExecuteAsync(harness.Session(projectId), "list_work_items", new JsonObject(), meta, TestContext.Current.CancellationToken);
+
+        var entry = await harness.Db.ProjectOrchestrationAuditEntries.SingleAsync(TestContext.Current.CancellationToken);
+        entry.RedactedParameters.Should().NotContain("geheim");
+    }
+
+    /// <summary>list_project_events liefert afterSequence-Paging mit hasMore/nextAfterSequence und klemmt das Limit.</summary>
+    [Fact]
+    public async Task ListProjectEvents_PagingAndLimitClamping()
+    {
+        using var harness = new Harness();
+        var projectId = await harness.AddProjectAsync();
+        var ct = TestContext.Current.CancellationToken;
+        for (var index = 1; index <= 5; index++)
+        {
+            harness.Db.ProjectOrchestrationEvents.Add(new ProjectOrchestrationEvent
+            {
+                Id = Guid.NewGuid(),
+                ProjectId = projectId,
+                LocalSequence = index,
+                EventKey = $"k{index}",
+                EventType = "test",
+                Kind = "test",
+                NormalizedPayload = """{"kind":"test"}""",
+                OccurredUtc = DateTimeOffset.UtcNow,
+                IngestedUtc = DateTimeOffset.UtcNow,
+                Status = ProjectOrchestrationEventStatus.Pending,
+            });
+        }
+
+        await harness.Db.SaveChangesAsync(ct);
+
+        var page = await harness.Service.ExecuteAsync(harness.Session(projectId), "list_project_events", new JsonObject
+        {
+            ["limit"] = 2,
+        }, null, ct);
+
+        page["ok"]!.GetValue<bool>().Should().BeTrue();
+        var events = page["result"]!["events"]!.AsArray();
+        events.Should().HaveCount(2);
+        page["result"]!["hasMore"]!.GetValue<bool>().Should().BeTrue();
+        page["result"]!["nextAfterSequence"]!.GetValue<long>().Should().Be(2);
+
+        var second = await harness.Service.ExecuteAsync(harness.Session(projectId), "list_project_events", new JsonObject
+        {
+            ["afterSequence"] = 2,
+            ["limit"] = 1000,
+        }, null, ct);
+        second["result"]!["events"]!.AsArray().Should().HaveCount(3, "das Limit wird auf 100 geklemmt, nicht zurückgewiesen");
+        second["result"]!["hasMore"]!.GetValue<bool>().Should().BeFalse();
+    }
+
+    /// <summary>list_project_events blendet die Rohnutzlast nur auf ausdrückliche Anforderung ein,
+    /// inklusive Trunkierungs-Flag und SHA-256.</summary>
+    [Fact]
+    public async Task ListProjectEvents_RawPayloadOnlyOnRequest()
+    {
+        using var harness = new Harness();
+        var projectId = await harness.AddProjectAsync();
+        var ct = TestContext.Current.CancellationToken;
+        harness.Db.ProjectOrchestrationEvents.Add(new ProjectOrchestrationEvent
+        {
+            Id = Guid.NewGuid(),
+            ProjectId = projectId,
+            LocalSequence = 1,
+            EventKey = "k1",
+            EventType = "test",
+            Kind = "test",
+            NormalizedPayload = """{"kind":"test"}""",
+            RawPayload = """{"raw":true}""",
+            RawPayloadTruncated = true,
+            RawPayloadSha256 = "abc123",
+            OccurredUtc = DateTimeOffset.UtcNow,
+            IngestedUtc = DateTimeOffset.UtcNow,
+            Status = ProjectOrchestrationEventStatus.Pending,
+        });
+        await harness.Db.SaveChangesAsync(ct);
+
+        var withoutRaw = await harness.Service.ExecuteAsync(harness.Session(projectId), "list_project_events", new JsonObject(), null, ct);
+        withoutRaw["result"]!["events"]![0]!["rawPayload"].Should().BeNull();
+
+        var withRaw = await harness.Service.ExecuteAsync(harness.Session(projectId), "list_project_events", new JsonObject
+        {
+            ["includeRawPayload"] = true,
+        }, null, ct);
+        var entry = withRaw["result"]!["events"]![0]!;
+        entry["rawPayloadTruncated"]!.GetValue<bool>().Should().BeTrue();
+        entry["rawPayloadSha256"]!.GetValue<string>().Should().Be("abc123");
+    }
+
+    // ---------- Test-Doubles für die SCM-Plugin-Grenze ----------
+
+    private static readonly ScmEventRepository EventRepository = new("test-scm", "github.com", "owner/repo",
+        "owner", "repo", "U1", "U1", "viewer", true, ScmAccountMode.UserAccount, "12345");
+
+    private static Mock<IGitPlugin> CreateEventPlugin()
+    {
+        var plugin = new Mock<IGitPlugin>();
+        plugin.SetupGet(x => x.PluginPrefix).Returns("test-scm");
+        plugin.SetupGet(x => x.PluginName).Returns("Test SCM");
+        plugin.As<IScmEventSource>()
+            .Setup(x => x.GetEventRepositoryAsync(It.IsAny<ScmRepositoryContext>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(EventRepository);
+        return plugin;
+    }
+
+    private static async Task<string> IssueConfirmationAsync(Harness harness, McpSessionContext session, string tool, JsonObject baseArguments, CancellationToken ct)
+    {
+        var challenge = await harness.Service.ExecuteAsync(session, tool, baseArguments, null, ct);
+        ErrorCode(challenge).Should().Be("CONFIRMATION_REQUIRED");
+        return challenge["error"]!["details"]!["confirmationId"]!.GetValue<string>();
+    }
+
+    // ---------- Abweichung 1: send_prompt-Sicherheitsschranke ----------
+
+    /// <summary>send_prompt bei laufender Ausführung unterliegt derselben einmaligen
+    /// Bestätigungsschranke wie stop_cli/complete_work_item; erst der bestätigte Folgeaufruf liefert zu.</summary>
+    [Fact]
+    public async Task SendPrompt_RunningExecution_RequiresSingleUseConfirmation()
+    {
+        using var harness = new Harness();
+        var projectId = await harness.AddProjectAsync();
+        var workItem = await harness.AddWorkItemAsync(projectId);
+        harness.Execution.Running.Add(workItem.Id);
+        var session = harness.Session(projectId);
+        var ct = TestContext.Current.CancellationToken;
+
+        var challenge = await harness.Service.ExecuteAsync(session, "send_prompt", new JsonObject
+        {
+            ["requestId"] = "p1",
+            ["workItemId"] = workItem.Id.ToString("N"),
+            ["promptText"] = "hallo",
+        }, null, ct);
+
+        ErrorCode(challenge).Should().Be("CONFIRMATION_REQUIRED");
+        challenge["error"]!["details"]!["confirmationId"]!.GetValue<string>().Should().NotBeNullOrWhiteSpace();
+        challenge["error"]!["details"]!["expiresAt"]!.GetValue<string>().Should().NotBeNullOrWhiteSpace();
+        harness.Execution.SentPrompts.Should().BeEmpty("ohne Bestätigung wird kein Prompt zugestellt");
+
+        var confirmationId = challenge["error"]!["details"]!["confirmationId"]!.GetValue<string>();
+        var confirmed = await harness.Service.ExecuteAsync(session, "send_prompt", new JsonObject
+        {
+            ["requestId"] = "p2",
+            ["workItemId"] = workItem.Id.ToString("N"),
+            ["promptText"] = "hallo",
+            ["confirm"] = true,
+            ["confirmationId"] = confirmationId,
+        }, null, ct);
+
+        confirmed["ok"]!.GetValue<bool>().Should().BeTrue();
+        confirmed["result"]!["state"]!.GetValue<string>().Should().Be("delivered");
+        harness.Execution.SentPrompts.Should().HaveCount(1);
+    }
+
+    /// <summary>Ungültige, unbekannte, bereits verwendete oder fremdwerkzeugige Bestätigungskennungen
+    /// werden mit CONFIRMATION_INVALID abgelehnt — nicht mit erneutem CONFIRMATION_REQUIRED.</summary>
+    [Fact]
+    public async Task Confirmation_InvalidOrReusedOrMismatched_ReturnsConfirmationInvalid()
+    {
+        using var harness = new Harness();
+        var projectId = await harness.AddProjectAsync();
+        var workItem = await harness.AddWorkItemAsync(projectId);
+        harness.Execution.Running.Add(workItem.Id);
+        var session = harness.Session(projectId);
+        var ct = TestContext.Current.CancellationToken;
+
+        // Unbekannte Kennung.
+        var unknown = await harness.Service.ExecuteAsync(session, "stop_cli", new JsonObject
+        {
+            ["requestId"] = "c1",
+            ["workItemId"] = workItem.Id.ToString("N"),
+            ["confirm"] = true,
+            ["confirmationId"] = Guid.NewGuid().ToString("N"),
+        }, null, ct);
+        ErrorCode(unknown).Should().Be("CONFIRMATION_INVALID");
+
+        // Malformed Kennung.
+        var malformed = await harness.Service.ExecuteAsync(session, "stop_cli", new JsonObject
+        {
+            ["requestId"] = "c2",
+            ["workItemId"] = workItem.Id.ToString("N"),
+            ["confirm"] = true,
+            ["confirmationId"] = "keine-guid",
+        }, null, ct);
+        ErrorCode(malformed).Should().Be("CONFIRMATION_INVALID");
+
+        // Fremdwerkzeugige Kennung: für stop_cli ausgestellt, bei complete_work_item verwendet.
+        var stopConfirmationId = await IssueConfirmationAsync(harness, session, "stop_cli", new JsonObject
+        {
+            ["requestId"] = "c3",
+            ["workItemId"] = workItem.Id.ToString("N"),
+        }, ct);
+        var wrongTool = await harness.Service.ExecuteAsync(session, "complete_work_item", new JsonObject
+        {
+            ["requestId"] = "c4",
+            ["workItemId"] = workItem.Id.ToString("N"),
+            ["confirm"] = true,
+            ["confirmationId"] = stopConfirmationId,
+        }, null, ct);
+        ErrorCode(wrongTool).Should().Be("CONFIRMATION_INVALID");
+
+        // Nutzlastabweichende Kennung: andere workItemId als bestätigt.
+        var mismatched = await harness.Service.ExecuteAsync(session, "stop_cli", new JsonObject
+        {
+            ["requestId"] = "c5",
+            ["workItemId"] = Guid.NewGuid().ToString("N"),
+            ["confirm"] = true,
+            ["confirmationId"] = stopConfirmationId,
+        }, null, ct);
+        ErrorCode(mismatched).Should().Be("CONFIRMATION_INVALID");
+    }
+
+    /// <summary>send_prompt ohne laufende Ausführung liefert NOT_RUNNING im Fehlerformat — ohne Bestätigungsfluss.</summary>
+    [Fact]
+    public async Task SendPrompt_NotRunning_ReturnsNotRunning()
+    {
+        using var harness = new Harness();
+        var projectId = await harness.AddProjectAsync();
+        var workItem = await harness.AddWorkItemAsync(projectId);
+
+        var result = await harness.Service.ExecuteAsync(harness.Session(projectId), "send_prompt", new JsonObject
+        {
+            ["requestId"] = "nr",
+            ["workItemId"] = workItem.Id.ToString("N"),
+            ["promptText"] = "hallo",
+        }, null, TestContext.Current.CancellationToken);
+
+        ErrorCode(result).Should().Be("NOT_RUNNING");
+        result["error"]!["retryable"]!.GetValue<bool>().Should().BeFalse();
+    }
+
+    /// <summary>Interne Zustellfehler des Ausführungspfads werden als retrybarer INTERNAL_ERROR beobachtbar.</summary>
+    [Fact]
+    public async Task SendPrompt_DeliveryFailure_ReturnsInternalError()
+    {
+        using var harness = new Harness();
+        var projectId = await harness.AddProjectAsync();
+        var workItem = await harness.AddWorkItemAsync(projectId);
+        harness.Execution.Running.Add(workItem.Id);
+        harness.Execution.PromptDeliverySucceeds = false;
+        var session = harness.Session(projectId);
+        var ct = TestContext.Current.CancellationToken;
+        var confirmationId = await IssueConfirmationAsync(harness, session, "send_prompt", new JsonObject
+        {
+            ["requestId"] = "ie1",
+            ["workItemId"] = workItem.Id.ToString("N"),
+            ["promptText"] = "hallo",
+        }, ct);
+
+        var result = await harness.Service.ExecuteAsync(session, "send_prompt", new JsonObject
+        {
+            ["requestId"] = "ie2",
+            ["workItemId"] = workItem.Id.ToString("N"),
+            ["promptText"] = "hallo",
+            ["confirm"] = true,
+            ["confirmationId"] = confirmationId,
+        }, null, ct);
+
+        ErrorCode(result).Should().Be("INTERNAL_ERROR");
+        result["error"]!["retryable"]!.GetValue<bool>().Should().BeTrue();
+    }
+
+    // ---------- Abweichung 8: aufgabenbezogene Pause ----------
+
+    /// <summary>Eine einzeln pausierte Aufgabe (WorkItem.PausedUntilUtc) kann keine Prompts empfangen —
+    /// deckungsgleich mit der Projektpause, aber ohne dass das Projekt pausiert ist.</summary>
+    [Fact]
+    public async Task SendPrompt_WorkItemPaused_ReturnsPaused()
+    {
+        using var harness = new Harness();
+        var projectId = await harness.AddProjectAsync();
+        var workItem = await harness.AddWorkItemAsync(projectId);
+        workItem.PausedUntilUtc = DateTimeOffset.UtcNow.AddHours(1);
+        await harness.Db.SaveChangesAsync(TestContext.Current.CancellationToken);
+        harness.Execution.Running.Add(workItem.Id);
+
+        var result = await harness.Service.ExecuteAsync(harness.Session(projectId), "send_prompt", new JsonObject
+        {
+            ["requestId"] = "wp1",
+            ["workItemId"] = workItem.Id.ToString("N"),
+            ["promptText"] = "hallo",
+        }, null, TestContext.Current.CancellationToken);
+
+        ErrorCode(result).Should().Be("PAUSED");
+        result["error"]!["details"]!["pausedUntilUtc"].Should().NotBeNull();
+        harness.Execution.SentPrompts.Should().BeEmpty();
+    }
+
+    /// <summary>start_cli auf einer einzeln pausierten Aufgabe wird mit PAUSED abgelehnt, ohne die CLI zu starten.</summary>
+    [Fact]
+    public async Task StartCli_WorkItemPaused_ReturnsPaused()
+    {
+        using var harness = new Harness();
+        var projectId = await harness.AddProjectAsync();
+        var workItem = await harness.AddWorkItemAsync(projectId);
+        workItem.PausedUntilUtc = DateTimeOffset.UtcNow.AddHours(1);
+        await harness.Db.SaveChangesAsync(TestContext.Current.CancellationToken);
+
+        var result = await harness.Service.ExecuteAsync(harness.Session(projectId), "start_cli", new JsonObject
+        {
+            ["requestId"] = "wp2",
+            ["workItemId"] = workItem.Id.ToString("N"),
+        }, null, TestContext.Current.CancellationToken);
+
+        ErrorCode(result).Should().Be("PAUSED");
+        harness.Execution.StartCalls.Should().Be(0);
+    }
+
+    /// <summary>Eine abgelaufene aufgabenbezogene Pause blockiert nicht mehr.</summary>
+    [Fact]
+    public async Task StartCli_ExpiredWorkItemPause_Starts()
+    {
+        using var harness = new Harness();
+        var projectId = await harness.AddProjectAsync();
+        var workItem = await harness.AddWorkItemAsync(projectId);
+        workItem.PausedUntilUtc = DateTimeOffset.UtcNow.AddMinutes(-1);
+        await harness.Db.SaveChangesAsync(TestContext.Current.CancellationToken);
+        await harness.AddRepositoryAsync(projectId);
+        workItem.GitRepositoryId = (await harness.Db.GitRepositories.FirstAsync(TestContext.Current.CancellationToken)).Id;
+        await harness.Db.SaveChangesAsync(TestContext.Current.CancellationToken);
+
+        var result = await harness.Service.ExecuteAsync(harness.Session(projectId), "start_cli", new JsonObject
+        {
+            ["requestId"] = "wp3",
+            ["workItemId"] = workItem.Id.ToString("N"),
+        }, null, TestContext.Current.CancellationToken);
+
+        result["ok"]!.GetValue<bool>().Should().BeTrue();
+        result["result"]!["state"]!.GetValue<string>().Should().Be("started");
+    }
+
+    // ---------- Abweichung 2: OPEN_TODOS ----------
+
+    /// <summary>Offene To-dos blockieren complete_work_item mit dem spezifischen Code OPEN_TODOS;
+    /// nach Erledigung der To-dos ist der Abschluss erfolgreich.</summary>
+    [Fact]
+    public async Task CompleteWorkItem_OpenTodos_BlockedWithOpenTodos()
+    {
+        using var harness = new Harness();
+        var projectId = await harness.AddProjectAsync();
+        var workItem = await harness.AddWorkItemAsync(projectId);
+        var ct = TestContext.Current.CancellationToken;
+        harness.Db.Todos.Add(new Todo
+        {
+            Id = Guid.NewGuid(),
+            WorkItemId = workItem.Id,
+            Description = "Offen",
+            CreatedAt = DateTimeOffset.UtcNow,
+        });
+        await harness.Db.SaveChangesAsync(ct);
+
+        var blocked = await harness.Service.ExecuteAsync(harness.Session(projectId), "complete_work_item", new JsonObject
+        {
+            ["requestId"] = "t1",
+            ["workItemId"] = workItem.Id.ToString("N"),
+        }, null, ct);
+
+        ErrorCode(blocked).Should().Be("OPEN_TODOS");
+        blocked["error"]!["retryable"]!.GetValue<bool>().Should().BeFalse();
+        harness.Execution.CompleteCalls.Should().Be(0, "mit offenen To-dos wird der Abschlusspfad nicht betreten");
+
+        foreach (var todo in harness.Db.Todos.Local)
+        {
+            todo.CompletedAt = DateTimeOffset.UtcNow;
+        }
+
+        await harness.Db.SaveChangesAsync(ct);
+        var completed = await harness.Service.ExecuteAsync(harness.Session(projectId), "complete_work_item", new JsonObject
+        {
+            ["requestId"] = "t2",
+            ["workItemId"] = workItem.Id.ToString("N"),
+        }, null, ct);
+        completed["ok"]!.GetValue<bool>().Should().BeTrue();
+        completed["result"]!["state"]!.GetValue<string>().Should().Be("completed");
+        harness.Execution.CompleteCalls.Should().Be(1);
+    }
+
+    /// <summary>complete_work_item bei laufender Ausführung verlangt die einmalige Bestätigung und schließt danach ab.</summary>
+    [Fact]
+    public async Task CompleteWorkItem_RunningExecution_ConfirmationFlowCompletes()
+    {
+        using var harness = new Harness();
+        var projectId = await harness.AddProjectAsync();
+        var workItem = await harness.AddWorkItemAsync(projectId);
+        harness.Execution.Running.Add(workItem.Id);
+        var session = harness.Session(projectId);
+        var ct = TestContext.Current.CancellationToken;
+
+        var confirmationId = await IssueConfirmationAsync(harness, session, "complete_work_item", new JsonObject
+        {
+            ["requestId"] = "cw1",
+            ["workItemId"] = workItem.Id.ToString("N"),
+        }, ct);
+        harness.Execution.CompleteCalls.Should().Be(0);
+
+        var confirmed = await harness.Service.ExecuteAsync(session, "complete_work_item", new JsonObject
+        {
+            ["requestId"] = "cw2",
+            ["workItemId"] = workItem.Id.ToString("N"),
+            ["confirm"] = true,
+            ["confirmationId"] = confirmationId,
+        }, null, ct);
+        confirmed["ok"]!.GetValue<bool>().Should().BeTrue();
+        harness.Execution.CompleteCalls.Should().Be(1);
+    }
+
+    // ---------- Abweichung 3/6: start_cli und Start-Werkzeuge ----------
+
+    /// <summary>start_cli startet die CLI einer ruhenden Aufgabe und meldet bei bereits laufender CLI
+    /// das definierte alreadyActive-Ergebnis (idempotent, kein Fehler).</summary>
+    [Fact]
+    public async Task StartCli_StartsAndReportsAlreadyActive()
+    {
+        using var harness = new Harness();
+        var projectId = await harness.AddProjectAsync();
+        var workItem = await harness.AddWorkItemAsync(projectId);
+        var repository = await harness.AddRepositoryAsync(projectId);
+        workItem.GitRepositoryId = repository.Id;
+        await harness.Db.SaveChangesAsync(TestContext.Current.CancellationToken);
+        var session = harness.Session(projectId);
+        var ct = TestContext.Current.CancellationToken;
+
+        var started = await harness.Service.ExecuteAsync(session, "start_cli", new JsonObject
+        {
+            ["requestId"] = "sc1",
+            ["workItemId"] = workItem.Id.ToString("N"),
+        }, null, ct);
+        started["ok"]!.GetValue<bool>().Should().BeTrue();
+        started["result"]!["state"]!.GetValue<string>().Should().Be("started");
+        harness.Execution.StartCalls.Should().Be(1);
+
+        harness.Execution.Running.Add(workItem.Id);
+        var again = await harness.Service.ExecuteAsync(session, "start_cli", new JsonObject
+        {
+            ["requestId"] = "sc2",
+            ["workItemId"] = workItem.Id.ToString("N"),
+        }, null, ct);
+        again["ok"]!.GetValue<bool>().Should().BeTrue();
+        again["result"]!["state"]!.GetValue<string>().Should().Be("alreadyActive");
+        again["result"]!["code"]!.GetValue<string>().Should().Be("ALREADY_ACTIVE");
+        harness.Execution.StartCalls.Should().Be(1, "kein zweiter Start bei laufender CLI");
+
+        // Idempotenznachweis: gleiche requestId + gleiche Nutzlast spielt das gespeicherte Ergebnis erneut.
+        var replay = await harness.Service.ExecuteAsync(session, "start_cli", new JsonObject
+        {
+            ["requestId"] = "sc2",
+            ["workItemId"] = workItem.Id.ToString("N"),
+        }, null, ct);
+        replay["result"]!["state"]!.GetValue<string>().Should().Be("alreadyActive");
+    }
+
+    /// <summary>start_issue_task legt die Aufgabe über den Providerpfad an, stößt die Ausführung an und
+    /// dedupliziert eine zweite Anlage desselben Issues; die Idempotenzwiederholung liefert das gespeicherte Ergebnis.</summary>
+    [Fact]
+    public async Task StartIssueTask_CreatesStartsAndDeduplicates()
+    {
+        using var harness = new Harness();
+        var projectId = await harness.AddProjectAsync();
+        await harness.AddRepositoryAsync(projectId);
+        var plugin = CreateEventPlugin();
+        plugin.As<IScmEventSource>()
+            .Setup(x => x.ReadIssueAsync(It.IsAny<ScmEventReference>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new Issue(42, "Issue-Titel", "Issue-Text", [], null, "https://github.com/owner/repo/issues/42"));
+        harness.PluginManager.ScmPlugins.Add(plugin.Object);
+        var session = harness.Session(projectId);
+        var ct = TestContext.Current.CancellationToken;
+
+        JsonObject Args(string requestId) => new()
+        {
+            ["requestId"] = requestId,
+            ["repositoryNodeId"] = "owner/repo",
+            ["issueNumber"] = 42,
+        };
+
+        var first = await harness.Service.ExecuteAsync(session, "start_issue_task", Args("it1"), null, ct);
+        first["ok"]!.GetValue<bool>().Should().BeTrue();
+        first["result"]!["created"]!.GetValue<bool>().Should().BeTrue();
+        first["result"]!["deduplicated"]!.GetValue<bool>().Should().BeFalse();
+        first["result"]!["started"]!.GetValue<bool>().Should().BeTrue();
+        var workItemId = first["result"]!["workItemId"]!.GetValue<string>();
+        harness.Execution.StartCalls.Should().Be(1);
+        var storedItem = await harness.Db.WorkItems.SingleAsync(ct);
+        storedItem.Title.Should().Be("Issue-Titel");
+        storedItem.IssueReference.Should().NotBeNull();
+
+        // Zweite Anlage desselben Issues mit neuer requestId: bestehende Aufgabe wird wiederverwendet.
+        harness.Execution.Running.Clear();
+        var second = await harness.Service.ExecuteAsync(session, "start_issue_task", Args("it2"), null, ct);
+        second["ok"]!.GetValue<bool>().Should().BeTrue();
+        second["result"]!["created"]!.GetValue<bool>().Should().BeFalse();
+        second["result"]!["deduplicated"]!.GetValue<bool>().Should().BeTrue();
+        second["result"]!["workItemId"]!.GetValue<string>().Should().Be(workItemId);
+        (await harness.Db.WorkItems.CountAsync(ct)).Should().Be(1, "kein Doppelte-Anlage desselben Issues");
+
+        // Idempotenzwiederholung der ersten Anfrage liefert die gespeicherte Antwort ohne erneute Ausführung.
+        var startsBefore = harness.Execution.StartCalls;
+        var replay = await harness.Service.ExecuteAsync(session, "start_issue_task", Args("it1"), null, ct);
+        replay["result"]!["created"]!.GetValue<bool>().Should().BeTrue();
+        harness.Execution.StartCalls.Should().Be(startsBefore);
+    }
+
+    /// <summary>Ein Issue, das beim Provider nicht existiert, liefert NOT_FOUND; ein nicht zum Projekt
+    /// gehörender repositoryNodeId ebenfalls.</summary>
+    [Fact]
+    public async Task StartIssueTask_UnknownReferences_ReturnNotFound()
+    {
+        using var harness = new Harness();
+        var projectId = await harness.AddProjectAsync();
+        await harness.AddRepositoryAsync(projectId);
+        var plugin = CreateEventPlugin();
+        plugin.As<IScmEventSource>()
+            .Setup(x => x.ReadIssueAsync(It.IsAny<ScmEventReference>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((Issue?)null);
+        harness.PluginManager.ScmPlugins.Add(plugin.Object);
+        var session = harness.Session(projectId);
+        var ct = TestContext.Current.CancellationToken;
+
+        var missingIssue = await harness.Service.ExecuteAsync(session, "start_issue_task", new JsonObject
+        {
+            ["requestId"] = "nf1",
+            ["repositoryNodeId"] = "owner/repo",
+            ["issueNumber"] = 999,
+        }, null, ct);
+        ErrorCode(missingIssue).Should().Be("NOT_FOUND");
+
+        var foreignRepository = await harness.Service.ExecuteAsync(session, "start_issue_task", new JsonObject
+        {
+            ["requestId"] = "nf2",
+            ["repositoryNodeId"] = "anderer/owner",
+            ["issueNumber"] = 42,
+        }, null, ct);
+        ErrorCode(foreignRepository).Should().Be("NOT_FOUND");
+    }
+
+    /// <summary>Ein konfliktbehaftetes Repository (unklare Plugin-Zuordnung) wird fail-closed
+    /// mit PROJECT_CONFLICT abgelehnt.</summary>
+    [Fact]
+    public async Task StartIssueTask_ConflictedRepository_ReturnsProjectConflict()
+    {
+        using var harness = new Harness();
+        var projectId = await harness.AddProjectAsync();
+        await harness.AddRepositoryAsync(projectId, uniquenessConflict: true);
+        harness.PluginManager.ScmPlugins.Add(CreateEventPlugin().Object);
+
+        var result = await harness.Service.ExecuteAsync(harness.Session(projectId), "start_issue_task", new JsonObject
+        {
+            ["requestId"] = "pc1",
+            ["repositoryNodeId"] = "owner/repo",
+            ["issueNumber"] = 42,
+        }, null, TestContext.Current.CancellationToken);
+
+        ErrorCode(result).Should().Be("PROJECT_CONFLICT");
+    }
+
+    /// <summary>Bei bereits laufender Ausführung der wiederverwendeten Aufgabe liefert start_issue_task
+    /// den stabilen Fehlercode ALREADY_ACTIVE im dokumentierten Fehlerformat.</summary>
+    [Fact]
+    public async Task StartIssueTask_ExecutionAlreadyRunning_ReturnsAlreadyActiveError()
+    {
+        using var harness = new Harness();
+        var projectId = await harness.AddProjectAsync();
+        await harness.AddRepositoryAsync(projectId);
+        var plugin = CreateEventPlugin();
+        plugin.As<IScmEventSource>()
+            .Setup(x => x.ReadIssueAsync(It.IsAny<ScmEventReference>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new Issue(42, "Titel", "Text", [], null, null));
+        harness.PluginManager.ScmPlugins.Add(plugin.Object);
+        var session = harness.Session(projectId);
+        var ct = TestContext.Current.CancellationToken;
+
+        var first = await harness.Service.ExecuteAsync(session, "start_issue_task", new JsonObject
+        {
+            ["requestId"] = "aa1",
+            ["repositoryNodeId"] = "owner/repo",
+            ["issueNumber"] = 42,
+        }, null, ct);
+        first["ok"]!.GetValue<bool>().Should().BeTrue();
+        // Der Fake-Gateway markiert die Aufgabe nach dem Start als laufend.
+
+        var second = await harness.Service.ExecuteAsync(session, "start_issue_task", new JsonObject
+        {
+            ["requestId"] = "aa2",
+            ["repositoryNodeId"] = "owner/repo",
+            ["issueNumber"] = 42,
+        }, null, ct);
+        ErrorCode(second).Should().Be("ALREADY_ACTIVE");
+        second["error"]!["retryable"]!.GetValue<bool>().Should().BeFalse();
+    }
+
+    /// <summary>Aus dem normalisierten Dependabot-Ereignis entsteht über start_security_issue_task
+    /// dieselbe Aufgaben-/Issue-Struktur wie über den manuellen Konvertierungspfad: identische
+    /// Issue-Anfragewerte (AlertIssueCreateMapping), Aufgabenart Alert, Alert- und Issue-Referenz
+    /// mit kanonischem SourceKey. Duplikate werden über den SourceKey wiederverwendet; unbekannte
+    /// Alerts liefern NOT_FOUND; fehlende Plugin-Fähigkeiten VALIDATION_FAILED.</summary>
+    [Fact]
+    public async Task StartSecurityIssueTask_DependabotEvent_MatchesManualPath()
+    {
+        using var harness = new Harness();
+        var projectId = await harness.AddProjectAsync();
+        var repository = await harness.AddRepositoryAsync(projectId);
+        var ct = TestContext.Current.CancellationToken;
+        var alert = new ScmAlert(7, "dependabot:owner/repo/7", ScmAlertType.CodeScanning, "SQL-Injection",
+            "Beschreibung des Alerts", "https://github.com/owner/repo/security/code-scanning/7",
+            "high", "open", "codeql", "cs/sql-injection", "SQL injection", "src/DB.cs", 42);
+
+        // Normalisiertes Dependabot-Ereignis im projektbezogenen Ereignisspeicher: die
+        // repositoryNodeId wird daraus aufgelöst (nodeId ↔ numericId des Repository-Stammobjekts).
+        harness.Db.ProjectOrchestrationEvents.Add(new ProjectOrchestrationEvent
+        {
+            Id = Guid.NewGuid(),
+            ProjectId = projectId,
+            LocalSequence = 1,
+            EventKey = "dependabot-7",
+            EventType = "dependabot_alert",
+            Kind = "security",
+            NormalizedPayload = """{"kind":"dependabot_alert","repository":{"nodeId":"R_alert_node","numericId":"12345","fullName":"owner/repo"},"alert":{"number":7}}""",
+            OccurredUtc = DateTimeOffset.UtcNow,
+            IngestedUtc = DateTimeOffset.UtcNow,
+            Status = ProjectOrchestrationEventStatus.Pending,
+        });
+        await harness.Db.SaveChangesAsync(ct);
+
+        IssueCreateRequest? capturedRequest = null;
+        var plugin = CreateEventPlugin();
+        plugin.As<IScmAlertProvider>()
+            .Setup(x => x.GetAlertsAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync([alert]);
+        plugin.As<IIssueCreateProvider>()
+            .Setup(x => x.CanCreateIssueAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(true);
+        plugin.As<IIssueCreateProvider>()
+            .Setup(x => x.CreateIssueAsync(It.IsAny<string>(), It.IsAny<IssueCreateRequest>(), It.IsAny<CancellationToken>()))
+            .Returns((string _, IssueCreateRequest request, CancellationToken _) =>
+            {
+                capturedRequest = request;
+                return Task.FromResult(IssueCreateResult.Success(new Issue(100, request.Title, request.Body, [], null, "https://github.com/owner/repo/issues/100")));
+            });
+        harness.PluginManager.ScmPlugins.Add(plugin.Object);
+        var session = harness.Session(projectId);
+
+        var result = await harness.Service.ExecuteAsync(session, "start_security_issue_task", new JsonObject
+        {
+            ["requestId"] = "sec1",
+            ["repositoryNodeId"] = "R_alert_node",
+            ["alertNumber"] = 7,
+        }, null, ct);
+
+        result["ok"]!.GetValue<bool>().Should().BeTrue("fehlerfrei erwartet, war: " + result.ToJsonString());
+        result["result"]!["created"]!.GetValue<bool>().Should().BeTrue();
+        result["result"]!["started"]!.GetValue<bool>().Should().BeTrue();
+
+        // Dieselbe Issue-Anfragestruktur wie im manuellen Pfad (ProjectDetailViewModel → AlertIssueCreateMapping).
+        var expected = AlertIssueCreateMapping.BuildIssueCreateRequest(alert);
+        capturedRequest.Should().NotBeNull();
+        capturedRequest!.Title.Should().Be(expected.Title);
+        capturedRequest.Body.Should().Be(expected.Body);
+
+        // Dieselbe Aufgabenstruktur wie der manuelle Pfad über CreateFromAlertAsync.
+        var workItem = await harness.Db.WorkItems
+            .Include(x => x.AlertReference)
+            .Include(x => x.IssueReference)
+            .SingleAsync(ct);
+        workItem.Kind.Should().Be(WorkItemKind.Alert);
+        workItem.GitRepositoryId.Should().Be(repository.Id);
+        workItem.AlertReference.Should().NotBeNull();
+        workItem.AlertReference!.SourceKey.Should().Be(alert.SourceKey);
+        workItem.AlertReference.AlertNumber.Should().Be(7);
+        workItem.IssueReference.Should().NotBeNull();
+        workItem.IssueReference!.IssueNumber.Should().Be(100);
+
+        // Paritätsprobe: der manuelle Servicepfad erzeugt für dieselben Eingaben eine strukturell
+        // identische Aufgabe (Art, Referenztypen, Titel-/Textübernahme).
+        var manualProjectId = await harness.AddProjectAsync("Manuell");
+        var manual = await harness.WorkItems.CreateFromAlertAsync(
+            manualProjectId, new ScmAlert(8, "dependabot:owner/repo/8", alert.AlertType, alert.Title, alert.Description,
+                alert.AlertUrl, alert.Severity, alert.State, alert.ToolName, alert.RuleId, alert.RuleName, alert.FilePath, alert.StartLine),
+            new Issue(101, expected.Title, expected.Body, [], null, null),
+            repository.Id, repository.PluginType, repository.RepositoryUrl, ct);
+        manual.Kind.Should().Be(workItem.Kind);
+        manual.Title.Should().Be(workItem.Title);
+        (manual.AlertReference is not null).Should().Be(workItem.AlertReference is not null);
+        (manual.IssueReference is not null).Should().Be(workItem.IssueReference is not null);
+
+        // Duplikatfall: erneuter Aufruf mit neuer requestId erzeugt weder Aufgabe noch Issue erneut.
+        harness.Execution.Running.Clear();
+        var createCalls = 0;
+        plugin.As<IIssueCreateProvider>().Setup(x => x.CreateIssueAsync(It.IsAny<string>(), It.IsAny<IssueCreateRequest>(), It.IsAny<CancellationToken>()))
+            .Returns(() => { createCalls++; return Task.FromResult(IssueCreateResult.Success(new Issue(100, "x", "y", [], null, null))); });
+        var duplicate = await harness.Service.ExecuteAsync(session, "start_security_issue_task", new JsonObject
+        {
+            ["requestId"] = "sec2",
+            ["repositoryNodeId"] = "R_alert_node",
+            ["alertNumber"] = 7,
+        }, null, ct);
+        duplicate["ok"]!.GetValue<bool>().Should().BeTrue();
+        duplicate["result"]!["deduplicated"]!.GetValue<bool>().Should().BeTrue();
+        duplicate["result"]!["created"]!.GetValue<bool>().Should().BeFalse();
+        createCalls.Should().Be(0, "Duplikate über den Alert-SourceKey legen kein zweites Provider-Issue an");
+        (await harness.Db.WorkItems.CountAsync(x => x.ProjectId == projectId, ct)).Should().Be(1);
+
+        // Fehlerfall: unbekannte Alert-Nummer → NOT_FOUND.
+        var missing = await harness.Service.ExecuteAsync(session, "start_security_issue_task", new JsonObject
+        {
+            ["requestId"] = "sec3",
+            ["repositoryNodeId"] = "R_alert_node",
+            ["alertNumber"] = 999,
+        }, null, ct);
+        ErrorCode(missing).Should().Be("NOT_FOUND");
+    }
+
+    /// <summary>Ein Plugin ohne Issue-Anlagefähigkeit wird im Security-Pfad mit VALIDATION_FAILED abgelehnt.</summary>
+    [Fact]
+    public async Task StartSecurityIssueTask_WithoutIssueCreateCapability_ReturnsValidationFailed()
+    {
+        using var harness = new Harness();
+        var projectId = await harness.AddProjectAsync();
+        await harness.AddRepositoryAsync(projectId);
+        var alert = new ScmAlert(7, "key-7", ScmAlertType.CodeScanning, "T", null, null, null, null, null, null, null, null, null);
+        var plugin = CreateEventPlugin();
+        plugin.As<IScmAlertProvider>()
+            .Setup(x => x.GetAlertsAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync([alert]);
+        // Bewusst kein IIssueCreateProvider-Setup: Moq liefert für nicht eingerichtete
+        // Zusatzschnittstellen keine Instanz — der Cast schlägt wie im Produktivpfad fehl.
+        harness.PluginManager.ScmPlugins.Add(plugin.Object);
+
+        var result = await harness.Service.ExecuteAsync(harness.Session(projectId), "start_security_issue_task", new JsonObject
+        {
+            ["requestId"] = "secx",
+            ["repositoryNodeId"] = "owner/repo",
+            ["alertNumber"] = 7,
+        }, null, TestContext.Current.CancellationToken);
+
+        ErrorCode(result).Should().Be("VALIDATION_FAILED");
+    }
+
+    /// <summary>start_pull_request_task legt die Aufgabe aus den Provider-PR-Daten an, stößt die Ausführung an
+    /// und dedupliziert den wiederholten Start desselben Pull Requests.</summary>
+    [Fact]
+    public async Task StartPullRequestTask_CreatesAndDeduplicates()
+    {
+        using var harness = new Harness();
+        var projectId = await harness.AddProjectAsync();
+        await harness.AddRepositoryAsync(projectId);
+        var pullRequest = new PullRequest(55, "PR-Titel", "https://github.com/owner/repo/pull/55", "feature/x",
+            PullRequestProvider.GitHub, "owner/repo", null, "main", "abc", null, null, "refs/pull/55/head", "PR-Text");
+        var plugin = CreateEventPlugin();
+        plugin.As<IScmEventSource>()
+            .Setup(x => x.ReadPullRequestAsync(It.IsAny<ScmEventReference>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(pullRequest);
+        harness.PluginManager.ScmPlugins.Add(plugin.Object);
+        var session = harness.Session(projectId);
+        var ct = TestContext.Current.CancellationToken;
+
+        var first = await harness.Service.ExecuteAsync(session, "start_pull_request_task", new JsonObject
+        {
+            ["requestId"] = "pr1",
+            ["repositoryNodeId"] = "owner/repo",
+            ["pullRequestNumber"] = 55,
+        }, null, ct);
+        first["ok"]!.GetValue<bool>().Should().BeTrue("war: " + first.ToJsonString());
+        first["result"]!["created"]!.GetValue<bool>().Should().BeTrue();
+        first["result"]!["started"]!.GetValue<bool>().Should().BeTrue();
+        var workItemId = first["result"]!["workItemId"]!.GetValue<string>();
+        var stored = await harness.Db.WorkItems.Include(x => x.PullRequests).SingleAsync(ct);
+        stored.PullRequests.Should().ContainSingle();
+        stored.PullRequests[0].PullRequestNumber.Should().Be(55);
+
+        harness.Execution.Running.Clear();
+        var second = await harness.Service.ExecuteAsync(session, "start_pull_request_task", new JsonObject
+        {
+            ["requestId"] = "pr2",
+            ["repositoryNodeId"] = "owner/repo",
+            ["pullRequestNumber"] = 55,
+        }, null, ct);
+        second["ok"]!.GetValue<bool>().Should().BeTrue();
+        second["result"]!["deduplicated"]!.GetValue<bool>().Should().BeTrue();
+        second["result"]!["workItemId"]!.GetValue<string>().Should().Be(workItemId);
+        (await harness.Db.WorkItems.CountAsync(ct)).Should().Be(1);
+
+        // Fehlerfall: unbekannter PR → NOT_FOUND.
+        plugin.As<IScmEventSource>()
+            .Setup(x => x.ReadPullRequestAsync(It.IsAny<ScmEventReference>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((PullRequest?)null);
+        var missing = await harness.Service.ExecuteAsync(session, "start_pull_request_task", new JsonObject
+        {
+            ["requestId"] = "pr3",
+            ["repositoryNodeId"] = "owner/repo",
+            ["pullRequestNumber"] = 77,
+        }, null, ct);
+        ErrorCode(missing).Should().Be("NOT_FOUND");
+    }
+
+    /// <summary>Provider-Auslesefehler im Startpfad werden als retrybarer INTERNAL_ERROR beobachtbar.</summary>
+    [Fact]
+    public async Task StartIssueTask_ProviderFailure_ReturnsInternalError()
+    {
+        using var harness = new Harness();
+        var projectId = await harness.AddProjectAsync();
+        await harness.AddRepositoryAsync(projectId);
+        var plugin = CreateEventPlugin();
+        plugin.As<IScmEventSource>()
+            .Setup(x => x.ReadIssueAsync(It.IsAny<ScmEventReference>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new InvalidOperationException("Provider nicht erreichbar"));
+        harness.PluginManager.ScmPlugins.Add(plugin.Object);
+
+        var result = await harness.Service.ExecuteAsync(harness.Session(projectId), "start_issue_task", new JsonObject
+        {
+            ["requestId"] = "err1",
+            ["repositoryNodeId"] = "owner/repo",
+            ["issueNumber"] = 42,
+        }, null, TestContext.Current.CancellationToken);
+
+        ErrorCode(result).Should().Be("INTERNAL_ERROR");
+        result["error"]!["retryable"]!.GetValue<bool>().Should().BeTrue();
+    }
+
+    // ---------- Abweichung 7: Kennungsgrenze ----------
+
+    /// <summary>Eine requestId über 128 Zeichen wird als VALIDATION_FAILED abgelehnt;
+    /// genau 128 Zeichen sind zulässig.</summary>
+    [Fact]
+    public async Task RequestId_Over128Characters_Rejected()
+    {
+        using var harness = new Harness();
+        var projectId = await harness.AddProjectAsync();
+        var ct = TestContext.Current.CancellationToken;
+
+        var tooLong = await harness.Service.ExecuteAsync(harness.Session(projectId), "set_project_pause", new JsonObject
+        {
+            ["requestId"] = new string('r', 129),
+            ["paused"] = true,
+        }, null, ct);
+        ErrorCode(tooLong).Should().Be("VALIDATION_FAILED");
+
+        var exact = await harness.Service.ExecuteAsync(harness.Session(projectId), "set_project_pause", new JsonObject
+        {
+            ["requestId"] = new string('r', 128),
+            ["paused"] = true,
+        }, null, ct);
+        exact["ok"]!.GetValue<bool>().Should().BeTrue();
+    }
+}

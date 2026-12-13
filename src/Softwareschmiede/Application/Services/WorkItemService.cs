@@ -549,6 +549,7 @@ public sealed class WorkItemService : IActiveWorkItemsService
             WorkItemId = workItem.Id,
             Provider = provider,
             RepositoryId = repositoryId,
+            AlertNumber = alert.AlertNumber,
             AlertType = alert.AlertType.ToString(),
             SourceKey = alert.SourceKey,
             AlertUrl = alert.AlertUrl,

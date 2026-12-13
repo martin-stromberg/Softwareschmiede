@@ -33,6 +33,10 @@ public sealed class Project
     /// ohne laufende Verarbeitung zu zerstören.</summary>
     public bool OrchestrationPaused { get; set; }
 
+    /// <summary>Optionaler UTC-Endzeitpunkt einer befristeten projektbezogenen Orchestrierungspause;
+    /// <see langword="null"/> bedeutet bei gesetztem <see cref="OrchestrationPaused"/> eine unbefristete Pause.</summary>
+    public DateTimeOffset? OrchestrationPausedUntilUtc { get; set; }
+
     /// <summary>Zugeordnete Git-Repositories.</summary>
     public List<GitRepository> Repositories { get; set; } = [];
 

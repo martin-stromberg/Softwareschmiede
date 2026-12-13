@@ -15,7 +15,7 @@ partial class SoftwareschmiedeDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261213053406_AddOrchestrationDataFoundations";
+    public override string LastMigrationId => "20261213072145_AddOrchestrationMcpServer";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -27,6 +27,9 @@ partial class SoftwareschmiedeDbContextModelSnapshot : ModelSnapshot
                 b.Property<Guid>("Id")
                     .ValueGeneratedOnAdd()
                     .HasColumnType("TEXT");
+
+                b.Property<int?>("AlertNumber")
+                    .HasColumnType("INTEGER");
 
                 b.Property<string>("AlertType")
                     .IsRequired()
@@ -593,6 +596,127 @@ partial class SoftwareschmiedeDbContextModelSnapshot : ModelSnapshot
                 b.ToTable("BenachrichtigungsEinstellungen");
             });
 
+        modelBuilder.Entity("Softwareschmiede.Domain.Entities.OrchestrationMcpConfirmation", b =>
+            {
+                b.Property<Guid>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("ActionPayloadHash")
+                    .IsRequired()
+                    .HasMaxLength(64)
+                    .HasColumnType("TEXT");
+
+                b.Property<long?>("ConsumedUtc")
+                    .HasColumnType("INTEGER");
+
+                b.Property<long>("CreatedUtc")
+                    .HasColumnType("INTEGER");
+
+                b.Property<long>("ExpiresUtc")
+                    .HasColumnType("INTEGER");
+
+                b.Property<Guid>("ProjectId")
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("SessionId")
+                    .IsRequired()
+                    .HasMaxLength(128)
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("ToolName")
+                    .IsRequired()
+                    .HasMaxLength(200)
+                    .HasColumnType("TEXT");
+
+                b.Property<Guid>("WorkItemId")
+                    .HasColumnType("TEXT");
+
+                b.HasKey("Id");
+
+                b.HasIndex("ProjectId", "SessionId", "WorkItemId", "ExpiresUtc");
+
+                b.ToTable("OrchestrationMcpConfirmations");
+            });
+
+        modelBuilder.Entity("Softwareschmiede.Domain.Entities.OrchestrationMcpIdempotentRequest", b =>
+            {
+                b.Property<Guid>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("CanonicalPayload")
+                    .IsRequired()
+                    .HasColumnType("TEXT");
+
+                b.Property<long>("CreatedUtc")
+                    .HasColumnType("INTEGER");
+
+                b.Property<Guid>("ProjectId")
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("RequestId")
+                    .IsRequired()
+                    .HasMaxLength(128)
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("ResponseJson")
+                    .IsRequired()
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("SessionId")
+                    .IsRequired()
+                    .HasMaxLength(128)
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("ToolName")
+                    .IsRequired()
+                    .HasMaxLength(200)
+                    .HasColumnType("TEXT");
+
+                b.HasKey("Id");
+
+                b.HasIndex("ProjectId", "SessionId", "ToolName", "RequestId")
+                    .IsUnique();
+
+                b.ToTable("OrchestrationMcpIdempotentRequests");
+            });
+
+        modelBuilder.Entity("Softwareschmiede.Domain.Entities.OrchestrationMcpToken", b =>
+            {
+                b.Property<Guid>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("TEXT");
+
+                b.Property<long>("CreatedUtc")
+                    .HasColumnType("INTEGER");
+
+                b.Property<Guid>("ProjectId")
+                    .HasColumnType("TEXT");
+
+                b.Property<long?>("RevokedUtc")
+                    .HasColumnType("INTEGER");
+
+                b.Property<string>("SessionId")
+                    .IsRequired()
+                    .HasMaxLength(128)
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("TokenHash")
+                    .IsRequired()
+                    .HasMaxLength(64)
+                    .HasColumnType("TEXT");
+
+                b.HasKey("Id");
+
+                b.HasIndex("TokenHash")
+                    .IsUnique();
+
+                b.HasIndex("ProjectId", "SessionId", "RevokedUtc");
+
+                b.ToTable("OrchestrationMcpTokens");
+            });
+
         modelBuilder.Entity("Softwareschmiede.Domain.Entities.OrchestrationPrompt", b =>
             {
                 b.Property<Guid>("Id")
@@ -682,6 +806,9 @@ partial class SoftwareschmiedeDbContextModelSnapshot : ModelSnapshot
                     .ValueGeneratedOnAdd()
                     .HasColumnType("INTEGER")
                     .HasDefaultValue(false);
+
+                b.Property<long?>("OrchestrationPausedUntilUtc")
+                    .HasColumnType("INTEGER");
 
                 b.Property<string>("OrchestrationPrompt")
                     .HasColumnType("TEXT");
@@ -1671,6 +1798,39 @@ partial class SoftwareschmiedeDbContextModelSnapshot : ModelSnapshot
                     .IsRequired();
 
                 b.Navigation("WorkItem");
+            });
+
+        modelBuilder.Entity("Softwareschmiede.Domain.Entities.OrchestrationMcpConfirmation", b =>
+            {
+                b.HasOne("Softwareschmiede.Domain.Entities.Project", "Project")
+                    .WithMany()
+                    .HasForeignKey("ProjectId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+
+                b.Navigation("Project");
+            });
+
+        modelBuilder.Entity("Softwareschmiede.Domain.Entities.OrchestrationMcpIdempotentRequest", b =>
+            {
+                b.HasOne("Softwareschmiede.Domain.Entities.Project", "Project")
+                    .WithMany()
+                    .HasForeignKey("ProjectId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+
+                b.Navigation("Project");
+            });
+
+        modelBuilder.Entity("Softwareschmiede.Domain.Entities.OrchestrationMcpToken", b =>
+            {
+                b.HasOne("Softwareschmiede.Domain.Entities.Project", "Project")
+                    .WithMany()
+                    .HasForeignKey("ProjectId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+
+                b.Navigation("Project");
             });
 
         modelBuilder.Entity("Softwareschmiede.Domain.Entities.ProjectOrchestrationAuditEntry", b =>

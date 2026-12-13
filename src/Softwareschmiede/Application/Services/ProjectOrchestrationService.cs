@@ -47,21 +47,39 @@ public sealed class ProjectOrchestrationService(SoftwareschmiedeDbContext db, IL
         logger.LogInformation("Projektbezogener Orchestrierungs-Prompt für Projekt {ProjektId} gespeichert.", projectId);
     }
 
-    /// <summary>Liefert, ob die projektbezogene Orchestrierungs-Pause aktiv ist.</summary>
+    /// <summary>Liefert, ob die projektbezogene Orchestrierungs-Pause aktuell aktiv ist.
+    /// Eine befristete Pause gilt nach Ablauf automatisch als beendet; eine Pause ohne
+    /// Endzeitpunkt ist unbefristet und endet nur explizit.</summary>
     public async Task<bool> IsPausedAsync(Guid projectId, CancellationToken ct = default)
-        => await db.Projects.AsNoTracking()
+    {
+        var state = await db.Projects.AsNoTracking()
             .Where(x => x.Id == projectId)
-            .Select(x => x.OrchestrationPaused)
+            .Select(x => new { x.OrchestrationPaused, x.OrchestrationPausedUntilUtc })
             .FirstOrDefaultAsync(ct);
+        return state is not null
+            && state.OrchestrationPaused
+            && (!state.OrchestrationPausedUntilUtc.HasValue || state.OrchestrationPausedUntilUtc.Value > DateTimeOffset.UtcNow);
+    }
 
     /// <summary>Setzt die projektbezogene Orchestrierungs-Pause. Die Pause unterbindet neue
     /// Orchestrierungsschritte, zerstört aber keine laufende Verarbeitung.</summary>
-    public async Task SetPausedAsync(Guid projectId, bool paused, CancellationToken ct = default)
+    public Task SetPausedAsync(Guid projectId, bool paused, CancellationToken ct = default)
+        => SetPausedAsync(projectId, paused, null, ct);
+
+    /// <summary>Setzt die projektbezogene Orchestrierungs-Pause mit optionalem Endzeitpunkt.
+    /// <see langword="null"/> bei aktiver Pause bedeutet ausdrücklich unbefristet.</summary>
+    public async Task SetPausedAsync(Guid projectId, bool paused, DateTimeOffset? pausedUntilUtc, CancellationToken ct = default)
     {
         var project = await db.Projects.FindAsync([projectId], ct)
             ?? throw new InvalidOperationException($"Projekt {projectId} nicht gefunden.");
+        if (paused && pausedUntilUtc.HasValue && pausedUntilUtc.Value <= DateTimeOffset.UtcNow)
+        {
+            throw new InvalidOperationException("Der Endzeitpunkt einer projektbezogenen Orchestrierungspause muss in der Zukunft liegen.");
+        }
+
         project.OrchestrationPaused = paused;
+        project.OrchestrationPausedUntilUtc = paused ? pausedUntilUtc : null;
         await db.SaveChangesAsync(ct);
-        logger.LogInformation("Projektbezogene Orchestrierungs-Pause für Projekt {ProjektId} auf {Pausiert} gesetzt.", projectId, paused);
+        logger.LogInformation("Projektbezogene Orchestrierungs-Pause für Projekt {ProjektId} auf {Pausiert} gesetzt (bis {Ende}).", projectId, paused, pausedUntilUtc);
     }
 }
