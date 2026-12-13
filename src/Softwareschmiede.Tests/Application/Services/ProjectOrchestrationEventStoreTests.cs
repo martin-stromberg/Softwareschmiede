@@ -260,6 +260,30 @@ public sealed class ProjectOrchestrationEventStoreTests : IDisposable
         await act.Should().ThrowAsync<InvalidOperationException>();
     }
 
+    /// <summary>Im kontrollierten Abschluss bündelt der Recovery-Filter ausschließlich durable
+    /// markierte Wiederzustellungen; neue, niemals zugestellte Pending-Ereignisse bleiben ausgeschlossen.</summary>
+    [Fact]
+    public async Task CreateDeliveryBatch_RecoveryOnly_ExcludesNeverDeliveredPendingEvents()
+    {
+        using var db = CreateContext();
+        var projectId = await AddProjectAsync(db);
+        var sut = new ProjectOrchestrationEventStore(db, NullLogger<ProjectOrchestrationEventStore>.Instance);
+        var recovery = await sut.IngestAsync(projectId, CreateInput("recovery-marker"), TestContext.Current.CancellationToken);
+        await sut.IngestAsync(projectId, CreateInput("neu-nie-zugestellt"), TestContext.Current.CancellationToken);
+        var recoveryRow = await db.ProjectOrchestrationEvents.SingleAsync(x => x.Id == recovery.Event.Id, TestContext.Current.CancellationToken);
+        recoveryRow.ProcessingError = ProjectOrchestrationEventStore.RedeliveryUncertaintyMarker;
+        await db.SaveChangesAsync(TestContext.Current.CancellationToken);
+
+        var (batchId, events) = await sut.CreateDeliveryBatchAsync(projectId, 32, TestContext.Current.CancellationToken, recoveryOnly: true);
+
+        batchId.Should().NotBeNull();
+        events.Select(x => x.EventKey).Should().Equal(new[] { "recovery-marker" },
+            "nur früher zugestellte Ereignisse mit durablem Unsicherheitsmarker dürfen im Abschluss erneut gebündelt werden");
+        var neverDelivered = await db.ProjectOrchestrationEvents.SingleAsync(x => x.EventKey == "neu-nie-zugestellt", TestContext.Current.CancellationToken);
+        neverDelivered.Status.Should().Be(ProjectOrchestrationEventStatus.Pending);
+        neverDelivered.BatchId.Should().BeNull("ein niemals zugestelltes Ereignis darf im kontrollierten Abschluss nicht neu zugestellt werden");
+    }
+
     /// <summary>Die Retention-Löschung entfernt nur abgeschlossene Ereignisse nach der Frist.</summary>
     [Fact]
     public async Task DeleteCompletedBefore_RemovesOnlyCompletedEvents()

@@ -37,6 +37,12 @@ public sealed class Project
     /// <see langword="null"/> bedeutet bei gesetztem <see cref="OrchestrationPaused"/> eine unbefristete Pause.</summary>
     public DateTimeOffset? OrchestrationPausedUntilUtc { get; set; }
 
+    /// <summary>Persistierter Übergangszustand der Orchestrierung beim Moduswechsel. Der Wert
+    /// <see cref="ProjectOrchestrationTransitionState.Completing"/> bedeutet fachlich
+    /// „Abschluss findet statt“: bereits zugestellte Verarbeitung wird abgeschlossen, neue
+    /// Ereignisse werden nicht mehr zugestellt.</summary>
+    public ProjectOrchestrationTransitionState OrchestrationTransitionState { get; set; }
+
     /// <summary>Zugeordnete Git-Repositories.</summary>
     public List<GitRepository> Repositories { get; set; } = [];
 

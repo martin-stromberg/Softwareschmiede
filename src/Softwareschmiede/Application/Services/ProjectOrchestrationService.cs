@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
+using Softwareschmiede.Domain.Enums;
 using Softwareschmiede.Infrastructure.Data;
 
 namespace Softwareschmiede.Application.Services;
@@ -59,6 +60,25 @@ public sealed class ProjectOrchestrationService(SoftwareschmiedeDbContext db, IL
         return state is not null
             && state.OrchestrationPaused
             && (!state.OrchestrationPausedUntilUtc.HasValue || state.OrchestrationPausedUntilUtc.Value > DateTimeOffset.UtcNow);
+    }
+
+    /// <summary>Liefert den persistenten Übergangszustand der Orchestrierung des Projekts.</summary>
+    public async Task<ProjectOrchestrationTransitionState> GetTransitionStateAsync(Guid projectId, CancellationToken ct = default)
+        => await db.Projects.AsNoTracking()
+            .Where(x => x.Id == projectId)
+            .Select(x => x.OrchestrationTransitionState)
+            .FirstOrDefaultAsync(ct);
+
+    /// <summary>Setzt den persistenten Übergangszustand der Orchestrierung des Projekts.</summary>
+    public async Task SetTransitionStateAsync(Guid projectId, ProjectOrchestrationTransitionState state, CancellationToken ct = default)
+    {
+        if (!Enum.IsDefined(state))
+            throw new ArgumentOutOfRangeException(nameof(state), state, "Unbekannter Orchestrierungs-Übergangszustand.");
+        var project = await db.Projects.FindAsync([projectId], ct)
+            ?? throw new InvalidOperationException($"Projekt {projectId} nicht gefunden.");
+        project.OrchestrationTransitionState = state;
+        await db.SaveChangesAsync(ct);
+        logger.LogInformation("Orchestrierungs-Übergangszustand für Projekt {ProjektId} auf {Zustand} gesetzt.", projectId, state);
     }
 
     /// <summary>Setzt die projektbezogene Orchestrierungs-Pause. Die Pause unterbindet neue

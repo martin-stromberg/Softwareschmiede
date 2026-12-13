@@ -431,9 +431,13 @@ public sealed partial class App : System.Windows.Application
         services.AddSingleton<ScmWorkOrderPullClient>();
         services.AddSingleton<ScmWorkOrderPullService>();
         services.AddHostedService(sp => sp.GetRequiredService<ScmWorkOrderPullService>());
-        // Smarte Orchestrierung (Schritt 6, intern aktivierbar): projektverankerte langlebige
-        // Orchestrierungs-Sessions, smarte Ingestion und eigener Consumer-Pull-Dienst.
+        // Smarte Orchestrierung und globaler Verarbeitungsmodus: projektverankerte langlebige
+        // Orchestrierungs-Sessions, smarte Ingestion, zentrale Modussteuerung, Zertifizierungsgate
+        // und sichtbarer offener Laufzeitfehler ohne klassischen Fallback.
         services.AddScoped<SmartOrchestrationIngestionService>();
+        services.AddScoped<ScmProcessingModeService>();
+        services.AddSingleton<SmartOrchestrationRuntimeStatus>();
+        services.AddSingleton<IOrchestrationPluginCertificationService, OrchestrationPluginCertificationService>();
         services.AddSingleton<IOrchestrationAgentBackend>(sp => new CopilotOrchestrationAgentBackend(
             sp.GetRequiredService<IOrchestrationMcpServer>(),
             sp.GetRequiredService<ILogger<CopilotOrchestrationAgentBackend>>()));

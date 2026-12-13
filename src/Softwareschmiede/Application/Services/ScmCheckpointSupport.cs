@@ -115,7 +115,7 @@ internal static class ScmCheckpointSupport
     internal static async Task<bool> EnumerateRepositoryAsync(
         IServiceScopeFactory scopes, TimeProvider time, TimeSpan pollInterval,
         IScmEventSource source, ScmEventRepository repository, string checkpointKeyPrefix,
-        HashSet<string> enumerated,
+        HashSet<string> enumerated, long? watermarkFloorUtcMs,
         Func<IReadOnlyList<ScmEventReference>, CancellationToken, Task> handle,
         CancellationToken ct)
     {
@@ -132,6 +132,15 @@ internal static class ScmCheckpointSupport
             var sinceUtc = checkpoint?.WatermarkUtc is long watermark
                 ? DateTimeOffset.FromUnixTimeMilliseconds(watermark) - pollInterval * 2
                 : (DateTimeOffset?)null;
+            if (watermarkFloorUtcMs is long floorMs)
+            {
+                // Nach einem smart→klassisch-Moduswechsel darf keine pull-/timestamp-basierte
+                // Quelle vor den Umschaltzeitpunkt zurückfallen — auch nicht bei einem noch
+                // fehlenden Einzel-Checkpoint (sonst Vollhistorie und Neuverarbeitung).
+                var floor = DateTimeOffset.FromUnixTimeMilliseconds(floorMs);
+                if (sinceUtc is null || sinceUtc.Value < floor)
+                    sinceUtc = floor;
+            }
             var discovered = await source.EnumerateReferencesAsync(repository, sinceUtc, ct);
             await handle(discovered, ct);
             if (checkpoint is null)

@@ -245,6 +245,91 @@ public sealed class ProjectOrchestrationSessionHostTests
         initial.Should().Contain("Verarbeitungsstand");
     }
 
+    /// <summary>Der kontrollierte Moduswechsel bricht einen laufenden Turn niemals ab: Er wird
+    /// vollständig beendet, während niemals zugestellte Restereignisse nicht mehr orchestriert
+    /// werden. Danach endet die Session kontrolliert; Übergangszustand und SessionId werden
+    /// persistent zurückgesetzt.</summary>
+    [Fact]
+    public async Task Session_ShouldDrainInflightTurnOnly_DuringControlledCompletion()
+    {
+        await using var harness = new OrchestrationSessionHarness();
+        await harness.EnableSmartOrchestrationAsync();
+        var turnGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        harness.Backend.PromptHandler = async context =>
+        {
+            if (IsBatchPrompt(context.Prompt) && context.Prompt.Contains("ev-laufend-beim-wechsel"))
+                await turnGate.Task;
+        };
+
+        await harness.IngestEventAsync("ev-laufend-beim-wechsel");
+        await harness.Manager.NotifyEventIngestedAsync(harness.ProjectId, TestContext.Current.CancellationToken);
+        await OrchestrationSessionHarness.WaitForAsync(
+            () => harness.Backend.Prompts.Any(p => IsBatchPrompt(p.Prompt) && p.Prompt.Contains("ev-laufend-beim-wechsel")),
+            "Beginn des beim Moduswechsel laufenden Turns");
+
+        // Das zweite Ereignis wurde noch niemals zugestellt. Es gehört damit nicht zum
+        // kontrollierten Drain und muss für die klassische Nachverfolgung durable liegen bleiben.
+        await harness.IngestEventAsync("ev-niemals-zugestellt");
+        var affected = await harness.Manager.BeginControlledCompletionAsync(TestContext.Current.CancellationToken);
+        affected.Should().Be(1);
+
+        turnGate.TrySetResult();
+        await OrchestrationSessionHarness.WaitForAsync(
+            async () =>
+            {
+                using var scope = harness.Provider.CreateScope();
+                var projectService = scope.ServiceProvider.GetRequiredService<ProjectOrchestrationService>();
+                return await projectService.GetTransitionStateAsync(harness.ProjectId, TestContext.Current.CancellationToken)
+                    == ProjectOrchestrationTransitionState.None;
+            },
+            "persistentes Ende des kontrollierten Abschlusses");
+
+        var states = await harness.GetProcessingStateAsync();
+        states.GetValueOrDefault(ProjectOrchestrationEventStatus.Completed).Should().Be(1,
+            "nur der bereits begonnene Turn wird kontrolliert zu Ende verarbeitet");
+        states.GetValueOrDefault(ProjectOrchestrationEventStatus.Pending).Should().Be(1,
+            "das niemals zugestellte Ereignis bleibt durable vorgehalten statt verworfen oder nachträglich orchestriert zu werden");
+        harness.Backend.Prompts.Where(p => IsBatchPrompt(p.Prompt))
+            .Should().NotContain(p => p.Prompt.Contains("ev-niemals-zugestellt"),
+                "Recovery-only schließt neue Pending-Ereignisse im kontrollierten Abschluss aus");
+        (await harness.GetPersistedSessionIdAsync()).Should().BeNull(
+            "die Orchestrierungssession endet nach dem Drain und hinterlässt keine halbe Aktivierung");
+    }
+
+    /// <summary>Nach einem Anwendungsneustart wird ein persistenter Completing-Zustand auch im
+    /// klassischen Modus als Drain-Host wiederhergestellt. Ohne früher zugestellte Restverarbeitung
+    /// endet er sofort kontrolliert, startet keine Agentensession und bildet keine neue Batch.</summary>
+    [Fact]
+    public async Task Restore_ShouldCompletePersistentDrainInClassicMode_WithoutStartingAgentForNewPendingEvents()
+    {
+        await using var harness = new OrchestrationSessionHarness();
+        // Bewusst kein EnableSmartOrchestrationAsync: Der Modus ist bereits klassisch, wie nach
+        // dem persistierten Rückwechsel und einem anschließenden Prozessneustart.
+        await harness.IngestEventAsync("ev-nach-neustart-nicht-orchestrieren");
+        using (var scope = harness.Provider.CreateScope())
+        {
+            await scope.ServiceProvider.GetRequiredService<ProjectOrchestrationService>()
+                .SetTransitionStateAsync(harness.ProjectId, ProjectOrchestrationTransitionState.Completing, TestContext.Current.CancellationToken);
+        }
+
+        await harness.Manager.RestoreSessionsAsync(TestContext.Current.CancellationToken);
+
+        await OrchestrationSessionHarness.WaitForAsync(
+            async () =>
+            {
+                using var verifyScope = harness.Provider.CreateScope();
+                return await verifyScope.ServiceProvider.GetRequiredService<ProjectOrchestrationService>()
+                    .GetTransitionStateAsync(harness.ProjectId, TestContext.Current.CancellationToken) == ProjectOrchestrationTransitionState.None;
+            },
+            "kontrolliertes Ende des wiederhergestellten Drain-Zustands");
+        harness.Backend.NewSessionCount.Should().Be(0,
+            "ohne früher zugestellte Verarbeitung wird keine Agentensession nur zum sofortigen Beenden gestartet");
+        harness.Backend.Prompts.Should().BeEmpty();
+        (await harness.GetProcessingStateAsync()).GetValueOrDefault(ProjectOrchestrationEventStatus.Pending)
+            .Should().Be(1, "das niemals zugestellte Ereignis bleibt durable für die klassische Nachverfolgung erhalten");
+        (await harness.GetPersistedSessionIdAsync()).Should().BeNull();
+    }
+
     /// <summary>Die Pause unterbindet neue Zustellungen, zerstört aber keine laufende
     /// Verarbeitung; nach dem Pausenende werden vorgehaltene und neue Ereignisse gebündelt
     /// als ein Batch zugestellt.</summary>

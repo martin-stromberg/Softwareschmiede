@@ -63,6 +63,10 @@ public sealed class SettingsViewModel : ViewModelBase, IDisposable
     private readonly IDatabasePathSwitchService _databasePathSwitchService;
     private readonly IApplicationRestartService _applicationRestartService;
     private readonly IGitHubAppAdminService? _gitHubAppAdminService;
+    private readonly ScmProcessingModeService? _processingModeService;
+    private readonly OrchestrationPromptService? _orchestrationPromptService;
+    private readonly IOrchestrationPluginCertificationService? _orchestrationPluginCertificationService;
+    private readonly SmartOrchestrationRuntimeStatus? _smartOrchestrationRuntimeStatus;
     private readonly List<Guid> _deletedPromptTemplatesIds = [];
 
     private string? _workingDirectory;
@@ -100,6 +104,18 @@ public sealed class SettingsViewModel : ViewModelBase, IDisposable
     private ScmBackmergeModeOption? _selectedBackmergeMode = ScmBackmergeModeOption.ForMode(ScmBackmergeMode.Disabled);
     private ScmAccountModeOption? _selectedAccountMode = ScmAccountModeOption.ForMode(ScmAccountMode.UserAccount);
     private ScmObservationModeOption? _selectedObservationMode = ScmObservationModeOption.ForMode(ScmObservationMode.InboxPull);
+    private ScmProcessingModeOption? _selectedProcessingMode = ScmProcessingModeOption.Classic;
+    private ScmProcessingMode _persistedProcessingMode = ScmProcessingMode.ClassicMonitoring;
+    private string _persistedOrchestrationPluginId = AppSettingService.DefaultOrchestrationPluginId;
+    private OrchestrationPluginSelectionOption? _selectedOrchestrationPlugin;
+    private string _globalOrchestrationPrompt = string.Empty;
+    private string _processingModeHintText = string.Empty;
+    private bool _isProcessingModeWarning;
+    private string _smartOrchestrationGateText = string.Empty;
+    private string _smartOrchestrationRuntimeErrorText = string.Empty;
+    private string _orchestrationTransitionStatusText = string.Empty;
+    private bool _isOrchestrationCompletionVisible;
+    private string _globalOrchestrationPromptByteCountText = FormatOrchestrationPromptByteCount(0);
     private ScmTaskCompletionCheckModeOption? _selectedScmTaskCompletionCheckmode = ScmTaskCompletionCheckModeOption.ForMode(ScmTaskCompletionCheckMode.EventDriven);
     private bool _isScmBackmergeDraftActivation;
     private bool _isScmBackmergeAdminMerge;
@@ -212,6 +228,152 @@ public sealed class SettingsViewModel : ViewModelBase, IDisposable
         {
             if (SetProperty(ref _selectedAccountMode, value))
                 OnPropertyChanged(nameof(IsTriggerKeywordVisible));
+        }
+    }
+
+    /// <summary>Feste Auswahlliste der globalen SCM-Verarbeitungsmodi (Steuerwert + Anzeige-Label).</summary>
+    public IReadOnlyList<ScmProcessingModeOption> ProcessingModeOptions => ScmProcessingModeOption.All;
+
+    /// <summary>Zertifizierte Orchestrierungs-Plugin-Auswahl. In v1 enthält sie ausschließlich
+    /// die zertifizierte GitHub Copilot CLI.</summary>
+    public ObservableCollection<OrchestrationPluginSelectionOption> OrchestrationPluginOptions { get; } = [];
+
+    /// <summary>Aktuell ausgewählter globaler Verarbeitungsmodus.</summary>
+    public ScmProcessingModeOption? SelectedProcessingMode
+    {
+        get => _selectedProcessingMode;
+        set
+        {
+            if (!SetProperty(ref _selectedProcessingMode, value)) return;
+            OnPropertyChanged(nameof(IsClassicMonitoringSelected));
+            OnPropertyChanged(nameof(IsSmartOrchestrationSelected));
+            OnPropertyChanged(nameof(IsMonitoringModeEnabled));
+            OnPropertyChanged(nameof(IsTriggerKeywordVisible));
+            OnPropertyChanged(nameof(IsDelayKeywordVisible));
+            OnPropertyChanged(nameof(IsPromptAppendVisible));
+            OnPropertyChanged(nameof(IsClassicExecutionOptionsVisible));
+            OnPropertyChanged(nameof(WorkItemsExecuteStatusText));
+            UpdateProcessingModeHint();
+        }
+    }
+
+    /// <summary>Aktuell ausgewähltes Orchestrierungs-Plugin.</summary>
+    public OrchestrationPluginSelectionOption? SelectedOrchestrationPlugin
+    {
+        get => _selectedOrchestrationPlugin;
+        set
+        {
+            if (SetProperty(ref _selectedOrchestrationPlugin, value))
+                UpdateProcessingModeHint();
+        }
+    }
+
+    /// <summary>Globaler Orchestrierungs-Prompt (eigene persistente Entität; niemals AppSetting.Value).</summary>
+    public string GlobalOrchestrationPrompt
+    {
+        get => _globalOrchestrationPrompt;
+        set
+        {
+            if (!SetProperty(ref _globalOrchestrationPrompt, value)) return;
+            GlobalOrchestrationPromptByteCountText = FormatOrchestrationPromptByteCount(System.Text.Encoding.UTF8.GetByteCount(value ?? string.Empty));
+        }
+    }
+
+    private static string FormatOrchestrationPromptByteCount(int bytes)
+        => $"{bytes:N0} / {OrchestrationPromptValidator.MaximumUtf8Bytes:N0} UTF-8-Bytes";
+
+    /// <summary>Aktuelle UTF-8-Größe des globalen Orchestrierungs-Prompts als laienverständliche
+    /// Vorabinformation zur harten 64-KiB-Grenze.</summary>
+    public string GlobalOrchestrationPromptByteCountText
+    {
+        get => _globalOrchestrationPromptByteCountText;
+        private set => SetProperty(ref _globalOrchestrationPromptByteCountText, value);
+    }
+
+    /// <summary>Ob die klassischen Überwachungsdimensionen Kontomodus, Keyword und Pull-/Inbox-Beobachtung
+    /// aktuell anwendbar sind.</summary>
+    public bool IsClassicMonitoringSelected => SelectedProcessingMode?.Mode != ScmProcessingMode.SmartOrchestration;
+
+    /// <summary>Ob die smarten Orchestrierungsoptionen aktuell anwendbar sind.</summary>
+    public bool IsSmartOrchestrationSelected => SelectedProcessingMode?.Mode == ScmProcessingMode.SmartOrchestration;
+
+    /// <summary>Laienverständlicher Status-/Erklärtext zum Verarbeitungsmodus, inklusive offenem
+    /// smarten Laufzeitfehler und ohne jeden Fallback.</summary>
+    public string ProcessingModeHintText
+    {
+        get => _processingModeHintText;
+        private set => SetProperty(ref _processingModeHintText, value);
+    }
+
+    /// <summary>Ob der Verarbeitungsmodus-Hinweis eine Warnung ist.</summary>
+    public bool IsProcessingModeWarning
+    {
+        get => _isProcessingModeWarning;
+        private set => SetProperty(ref _isProcessingModeWarning, value);
+    }
+
+    /// <summary>Voraussetzungen bzw. verständliche Verweigerungsgründe der smarten Aktivierung.</summary>
+    public string SmartOrchestrationGateText
+    {
+        get => _smartOrchestrationGateText;
+        private set => SetProperty(ref _smartOrchestrationGateText, value);
+    }
+
+    /// <summary>Aktuell offener smarter Laufzeitfehler ohne klassischen Fallback.</summary>
+    public string SmartOrchestrationRuntimeErrorText
+    {
+        get => _smartOrchestrationRuntimeErrorText;
+        private set => SetProperty(ref _smartOrchestrationRuntimeErrorText, value);
+    }
+
+    /// <summary>Sichtbarer Übergangszustand eines kontrollierten Orchestrierungsabschlusses.</summary>
+    public string OrchestrationTransitionStatusText
+    {
+        get => _orchestrationTransitionStatusText;
+        private set => SetProperty(ref _orchestrationTransitionStatusText, value);
+    }
+
+    /// <summary>Ob aktuell mindestens ein Orchestrierungsabschluss angezeigt werden muss.</summary>
+    public bool IsOrchestrationCompletionVisible
+    {
+        get => _isOrchestrationCompletionVisible;
+        private set => SetProperty(ref _isOrchestrationCompletionVisible, value);
+    }
+
+    private async Task RefreshOrchestrationTransitionStatusAsync(CancellationToken ct)
+    {
+        var completing = (await _projectService.GetAllAsync(ct))
+            .Any(x => x.OrchestrationTransitionState == ProjectOrchestrationTransitionState.Completing);
+        OrchestrationTransitionStatusText = completing
+            ? ScmProcessingModeService.GetTransitionStateText(ProjectOrchestrationTransitionState.Completing)
+            : string.Empty;
+        IsOrchestrationCompletionVisible = completing;
+    }
+
+    private void UpdateProcessingModeHint()
+    {
+        if (!IsSmartOrchestrationSelected)
+        {
+            IsProcessingModeWarning = false;
+            SmartOrchestrationGateText = string.Empty;
+            SmartOrchestrationRuntimeErrorText = string.Empty;
+            ProcessingModeHintText = "Eingehende SCM-Ereignisse werden wie bisher klassisch überwacht und einzeln als Aufgaben verarbeitet. Beobachtungsweg, Kontomodus, Keyword und Prompt-Anhänge bleiben wirksam.";
+            return;
+        }
+
+        IsProcessingModeWarning = false;
+        SmartOrchestrationGateText = "Voraussetzungen beim Speichern: vollständig eingerichtete und migrierte GitHub-App, keine Repository-Mehrfachzuordnungen sowie die zertifizierte native GitHub Copilot CLI. Bei Verweigerung bleibt der bisher wirksame Modus unverändert.";
+        ProcessingModeHintText = "Eingehende SCM-Ereignisse werden projektverankert durch die GitHub Copilot CLI orchestriert. Klassischer Pull-/Inbox-Abruf, Kontomodus, Trigger-Keyword und klassische Prompt-Anhänge sind in diesem Modus vollständig außer Kraft — auch bei einem Serverausfall gibt es keinen Fallback.";
+
+        var runtimeError = _smartOrchestrationRuntimeStatus?.Snapshot();
+        if (runtimeError?.HasError == true)
+        {
+            var since = runtimeError.SinceUtc?.ToLocalTime().ToString("g") ?? "unbekannt";
+            SmartOrchestrationRuntimeErrorText = $"Offener Fehler seit {since}: {runtimeError.ErrorMessage}";
+        }
+        else
+        {
+            SmartOrchestrationRuntimeErrorText = string.Empty;
         }
     }
 
@@ -447,18 +609,24 @@ public sealed class SettingsViewModel : ViewModelBase, IDisposable
         }
     }
 
-    /// <summary>Der Überwachungsmodus ist nur bei aktivierter Ereignisüberwachung bedienbar.</summary>
-    public bool IsMonitoringModeEnabled => IsScmMonitoringEnabled;
+    /// <summary>Der Kontomodus ist nur bei aktivierter klassischer Ereignisüberwachung bedienbar;
+    /// im smarten Modus ist er keine anwenderwirksame Dimension.</summary>
+    public bool IsMonitoringModeEnabled => IsScmMonitoringEnabled && IsClassicMonitoringSelected;
 
-    /// <summary>Das Trigger-Keyword wird nur bei aktivierter Ereignisüberwachung im Benutzerkonto-Modus benötigt.</summary>
-    public bool IsTriggerKeywordVisible => IsScmMonitoringEnabled && SelectedAccountMode?.Mode == ScmAccountMode.UserAccount;
+    /// <summary>Das Trigger-Keyword wird nur bei aktivierter klassischer Ereignisüberwachung im Benutzerkonto-Modus benötigt.</summary>
+    public bool IsTriggerKeywordVisible => IsScmMonitoringEnabled && IsClassicMonitoringSelected && SelectedAccountMode?.Mode == ScmAccountMode.UserAccount;
 
-    /// <summary>Das Verzögerungs-Keyword ist in beiden Kontomodi wirksam, weil es aus dem
-    /// jeweils akzeptierten Triggertext gelesen wird; sichtbar bei aktiver Überwachung.</summary>
-    public bool IsDelayKeywordVisible => IsScmMonitoringEnabled;
+    /// <summary>Das Verzögerungs-Keyword ist in beiden Kontomodi der klassischen Überwachung wirksam;
+    /// im smarten Modus existiert keine Keyword-Auslösung.</summary>
+    public bool IsDelayKeywordVisible => IsScmMonitoringEnabled && IsClassicMonitoringSelected;
 
-    /// <summary>Die Prompt-Anhänge sind nur bei aktivierter Ereignisüberwachung relevant.</summary>
-    public bool IsPromptAppendVisible => IsScmMonitoringEnabled;
+    /// <summary>Die klassischen Prompt-Anhänge sind nur bei aktivierter klassischer Ereignisüberwachung relevant.</summary>
+    public bool IsPromptAppendVisible => IsScmMonitoringEnabled && IsClassicMonitoringSelected;
+
+    /// <summary>Der klassische Überwachungsschalter und die klassischen Ausführungsoptionen sind
+    /// im smarten Modus keine anwenderwirksamen Einstellungen; der smarte Consumer-Pull wird
+    /// ausschließlich über den Verarbeitungsmodus gesteuert.</summary>
+    public bool IsClassicExecutionOptionsVisible => IsClassicMonitoringSelected;
 
     /// <summary>Prüfmodus und Wartezeit sind nur bei aktivierter Abschlussüberwachung bedienbar.</summary>
     public bool IsTaskCompletionFieldEnabled => IsScmTaskCompletionEnabled;
@@ -467,7 +635,9 @@ public sealed class SettingsViewModel : ViewModelBase, IDisposable
     public bool IsProcessRunsFieldEnabled => SelectedBackmergeMode?.Mode != ScmBackmergeMode.Disabled;
 
     /// <summary>Statuszeile des „Aufgaben ausführen“-Bereichs im Ausklapp-Header.</summary>
-    public string WorkItemsExecuteStatusText => IsScmMonitoringEnabled ? "aktiviert" : "deaktiviert";
+    public string WorkItemsExecuteStatusText => _persistedProcessingMode == ScmProcessingMode.SmartOrchestration
+        ? "aktiviert (smart)"
+        : IsScmMonitoringEnabled ? "aktiviert" : "deaktiviert";
 
     /// <summary>Statuszeile des „Aufgaben beenden“-Bereichs im Ausklapp-Header.</summary>
     public string WorkItemsExitStatusText => IsScmTaskCompletionEnabled ? "aktiviert" : "deaktiviert";
@@ -749,7 +919,11 @@ public sealed class SettingsViewModel : ViewModelBase, IDisposable
         IDatabasePathConfigurationService databasePathConfigurationService,
         IDatabasePathSwitchService databasePathSwitchService,
         IApplicationRestartService applicationRestartService,
-        IGitHubAppAdminService? gitHubAppAdminService = null)
+        IGitHubAppAdminService? gitHubAppAdminService = null,
+        ScmProcessingModeService? processingModeService = null,
+        OrchestrationPromptService? orchestrationPromptService = null,
+        IOrchestrationPluginCertificationService? orchestrationPluginCertificationService = null,
+        SmartOrchestrationRuntimeStatus? smartOrchestrationRuntimeStatus = null)
     {
         _settingService = settingService;
         _workingDirectoryService = workingDirectoryService;
@@ -768,6 +942,10 @@ public sealed class SettingsViewModel : ViewModelBase, IDisposable
         _databasePathSwitchService = databasePathSwitchService;
         _applicationRestartService = applicationRestartService;
         _gitHubAppAdminService = gitHubAppAdminService;
+        _processingModeService = processingModeService;
+        _orchestrationPromptService = orchestrationPromptService;
+        _orchestrationPluginCertificationService = orchestrationPluginCertificationService;
+        _smartOrchestrationRuntimeStatus = smartOrchestrationRuntimeStatus;
 
         _designMode = darkModeService.Current;
         _darkModeService.ModeChanged += OnDarkModeChanged;
@@ -795,6 +973,7 @@ public sealed class SettingsViewModel : ViewModelBase, IDisposable
         DeletePromptTemplateCommand = new RelayCommand<PromptTemplateEntry>(DeletePromptTemplate, entry => entry is not null);
         OpenConsoleTestCommand = new AsyncRelayCommand(OpenConsoleTestAsync);
         OpenGitHubAppSetupWizardCommand = new AsyncRelayCommand(OpenGitHubAppSetupWizardAsync);
+        UpdateProcessingModeHint();
     }
 
     private async Task OpenConsoleTestAsync(CancellationToken ct)
@@ -1021,6 +1200,29 @@ public sealed class SettingsViewModel : ViewModelBase, IDisposable
             SelectedBackmergeMode = ScmBackmergeModeOption.ForMode(await _settingService.GetScmBackmergeModeAsync(ct));
             SelectedAccountMode = ScmAccountModeOption.ForMode(await _settingService.GetScmAccountModeAsync(ct));
             SelectedObservationMode = ScmObservationModeOption.ForMode(await _settingService.GetScmObservationModeAsync(ct));
+
+            // Globaler Verarbeitungsmodus, zertifizierter Plugin-Katalog und globaler
+            // Orchestrierungs-Prompt. Der interne Testschalter der Schritte 1–6 wird hier nicht
+            // mehr als anwenderwirksame Einstellung angezeigt; die Migration schreibt klassisch.
+            _persistedProcessingMode = await _settingService.GetScmProcessingModeAsync(ct);
+            OnPropertyChanged(nameof(WorkItemsExecuteStatusText));
+            SelectedProcessingMode = ScmProcessingModeOption.ForMode(_persistedProcessingMode);
+            _persistedOrchestrationPluginId = await _settingService.GetScmOrchestrationPluginIdAsync(ct);
+            OrchestrationPluginOptions.Clear();
+            var certifiedPlugins = _orchestrationPluginCertificationService?.GetCertifiedPlugins()
+                ?? [new OrchestrationPluginOption(AppSettingService.DefaultOrchestrationPluginId, "GitHub Copilot CLI", "1.0.125")];
+            foreach (var plugin in certifiedPlugins)
+                OrchestrationPluginOptions.Add(new OrchestrationPluginSelectionOption(plugin.PluginId, $"{plugin.DisplayName} ({plugin.CertifiedVersion})"));
+            if (OrchestrationPluginOptions.All(x => x.PluginId != _persistedOrchestrationPluginId))
+                OrchestrationPluginOptions.Add(new OrchestrationPluginSelectionOption(_persistedOrchestrationPluginId, $"Nicht zertifiziert: {_persistedOrchestrationPluginId}"));
+            SelectedOrchestrationPlugin = OrchestrationPluginOptions.FirstOrDefault(x => x.PluginId == _persistedOrchestrationPluginId)
+                ?? OrchestrationPluginOptions.FirstOrDefault();
+            GlobalOrchestrationPrompt = _orchestrationPromptService is null
+                ? string.Empty
+                : await _orchestrationPromptService.GetAsync(ct);
+            UpdateProcessingModeHint();
+            await RefreshOrchestrationTransitionStatusAsync(ct);
+
             SelectedScmTaskCompletionCheckmode = ScmTaskCompletionCheckModeOption.ForMode(
                 await _settingService.GetScmTaskCompletionCheckModeAsync(ct));
             IsScmBackmergeDraftActivation = await _settingService.GetScmBackmergeDraftActivationAsync(ct);
@@ -1109,6 +1311,66 @@ public sealed class SettingsViewModel : ViewModelBase, IDisposable
 
             if (!ValidateCustomDatabasePath(databasePathMode))
                 return;
+
+            if (SelectedProcessingMode is not { Mode: var processingMode })
+            {
+                ErrorMessage = "Der ausgewählte Verarbeitungsmodus ist ungültig.";
+                return;
+            }
+
+            var orchestrationPluginId = SelectedOrchestrationPlugin?.PluginId ?? AppSettingService.DefaultOrchestrationPluginId;
+            if (processingMode == ScmProcessingMode.SmartOrchestration && string.IsNullOrWhiteSpace(orchestrationPluginId))
+            {
+                ErrorMessage = "Für die Smarte Orchestrierung muss ein zertifiziertes Orchestrierungs-Plugin ausgewählt sein.";
+                return;
+            }
+
+            try
+            {
+                OrchestrationPromptValidator.Validate(GlobalOrchestrationPrompt);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                ErrorMessage = ex.Message;
+                return;
+            }
+
+            // Das smarte Aktivierungs-Gating wird vor dem ersten Schreiben anderer Einstellungen
+            // geprüft, damit eine Verweigerung nicht als halb gespeicherter Einstellungsdialog
+            // erscheint. Der eigentliche Moduswechsel erfolgt ausschließlich über den zentralen
+            // Fachdienst (inkl. Watermark und kontrolliertem Abschluss).
+            if (_processingModeService is not null)
+            {
+                var modeChange = await _processingModeService.ChangeModeAsync(processingMode, orchestrationPluginId, ct);
+                if (!modeChange.Succeeded)
+                {
+                    SmartOrchestrationGateText = string.Join("\n• ", modeChange.Reasons);
+                    IsProcessingModeWarning = true;
+                    ErrorMessage = processingMode == ScmProcessingMode.SmartOrchestration
+                        ? "Die Smarte Orchestrierung kann nicht aktiviert werden:\n• " + SmartOrchestrationGateText
+                        : "Der Verarbeitungsmodus konnte nicht gewechselt werden:\n• " + SmartOrchestrationGateText;
+                    return;
+                }
+
+                _persistedProcessingMode = modeChange.EffectiveMode;
+                OnPropertyChanged(nameof(WorkItemsExecuteStatusText));
+                _persistedOrchestrationPluginId = orchestrationPluginId;
+                if (modeChange.ControlledCompletionStarted)
+                    await RefreshOrchestrationTransitionStatusAsync(ct);
+            }
+            else
+            {
+                // Test-/Fallbackpfad ohne produktive DI: Der produktive Pfad verwendet immer
+                // ScmProcessingModeService und damit Gating, Watermark und kontrollierten Abschluss.
+                await _settingService.SetScmProcessingModeAsync(processingMode, ct);
+                await _settingService.SetScmOrchestrationPluginIdAsync(orchestrationPluginId, ct);
+                _persistedProcessingMode = processingMode;
+                OnPropertyChanged(nameof(WorkItemsExecuteStatusText));
+                _persistedOrchestrationPluginId = orchestrationPluginId;
+            }
+
+            if (_orchestrationPromptService is not null)
+                await _orchestrationPromptService.SetAsync(GlobalOrchestrationPrompt, ct);
 
             var updateSettings = new UpdateSettings(updateMode, updatePath);
             await _settingService.SetUpdateSettingsAsync(updateSettings, ct);
@@ -1241,6 +1503,8 @@ public sealed class SettingsViewModel : ViewModelBase, IDisposable
                 return;
 
             await RefreshGitHubAppSetupStatusAsync(ct);
+            await RefreshOrchestrationTransitionStatusAsync(ct);
+            UpdateProcessingModeHint();
             SuccessMessage = databasePathSave.SuccessMessageOverride ?? "Settings gespeichert.";
         }
         catch (OperationCanceledException)
