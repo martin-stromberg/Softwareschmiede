@@ -1,8 +1,10 @@
 using FluentAssertions;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Softwareschmiede.Application.Services;
 using Softwareschmiede.Domain.Enums;
+using Softwareschmiede.Infrastructure.Data;
 
 namespace Softwareschmiede.Tests.Infrastructure.Orchestration;
 
@@ -451,5 +453,100 @@ public sealed class ProjectOrchestrationSessionHostTests
             "Zustellung nach der Recovery", timeoutMilliseconds: 30000);
         harness.Backend.Prompts.Count(p => IsBatchPrompt(p.Prompt)).Should().BeGreaterThanOrEqualTo(2,
             "die erste nicht quittierte Zustellung wird nach dem kontrollierten Neustart wiederholt");
+    }
+
+    /// <summary>Zwischenprompts werden durable in FIFO-Reihenfolge asynchron zugestellt, niemals
+    /// mitten im laufenden Ereignis-Turn; der kuratierte Verlauf enthält Anwender- und Agentenbeiträge.</summary>
+    [Fact]
+    public async Task Session_ShouldDeliverUserPrompts_AfterTurnEnd_InFifoAndPersistTranscript()
+    {
+        await using var harness = new OrchestrationSessionHarness();
+        await harness.EnableSmartOrchestrationAsync();
+        harness.Backend.EmitAgentResponseUpdates = true;
+        var turnGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        harness.Backend.PromptHandler = async context =>
+        {
+            if (IsBatchPrompt(context.Prompt) && context.Prompt.Contains("ev-turn-blocker"))
+                await turnGate.Task;
+        };
+
+        await harness.IngestEventAsync("ev-turn-blocker");
+        await harness.Manager.NotifyEventIngestedAsync(harness.ProjectId, TestContext.Current.CancellationToken);
+        await OrchestrationSessionHarness.WaitForAsync(
+            () => harness.Backend.Prompts.Any(p => IsBatchPrompt(p.Prompt) && p.Prompt.Contains("ev-turn-blocker")),
+            "Beginn des blockierenden Ereignis-Turns");
+
+        var firstId = await harness.IngestUserPromptAsync("ZWISCHENPROMPT-ALPHA");
+        var secondId = await harness.IngestUserPromptAsync("ZWISCHENPROMPT-BETA");
+        await Task.Delay(500, TestContext.Current.CancellationToken);
+        harness.Backend.Prompts.Should().NotContain(p => p.Prompt.Contains("ZWISCHENPROMPT-ALPHA"),
+            "ein Zwischenprompt darf den laufenden Ereignis-Turn nicht unterbrechen");
+
+        turnGate.TrySetResult();
+        await OrchestrationSessionHarness.WaitForAsync(
+            async () =>
+            {
+                using var scope = harness.Provider.CreateScope();
+                var db = scope.ServiceProvider.GetRequiredService<SoftwareschmiedeDbContext>();
+                return await db.ProjectOrchestrationUserPrompts.CountAsync(x =>
+                    (x.Id == firstId || x.Id == secondId) && x.Status == ProjectOrchestrationUserPromptStatus.Completed,
+                    TestContext.Current.CancellationToken) == 2;
+            },
+            "beide Zwischenprompts durable abgeschlossen");
+
+        var orderedPrompts = harness.Backend.Prompts.Select(x => x.Prompt).ToArray();
+        var batchIndex = Array.FindIndex(orderedPrompts, x => x.Contains("ev-turn-blocker", StringComparison.Ordinal));
+        var alphaIndex = Array.FindIndex(orderedPrompts, x => x.Contains("ZWISCHENPROMPT-ALPHA", StringComparison.Ordinal));
+        var betaIndex = Array.FindIndex(orderedPrompts, x => x.Contains("ZWISCHENPROMPT-BETA", StringComparison.Ordinal));
+        batchIndex.Should().BeGreaterThanOrEqualTo(0);
+        alphaIndex.Should().BeGreaterThan(batchIndex, "der erste Zwischenprompt folgt erst nach dem quittierten Ereignis-Turn");
+        betaIndex.Should().BeGreaterThan(alphaIndex, "die FIFO-Reihenfolge der Zwischenprompts bleibt erhalten");
+        orderedPrompts[alphaIndex].Should().Contain("Stelle keine Rückfragen")
+            .And.Contain("nicht interaktiv", "die Nichtinteraktivitätsregel bleibt im übertragenen Zwischenprompt erhalten");
+
+        using var verifyScope = harness.Provider.CreateScope();
+        var verifyDb = verifyScope.ServiceProvider.GetRequiredService<SoftwareschmiedeDbContext>();
+        var transcript = await verifyDb.ProjectOrchestrationTranscriptEntries.AsNoTracking()
+            .Where(x => x.ProjectId == harness.ProjectId)
+            .OrderBy(x => x.TimestampUtc)
+            .ToListAsync(TestContext.Current.CancellationToken);
+        transcript.Should().Contain(x => x.EntryType == "user" && x.Text.Contains("ZWISCHENPROMPT-ALPHA"),
+            "der Anwenderbeitrag wird im Session-Verlauf sichtbar");
+        transcript.Should().Contain(x => x.EntryType == "agent" && x.Text.Contains("Test-Agent"),
+            "synthetische Agentenantworten werden kuratiert durable persistiert");
+        transcript.Should().Contain(x => x.EntryType == "event-batch" && x.BatchId != null,
+            "Ereignisbatch-Einträge bleiben batchkorreliert");
+    }
+
+    /// <summary>Die projektbezogene Pause hält auch Benutzer-Zwischenprompts zurück; nach dem
+    /// Pausenende werden sie ohne neue Ereignisse asynchron zugestellt.</summary>
+    [Fact]
+    public async Task Session_ShouldHoldUserPromptsDuringPause_AndDeliverAfterResume()
+    {
+        await using var harness = new OrchestrationSessionHarness();
+        await harness.EnableSmartOrchestrationAsync();
+        await harness.IngestEventAsync("ev-session-start");
+        await harness.Manager.NotifyEventIngestedAsync(harness.ProjectId, TestContext.Current.CancellationToken);
+        await OrchestrationSessionHarness.WaitForAsync(
+            async () => (await harness.GetProcessingStateAsync()).GetValueOrDefault(ProjectOrchestrationEventStatus.Completed) == 1,
+            "aktive Session nach erster Ereigniszustellung");
+
+        await harness.SetPausedAsync(true);
+        var promptId = await harness.IngestUserPromptAsync("ZWISCHENPROMPT-PAUSE");
+        await Task.Delay(700, TestContext.Current.CancellationToken);
+        harness.Backend.Prompts.Should().NotContain(p => p.Prompt.Contains("ZWISCHENPROMPT-PAUSE"),
+            "die Pause unterbindet neue Zwischenprompt-Zustellungen");
+
+        await harness.SetPausedAsync(false);
+        await OrchestrationSessionHarness.WaitForAsync(
+            async () =>
+            {
+                using var scope = harness.Provider.CreateScope();
+                var db = scope.ServiceProvider.GetRequiredService<SoftwareschmiedeDbContext>();
+                return await db.ProjectOrchestrationUserPrompts
+                    .AnyAsync(x => x.Id == promptId && x.Status == ProjectOrchestrationUserPromptStatus.Completed,
+                        TestContext.Current.CancellationToken);
+            },
+            "Zustellung des vorgehaltenen Zwischenprompts nach dem Pausenende");
     }
 }

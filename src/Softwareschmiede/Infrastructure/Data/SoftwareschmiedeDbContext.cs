@@ -113,6 +113,12 @@ public sealed class SoftwareschmiedeDbContext : DbContext
     /// <summary>Projektbezogene Audit-Einträge der Orchestrierung.</summary>
     public DbSet<ProjectOrchestrationAuditEntry> ProjectOrchestrationAuditEntries => Set<ProjectOrchestrationAuditEntry>();
 
+    /// <summary>Durable, geheimnisfreie Verlaufseinträge der projektbezogenen Orchestrierungs-Sessions.</summary>
+    public DbSet<ProjectOrchestrationTranscriptEntry> ProjectOrchestrationTranscriptEntries => Set<ProjectOrchestrationTranscriptEntry>();
+
+    /// <summary>Durable Benutzer-Zwischenprompts an projektbezogene Orchestrierungs-Sessions.</summary>
+    public DbSet<ProjectOrchestrationUserPrompt> ProjectOrchestrationUserPrompts => Set<ProjectOrchestrationUserPrompt>();
+
     /// <summary>Serverseitige Hashes sessiongebundener MCP-Bearer-Tokens.</summary>
     public DbSet<OrchestrationMcpToken> OrchestrationMcpTokens => Set<OrchestrationMcpToken>();
 
@@ -702,6 +708,47 @@ public sealed class SoftwareschmiedeDbContext : DbContext
             e.HasIndex(x => x.CanonicalRepositoryAddress);
             e.HasIndex(x => x.TimestampUtc);
             e.HasIndex(x => x.BatchId);
+            e.HasOne(x => x.Project)
+                .WithMany()
+                .HasForeignKey(x => x.ProjectId)
+                .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        // ProjectOrchestrationTranscriptEntry (durable, geheimnisfreie Session-Verlaufsanzeige)
+        modelBuilder.Entity<ProjectOrchestrationTranscriptEntry>(e =>
+        {
+            e.HasKey(x => x.Id);
+            e.Property(x => x.EntryType)
+                .IsRequired()
+                .HasMaxLength(50);
+            e.Property(x => x.Text)
+                .IsRequired();
+            e.Property(x => x.SessionId)
+                .HasMaxLength(128);
+            e.Property(x => x.TimestampUtc).HasConversion(UnixMillisConverter);
+            e.HasIndex(x => new { x.ProjectId, x.TimestampUtc });
+            e.HasIndex(x => x.BatchId);
+            e.HasOne(x => x.Project)
+                .WithMany()
+                .HasForeignKey(x => x.ProjectId)
+                .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        // ProjectOrchestrationUserPrompt (durable FIFO-Warteschlange für Zwischenprompts)
+        modelBuilder.Entity<ProjectOrchestrationUserPrompt>(e =>
+        {
+            e.HasKey(x => x.Id);
+            e.Property(x => x.PromptText)
+                .IsRequired();
+            e.Property(x => x.Status)
+                .HasConversion<string>()
+                .HasMaxLength(32);
+            e.Property(x => x.CreatedUtc).HasConversion(UnixMillisConverter);
+            e.Property(x => x.StartedUtc).HasConversion(NullableUnixMillisConverter);
+            e.Property(x => x.CompletedUtc).HasConversion(NullableUnixMillisConverter);
+            e.Property(x => x.SessionId)
+                .HasMaxLength(128);
+            e.HasIndex(x => new { x.ProjectId, x.Status, x.CreatedUtc });
             e.HasOne(x => x.Project)
                 .WithMany()
                 .HasForeignKey(x => x.ProjectId)

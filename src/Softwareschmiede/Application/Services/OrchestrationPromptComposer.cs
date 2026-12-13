@@ -134,6 +134,32 @@ public static class OrchestrationPromptComposer
         return builder.ToString().TrimEnd();
     }
 
+    /// <summary>Baut den Zustellprompt eines asynchronen Benutzer-Zwischenprompts. Der Rahmen
+    /// wiederholt bewusst die Nichtinteraktivitätsregel: Auch ein vom Anwender zwischendurch
+    /// formulierter Auftrag erzeugt keine unmittelbare interaktive Antwortmöglichkeit.</summary>
+    /// <param name="userPrompt">Der bereits validierte vollständige Benutzertext.</param>
+    /// <param name="redelivery"><see langword="true"/>, wenn die Zustellung nach einem ungeklärten
+    /// Zustellfehler wiederholt wird und bereits Teilwirkungen entstanden sein können.</param>
+    public static string BuildUserPrompt(string userPrompt, bool redelivery)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(userPrompt);
+        var builder = new StringBuilder();
+        builder.AppendLine("## Asynchroner Zwischenprompt des Anwenders");
+        builder.AppendLine();
+        builder.AppendLine("Der Anwender hat dir zwischendurch den folgenden Auftrag für dieses Projekt übergeben. Er erreicht dich nicht interaktiv: Stelle keine Rückfragen, warte nicht auf eine unmittelbare Antwort und erwarte keine Bestätigung. Bewerte den Auftrag fachlich und nutze bei Bedarf ausschließlich die kontrollierte Schnittstelle.");
+        builder.AppendLine();
+        if (redelivery)
+        {
+            builder.AppendLine("HINWEIS: Dieser Zwischenprompt wurde nach einem ungeklärten Zustellfehler erneut zugestellt. Prüfe vor mutierenden Aktionen über die Lesewerkzeuge, ob sie bereits angefordert oder ausgeführt wurden, und verwende stabile requestId-Werte.");
+            builder.AppendLine();
+        }
+
+        builder.AppendLine("### Auftrag des Anwenders");
+        builder.AppendLine();
+        builder.AppendLine(userPrompt.Trim());
+        return builder.ToString();
+    }
+
     /// <summary>Baut den Batch-Zustellprompt einer Ereignisgruppe. Die Ereignisse werden als
     /// JSON-Array innerhalb eines frischen, kryptografisch zufälligen Boundary-Paars übergeben —
     /// klar markiert als nicht vertrauenswürdige Daten.</summary>

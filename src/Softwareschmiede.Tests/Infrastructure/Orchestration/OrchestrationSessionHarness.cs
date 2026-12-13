@@ -115,11 +115,32 @@ internal sealed class OrchestrationSessionHarness : IAsyncDisposable
         return result.Event.LocalSequence;
     }
 
+    /// <summary>Nimmt einen Benutzer-Zwischenprompt direkt durable auf und weckt den Host.
+    /// Die fachlichen Ablehnungsregeln des UI-seitigen Enqueue-Dienstes sind separat in
+    /// <see cref="UserPromptEnqueueTests"/> testbelegt; hier steht die Laufzeitsequenzierung im Vordergrund.</summary>
+    public async Task<Guid> IngestUserPromptAsync(string promptText)
+    {
+        using var scope = Provider.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<SoftwareschmiedeDbContext>();
+        var prompt = new ProjectOrchestrationUserPrompt
+        {
+            ProjectId = ProjectId,
+            PromptText = promptText,
+            Status = ProjectOrchestrationUserPromptStatus.Pending,
+            CreatedUtc = DateTimeOffset.UtcNow,
+        };
+        db.ProjectOrchestrationUserPrompts.Add(prompt);
+        await db.SaveChangesAsync();
+        await Manager.NotifyUserPromptEnqueuedAsync(ProjectId, TestContext.Current.CancellationToken);
+        return prompt.Id;
+    }
+
     /// <summary>Setzt oder hebt die projektbezogene Pause.</summary>
     public async Task SetPausedAsync(bool paused)
     {
         using var scope = Provider.CreateScope();
         await scope.ServiceProvider.GetRequiredService<ProjectOrchestrationService>().SetPausedAsync(ProjectId, paused);
+        Manager.NotifyExistingHost(ProjectId);
     }
 
     /// <summary>Liest den Verarbeitungsstand des Projekts.</summary>

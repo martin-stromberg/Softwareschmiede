@@ -43,6 +43,8 @@ public sealed class ProjectOrchestrationSessionHost : IAsyncDisposable
     private int _consecutiveFailures;
     private long _recoveryHintUpToSequence;
     private volatile bool _controlledCompletionRequested;
+    private volatile string _currentActivity = "Wird initialisiert";
+    private volatile string? _lastUnhandledError;
     private bool _disposed;
 
     /// <summary>Erstellt den Host eines Projekts.</summary>
@@ -67,6 +69,15 @@ public sealed class ProjectOrchestrationSessionHost : IAsyncDisposable
     /// <summary>Die aktuelle ACP-SessionId des laufenden Agenten (diagnostisch).</summary>
     public string? CurrentSessionId => _session?.SessionId;
 
+    /// <summary>Endanwender-verständliche aktuelle Aktivität des Hosts (thread-sicher gelesen).</summary>
+    public string CurrentActivity => _currentActivity;
+
+    /// <summary>Letzter nicht behandelter, weiterhin offener Dauerfehler des Hosts; <see langword="null"/> im fehlerfreien Lauf.</summary>
+    public string? LastUnhandledError => _lastUnhandledError;
+
+    /// <summary>Anzahl aufeinanderfolgender Session-/Zustellfehler des aktuellen Hosts.</summary>
+    public int ConsecutiveFailureCount => _consecutiveFailures;
+
     /// <summary>Weckt die Zustellschleife nicht blockierend (z. B. nach einer Ereignisaufnahme).</summary>
     public void NotifyEventsAvailable()
     {
@@ -89,6 +100,7 @@ public sealed class ProjectOrchestrationSessionHost : IAsyncDisposable
     public void BeginControlledCompletion()
     {
         _controlledCompletionRequested = true;
+        _currentActivity = "Abschluss findet statt";
         NotifyEventsAvailable();
     }
 
@@ -107,6 +119,9 @@ public sealed class ProjectOrchestrationSessionHost : IAsyncDisposable
                 {
                     await DeliverPendingEventsAsync(ct).ConfigureAwait(false);
                     _consecutiveFailures = 0;
+                    _lastUnhandledError = null;
+                    if (!_controlledCompletionRequested)
+                        _currentActivity = "Wartet auf Ereignisse";
                 }
                 catch (OperationCanceledException) when (ct.IsCancellationRequested)
                 {
@@ -121,9 +136,12 @@ public sealed class ProjectOrchestrationSessionHost : IAsyncDisposable
                     // Ereignisse bleiben dabei ausgeschlossen. Nicht behandelbare Dauerfehler bleiben
                     // sichtbar offen (Log + Audit), ein Fallback in den klassischen Modus existiert nicht.
                     _consecutiveFailures++;
+                    _lastUnhandledError = ex.Message;
+                    _currentActivity = "Fehlerhaft — kontrollierter Neustart wird vorbereitet";
                     _logger.LogError(ex, "Orchestrierungs-Session für Projekt {ProjektId} fehlgeschlagen (Versuch {Versuch}); kontrollierter Neustart folgt.", _projectId, _consecutiveFailures);
                     await TeardownSessionAsync().ConfigureAwait(false);
                     await RecordLifecycleAuditAsync("session-error", ex.GetType().Name, null).ConfigureAwait(false);
+                    await RecordTranscriptAsync("error", $"Die Orchestrierungs-Session ist fehlgeschlagen und wird kontrolliert neu gestartet: {ex.Message}", null, null).ConfigureAwait(false);
                     var backoff = TimeSpan.FromTicks(Math.Min(MinimumBackoff.Ticks * (1L << Math.Min(_consecutiveFailures - 1, 6)), MaximumBackoff.Ticks));
                     try
                     {
@@ -208,11 +226,22 @@ public sealed class ProjectOrchestrationSessionHost : IAsyncDisposable
                 paused = await projectService.IsPausedAsync(_projectId, ct).ConfigureAwait(false);
                 if (paused && !completing)
                 {
-                    // Die Pause unterbindet neue Orchestrierungsschritte. In Verarbeitung
-                    // befindliches ist hier bereits abgeschlossen, weil die Schleife streng
-                    // sequenziell arbeitet; vorgehaltene und neue Ereignisse bleiben durable
-                    // gespeichert und werden nach dem Pausenende gebündelt zugestellt.
+                    // Die Pause unterbindet neue Orchestrierungsschritte — ausdrücklich auch
+                    // die Zustellung neuer Benutzer-Zwischenprompts. In Verarbeitung befindliches
+                    // ist hier bereits abgeschlossen, weil die Schleife streng sequenziell arbeitet;
+                    // vorgehaltene und neue Ereignisse/Prompts bleiben durable gespeichert und
+                    // werden nach dem Pausenende gebündelt bzw. in FIFO-Reihenfolge zugestellt.
+                    _currentActivity = "Pausiert";
                     break;
+                }
+
+                if (!completing && await TryDeliverNextUserPromptAsync(ct).ConfigureAwait(false))
+                {
+                    // FIFO der Benutzerprompts hat Vorrang vor dem Beginn eines weiteren neuen
+                    // Ereignis-Batches. Ein während eines Turns eingehender Prompt kann diesen
+                    // Punkt erst nach dessen quittiertem Ende erreichen; dadurch bleibt die
+                    // Zustellung asynchron, aber streng turn-sequenziert.
+                    continue;
                 }
 
                 var store = scope.ServiceProvider.GetRequiredService<ProjectOrchestrationEventStore>();
@@ -233,6 +262,87 @@ public sealed class ProjectOrchestrationSessionHost : IAsyncDisposable
         }
     }
 
+    /// <summary>Stellt den ältesten durable vorgehaltenen Benutzer-Zwischenprompt zu, sofern
+    /// vorhanden. Die Methode kehrt erst nach dem quittierten Turn-Ende zurück; dadurch kann ein
+    /// während eines Ereignis-Turns eingetroffener Prompt diesen Turn niemals unterbrechen.</summary>
+    private async Task<bool> TryDeliverNextUserPromptAsync(CancellationToken ct)
+    {
+        var session = _session ?? throw new InvalidOperationException("Die Orchestrierungs-Session ist nicht gestartet.");
+        var sessionKey = _sessionKey ?? throw new InvalidOperationException("Die Orchestrierungs-Session hat keinen Sessionkey.");
+        Guid promptId;
+        string promptText;
+        int attemptCount;
+
+        using (var scope = _scopeFactory.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<SoftwareschmiedeDbContext>();
+            var queued = await db.ProjectOrchestrationUserPrompts
+                .Where(x => x.ProjectId == _projectId && x.Status == ProjectOrchestrationUserPromptStatus.Pending)
+                .OrderBy(x => x.CreatedUtc)
+                .ThenBy(x => x.Id)
+                .FirstOrDefaultAsync(ct).ConfigureAwait(false);
+            if (queued is null)
+                return false;
+
+            queued.Status = ProjectOrchestrationUserPromptStatus.Processing;
+            queued.AttemptCount++;
+            queued.StartedUtc = DateTimeOffset.UtcNow;
+            queued.CompletedUtc = null;
+            queued.DeliveryError = null;
+            queued.SessionId = sessionKey;
+            await db.SaveChangesAsync(ct).ConfigureAwait(false);
+            promptId = queued.Id;
+            promptText = queued.PromptText;
+            attemptCount = queued.AttemptCount;
+        }
+
+        try
+        {
+            _currentActivity = "Verarbeitet Zwischenprompt des Anwenders";
+            var prompt = OrchestrationPromptComposer.BuildUserPrompt(promptText, redelivery: attemptCount > 1);
+            await RecordTranscriptAsync("user", promptText, null, sessionKey).ConfigureAwait(false);
+            await session.SendPromptAndWaitTurnEndAsync(prompt, ct).ConfigureAwait(false);
+            await PersistAgentUpdatesAsync(session).ConfigureAwait(false);
+
+            using var completionScope = _scopeFactory.CreateScope();
+            var completionDb = completionScope.ServiceProvider.GetRequiredService<SoftwareschmiedeDbContext>();
+            var completed = await completionDb.ProjectOrchestrationUserPrompts.FindAsync([promptId], CancellationToken.None).ConfigureAwait(false);
+            if (completed is not null)
+            {
+                completed.Status = ProjectOrchestrationUserPromptStatus.Completed;
+                completed.CompletedUtc = DateTimeOffset.UtcNow;
+                completed.DeliveryError = null;
+                await completionDb.SaveChangesAsync(CancellationToken.None).ConfigureAwait(false);
+            }
+
+            _currentActivity = "Wartet auf Ereignisse";
+            return true;
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            // Die Quittierung ist ungeklärt: Der Prompt wird wie ein Orchestrierungsereignis
+            // wieder vorgehalten statt still verworfen oder als sicher zugestellt behandelt zu
+            // werden. Die Wiederzustellung trägt über den AttemptCount einen Recovery-Hinweis.
+            await PersistAgentUpdatesAsync(session).ConfigureAwait(false);
+            using var failureScope = _scopeFactory.CreateScope();
+            var failureDb = failureScope.ServiceProvider.GetRequiredService<SoftwareschmiedeDbContext>();
+            var failed = await failureDb.ProjectOrchestrationUserPrompts.FindAsync([promptId], CancellationToken.None).ConfigureAwait(false);
+            if (failed is not null)
+            {
+                failed.Status = ProjectOrchestrationUserPromptStatus.Pending;
+                failed.CompletedUtc = null;
+                failed.DeliveryError = ex.Message;
+                await failureDb.SaveChangesAsync(CancellationToken.None).ConfigureAwait(false);
+            }
+
+            throw;
+        }
+    }
+
     private async Task DeliverBatchAsync(Guid batchId, IReadOnlyList<ProjectOrchestrationEvent> events, CancellationToken ct)
     {
         var session = _session ?? throw new InvalidOperationException("Die Orchestrierungs-Session ist nicht gestartet.");
@@ -249,7 +359,10 @@ public sealed class ProjectOrchestrationSessionHost : IAsyncDisposable
             // quittierte Prompt-Frame (Antwort am Turn-Ende) lässt diesen Zustand bestehen:
             // schlägt die Zustellung fehl oder bleibt die Quittierung aus, werden die Ereignisse
             // wieder vorgehalten — „zugestellt" ist damit eindeutig der quittierte Frame.
+            _currentActivity = $"Verarbeitet Orchestrierungsbatch ({events.Count} Ereignis{(events.Count == 1 ? string.Empty : "se")})";
+            await RecordTranscriptAsync("event-batch", prompt, batchId, sessionKey).ConfigureAwait(false);
             await session.SendPromptAndWaitTurnEndAsync(prompt, ct).ConfigureAwait(false);
+            await PersistAgentUpdatesAsync(session).ConfigureAwait(false);
             using (var scope = _scopeFactory.CreateScope())
             {
                 var store = scope.ServiceProvider.GetRequiredService<ProjectOrchestrationEventStore>();
@@ -265,8 +378,10 @@ public sealed class ProjectOrchestrationSessionHost : IAsyncDisposable
         {
             // Nicht quittierte Zustellung: Der Batch wird wieder vorgehalten (der Agent hat die
             // Ereignisse möglicherweise nie gesehen) und der Fehler dem kontrollierten Neustart
-            // der äußeren Schleife übergeben. Die Wiederzustellung erhält den Recovery-Hinweis,
-            // weil der Verarbeitungsstand ungeklärt ist.
+            // der äußeren Schleife übergeben. Bereits eingetroffene Teilantworten bleiben im
+            // durable Verlauf sichtbar; die Wiederzustellung erhält den Recovery-Hinweis, weil
+            // der Verarbeitungsstand ungeklärt ist.
+            await PersistAgentUpdatesAsync(session).ConfigureAwait(false);
             using (var scope = _scopeFactory.CreateScope())
             {
                 var store = scope.ServiceProvider.GetRequiredService<ProjectOrchestrationEventStore>();
@@ -280,6 +395,56 @@ public sealed class ProjectOrchestrationSessionHost : IAsyncDisposable
         {
             _mcpServer.CloseDeliveryBatch(sessionKey, batchId);
         }
+    }
+
+    /// <summary>Persistiert die seit dem letzten Turn eingetroffenen ACP-Updates durable in
+    /// kuratierter Form. Die Updates werden bewusst erst nach dem quittierten Turn-Ende gelesen;
+    /// dadurch ist ihre zeitliche Anzeige an denselben abgeschlossenen Orchestrierungsschritt
+    /// gebunden wie die fachliche Wirkung des Turns.</summary>
+    private async Task PersistAgentUpdatesAsync(IOrchestrationAgentSession session)
+    {
+        var updates = session.DrainUpdates();
+        if (updates.Count == 0)
+            return;
+
+        using var scope = _scopeFactory.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<SoftwareschmiedeDbContext>();
+        foreach (var update in updates)
+        {
+            var mapped = ProjectOrchestrationTranscriptMapper.Map(update);
+            if (mapped is null)
+                continue;
+
+            db.ProjectOrchestrationTranscriptEntries.Add(new ProjectOrchestrationTranscriptEntry
+            {
+                ProjectId = _projectId,
+                EntryType = mapped.Value.EntryType,
+                Text = mapped.Value.Text,
+                SessionId = update.SessionId ?? _sessionKey,
+                TimestampUtc = update.TimestampUtc,
+            });
+        }
+
+        await db.SaveChangesAsync(CancellationToken.None).ConfigureAwait(false);
+    }
+
+    /// <summary>Schreibt einen orchestrierungsseitigen Verlaufseintrag (Initial-, Batch- oder
+    /// Fehlerabschnitt) durable. Der Text wurde zuvor durch die Composer/Mapper-Verantwortlichen
+    /// kuratiert; Tokenmaterial wird hier niemals ergänzt.</summary>
+    private async Task RecordTranscriptAsync(string entryType, string text, Guid? batchId, string? sessionId)
+    {
+        using var scope = _scopeFactory.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<SoftwareschmiedeDbContext>();
+        db.ProjectOrchestrationTranscriptEntries.Add(new ProjectOrchestrationTranscriptEntry
+        {
+            ProjectId = _projectId,
+            EntryType = entryType,
+            Text = text,
+            SessionId = sessionId ?? _sessionKey,
+            BatchId = batchId,
+            TimestampUtc = DateTimeOffset.UtcNow,
+        });
+        await db.SaveChangesAsync(CancellationToken.None).ConfigureAwait(false);
     }
 
     private async Task EnsureSessionAsync(CancellationToken ct)
@@ -360,12 +525,37 @@ public sealed class ProjectOrchestrationSessionHost : IAsyncDisposable
                     _recoveryHintUpToSequence = Math.Max(_recoveryHintUpToSequence, watermark);
                     _logger.LogInformation("{Anzahl} nicht abgeschlossene Orchestrierungsereignisse für Projekt {ProjektId} wurden nach dem Neustart wieder vorgehalten.", reset, _projectId);
                 }
+
+            }
+
+            // Ein Prozessabsturz mitten in einem Benutzer-Zwischenprompt hinterlässt dessen
+            // durable Zustand als „in Verarbeitung". Weil die Quittierung ungeklärt ist, wird
+            // er beim kontrollierten Neustart wieder vorgehalten und mit AttemptCount als
+            // mögliche Wiederzustellung markiert — analog zum Ereignis-Recovery-Vertrag. Dies
+            // gilt unabhängig davon, ob die Agentensession geladen oder neu aufgebaut wurde.
+            using (var resetScope = _scopeFactory.CreateScope())
+            {
+                var db = resetScope.ServiceProvider.GetRequiredService<SoftwareschmiedeDbContext>();
+                var stalePrompts = await db.ProjectOrchestrationUserPrompts
+                    .Where(x => x.ProjectId == _projectId && x.Status == ProjectOrchestrationUserPromptStatus.Processing)
+                    .ToListAsync(ct).ConfigureAwait(false);
+                foreach (var stalePrompt in stalePrompts)
+                {
+                    stalePrompt.Status = ProjectOrchestrationUserPromptStatus.Pending;
+                    stalePrompt.CompletedUtc = null;
+                    stalePrompt.DeliveryError = "Der vorherige Zustellversuch wurde durch einen Neustart unterbrochen.";
+                }
+
+                if (stalePrompts.Count > 0)
+                    await db.SaveChangesAsync(ct).ConfigureAwait(false);
             }
 
             // Der Initialprompt trägt den Steuerungskern als klar markierten Verstärkungsabschnitt
             // sowie die Neustart-Meldung mit der Aufforderung, vorherige Arbeiten fortzusetzen.
             var initialPrompt = OrchestrationPromptComposer.BuildInitialPrompt(restart: restarted && !rebuilt, rebuilt, globalPrompt, projectPrompt);
+            await RecordTranscriptAsync("system", initialPrompt, null, sessionKey).ConfigureAwait(false);
             await session.SendPromptAndWaitTurnEndAsync(initialPrompt, ct).ConfigureAwait(false);
+            await PersistAgentUpdatesAsync(session).ConfigureAwait(false);
         }
         catch
         {

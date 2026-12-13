@@ -76,6 +76,25 @@ public sealed class ProjectOrchestrationSessionManager : IAsyncDisposable, IDisp
         }
     }
 
+    /// <summary>Liefert einen Momentaufnahme der flüchtigen Host-Laufzeit für die Projekt-UI;
+    /// <see langword="null"/>, wenn aktuell kein laufender Host existiert. Die durable SessionId
+    /// und der Pausezustand bleiben weiterhin persistierte Datenbankfakten.</summary>
+    public ProjectOrchestrationHostRuntimeSnapshot? GetRuntimeSnapshot(Guid projectId)
+    {
+        lock (_sync)
+        {
+            if (!_hosts.TryGetValue(projectId, out var entry) || entry.RunTask.IsCompleted)
+                return null;
+            var host = entry.Host;
+            return new ProjectOrchestrationHostRuntimeSnapshot(
+                host.CurrentSessionId,
+                host.CurrentActivity,
+                host.LastUnhandledError,
+                host.ConsecutiveFailureCount,
+                host.IsControlledCompletionRequested);
+        }
+    }
+
     /// <summary>Prüft, ob der produktive globale Verarbeitungsmodus die smarte Orchestrierung aktiviert.</summary>
     public async Task<bool> IsEnabledAsync(CancellationToken ct = default)
     {
@@ -112,6 +131,31 @@ public sealed class ProjectOrchestrationSessionManager : IAsyncDisposable, IDisp
 
         var host = EnsureHost(projectId);
         host.NotifyEventsAvailable();
+    }
+
+    /// <summary>Meldet die durable Aufnahme eines Benutzer-Zwischenprompts: stellt genau einen
+    /// Host sicher und weckt dessen streng sequenzierte Zustellschleife. Eine Session im
+    /// kontrollierten Abschluss wird nicht wiederbelebt; der fachliche Enqueue-Dienst lehnt
+    /// diesen Fall bereits ab.</summary>
+    public async Task NotifyUserPromptEnqueuedAsync(Guid projectId, CancellationToken ct = default)
+    {
+        if (!await IsEnabledAsync(ct).ConfigureAwait(false))
+            throw new InvalidOperationException("Zwischenprompts sind nur im aktiven smarten Orchestrierungsmodus zulässig.");
+
+        var host = EnsureHost(projectId);
+        host.NotifyEventsAvailable();
+    }
+
+    /// <summary>Weckt einen bereits vorhandenen Host nach projektbezogenen Steueränderungen
+    /// (insbesondere Pausenende). Es wird bewusst kein neuer Host erzeugt: Ohne durable Arbeit
+    /// oder bestehende Session darf eine reine Steueränderung keine Orchestrierung starten.</summary>
+    public void NotifyExistingHost(Guid projectId)
+    {
+        lock (_sync)
+        {
+            if (_hosts.TryGetValue(projectId, out var entry) && !entry.RunTask.IsCompleted)
+                entry.Host.NotifyEventsAvailable();
+        }
     }
 
     /// <summary>Leitet den kontrollierten Abschluss aller aktiven oder ereignisbelegten
@@ -190,7 +234,13 @@ public sealed class ProjectOrchestrationSessionManager : IAsyncDisposable, IDisp
                     .Select(x => x.ProjectId)
                     .Distinct()
                     .ToListAsync(ct).ConfigureAwait(false);
-                projectIds = projectIds.Union(withSessions).Union(withEvents).Distinct().ToList();
+                var withUserPrompts = await db.ProjectOrchestrationUserPrompts.AsNoTracking()
+                    .Where(x => x.Status == ProjectOrchestrationUserPromptStatus.Pending
+                                || x.Status == ProjectOrchestrationUserPromptStatus.Processing)
+                    .Select(x => x.ProjectId)
+                    .Distinct()
+                    .ToListAsync(ct).ConfigureAwait(false);
+                projectIds = projectIds.Union(withSessions).Union(withEvents).Union(withUserPrompts).Distinct().ToList();
             }
         }
 

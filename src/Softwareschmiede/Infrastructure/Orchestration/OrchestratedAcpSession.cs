@@ -34,6 +34,17 @@ internal sealed class OrchestratedAcpSession : IAsyncDisposable
         get { lock (_sync) return _updates.ToArray(); }
     }
 
+    /// <summary>Entnimmt alle seit der letzten Entnahme beobachteten Session-Updates.</summary>
+    internal IReadOnlyList<OrchestratedAcpUpdateObservation> DrainUpdates()
+    {
+        lock (_sync)
+        {
+            var drained = _updates.ToArray();
+            _updates.Clear();
+            return drained;
+        }
+    }
+
     internal int PermissionRequestsCancelled
     {
         get { lock (_sync) return _permissionRequestsCancelled; }
