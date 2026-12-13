@@ -1,6 +1,7 @@
 using Microsoft.AspNetCore.Antiforgery;
 using Microsoft.AspNetCore.Identity;
 using msTools.Updater;
+using Softwareschmiede.StatusContracts;
 using Softwareschmiede.StatusServer.Data;
 using Softwareschmiede.StatusServer.Pages;
 using Softwareschmiede.StatusServer.Security;
@@ -216,14 +217,32 @@ public static class AdminEndpoints
     {
         var form = await httpContext.Request.ReadFormAsync(httpContext.RequestAborted).ConfigureAwait(false);
         var label = form["label"].ToString().Trim();
+        var consumerKindValue = form["consumerKind"].ToString();
+        if (string.IsNullOrWhiteSpace(consumerKindValue))
+            consumerKindValue = nameof(ScmWorkOrderConsumerKind.Classic);
+        var consumerKindIsValid = Enum.TryParse<ScmWorkOrderConsumerKind>(
+                consumerKindValue, ignoreCase: true, out var consumerKind)
+            && Enum.IsDefined(consumerKind);
+        if (!consumerKindIsValid)
+            consumerKind = ScmWorkOrderConsumerKind.Classic;
         if (label.Length is 0 or > RelayTokenService.MaxLabelLength)
         {
             return await RenderTokensAsync(httpContext, userManager, tokenService, antiforgery,
                 $"Das Label muss zwischen 1 und {RelayTokenService.MaxLabelLength} Zeichen lang sein.",
-                isError: true).ConfigureAwait(false);
+                isError: true,
+                formLabel: label,
+                formConsumerKind: consumerKind).ConfigureAwait(false);
         }
 
-        var created = await tokenService.CreateAsync(label, httpContext.RequestAborted).ConfigureAwait(false);
+        if (!consumerKindIsValid)
+        {
+            return await RenderTokensAsync(httpContext, userManager, tokenService, antiforgery,
+                "Die Consumer-Art ist unbekannt.",
+                isError: true,
+                formLabel: label).ConfigureAwait(false);
+        }
+
+        var created = await tokenService.CreateAsync(label, consumerKind, httpContext.RequestAborted).ConfigureAwait(false);
         var key = plaintextStore.Store(created.Plaintext);
         return Results.Redirect($"{PageShell.BasePath}/admin/tokens?created={key}");
     }
@@ -491,14 +510,16 @@ public static class AdminEndpoints
         IAntiforgery antiforgery,
         string? message = null,
         bool isError = false,
-        string? createdToken = null)
+        string? createdToken = null,
+        string? formLabel = null,
+        ScmWorkOrderConsumerKind formConsumerKind = ScmWorkOrderConsumerKind.Classic)
     {
         var user = await EndpointSecurityExtensions
             .BuildUserContextAsync(httpContext, userManager, antiforgery)
             .ConfigureAwait(false);
         var tokens = await tokenService.ListAsync(httpContext.RequestAborted).ConfigureAwait(false);
         return Results.Content(
-            AdminPagesComposer.RenderTokenList(user, tokens, message, isError, createdToken),
+            AdminPagesComposer.RenderTokenList(user, tokens, message, isError, createdToken, formLabel, formConsumerKind),
             PageShell.HtmlContentType);
     }
 

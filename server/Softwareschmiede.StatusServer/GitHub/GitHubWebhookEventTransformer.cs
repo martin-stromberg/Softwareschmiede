@@ -422,8 +422,11 @@ public sealed class GitHubWebhookEventTransformer
         string? referenceTitle)
     {
         var author = ToActor(OptionalObject(content, "user"));
-        var created = Date(content, "created_at");
-        var updated = Date(content, "updated_at");
+        // Pull-Request-Reviews besitzen im GitHub-Vertrag kein eigenes created_at/updated_at;
+        // ihr fachlicher Inhaltszeitpunkt ist submitted_at. Andere Textinhalte behalten ihre
+        // nativen Zeitfelder unverändert.
+        var created = OptionalDate(content, "created_at") ?? Date(content, "submitted_at");
+        var updated = OptionalDate(content, "updated_at") ?? created;
         var body = String(content, "body") ?? string.Empty;
         var url = String(content, "html_url") ?? throw Error("Die HTML-URL des Inhalts fehlt.");
         var baseObservation = new ScmEventObservation(

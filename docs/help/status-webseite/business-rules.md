@@ -186,7 +186,12 @@ App-Instanzen genau einen Gewinner. Der Verlierer erhält 409 ohne Auftragsdaten
 **Bedingungen:**
 - Alle Pull-Operationen verlangen ein gültiges, nicht widerrufenes Relay-Token;
   das Identity-Cookie der Statuswebseite ist für diese Maschinenschnittstelle
-  nicht relevant.
+  nicht relevant. Das Token trägt serverseitig eine authoritative Consumer-Art
+  (`Classic` oder `SmartOrchestration`). Die deklarierte Consumer-Art des Clients
+  muss dazu passen; fehlende Deklaration bedeutet klassisch, ein smartes Token
+  ohne smarte Deklaration wird abgelehnt. Klassische und smarte Aufträge sind
+  disjunkte Transporteinheiten: Fremde Aufträge sind weder sichtbar noch claim-,
+  release- oder completion-bar.
 - Eine Lease besitzt eine begrenzte Laufzeit. Nach ihrem Ablauf darf eine andere
   Instanz denselben Auftrag übernehmen; der bisherige Besitzer verliert damit
   das Recht auf Freigabe oder Endmeldung.
@@ -198,7 +203,8 @@ App-Instanzen genau einen Gewinner. Der Verlierer erhält 409 ohne Auftragsdaten
   erneut fällig wird oder dauerhaft fehlschlägt.
 - Die übertragenen Auftragsdaten sind das versionierte geteilte Vertragsmodell
   mit generischer `ScmEventObservation`; GitHub-spezifische Rohpayloads werden
-  nicht ausgeliefert.
+  nicht ausgeliefert. `serverSequence` ist je Consumer/Installation/Repository
+  monoton und eindeutig und dient nur als Transportmarke.
 
 **Umsetzung:** `ScmWorkOrderEndpoints`, `ScmWorkOrderStore.TryReserveAsync`,
 `ReleaseAsync`, `MarkCompletedAsync`, `RecordFailureAsync`,

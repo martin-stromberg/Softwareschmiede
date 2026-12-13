@@ -64,6 +64,7 @@ public sealed class GitHubWorkOrderReconciliationService
         var candidatesSeen = 0;
         var ordersCreated = 0;
         var failures = new List<GitHubWorkOrderReconciliationFailure>();
+        var enabledConsumerKinds = await _workOrders.ListEnabledConsumerKindsAsync(cancellationToken).ConfigureAwait(false);
 
         foreach (var target in targets)
         {
@@ -98,9 +99,14 @@ public sealed class GitHubWorkOrderReconciliationService
                         if (!transformation.IsSupported || transformation.WorkOrder is null)
                             continue;
 
-                        if (await _workOrders.TryAddPendingIfAbsentAsync(transformation.WorkOrder, cancellationToken).ConfigureAwait(false))
+                        foreach (var consumerKind in enabledConsumerKinds)
                         {
-                            createdForTarget++;
+                            if (await _workOrders.TryAddPendingIfAbsentAsync(
+                                    transformation.WorkOrder with { ConsumerKind = consumerKind },
+                                    cancellationToken).ConfigureAwait(false))
+                            {
+                                createdForTarget++;
+                            }
                         }
                     }
                     catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)

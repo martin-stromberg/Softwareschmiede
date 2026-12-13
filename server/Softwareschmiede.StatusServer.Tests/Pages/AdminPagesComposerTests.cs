@@ -1,5 +1,6 @@
 using FluentAssertions;
 using msTools.Updater;
+using Softwareschmiede.StatusContracts;
 using Softwareschmiede.StatusServer.Data;
 using Softwareschmiede.StatusServer.Pages;
 using Softwareschmiede.StatusServer.Security;
@@ -82,7 +83,7 @@ public sealed class AdminPagesComposerTests
         var tokens = new List<RelayToken>
         {
             new() { Id = 1, Label = "Instanz-A", TokenHash = "hash-a", CreatedUtc = new DateTimeOffset(2026, 1, 1, 10, 0, 0, TimeSpan.Zero) },
-            new() { Id = 2, Label = "Instanz-B", TokenHash = "hash-b", CreatedUtc = new DateTimeOffset(2026, 1, 2, 10, 0, 0, TimeSpan.Zero), RevokedUtc = new DateTimeOffset(2026, 1, 3, 10, 0, 0, TimeSpan.Zero) },
+            new() { Id = 2, Label = "Instanz-B", TokenHash = "hash-b", ConsumerKind = ScmWorkOrderConsumerKind.SmartOrchestration, CreatedUtc = new DateTimeOffset(2026, 1, 2, 10, 0, 0, TimeSpan.Zero), RevokedUtc = new DateTimeOffset(2026, 1, 3, 10, 0, 0, TimeSpan.Zero) },
         };
 
         var html = AdminPagesComposer.RenderTokenList(Admin(), tokens, createdToken: "klartext-xyz");
@@ -90,6 +91,11 @@ public sealed class AdminPagesComposerTests
         html.Should().Contain("nur jetzt");
         html.Should().Contain("klartext-xyz");
         html.Should().Contain("Instanz-A");
+        html.Should().Contain("Klassische Überwachung");
+        html.Should().Contain("Smarte Orchestrierung");
+        html.Should().Contain("name=\"consumerKind\"");
+        html.Should().Contain("value=\"Classic\"");
+        html.Should().Contain("value=\"SmartOrchestration\"");
         html.Should().Contain("gültig");
         html.Should().Contain("widerrufen 03.01.2026 10:00 UTC");
         // Widerruf führt über die GET-Bestätigungsseite (Link, kein Direkt-POST).

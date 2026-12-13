@@ -40,9 +40,12 @@ geschlossen und weitere Benutzer legt ausschließlich die Administration über
   deaktivieren/aktivieren, löschen, Sperrung zurücksetzen.
   Der letzte aktive Administrator kann weder deaktiviert, gelöscht noch herabgestuft werden.
   Stufenänderungen und Deaktivierungen wirken zeitnah auch auf bestehende Sessions.
-- **Relay-Tokens** (`/admin/tokens`): Token mit Label anlegen — der **Klartext wird
-  genau einmal** angezeigt und gehört in die App-Einstellungen (Remote-Übersicht);
-  gespeichert wird nur der SHA-256-Hash. Der Widerruf läuft über eine eigene
+- **Relay-Tokens** (`/admin/tokens`): Token mit Label und Consumer-Art
+  (`Klassische Überwachung` oder `Smarte Orchestrierung`) anlegen — der
+  **Klartext wird genau einmal** angezeigt und gehört in die App-Einstellungen
+  (Remote-Übersicht); gespeichert wird nur der SHA-256-Hash. Die Consumer-Art
+  trennt spätere klassische und smarte SCM-Transportströme serverseitig; für die
+  bestehende App ist `Klassische Überwachung` die richtige Wahl. Der Widerruf läuft über eine eigene
   Bestätigungsseite mit Pflicht-Bestätigung (Checkbox) — ohne Markierung wird
   nichts widerrufen. Widerrufene Tokens bleiben zur
   Nachvollziehbarkeit in der Liste, berechtigen aber nicht mehr zum `/relay`-Connect.
@@ -328,15 +331,30 @@ erweiterten Typen.
 
 | Methode/Pfad | Zweck |
 |--------------|-------|
-| `GET /api/scm/work-orders/v1/pending?maxCount={n}&eventContractVersion={v}` | fällige unreservierte oder abgelaufen reservierte Aufträge listen (Default 10, maximal 50; Leerabruf als einzelne begrenzte Lesefrage); ohne `eventContractVersion=2` nur die drei klassischen Kombinationen |
+| `GET /api/scm/work-orders/v1/pending?maxCount={n}&eventContractVersion={v}&consumerKind={art}` | fällige unreservierte oder abgelaufen reservierte Aufträge der tokeneigenen Consumer-Art listen (Default 10, maximal 50; Leerabruf als einzelne begrenzte Lesefrage); ohne `eventContractVersion=2` nur die drei klassischen Kombinationen |
 | `POST /api/scm/work-orders/v1/{orderId}/claims` | Auftrag atomar reservieren oder eigene Lease verlängern (`instanceId`, `leaseDurationSeconds`); parallele Claims haben genau einen Gewinner, Verlierer erhalten 409 ohne Auftrag |
 | `POST /api/scm/work-orders/v1/{orderId}/claims/release` | eigene Reservierung ohne Versuchszähler wieder freigeben |
 | `POST /api/scm/work-orders/v1/{orderId}/completion` | `Completed` oder `Failed` owner-gebunden zurückmelden; `Failed` benötigt `error`, der Server entscheidet nach Retry-Staffel über erneute Fälligkeit oder endgültigen Fehlerstatus |
 
-Leases laufen zeitlich ab; nach Ablauf kann eine andere Instanz den Auftrag
-übernehmen. Endmeldungen eines früheren Besitzers sind danach wirkungslos. Das
-empfohlene spätere Poll-Intervall der App von 30–60 Sekunden ist clientseitig und
-wird von diesem Endpunkt nicht erzwungen.
+Leases laufen zeitlich ab; nach Ablauf kann eine andere Instanz desselben
+Consumer-Stroms den Auftrag übernehmen. Endmeldungen eines früheren Besitzers sind
+danach wirkungslos. Das empfohlene spätere Poll-Intervall der App von 30–60 Sekunden
+ist clientseitig und wird von diesem Endpunkt nicht erzwungen.
+
+Jede Auftragsantwort enthält zusätzlich `consumerKind` und `serverSequence`; die
+Sequenz wird auch in das eingebettete normalisierte Ereignis gespiegelt. Sie ist
+je logischem Stream `(ConsumerKind, ProviderInstallationKey, Host, RepositoryId)`
+persistent, strikt monoton und eindeutig, darf aber Lücken haben. Sie ist eine
+reine Transport- und spätere Moduswechsel-Marke, keine fachliche
+MCP-Zustellsequenz der App. Relay-Tokens besitzen serverseitig eine authoritative
+Consumer-Art. Eine fehlende `consumerKind`-Deklaration bedeutet aus
+Mischstandsgründen `Classic`; ein smartes Token ohne explizite
+`SmartOrchestration`-Deklaration wird deshalb fail-closed mit HTTP 400 abgelehnt.
+Unbekannte oder nicht zum Token passende Deklarationen werden ebenfalls mit HTTP
+400 abgelehnt. Aufträge der jeweils anderen Consumer-Art sind weder auflistbar
+noch claim-/release-/completion-bar; sie erscheinen wie nicht vorhanden. Die
+aktuelle klassische Softwareschmiede deklariert `Classic` ausdrücklich, ältere
+Apps ohne Deklaration erhalten unverändert denselben klassischen Strom.
 
 ### Installationserkennung und Repository-Zuordnung
 
@@ -370,7 +388,7 @@ Der Aktualisierungsweg ist zweigleisig:
 Der Abgleichskern (`GitHubAppInstallationSyncService` zusammen mit
 `GitHubAppInstallationApiClient` und `GitHubAppInstallationStore`) ist bewusst
 eigenständig gehalten, damit die spätere Reconciliation denselben Weg
-wiederverwendet. Nach jedem erfolgreichen Installationsabgleich führt derselbe Hintergrunddienst auch die Aktivitäts-Reconciliation aus: `GitHubWorkOrderReconciliationService` liest die freigegebenen Erstellungsaktivitäten der zugeordneten Repositories über die GitHub-App-API, führt webhook-äquivalente Payloads durch denselben `GitHubWebhookEventTransformer` und ergänzt fehlende SCM-Arbeitsaufträge idempotent. `GitHubReconciliationCheckpoints` merken je Anbindung/Installation/Repository den letzten vollständig erfolgreichen Scan; Fehler wiederholen denselben Bereich. Der primäre Ausfallweg bleibt die GitHub-Wiederzustellung nicht quittierter Deliveries (5xx vor durable Verarbeitung), der API-Abgleich ist das zusätzliche Korrektiv.
+wiederverwendet. Nach jedem erfolgreichen Installationsabgleich führt derselbe Hintergrunddienst auch die Aktivitäts-Reconciliation aus: `GitHubWorkOrderReconciliationService` liest die freigegebenen Erstellungs- und Zustandsaktivitäten der zugeordneten Repositories über die GitHub-App-API, führt webhook-äquivalente Payloads durch denselben `GitHubWebhookEventTransformer` und ergänzt fehlende SCM-Arbeitsaufträge idempotent. Das umfasst Issue-/PR-Timeline-Übergänge (`assigned`, `closed`/`merged`, Issue-`reopened`, PR-`review_requested`), Issue- und Review-Kommentare, eingereichte Reviews, Dependabot-Alert-Erstellung/-Schließung/-Wiedereröffnung sowie spät fehlschlagende Workflow-Runs. `GitHubReconciliationCheckpoints` merken je Anbindung/Installation/Repository den letzten vollständig erfolgreichen Scan; ein Rate-Limit oder ein sonstiger Fehler schreibt keinen Fortschritt, sodass derselbe Bereich mit fünfminütiger Überlappung später vollständig wiederholt wird. Der primäre Ausfallweg bleibt die GitHub-Wiederzustellung nicht quittierter Deliveries (5xx vor durable Verarbeitung), der API-Abgleich ist das zusätzliche Korrektiv.
 
 Für nachgelagerte Verarbeitung ist die Zuordnung über den
 Speicher abrufbar — installationsbezogen (`GetInstallationsAsync`/
@@ -380,7 +398,10 @@ Speicher abrufbar — installationsbezogen (`GetInstallationsAsync`/
 ### Token-Einrichtung und -Rotation
 
 1. In der Admin-UI unter **Tokens** ein Token mit sprechendem Label anlegen
-   (z. B. Name der App-Instanz); den einmalig angezeigten Klartext kopieren.
+   (z. B. Name der App-Instanz) und als Consumer-Art für die bestehende App
+   **Klassische Überwachung** wählen; den einmalig angezeigten Klartext kopieren.
+   **Smarte Orchestrierung** ist für die spätere smarte Instanzanbindung
+   reserviert und erzeugt einen getrennten Auftragsstrom.
 2. In der App unter `Einstellungen → Automatisierung → Remote-Übersicht →
    Relay-Token` hinterlegen (wird im Credential Store der App gehalten, nie im
    Klartext angezeigt).

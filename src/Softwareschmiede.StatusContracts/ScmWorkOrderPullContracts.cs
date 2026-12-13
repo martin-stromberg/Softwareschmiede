@@ -10,6 +10,17 @@ public static class ScmWorkOrderPullProtocolVersion
     public const int Current = 1;
 }
 
+/// <summary>Serverseitig getrennte Verarbeitungsart eines SCM-Arbeitsauftrags.</summary>
+[JsonConverter(typeof(JsonStringEnumConverter<ScmWorkOrderConsumerKind>))]
+public enum ScmWorkOrderConsumerKind
+{
+    /// <summary>Die klassische Überwachung.</summary>
+    Classic,
+
+    /// <summary>Die smarte KI-Orchestrierung.</summary>
+    SmartOrchestration,
+}
+
 /// <summary>Transportdarstellung eines SCM-neutralen Arbeitsauftrags für die Abholung durch eine Softwareschmiede-Instanz.</summary>
 /// <param name="OrderId">Die serverseitig eindeutige Auftrags-Id.</param>
 /// <param name="ScmType">Der SCM-Typ bzw. Provider-Präfix des generischen Ereignismodells.</param>
@@ -24,6 +35,8 @@ public static class ScmWorkOrderPullProtocolVersion
 /// <param name="CreatedUtc">Der UTC-Erstellungszeitpunkt des Auftragsdatensatzes.</param>
 /// <param name="LeaseUntilUtc">Der Ablaufzeitpunkt der aktuellen Reservierung, sofern vorhanden.</param>
 /// <param name="Event">Die vollständige Beobachtung im generischen SCM-Ereignismodell.</param>
+/// <param name="ServerSequence">Die monotone serverseitige Transportsequenz des logischen Ereignisstroms.</param>
+/// <param name="ConsumerKind">Die serverseitig getrennte Consumer-Art dieses Transportauftrags.</param>
 public sealed record ScmWorkOrderDto(
     Guid OrderId,
     string ScmType,
@@ -37,7 +50,9 @@ public sealed record ScmWorkOrderDto(
     int AttemptCount,
     DateTimeOffset CreatedUtc,
     DateTimeOffset? LeaseUntilUtc,
-    ScmEventObservation Event);
+    ScmEventObservation Event,
+    long ServerSequence = 0,
+    ScmWorkOrderConsumerKind ConsumerKind = ScmWorkOrderConsumerKind.Classic);
 
 /// <summary>Antwort des pending-Abrufs der SCM-Arbeitsauftrags-Pullschnittstelle.</summary>
 /// <param name="ProtocolVersion">Die vom Server verwendete Vertragsversion.</param>
@@ -49,9 +64,11 @@ public sealed record ScmWorkOrderPendingResponse(
 /// <summary>Anfrage zur Reservierung oder Verlängerung eines SCM-Arbeitsauftrags.</summary>
 /// <param name="InstanceId">Die eindeutige Instanzkennung der reservierenden Softwareschmiede.</param>
 /// <param name="LeaseDurationSeconds">Die gewünschte Lease-Dauer in Sekunden.</param>
+/// <param name="ConsumerKind">Die deklarierte Consumer-Art; fehlende Werte bedeuten aus Mischstandsgründen klassisch.</param>
 public sealed record ScmWorkOrderClaimRequest(
     string InstanceId,
-    int LeaseDurationSeconds);
+    int LeaseDurationSeconds,
+    ScmWorkOrderConsumerKind? ConsumerKind = null);
 
 /// <summary>Antwort auf eine Reservierung oder Lease-Verlängerung.</summary>
 /// <param name="Claimed"><see langword="true"/>, wenn der Aufrufer die Reservierung hält.</param>
@@ -66,7 +83,8 @@ public sealed record ScmWorkOrderClaimResponse(
 
 /// <summary>Anfrage zur Freigabe einer eigenen Reservierung ohne Endstatus.</summary>
 /// <param name="InstanceId">Die eindeutige Instanzkennung des aktuellen Reservierungsbesitzers.</param>
-public sealed record ScmWorkOrderReleaseRequest(string InstanceId);
+/// <param name="ConsumerKind">Die deklarierte Consumer-Art; fehlende Werte bedeuten aus Mischstandsgründen klassisch.</param>
+public sealed record ScmWorkOrderReleaseRequest(string InstanceId, ScmWorkOrderConsumerKind? ConsumerKind = null);
 
 /// <summary>Antwort auf die Freigabe einer Reservierung.</summary>
 /// <param name="Released"><see langword="true"/>, wenn die eigene Reservierung freigegeben wurde.</param>
@@ -88,10 +106,12 @@ public enum ScmWorkOrderCompletionKind
 /// <param name="InstanceId">Die eindeutige Instanzkennung des aktuellen Reservierungsbesitzers.</param>
 /// <param name="Status">Der gemeldete grobe Verarbeitungsausgang.</param>
 /// <param name="Error">Die providerneutrale Fehlerdiagnose; bei <see cref="ScmWorkOrderCompletionKind.Failed"/> erforderlich.</param>
+/// <param name="ConsumerKind">Die deklarierte Consumer-Art; fehlende Werte bedeuten aus Mischstandsgründen klassisch.</param>
 public sealed record ScmWorkOrderCompletionRequest(
     string InstanceId,
     ScmWorkOrderCompletionKind Status,
-    string? Error);
+    string? Error,
+    ScmWorkOrderConsumerKind? ConsumerKind = null);
 
 /// <summary>Antwort auf eine Statusrückmeldung eines SCM-Arbeitsauftrags.</summary>
 /// <param name="Accepted"><see langword="true"/>, wenn die Rückmeldung owner- und zustandsgebunden angenommen wurde.</param>

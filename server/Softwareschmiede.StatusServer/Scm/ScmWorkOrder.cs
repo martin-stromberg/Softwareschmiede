@@ -1,3 +1,5 @@
+using Softwareschmiede.StatusContracts;
+
 namespace Softwareschmiede.StatusServer.Scm;
 
 /// <summary>Persistenter, SCM-neutraler Transport-Arbeitsauftrag des StatusServers.
@@ -17,6 +19,15 @@ public sealed class ScmWorkOrder
     /// Teil der fachlichen Auftragsidentität und verhindert eine instanzübergreifende
     /// Zusammenfassung von Meldungen überlappender Repositories.</summary>
     public string ProviderInstallationKey { get; set; } = string.Empty;
+
+    /// <summary>Serverseitig getrennte Consumer-Art dieses Transportauftrags.</summary>
+    public ScmWorkOrderConsumerKind ConsumerKind { get; set; } = ScmWorkOrderConsumerKind.Classic;
+
+    /// <summary>Stabler Schlüssel des logischen Ereignisstroms, dem dieser Auftrag angehört.</summary>
+    public string EventStreamKey { get; set; } = string.Empty;
+
+    /// <summary>Monotone serverseitige Transportsequenz innerhalb von <see cref="EventStreamKey"/>.</summary>
+    public long ServerSequence { get; set; }
 
     /// <summary>Normalisierter SCM-Host des Ereignisursprungs.</summary>
     public string Host { get; set; } = string.Empty;

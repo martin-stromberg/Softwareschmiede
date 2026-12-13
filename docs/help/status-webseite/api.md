@@ -179,19 +179,25 @@ Antiforgery ist für diese JSON-Maschinenschnittstelle nicht vorgesehen.
 
 | Methode/Pfad | Zweck | Erfolg | Konflikt/Fehler |
 |--------------|-------|--------|-----------------|
-| `GET /api/scm/work-orders/v1/pending?maxCount={n}&eventContractVersion={v}` | Fällige, nicht aktiv reservierte Aufträge listen; ohne `eventContractVersion=2` nur klassische Textbeobachtungen; abgelaufene Running-Leases gelten wieder als abholbar | 200 `ScmWorkOrderPendingResponse` mit `protocolVersion` und `orders`; ohne Aufträge leere Liste | 401 ohne gültiges Token; `maxCount` wird serverseitig auf 1–50 begrenzt (Default 10) |
-| `POST /api/scm/work-orders/v1/{orderId}/claims` | Auftrag atomar reservieren oder die eigene Lease verlängern | 200 `ScmWorkOrderClaimResponse` mit `claimed=true`, vollständigem Auftrag und `leaseUntilUtc` | 404 bei unbekannter Id; 409 mit `claimed=false` und ohne Auftrag bei aktiver fremder Lease oder noch nicht fälligem Retry; 400 bei ungültiger `instanceId`/Lease-Dauer |
-| `POST /api/scm/work-orders/v1/{orderId}/claims/release` | Eigene Reservierung ohne Endstatus wieder freigeben | 200 `ScmWorkOrderReleaseResponse` mit `released=true` | 409 bei fremder/fehlender Lease; 400 bei ungültiger `instanceId` |
-| `POST /api/scm/work-orders/v1/{orderId}/completion` | Endmeldung `Completed` oder `Failed` der reservierenden Instanz übermitteln | 200 `ScmWorkOrderCompletionResponse` mit `accepted=true` und resultierendem `orderStatus` | 409 bei fremder/fehlender Lease oder nicht mehr laufendem Auftrag; 400 bei ungültiger Anfrage, bei `Failed` ohne `error` |
+| `GET /api/scm/work-orders/v1/pending?maxCount={n}&eventContractVersion={v}&consumerKind={art}` | Fällige, nicht aktiv reservierte Aufträge der tokeneigenen Consumer-Art listen; ohne `eventContractVersion=2` nur klassische Textbeobachtungen; abgelaufene Running-Leases gelten wieder als abholbar | 200 `ScmWorkOrderPendingResponse` mit `protocolVersion` und `orders`; ohne Aufträge leere Liste | 401 ohne gültiges Token; 400 bei unbekannter oder nicht zum Token passender Consumer-Deklaration; `maxCount` wird serverseitig auf 1–50 begrenzt (Default 10) |
+| `POST /api/scm/work-orders/v1/{orderId}/claims` | Auftrag atomar reservieren oder die eigene Lease verlängern | 200 `ScmWorkOrderClaimResponse` mit `claimed=true`, vollständigem Auftrag und `leaseUntilUtc` | 404 bei unbekannter oder consumer-fremder Id; 409 mit `claimed=false` und ohne Auftrag bei aktiver fremder Lease oder noch nicht fälligem Retry; 400 bei ungültiger `instanceId`/Lease-Dauer oder unpassender Consumer-Deklaration |
+| `POST /api/scm/work-orders/v1/{orderId}/claims/release` | Eigene Reservierung ohne Endstatus wieder freigeben | 200 `ScmWorkOrderReleaseResponse` mit `released=true` | 409 bei fremder/fehlender Lease; 400 bei ungültiger `instanceId` oder unpassender Consumer-Deklaration |
+| `POST /api/scm/work-orders/v1/{orderId}/completion` | Endmeldung `Completed` oder `Failed` der reservierenden Instanz übermitteln | 200 `ScmWorkOrderCompletionResponse` mit `accepted=true` und resultierendem `orderStatus` | 409 bei fremder/fehlender Lease oder nicht mehr laufendem Auftrag; 400 bei ungültiger Anfrage, bei `Failed` ohne `error` oder bei unpassender Consumer-Deklaration |
 
-**Claim-Request:** `{ "instanceId": "instanz-id", "leaseDurationSeconds": 60 }`.
+**Claim-Request:** `{ "instanceId": "instanz-id", "leaseDurationSeconds": 60, "consumerKind": "Classic" }`.
 `instanceId` ist die eindeutige Instanzkennung der Softwareschmiede (1–200
-Zeichen); die Lease-Dauer muss zwischen 1 und 86400 Sekunden liegen. Das clientseitige
+Zeichen); die Lease-Dauer muss zwischen 1 und 86400 Sekunden liegen.
+`consumerKind` ist eine additive Vertragserweiterung: Eine fehlende Deklaration
+bedeutet aus Mischstandsgründen `Classic`; die aktuelle App sendet `Classic`
+ausdrücklich. Für ein smartes Token ist `SmartOrchestration` zwingend, andernfalls
+wird fail-closed mit 400 abgelehnt. Dasselbe optionale Feld tragen Release- und
+Completion-Requests. Aufträge fremder Consumer-Arten werden wie nicht vorhanden
+behandelt. Das clientseitige
 Abrufintervall liegt im bestätigten Bereich von 30–60 Sekunden (die Softwareschmiede
 verwendet ihr vorhandenes 60-Sekunden-Pollintervall) und wird serverseitig nicht erzwungen.
 
-**Completion-Request:** `{ "instanceId": "instanz-id", "status": "Completed", "error": null }`
-bzw. `{ "instanceId": "instanz-id", "status": "Failed", "error": "Diagnose" }`.
+**Completion-Request:** `{ "instanceId": "instanz-id", "status": "Completed", "error": null, "consumerKind": "Classic" }`
+bzw. `{ "instanceId": "instanz-id", "status": "Failed", "error": "Diagnose", "consumerKind": "Classic" }`.
 `status` wird als JSON-String übertragen. Bei `Failed` ist `error` Pflicht; der
 Server entscheidet anhand der bestehenden Retry-Staffel, ob der Auftrag erneut
 `Pending` wird oder nach der Maximalversuchszahl dauerhaft `Failed` endet.
@@ -202,6 +208,13 @@ auch aus unterschiedlichen Softwareschmiede-Instanzen — haben daher genau eine
 Gewinner; der Verlierer erhält 409 ohne Auftragsdaten. Nach Lease-Ablauf darf eine
 andere Instanz übernehmen; danach sind Rückmeldungen des früheren Besitzers
 wirkungslos.
+
+**Transportsequenz:** Jeder Auftrag enthält `serverSequence` und `consumerKind`;
+die Sequenz wird zusätzlich in das eingebettete normalisierte Ereignis gespiegelt.
+Sie ist je logischem Stream `(ConsumerKind, ProviderInstallationKey, Host,
+RepositoryId)` durable, strikt monoton und eindeutig, kann aber Lücken haben. Sie
+ist nur eine serverseitige Transport-/Moduswechsel-Marke und keine fachliche
+Zustellsequenz der späteren MCP-Orchestrierung.
 
 **Leerabruf:** Ein Poll ohne offene Aufträge ist eine einzelne begrenzte,
 indexgestützte SQLite-Abfrage und erzeugt keine Hintergrundarbeit, keine
@@ -271,7 +284,7 @@ angemeldetem Benutzer die Navigation).
 | `/admin/users/{id}/delete` | GET/POST | Bestätigungsseite / unwiderrufliches Löschen |
 | `/admin/users/{id}/unlock` | POST | Sperrung zurücksetzen |
 | `/admin/tokens` | GET | Token-Liste (`?created={guid}` liefert einmalig den Klartext) |
-| `/admin/tokens` | POST | Token anlegen (`label`, 1–200 Zeichen) → Redirect `?created={guid}` |
+| `/admin/tokens` | POST | Token anlegen (`label`, 1–200 Zeichen; `consumerKind` ∈ `Classic`/`SmartOrchestration`, fehlend = `Classic`) → Redirect `?created={guid}` |
 | `/admin/tokens/{id}/revoke` | GET/POST | Bestätigungsseite / Widerruf — erfordert die gesetzte Checkbox `confirmRevoke`; ohne sie wird die Bestätigungsseite mit Fehlermeldung erneut gerendert |
 | `/admin/settings` | GET | Einstellungsseite (Sitzungsdauer, Update-Status/-Formular) |
 | `/admin/settings/session-duration` | POST | Sitzungsdauer setzen (`minutes`, 5–43200) |

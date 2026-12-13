@@ -40,6 +40,7 @@ Zuordnung über `AspNetUserRoles` (genau eine Rolle je Benutzer).
 | `Id` | long (PK, autoincrement) | Primärschlüssel |
 | `Label` | string (max 200) | Frei vergebene Bezeichnung |
 | `TokenHash` | string (max 100, Unique-Index) | Base64-SHA-256 des Klartexts — der Klartext wird nie gespeichert |
+| `ConsumerKind` | string (`Classic`/`SmartOrchestration`) | serverseitig authoritative Consumer-Art des Maschinentokens; Bestandstokens wurden als `Classic` migriert |
 | `CreatedUtc` | DateTimeOffset (Unix-ms) | Erstellungszeitpunkt |
 | `RevokedUtc` | DateTimeOffset? (Unix-ms) | Widerrufszeitpunkt; `null` = gültig |
 
@@ -119,12 +120,29 @@ schlüssel- und abfragebezogene Felder separat gespeichert.
 | `EventTimestampUtc` | DateTimeOffset (Unix-ms) | fachlicher Zeitpunkt des beobachteten Textes |
 | `Status` | string (`Pending`/`Running`/`Completed`/`Failed`) | grober Transportstatus, Index mit `NextAttemptUtc` |
 | `EventKey` | string | inhalts- und versionsbewusster Schlüssel der generischen Beobachtung |
-| `DeduplicationKey` | string, Unique-Index | `ProviderInstallationKey + "/" + EventKey`; verhindert doppelte Aufträge desselben fachlichen Ereignisses |
+| `ConsumerKind` | string (`Classic`/`SmartOrchestration`) | disjunkte Transport-Consumer-Art des Auftrags |
+| `EventStreamKey` | string | logischer Transportstream `(ConsumerKind, ProviderInstallationKey, Host, RepositoryId)` |
+| `ServerSequence` | long | durable monotone Transportsequenz innerhalb von `EventStreamKey`; zusammen Unique-Index |
+| `DeduplicationKey` | string, Unique-Index | `ProviderInstallationKey + "/" + EventKey`; verhindert doppelte Aufträge desselben fachlichen Ereignisses; smarte Schlüssel sind zusätzlich consumer-namespacet |
 | `SourceDeliveryKey` | string? | opaque Kennung des Eingangsbelegs zu Diagnosezwecken |
 | `AttemptCount` / `NextAttemptUtc` | int / DateTimeOffset? | begrenzte Retry-Verarbeitung mit gestufter Wiederholzeit |
 | `LeaseOwner` / `LeaseUntilUtc` | string? / DateTimeOffset? | owner- und zeitgebundene atomare Reservierung der HTTP-Pull-Abholschnittstelle |
 | `LastError` | string? | gekürzte Diagnose des letzten Fehlschlags |
 | `CreatedUtc` / `UpdatedUtc` / `CompletedUtc` / `FailedUtc` | DateTimeOffset (Unix-ms) | Lebenszyklus- und Retention-Zeitpunkte |
+
+
+### `ScmWorkOrderEventStream` (Tabelle `ScmWorkOrderEventStreams`)
+
+Persistenter Sequenzfortschritt je logischem SCM-Transportstream.
+
+| Eigenschaft | Typ | Beschreibung |
+|-------------|-----|--------------|
+| `StreamKey` | string (PK) | `(ConsumerKind, ProviderInstallationKey, Host, RepositoryId)` mit escaping |
+| `LastSequence` | long | zuletzt atomar vergebene `ServerSequence`; Lücken durch deduplizierte oder abgebrochene Anlagen sind zulässig |
+
+Die Sequenzvergabe nutzt ein SQLite-`INSERT ... ON CONFLICT ... DO UPDATE ... RETURNING`
+innerhalb der Auftragstransaktion. Sie ist damit neustartfest, strikt monoton und je
+Stream eindeutig, ohne von `CreatedUtc` abzuhängen.
 
 ### SecretStorage (separate Datei `data/secrets/secrets.db`)
 
@@ -183,6 +201,7 @@ erDiagram
         long Id PK
         string Label
         string TokenHash UK
+        string ConsumerKind
         long CreatedUtc_unix_ms
         long RevokedUtc_unix_ms
     }
@@ -228,10 +247,17 @@ erDiagram
         string EventType
         string Status
         string EventKey
+        string ConsumerKind
+        string EventStreamKey
+        long ServerSequence
         string DeduplicationKey UK
         int AttemptCount
         long NextAttemptUtc_unix_ms
         string LeaseOwner
         long LeaseUntilUtc_unix_ms
+    }
+    ScmWorkOrderEventStreams {
+        string StreamKey PK
+        long LastSequence
     }
 ```

@@ -72,6 +72,8 @@ public sealed class GitHubWebhookExtendedEndpointTests
             normalized.RawPayload.Should().Contain("workflow_run");
             normalized.WorkflowRun!.RunAttempt.Should().Be(3);
             normalized.EventKey.Should().Contain("/987654321/3/");
+            workflow.ServerSequence.Should().BePositive();
+            normalized.ServerSequence.Should().Be(workflow.ServerSequence);
         }
     }
 
@@ -139,6 +141,9 @@ public sealed class GitHubWebhookExtendedEndpointTests
             payload.Orders.Should().HaveCount(cases.Length);
             var normalizedEvents = payload.Orders.Select(order => order.Event.NormalizedEvent).ToArray();
             normalizedEvents.Should().OnlyContain(normalized => normalized != null);
+            payload.Orders.Should().OnlyContain(order =>
+                order.ServerSequence > 0
+                && order.Event.NormalizedEvent!.ServerSequence == order.ServerSequence);
             normalizedEvents.Select(normalized => normalized!.Kind).Distinct().Should().BeEquivalentTo(
                 [
                     ScmNormalizedEventKinds.IssueOpened,

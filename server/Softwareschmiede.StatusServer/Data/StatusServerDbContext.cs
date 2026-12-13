@@ -44,6 +44,9 @@ public sealed class StatusServerDbContext : IdentityDbContext<ApplicationUser, I
     /// <summary>Persistente SCM-neutrale Transport-Arbeitsaufträge.</summary>
     public DbSet<ScmWorkOrder> ScmWorkOrders => Set<ScmWorkOrder>();
 
+    /// <summary>Persistente Sequenzfortschritte logischer SCM-Ereignisströme.</summary>
+    public DbSet<ScmWorkOrderEventStream> ScmWorkOrderEventStreams => Set<ScmWorkOrderEventStream>();
+
     /// <summary>Persistente Fortschritte der repository-bezogenen GitHub-Reconciliation.</summary>
     public DbSet<GitHubReconciliationCheckpoint> GitHubReconciliationCheckpoints => Set<GitHubReconciliationCheckpoint>();
 
@@ -63,6 +66,7 @@ public sealed class StatusServerDbContext : IdentityDbContext<ApplicationUser, I
             e.Property(t => t.Id).ValueGeneratedOnAdd();
             e.Property(t => t.Label).HasMaxLength(200);
             e.Property(t => t.TokenHash).HasMaxLength(100);
+            e.Property(t => t.ConsumerKind).HasConversion<string>().HasMaxLength(40);
             e.HasIndex(t => t.TokenHash).IsUnique();
             e.Property(t => t.CreatedUtc).HasConversion(UnixMillisConverter);
             e.Property(t => t.RevokedUtc).HasConversion(NullableUnixMillisConverter);
@@ -132,6 +136,8 @@ public sealed class StatusServerDbContext : IdentityDbContext<ApplicationUser, I
             e.HasKey(o => o.Id);
             e.Property(o => o.ScmType).HasMaxLength(50);
             e.Property(o => o.ProviderInstallationKey).HasMaxLength(200);
+            e.Property(o => o.ConsumerKind).HasConversion<string>().HasMaxLength(40);
+            e.Property(o => o.EventStreamKey).HasMaxLength(2200);
             e.Property(o => o.Host).HasMaxLength(200);
             e.Property(o => o.RepositoryId).HasMaxLength(300);
             e.Property(o => o.NumericRepositoryId).HasMaxLength(100);
@@ -150,6 +156,8 @@ public sealed class StatusServerDbContext : IdentityDbContext<ApplicationUser, I
             e.HasIndex(o => o.DeduplicationKey).IsUnique();
             e.HasIndex(o => o.EventVersionKey).IsUnique();
             e.HasIndex(o => o.ProviderInstallationKey);
+            e.HasIndex(o => new { o.EventStreamKey, o.ServerSequence }).IsUnique();
+            e.HasIndex(o => new { o.ConsumerKind, o.Status, o.NextAttemptUtc });
             e.HasIndex(o => new { o.Status, o.NextAttemptUtc });
             e.HasIndex(o => o.LeaseUntilUtc);
             e.HasIndex(o => o.CompletedUtc);
@@ -161,6 +169,12 @@ public sealed class StatusServerDbContext : IdentityDbContext<ApplicationUser, I
             e.Property(o => o.UpdatedUtc).HasConversion(UnixMillisConverter);
             e.Property(o => o.CompletedUtc).HasConversion(NullableUnixMillisConverter);
             e.Property(o => o.FailedUtc).HasConversion(NullableUnixMillisConverter);
+        });
+
+        modelBuilder.Entity<ScmWorkOrderEventStream>(e =>
+        {
+            e.HasKey(s => s.StreamKey);
+            e.Property(s => s.StreamKey).HasMaxLength(2200);
         });
 
         modelBuilder.Entity<GitHubAppInstallationRepository>(e =>

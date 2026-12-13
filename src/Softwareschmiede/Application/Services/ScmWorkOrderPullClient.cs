@@ -36,7 +36,7 @@ public sealed class ScmWorkOrderPullClient
     public Task<ScmWorkOrderPendingResponse> GetPendingAsync(
         Uri apiBaseUrl, string relayToken, int maxCount, CancellationToken cancellationToken = default)
         => SendAsync<ScmWorkOrderPendingResponse>(HttpMethod.Get, apiBaseUrl,
-            $"pending?maxCount={maxCount.ToString(System.Globalization.CultureInfo.InvariantCulture)}&eventContractVersion={Softwareschmiede.Domain.ValueObjects.ScmNormalizedEventContractVersion.Current.ToString(System.Globalization.CultureInfo.InvariantCulture)}",
+            $"pending?maxCount={maxCount.ToString(System.Globalization.CultureInfo.InvariantCulture)}&eventContractVersion={Softwareschmiede.Domain.ValueObjects.ScmNormalizedEventContractVersion.Current.ToString(System.Globalization.CultureInfo.InvariantCulture)}&consumerKind=Classic",
             relayToken, body: null, allowConflict: false, cancellationToken);
 
     /// <summary>Reserviert einen Auftrag oder erneuert die eigene Lease.</summary>
@@ -45,7 +45,7 @@ public sealed class ScmWorkOrderPullClient
         CancellationToken cancellationToken = default)
         => SendAsync<ScmWorkOrderClaimResponse>(HttpMethod.Post, apiBaseUrl,
             $"{orderId:D}/claims", relayToken,
-            new ScmWorkOrderClaimRequest(instanceId, leaseDurationSeconds), allowConflict: true, cancellationToken);
+            new ScmWorkOrderClaimRequest(instanceId, leaseDurationSeconds, ScmWorkOrderConsumerKind.Classic), allowConflict: true, cancellationToken);
 
     /// <summary>Gibt eine eigene Reservierung ohne Endstatus wieder frei.</summary>
     public Task<ScmWorkOrderReleaseResponse> ReleaseAsync(
@@ -53,7 +53,7 @@ public sealed class ScmWorkOrderPullClient
         CancellationToken cancellationToken = default)
         => SendAsync<ScmWorkOrderReleaseResponse>(HttpMethod.Post, apiBaseUrl,
             $"{orderId:D}/claims/release", relayToken,
-            new ScmWorkOrderReleaseRequest(instanceId), allowConflict: true, cancellationToken);
+            new ScmWorkOrderReleaseRequest(instanceId, ScmWorkOrderConsumerKind.Classic), allowConflict: true, cancellationToken);
 
     /// <summary>Meldet den groben Endstatus einer eigenen Reservierung zurück.</summary>
     public Task<ScmWorkOrderCompletionResponse> CompleteAsync(
@@ -61,7 +61,7 @@ public sealed class ScmWorkOrderPullClient
         ScmWorkOrderCompletionKind status, string? error, CancellationToken cancellationToken = default)
         => SendAsync<ScmWorkOrderCompletionResponse>(HttpMethod.Post, apiBaseUrl,
             $"{orderId:D}/completion", relayToken,
-            new ScmWorkOrderCompletionRequest(instanceId, status, error), allowConflict: true, cancellationToken);
+            new ScmWorkOrderCompletionRequest(instanceId, status, error, ScmWorkOrderConsumerKind.Classic), allowConflict: true, cancellationToken);
 
     private async Task<T> SendAsync<T>(
         HttpMethod method,

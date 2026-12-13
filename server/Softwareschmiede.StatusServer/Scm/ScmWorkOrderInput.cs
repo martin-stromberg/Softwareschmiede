@@ -1,4 +1,5 @@
 using Softwareschmiede.Domain.ValueObjects;
+using Softwareschmiede.StatusContracts;
 
 namespace Softwareschmiede.StatusServer.Scm;
 
@@ -9,9 +10,11 @@ namespace Softwareschmiede.StatusServer.Scm;
 /// <param name="ReferenceNodeId">Stabile providerseitige Objekt-Id der Ursprungsreferenz.</param>
 /// <param name="Observation">Vollständige generische Beobachtung des Ereignisinhalts.</param>
 /// <param name="SourceDeliveryKey">Opaque Kennung des Eingangsbelegs zu Diagnosezwecken.</param>
+/// <param name="ConsumerKind">Die Consumer-Art des zu erzeugenden Transportauftrags.</param>
 public sealed record ScmWorkOrderInput(
     string ProviderInstallationKey,
     string EventType,
     string ReferenceNodeId,
     ScmEventObservation Observation,
-    string? SourceDeliveryKey);
+    string? SourceDeliveryKey,
+    ScmWorkOrderConsumerKind ConsumerKind = ScmWorkOrderConsumerKind.Classic);
