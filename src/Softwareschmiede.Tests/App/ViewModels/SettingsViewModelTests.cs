@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Globalization;
 using FluentAssertions;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -1189,7 +1190,9 @@ public sealed class SettingsViewModelTests : IDisposable
         sut.WorkItemsExecuteStatusText.Should().Be("aktiviert");
         sut.OrchestrationPluginOptions.Should().ContainSingle(x => x.PluginId == AppSettingService.DefaultOrchestrationPluginId);
         sut.OrchestrationPluginOptions.Should().NotContain(x => x.Label.StartsWith("Nicht zertifiziert", StringComparison.Ordinal));
-        sut.GlobalOrchestrationPromptByteCountText.Should().Contain("65.536");
+        var expectedMaximum = string.Format(CultureInfo.CurrentCulture, "{0:N0}", 65536);
+        sut.GlobalOrchestrationPromptByteCountText.Should().Contain(expectedMaximum,
+            "die Anzeige formatiert die Byte-Obergrenze in der jeweiligen Laufzeitkultur");
         sut.IsOrchestrationCompletionVisible.Should().BeFalse();
     }
 
