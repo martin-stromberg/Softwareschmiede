@@ -404,8 +404,6 @@ public sealed class GitHubWebhookEventTransformerExpandedTests
             "id": 883,
             "node_id": "PRR_kwDOReview",
             "body": %BODY%,
-            "created_at": "2026-12-05T10:15:30Z",
-            "updated_at": "2026-12-05T10:15:30Z",
             "submitted_at": "2026-12-05T10:15:30Z",
             "html_url": "https://github.com/owner/repo/pull/18#pullrequestreview-883",
             "user": { "id": 56, "node_id": "U_kwDOReviewer", "login": "reviewer" }

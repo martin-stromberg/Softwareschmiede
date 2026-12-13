@@ -218,9 +218,11 @@ werden vorher gesichert und danach restauriert.
 
 Verworfene oder während eines Serverausfalls verpasste Deliveries werden primär
 über die GitHub-Wiederzustellung nicht quittierter Zustellungen nachgeholt. Ergänzend
-prüft der periodische Installationsabgleich die Erstellungsaktivität der zugeordneten
-Repositories über die GitHub-App-API und zieht fehlende SCM-Arbeitsaufträge
-checkpoint-gestützt sowie dedupliziert nach.
+prüft der periodische Installationsabgleich die Erstellungs- und Zustandsaktivität
+der zugeordneten Repositories über die GitHub-App-API und zieht fehlende
+SCM-Arbeitsaufträge checkpoint-gestützt sowie dedupliziert nach — einschließlich
+später Issue-/PR-Zustandsübergänge, Dependabot-Schließungen und erst spät
+fehlschlagender Workflow-Runs.
 
 Die Softwareschmiede startet ihren Pull-Abgleich unmittelbar beim Anwendungsstart
 und wiederholt ihn anschließend alle 60 Sekunden. Jeder Lauf nimmt den sichtbaren

@@ -7,7 +7,7 @@
 | Komponente | Typ | Rolle |
 |------------|-----|-------|
 | `Program` | Composition Root | DI-Registrierung (EF Core, Identity, Cookie-Auth, Antiforgery, Forwarded Headers) und Middleware-Pipeline |
-| `StatusServerDbContext` | EF-Core-Kontext (`IdentityDbContext`) | Persistenz von Benutzern/Rollen (Identity-Schema), `RelayTokens`, `ServerSettings`, nicht geheimen `GitHubAppConnections`-Metadaten, durable `GitHubWebhookDeliveries`, Installation↔Repository-Zuordnungen und SCM-neutrale `ScmWorkOrders` in `data/statusserver.db` |
+| `StatusServerDbContext` | EF-Core-Kontext (`IdentityDbContext`) | Persistenz von Benutzern/Rollen (Identity-Schema), `RelayTokens`, `ServerSettings`, nicht geheimen `GitHubAppConnections`-Metadaten, durable `GitHubWebhookDeliveries`, Installation↔Repository-Zuordnungen und SCM-neutrale `ScmWorkOrders` samt consumergetrennten `ScmWorkOrderEventStreams` in `data/statusserver.db` |
 | `StatusServerDatabaseInitializer` | interner Initializer | Migrationen + Rollen-Seeding beim Start |
 | `AuthEndpoints` / `AdminEndpoints` / `GitHubAppAdminEndpoints` / `GitHubWebhookEndpoints` / `ScmWorkOrderEndpoints` | Minimal-API-Endpunkte | Registrierung, Login/Logout, Profil; HTML-Admin-Verwaltung Benutzer/Tokens/Einstellungen; JSON-Admin-API für GitHub-App-Anbindungen; öffentlicher HMAC-validierter Webhook-Eingang; versionierte HTTP-Pull-Abholung, Lease-Steuerung und Statusrückmeldung von SCM-Arbeitsaufträgen |
 | `EndpointSecurityExtensions` | interne Helfer | `RequireAntiforgery`-Filter (CSRF aller POST-Routen), `BuildUserContextAsync` |
@@ -167,8 +167,10 @@ graph TD
 
 Zusätzlich zu den zuvor beschriebenen Komponenten persistiert der
 `StatusServerDbContext` `GitHubReconciliationCheckpoints`. Der Typed-HttpClient
-`GitHubReconciliationApiClient` liest Erstellungsaktivität über die GitHub-App-API;
-der scoped `GitHubWorkOrderReconciliationService` bildet webhook-äquivalente
+`GitHubReconciliationApiClient` liest Erstellungs- und Zustandsaktivität über die
+GitHub-App-API (Issues/PR-Timelines, Kommentare/Reviews, Dependabot-Alerts und
+vollständig paginierte Workflow-Runs); der scoped
+`GitHubWorkOrderReconciliationService` bildet webhook-äquivalente
 Payloads, nutzt denselben `GitHubWebhookEventTransformer` und stellt fehlende
 Aufträge über `ScmWorkOrderStore.TryAddPendingIfAbsentAsync` idempotent ein. Der
 `GitHubReconciliationCheckpointStore` schreibt den Repository-Checkpoint erst nach

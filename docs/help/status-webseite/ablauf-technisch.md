@@ -244,11 +244,18 @@ Policy und ohne Antiforgery gemappt. Jede Operation extrahiert zuerst ein
 Relay-Token aus dem Bearer-Header oder `access_token` und prüft es über den
 bestehenden `RelayTokenValidator` gegen den gespeicherten SHA-256-Hash; fehlende,
 unbekannte oder widerrufene Tokens enden mit 401, bevor ein Auftrag gelesen oder
-verändert wird.
+verändert wird. Die Validierung liefert neben der Token-Id auch die serverseitig
+authoritative Consumer-Art. Eine fehlende Client-Deklaration bedeutet aus
+Mischstandsgründen `Classic`; unbekannte oder nicht passende Deklarationen —
+insbesondere ein smartes Token ohne explizite `SmartOrchestration`-Deklaration —
+werden mit 400 abgelehnt. Aufträge fremder Consumer-Arten werden bewusst wie
+nicht vorhanden behandelt.
 
 1. `GET /pending` begrenzt `maxCount` auf 1–50 (Default 10), ruft
-   `ListAvailableAsync` und projiziert jede Zeile in das geteilte
-   `ScmWorkOrderDto`. Die gespeicherte `EventJson` wird als generische
+   `ListAvailableAsync` für die Token-Consumer-Art und projiziert jede Zeile in
+   das geteilte `ScmWorkOrderDto` samt `consumerKind` und `serverSequence`. Die
+   Sequenz wird in das eingebettete normalisierte Ereignis gespiegelt, wenn der
+   Producer sie dort noch nicht gesetzt hat. Die gespeicherte `EventJson` wird als generische
    `ScmEventObservation` deserialisiert und typisiert verschachtelt ausgegeben;
    es wird keine provider-spezifische Rohpayload und kein Serverentitätstyp
    übertragen. Ein leerer Poll ist damit nur eine begrenzte Lesefrage.
@@ -265,6 +272,14 @@ verändert wird.
    groben Status (`Completed`, `Pending` bei geplantem Retry oder `Failed` nach
    der Maximalversuchszahl). Owner- oder Zustandskonflikte liefern 409 und
    verändern nichts.
+
+Die Transportsequenz entsteht nicht aus `CreatedUtc`: `ScmWorkOrderEventStreams`
+führt je logischem Stream `(ConsumerKind, ProviderInstallationKey, Host,
+RepositoryId)` den durable letzten Zähler. `ScmWorkOrderStore` erhöht ihn per
+SQLite-`INSERT ... ON CONFLICT ... RETURNING` in derselben Transaktion wie die
+Auftragsanlage. Dadurch ist `ServerSequence` positiv, strikt monoton und je Stream
+eindeutig; Lücken sind zulässig. Bestehende klassische Aufträge und Tokens werden
+durch die Migration `ScmConsumerSequences` zerstörungsfrei als klassisch numeriert.
 
 Die geteilten Verträge liegen in `src/Softwareschmiede.StatusContracts` und
 referenzieren ausschließlich das ebenfalls geteilte generische SCM-Modell aus
@@ -574,18 +589,26 @@ periodischen Installationsabgleich nachträglich auflöst.
 Ergänzend führt derselbe seltene `GitHubAppInstallationSyncBackgroundService` nach
 jedem erfolgreichen Installationsabgleich einer Anbindung den
 `GitHubWorkOrderReconciliationService` aus. Dieser liest mit einem
-Installations-Zugriffstoken die drei freigegebenen Aktivitätsarten der aktuell
-zugeordneten Repositories (`issues`, `pulls` und `issues/comments` der GitHub-API),
-erzeugt webhook-äquivalente Payloads und führt sie durch denselben
-`GitHubWebhookEventTransformer` wie echte Webhooks. Es entsteht dadurch kein
+Installations-Zugriffstoken die freigegebenen Erstellungs- und Zustandsaktivitäten
+der aktuell zugeordneten Repositories: Issues/PRs inklusive Timeline-Ereignissen
+(`assigned`, `closed`/`merged`, Issue-`reopened`, PR-`review_requested`), Issue- und
+Inline-Review-Kommentare, eingereichte Reviews, Dependabot-Alerts inklusive später
+Schließ-/Wiedereröffnungszeitpunkte sowie vollständig paginierte Workflow-Runs mit
+spät fehlschlagenden Conclusions. Er erzeugt webhook-äquivalente Payloads und führt
+sie durch denselben `GitHubWebhookEventTransformer` wie echte Webhooks. Bei
+Timeline-Schließübergängen werden Zeitpunkt und übergangsspezifische
+Zustandsdiskriminatoren (`closed_at`, PR-`merged`/`merged_at` beziehungsweise
+Issue-`state_reason`) auf den jeweiligen Timeline-Eintrag normiert, damit auch
+close/reopen/close-Verläufe getrennt und nicht mit dem aktuellen Endzustand der
+API-Ressource vermischt werden. Es entsteht dadurch kein
 paralleles fachliches Modell und keine zweite Verarbeitungspipeline.
 
 `GitHubReconciliationCheckpoints` speichern je Anbindung, Installation und
 numerischer Repository-ID den Startzeitpunkt des letzten vollständig erfolgreichen
 Repository-Scans. Der erste Scan beginnt am serverseitigen Erkennungszeitpunkt der
 Repository-Zuordnung; jedes Scanfenster überlappt zusätzlich fünf Minuten. Nur ein
-vollständig erfolgreicher Scan setzt den Checkpoint fort — API-, Transformations-
-oder Speicherfehler wiederholen denselben Bereich beim nächsten Zyklus. Bereits
+vollständig erfolgreicher Scan setzt den Checkpoint fort — API-, Transformations-,
+Rate-Limit- oder Speicherfehler wiederholen denselben Bereich beim nächsten Zyklus. Bereits
 vorhandene Aufträge werden über den eindeutigen `DeduplicationKey` sowie den
 body-unabhängigen `EventVersionKey` unterdrückt. Letzterer verhindert insbesondere
 eine Doppelbearbeitung, wenn GitHub die Erstellungsdelivery bereits zugestellt
