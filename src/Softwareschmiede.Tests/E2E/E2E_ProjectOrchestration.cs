@@ -72,6 +72,24 @@ public partial class End2EndTest
             Assert.Contains("zugestellt", WaitForListTextAsync(mainWindow, "IntermediatePromptList", "zugestellt"), StringComparison.Ordinal);
             CaptureEvidence(mainWindow, "orch-03-intermediate-prompt.png");
 
+            // Größenablehnung am Zwischenprompt selbst: Überschreitung der 64-KiB-Grenze wird
+            // verständlich abgelehnt, es entsteht kein (trunkierter) Warteschlangeneintrag.
+            var oversizedUserPrompt = new string('x', OrchestrationPromptValidator.MaximumUtf8Bytes + 1);
+            WaitForElement(mainWindow, cf => cf.ByName("IntermediatePromptInput"), Short).AsTextBox().Text = oversizedUserPrompt;
+            ClickButton(mainWindow, "SendIntermediatePrompt");
+            Assert.Contains("64 KiB", WaitForTextValue(mainWindow, "OrchestrationOperationMessage", "64 KiB"), StringComparison.Ordinal);
+            await using (var verifyDb = OpenTestDbContext())
+            {
+                var promptCount = await verifyDb.ProjectOrchestrationUserPrompts.CountAsync(x => x.ProjectId == projectId, TestContext.Current.CancellationToken);
+                Assert.Equal(1, promptCount);
+                Assert.False(await verifyDb.ProjectOrchestrationUserPrompts.AnyAsync(
+                    x => x.ProjectId == projectId && x.PromptText == oversizedUserPrompt, TestContext.Current.CancellationToken),
+                    "die Ablehnung nimmt den übergroßen Zwischenprompt nicht (trunkiert) durable auf");
+            }
+
+            // Das Eingabefeld wird für die Folgeschritte wieder geleert; die Ablehnung hat den Text nicht verworfen.
+            WaitForElement(mainWindow, cf => cf.ByName("IntermediatePromptInput"), Short).AsTextBox().Text = string.Empty;
+
             // Projektbezogener Prompt: Speichern und Persistenz, verständliche 64-KiB-Ablehnung
             // ohne Trunkierung, danach Zurücksetzen auf „kein Prompt“.
             var promptBox = WaitForElement(mainWindow, cf => cf.ByName("OrchestrationPromptInput"), Short).AsTextBox();

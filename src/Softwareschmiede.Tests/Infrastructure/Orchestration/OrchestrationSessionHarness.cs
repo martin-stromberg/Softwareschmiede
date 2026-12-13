@@ -116,8 +116,8 @@ internal sealed class OrchestrationSessionHarness : IAsyncDisposable
     }
 
     /// <summary>Nimmt einen Benutzer-Zwischenprompt direkt durable auf und weckt den Host.
-    /// Die fachlichen Ablehnungsregeln des UI-seitigen Enqueue-Dienstes werden separat getestet;
-    /// hier steht die Laufzeitsequenzierung im Vordergrund.</summary>
+    /// Die fachlichen Ablehnungsregeln des UI-seitigen Enqueue-Dienstes sind separat in
+    /// <see cref="UserPromptEnqueueTests"/> testbelegt; hier steht die Laufzeitsequenzierung im Vordergrund.</summary>
     public async Task<Guid> IngestUserPromptAsync(string promptText)
     {
         using var scope = Provider.CreateScope();
