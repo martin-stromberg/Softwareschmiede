@@ -56,7 +56,7 @@ public sealed class AiExecutionServiceAcpTests
         harness.AcpFactory.LastSpec!.FileName.Should().Be(AcpTestServerPath());
 
         var session = harness.Service.GetAcpSession(workItemId)!;
-        var promptTask = session.SendPromptAsync("ACP_INTEGRATION_PROMPT", TestContext.Current.CancellationToken);
+        var promptTask = session.SendPromptAsync("ACP_INTEGRATION_PROMPT", TestContext.Current.CancellationToken).TurnCompletion;
         await WaitUntilAsync(() => session.PendingInteraction is not null);
         await session.RespondToInteractionAsync(session.PendingInteraction!.RequestId, "allow_once", TestContext.Current.CancellationToken);
         await promptTask.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
@@ -183,7 +183,7 @@ public sealed class AiExecutionServiceAcpTests
         var workItemId = Guid.NewGuid();
         var handle = await harness.Service.StartTerminalSessionAsync(workItemId, plugin, AppContext.BaseDirectory, ct: TestContext.Current.CancellationToken);
         var session = (IAcpSession)handle.Session!;
-        var promptTask = session.SendPromptAsync("Stop während Permission", TestContext.Current.CancellationToken);
+        var promptTask = session.SendPromptAsync("Stop während Permission", TestContext.Current.CancellationToken).TurnCompletion;
         await WaitUntilAsync(() => session.PendingInteraction is not null && session.RuntimeStatus == CliRuntimeStatus.WaitingForInput);
 
         await harness.Service.StopCliAsync(workItemId, TestContext.Current.CancellationToken);
@@ -208,7 +208,7 @@ public sealed class AiExecutionServiceAcpTests
         var workItemId = Guid.NewGuid();
         var handle = await harness.Service.StartTerminalSessionAsync(workItemId, plugin, AppContext.BaseDirectory, ct: TestContext.Current.CancellationToken);
         var session = (IAcpSession)handle.Session!;
-        _ = session.SendPromptAsync("Abbruch während Permission", TestContext.Current.CancellationToken);
+        _ = session.SendPromptAsync("Abbruch während Permission", TestContext.Current.CancellationToken).TurnCompletion;
         await WaitUntilAsync(() => session.PendingInteraction is not null);
         using var cancellation = new CancellationTokenSource();
         cancellation.Cancel();

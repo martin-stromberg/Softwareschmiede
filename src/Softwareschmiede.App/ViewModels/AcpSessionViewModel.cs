@@ -1,6 +1,7 @@
 using System.Collections.ObjectModel;
 using System.Windows.Input;
 using Softwareschmiede.App.Services;
+using Softwareschmiede.Infrastructure;
 using Softwareschmiede.Infrastructure.Acp;
 using Softwareschmiede.Infrastructure.Terminal;
 
@@ -197,17 +198,57 @@ public sealed class AcpSessionViewModel : ViewModelBase, IDisposable
         if (prompt.Length == 0)
             return;
 
+        // Frühe verständliche Rückmeldung bei bekanntem in-flight-Zustand: Der Versand wird verhindert,
+        // der formulierte Text bleibt vollständig erhalten und kann jederzeit weiterbearbeitet werden.
+        // Die vertragsseitige Ablehnung in AcpSession bleibt zusätzlich bestehen (Race-Schutz) und wird
+        // unten ebenfalls als nicht bestätigte Übergabe behandelt.
+        if (_session.IsTurnInFlight)
+        {
+            ErrorMessage = "Der Agent verarbeitet noch den vorherigen Prompt. Ihr Text bleibt erhalten — senden Sie ihn erneut, sobald der Antwortschritt abgeschlossen ist.";
+            return;
+        }
+
+        CliPromptSubmission submission;
         try
         {
             ErrorMessage = null;
-            await _session.SendPromptAsync(prompt, ct).ConfigureAwait(false);
-            _dispatcherInvoke(() => PromptInput = string.Empty);
+            submission = _session.SendPromptAsync(prompt, ct);
+            // Die Leerung erfolgt ausschließlich bei bestätigter Übergabe — nicht erst am Turn-Ende:
+            // Sobald der session/prompt-Frame vollständig transportiert ist, ist der Prompt beim
+            // Agenten wirksam und das Feld für den Folgeprompt frei.
+            await submission.Handover.ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            // Der Eingabetext bleibt bewusst erhalten, damit eine fehlgeschlagene Zustellung den
-            // formulierten Prompt nicht zerstört. Die Karte zeigt den Grund und erlaubt ein erneutes Senden.
+            // Nicht bestätigte Übergabe (Schreibfehler, verworfene Session oder vertragsseitige
+            // Busy-Ablehnung): Der Eingabetext bleibt bewusst erhalten, damit eine fehlgeschlagene
+            // Zustellung den formulierten Prompt nicht zerstört.
             _dispatcherInvoke(() => ErrorMessage = $"Der Prompt konnte nicht gesendet werden: {ex.Message}");
+            return;
+        }
+
+        _dispatcherInvoke(() => PromptInput = string.Empty);
+        _ = ObserveTurnCompletionAsync(submission);
+    }
+
+    /// <summary>Beobachtet den Turn-Ausgang einer bereits bestätigt übergebenen Prompts ohne jede
+    /// Rückwirkung auf den Eingabetext: Ein späterer Fehler oder Abbruch im angenommenen Turn darf
+    /// den abgesendeten Text niemals in das Eingabefeld zurückholen.</summary>
+    private async Task ObserveTurnCompletionAsync(CliPromptSubmission submission)
+    {
+        try
+        {
+            await submission.TurnCompletion.ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            if (_disposed)
+                return;
+            _dispatcherInvoke(() =>
+            {
+                if (!_disposed)
+                    ErrorMessage = $"Der Antwortschritt wurde nicht vollständig abgeschlossen: {ex.Message}";
+            });
         }
     }
 

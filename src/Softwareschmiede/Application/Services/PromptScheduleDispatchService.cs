@@ -431,7 +431,12 @@ public sealed class PromptScheduleDispatchService : IDisposable
 
         try
         {
-            await session.WritePromptAsync(promptText, CancellationToken.None);
+            // Erfolg ist die bestätigte Transportübergabe — nicht der Turn-Abschluss: Ein nach
+            // bestätigter Übergabe fehlschlagender Turn darf den Plan nicht erneut zustellen
+            // (der Prompt ist beim Agenten wirksam); eine fehlgeschlagene Übergabe dagegen
+            // muss den Plan erhalten (Rückgabe false über die catch-Pfade unten).
+            var submission = session.WritePromptAsync(promptText, CancellationToken.None);
+            await submission.Handover.ConfigureAwait(false);
         }
         catch (ObjectDisposedException ex)
         {

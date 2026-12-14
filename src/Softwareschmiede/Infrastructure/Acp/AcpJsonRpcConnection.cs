@@ -85,6 +85,53 @@ public sealed class AcpJsonRpcConnection : IDisposable
         }
     }
 
+    /// <summary>Schreibt einen JSON-RPC-Request-Frame unter dem Schreib-Lock und gibt die Aufgabe der
+    /// korrelierten Antwort zurück, <em>ohne</em> das Warten auf die Antwort an das übergebene
+    /// Abbruchtoken zu koppeln. Das Token gilt ausschließlich für den Schreibvorgang: Ein bereits
+    /// geschriebener Request bleibt beim Agenten wirksam, die Antwort-Task endet mit der korrelierten
+    /// Response oder dem Verbindungsende.</summary>
+    /// <param name="method">Methodenname.</param>
+    /// <param name="parameters">Parameterobjekt.</param>
+    /// <param name="ct">Abbruch-Token (nur Schreibphase).</param>
+    /// <returns>Die Task der korrelierten JSON-RPC-Antwort als <see cref="JsonElement"/>.</returns>
+    internal async Task<Task<JsonElement>> BeginRequestAsync(string method, object? parameters, CancellationToken ct)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        var id = Interlocked.Increment(ref _nextRequestId);
+        var key = id.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        var completion = new TaskCompletionSource<JsonElement>(TaskCreationOptions.RunContinuationsAsynchronously);
+        _pendingRequests[key] = completion;
+        try
+        {
+            await WriteMessageAsync(new Dictionary<string, object?>
+            {
+                ["jsonrpc"] = "2.0",
+                ["id"] = id,
+                ["method"] = method,
+                ["params"] = parameters,
+            }, method, ct).ConfigureAwait(false);
+        }
+        catch
+        {
+            _pendingRequests.TryRemove(key, out _);
+            throw;
+        }
+
+        return AwaitResponseAsync();
+
+        async Task<JsonElement> AwaitResponseAsync()
+        {
+            try
+            {
+                return await completion.Task.ConfigureAwait(false);
+            }
+            finally
+            {
+                _pendingRequests.TryRemove(key, out _);
+            }
+        }
+    }
+
     /// <summary>Sendet eine JSON-RPC-Notification ohne Antwort.</summary>
     /// <param name="method">Methodenname.</param>
     /// <param name="parameters">Parameterobjekt.</param>

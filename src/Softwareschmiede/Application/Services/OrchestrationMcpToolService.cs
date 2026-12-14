@@ -961,6 +961,9 @@ public sealed class OrchestrationMcpToolService(
             return ErrorResult("INTERNAL_ERROR", "Der Prompt konnte nicht zugestellt werden.", true);
         }
 
+        // delivered ist verbindlich an die bestätigte Transportübergabe gebunden — nicht ans Turn-Ende:
+        // Das Gateway meldet true, sobald die Übergabe bestätigt ist, auch wenn der Turn danach noch
+        // läuft oder später fehlschlägt; ein solcher späterer Turn-Fehler ändert dieses Ergebnis nicht.
         return SuccessResult(result => { result["state"] = "delivered"; result["sent"] = true; });
     }
 

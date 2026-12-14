@@ -26,7 +26,13 @@ public interface ICliSession : IDisposable
 
     /// <summary>Übermittelt einen Prompt an die CLI der Session (modusabhängig:
     /// Tasten-Simulation im Konsolen-Modus, <c>session/prompt</c> im ACP-Modus).</summary>
-    Task WritePromptAsync(string prompt, CancellationToken ct);
+    /// <returns>Ein dem einzelnen Aufruf zugeordnetes <see cref="CliPromptSubmission"/> mit getrennt
+    /// beobachtbarer Übergabe- und Turn-Phase. Die Übergabe gilt als bestätigt, wenn
+    /// <see cref="CliPromptSubmission.Handover"/> erfolgreich abschließt. Ausnahmen vor dem ersten
+    /// Transportbyte (Validierung, verworfene Session, im ACP-Modus die Turn-Zulassungsablehnung bei
+    /// einem in-flight Turn) werden synchron geworfen und bedeuten ebenfalls eine nicht bestätigte
+    /// Übergabe. Das Abbruchtoken gilt nur für die Übergabephase.</returns>
+    CliPromptSubmission WritePromptAsync(string prompt, CancellationToken ct);
 
     /// <summary>Wird bei Beendigung des Prozesses ausgelöst; trägt den Exit-Code, soweit ermittelbar.</summary>
     event EventHandler<TerminalSessionExitedEventArgs>? Exited;

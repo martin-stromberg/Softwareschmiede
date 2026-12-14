@@ -154,10 +154,13 @@ public sealed class AcpSession : IAcpSession
     }
 
     /// <inheritdoc/>
-    public Task WritePromptAsync(string prompt, CancellationToken ct) => SendPromptAsync(prompt, ct);
+    public bool IsTurnInFlight { get { lock (_sync) return _turnInFlight; } }
 
     /// <inheritdoc/>
-    public async Task SendPromptAsync(string prompt, CancellationToken ct = default)
+    public CliPromptSubmission WritePromptAsync(string prompt, CancellationToken ct) => SendPromptAsync(prompt, ct);
+
+    /// <inheritdoc/>
+    public CliPromptSubmission SendPromptAsync(string prompt, CancellationToken ct = default)
     {
         if (string.IsNullOrWhiteSpace(prompt))
             throw new ArgumentException("Der ACP-Prompt darf nicht leer sein.", nameof(prompt));
@@ -166,30 +169,63 @@ public sealed class AcpSession : IAcpSession
         CliRuntimeStatusChangedEventArgs? statusChanged;
         lock (_sync)
         {
+            // Vertragsseitige Turn-Zulassungsprüfung: Solange ein vorheriger Turn in-flight ist, darf
+            // kein zweiter session/prompt-Transport begonnen werden. Die Ablehnung erfolgt atomar unter
+            // dem Lock — vor dem ersten Transportbyte, vor dem Echo und vor jeder Statusänderung —
+            // und gilt für alle fachlichen Aufrufschichten gleichermaßen: _pendingUserEcho und die
+            // Pending-Interaction-Verwaltung sind nicht überlappungsfest, und das ACP-Protokoll
+            // korreliert den Turn über genau eine ausstehende session/prompt-Response.
+            if (_turnInFlight)
+                throw new InvalidOperationException("Die ACP-Session verarbeitet noch den vorherigen Prompt. Ein weiterer Prompt kann erst nach Abschluss des laufenden Antwortschritts übergeben werden.");
             _turnInFlight = true;
             statusChanged = SetRuntimeStatusLocked(CliRuntimeStatus.Running);
         }
         RaiseRuntimeStatusChanged(statusChanged);
 
+        // Lokales Echo: Das ACP-Protokoll sieht zwar user_message_chunk-Echos des Agenten vor,
+        // viele Agenten (u. a. die Devin CLI) senden sie jedoch nicht. Damit der eigene Prompt
+        // im Verlauf sichtbar bleibt, wird er hier clientseitig protokolliert; ein dann doch
+        // eintreffendes Agenten-Echo wird über den Präfix-Abgleich in TryConsumeUserEcho verschluckt.
+        lock (_sync)
+            _pendingUserEcho = prompt;
+        AppendEvent(new AcpSessionEvent
+        {
+            Kind = AcpSessionEventKind.UserMessage,
+            Text = prompt,
+        });
+
+        var handover = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var turnCompletion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        // Die Turn-Pipeline läuft bewusst unabhängig vom Aufrufer-await weiter: Der in-flight-Zustand
+        // und die Zustandsräumung hängen am realen Turn-Abschluss (korrelierte Response bzw. terminales
+        // Verbindungsende), nicht daran, ob oder wie lange der jeweilige Aufrufer noch wartet.
+        _ = RunPromptTurnAsync(prompt, ct, handover, turnCompletion);
+        return new CliPromptSubmission(handover.Task, turnCompletion.Task);
+    }
+
+    /// <summary>Interne Fortsetzungspipeline eines zugelassenen Prompt-Turns: Die Schreibphase honoriert
+    /// das Aufrufer-Abbruchtoken (Abbruch vor/während des Schreibens = fehlgeschlagene Übergabe); die
+    /// Antwortphase wartet dagegen unabhängig vom Aufrufer-Token auf die korrelierte Response, weil der
+    /// geschriebene Request beim Agenten wirksam bleibt. Die Übergabe ist mit dem vollständig
+    /// abgeschlossenen Transport-Schreibvorgang bestätigt — Fehler oder Abbrüche des Turns danach
+    /// verändern das Übergabe-Ergebnis nicht mehr. Die Zustandsräumung (in-flight, veraltete
+    /// Pending-Interactions, Laufzeitstatus) läuft in jedem Fall vor dem sichtbaren Abschluss von
+    /// TurnCompletion — Wartende beobachten den Turn-Ausgang niemals bei noch ungeräumtem Zustand.</summary>
+    private async Task RunPromptTurnAsync(string prompt, CancellationToken ct, TaskCompletionSource handover, TaskCompletionSource turnCompletion)
+    {
         var promptResponseReceived = false;
+        Exception? turnError = null;
         try
         {
-            // Lokales Echo: Das ACP-Protokoll sieht zwar user_message_chunk-Echos des Agenten vor,
-            // viele Agenten (u. a. die Devin CLI) senden sie jedoch nicht. Damit der eigene Prompt
-            // im Verlauf sichtbar bleibt, wird er hier clientseitig protokolliert; ein dann doch
-            // eintreffendes Agenten-Echo wird über den Präfix-Abgleich in TryConsumeUserEcho verschluckt.
-            lock (_sync)
-                _pendingUserEcho = prompt;
-            AppendEvent(new AcpSessionEvent
-            {
-                Kind = AcpSessionEventKind.UserMessage,
-                Text = prompt,
-            });
-
-            var result = await _connection.SendRequestAsync(
+            var responseTask = await _connection.BeginRequestAsync(
                 "session/prompt",
                 AcpProtocol.SessionPromptParams(SessionId, prompt),
                 ct).ConfigureAwait(false);
+            // Übergabepunkt: Der korrelierte session/prompt-Frame ist vollständig hinter
+            // WriteMessageAsync unter dem Schreib-Lock in den Prozess-Eingabestrom geschrieben.
+            handover.TrySetResult();
+
+            var result = await responseTask.ConfigureAwait(false);
             promptResponseReceived = true;
             AcpProtocol.TryDeserialize<AcpSessionPromptResult>(result, out var promptResult);
             var stopReason = promptResult?.StopReason;
@@ -200,7 +236,19 @@ public sealed class AcpSession : IAcpSession
                 RawPayload = result.ValueKind == JsonValueKind.Undefined ? default : result,
             });
         }
-        finally
+        catch (Exception ex)
+        {
+            // War die Übergabe bereits bestätigt, ist das TrySetException auf handover wirkungslos —
+            // der Fehler betrifft dann ausschließlich das Turn-Ergebnis. War sie es noch nicht,
+            // faultieren beide Phasen: Es hat nie eine wirksame Übergabe stattgefunden.
+            turnError = ex;
+            handover.TrySetException(ex);
+        }
+
+        // Die Zustandsräumung muss VOR dem sichtbaren Turn-Abschluss abgeschlossen sein: Erst wenn
+        // in-flight, veraltete Pending-Interactions und Laufzeitstatus konsistent geräumt sind, darf
+        // TurnCompletion enden — sonst könnten Wartende einen bereits abgeschlossenen Turn bei noch
+        // gesetztem in-flight-Zustand oder Running-Status beobachten.
         {
             CliRuntimeStatusChangedEventArgs? finallyStatusChanged;
             lock (_sync)
@@ -223,6 +271,12 @@ public sealed class AcpSession : IAcpSession
             }
             RaiseRuntimeStatusChanged(finallyStatusChanged);
         }
+
+        // Erst jetzt — nach der vollständigen Zustandsräumung — wird der Turn-Ausgang sichtbar.
+        if (turnError is null)
+            turnCompletion.TrySetResult();
+        else
+            turnCompletion.TrySetException(turnError);
     }
 
     /// <inheritdoc/>

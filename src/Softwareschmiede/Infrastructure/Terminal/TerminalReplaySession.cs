@@ -325,7 +325,7 @@ public sealed class TerminalReplaySession : ITerminalSession
     public Task WriteInputAsync(ReadOnlyMemory<byte> bytes, CancellationToken ct = default) => Task.CompletedTask;
 
     /// <inheritdoc/>
-    public Task WritePromptAsync(string prompt, CancellationToken ct) => Task.CompletedTask;
+    public CliPromptSubmission WritePromptAsync(string prompt, CancellationToken ct) => CliPromptSubmission.CreateCompleted();
 
     /// <inheritdoc/>
     public void MarkInputActivity()

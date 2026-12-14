@@ -100,7 +100,42 @@ public partial class End2EndTest
             const string ctrlEnterPrompt = "ACP_TEST_BUSY: StrgEnter";
             taskDetail.SendAcpPromptWithCtrlEnter(ctrlEnterPrompt);
             taskDetail.WaitForAcpWorkingIndicator();
+
+            // Sofortige Leerung bei bestätigter Übergabe: Das Eingabefeld muss bereits leer sein,
+            // während der Busy-Turn noch läuft (der Server hält ihn ~2,5s plus Permission offen) —
+            // nicht erst am Turn-Ende.
+            var promptInputDuringBusy = WaitForElement(mainWindow, cf => cf.ByName("AcpPromptInput"), Medium).AsTextBox();
+            var emptyDeadline = DateTime.UtcNow + Short;
+            while (promptInputDuringBusy.Text.Length != 0 && DateTime.UtcNow < emptyDeadline)
+                Thread.Sleep(30);
+            promptInputDuringBusy.Text.Should().BeEmpty(
+                "das Eingabefeld muss mit der bestätigten Übergabe geleert werden — während der Antwortschritt noch läuft, nicht erst an seinem Ende");
+            mainWindow.FindFirstDescendant(cf => cf.ByName($"ACP_TEST_DONE: {ctrlEnterPrompt}")).Should().BeNull(
+                "die Leerungsprüfung muss vor dem Turn-Ende stattfinden, sonst ist sie keine wirksame Prüfbedingung");
+            CaptureEvidence(
+                WaitForElement(mainWindow, cf => cf.ByName("AcpSessionPanel"), Medium),
+                "19-acp-prompt-leerung-sofort-leer.png");
+
+            // Sobald die Berechtigungskarte steht, ist der Turn garantiert noch in-flight (er endet
+            // erst nach der Beantwortung) — ohne Zeitdruck prüfbar: Ein Folgeprompt ist während des
+            // laufenden Turns formulierbar; ein Sendeversuch wird mit verständlicher Rückmeldung
+            // verhindert und der formulierte Text bleibt vollständig erhalten.
             taskDetail.WaitForAcpPermissionCard();
+            const string followUpDraft = "Folgeprompt-Entwurf während Busy";
+            promptInputDuringBusy.Text = followUpDraft;
+            promptInputDuringBusy.Text.Should().Be(followUpDraft,
+                "das geleerte Feld muss während des laufenden Turns bereits wieder beschreibbar sein");
+            WaitForElement(mainWindow, cf => cf.ByName("AcpSendPromptButton"), Short).AsButton().ClickInForeground();
+            var busyFeedback = WaitForElement(mainWindow, cf => cf.ByName("AcpErrorMessage"), Medium).AsTextBox();
+            busyFeedback.Text.Should().Contain("verarbeitet noch den vorherigen Prompt",
+                "der Sendeversuch während des in-flight Turns muss eine frühe verständliche Rückmeldung zeigen");
+            promptInputDuringBusy.Text.Should().Be(followUpDraft,
+                "der formulierte Folgeprompt darf durch die Busy-Verhinderung nicht verloren gehen");
+            CaptureEvidence(
+                WaitForElement(mainWindow, cf => cf.ByName("AcpSessionPanel"), Medium),
+                "20-acp-prompt-leerung-waehrend-busy.png");
+            promptInputDuringBusy.Text = string.Empty;
+
             taskDetail.AnswerAcpPermission("Einmal erlauben");
             taskDetail.WaitForAcpEntryText($"ACP_TEST_DONE: {ctrlEnterPrompt}");
 

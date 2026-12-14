@@ -959,7 +959,12 @@ public sealed class TaskDetailViewModel : ViewModelBase, IDisposable
         if (string.IsNullOrWhiteSpace(prompt))
             return;
 
-        await session.WritePromptAsync(prompt, ct);
+        // Der Versand gilt mit der bestätigten Transportübergabe als abgeschickt — nicht erst mit
+        // dem Turn-Ende: Die Vorlage ist damit zugestellt, auch wenn der Agent anschließend noch
+        // lange arbeitet. Eine vertragsseitige Ablehnung (z. B. in-flight Turn im ACP-Modus) oder
+        // ein Schreibfehler propagiert als nicht bestätigte Übergabe zum aufrufenden Fehlerpfad.
+        var submission = session.WritePromptAsync(prompt, ct);
+        await submission.Handover.ConfigureAwait(false);
 
         SelectView(DetailView.Cli);
         SelectedPromptTemplate = null;
