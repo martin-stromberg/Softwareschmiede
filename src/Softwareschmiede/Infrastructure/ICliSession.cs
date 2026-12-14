@@ -24,8 +24,10 @@ public interface ICliSession : IDisposable
     /// erkannt werden kann.</summary>
     TerminalSessionFailedEventArgs? Failure { get; }
 
-    /// <summary>Übermittelt einen Prompt an die CLI der Session (modusabhängig:
-    /// Tasten-Simulation im Konsolen-Modus, <c>session/prompt</c> im ACP-Modus).</summary>
+    /// <summary>Übermittelt einen Prompt technisch an die CLI der Session (modusabhängig:
+    /// Tasten-Simulation im Konsolen-Modus, <c>session/prompt</c> im ACP-Modus). Die Methode
+    /// bestätigt nur die abgeschlossene Übertragung; sie wartet nicht das fachliche Ende der
+    /// dadurch gestarteten Agentenbearbeitung ab.</summary>
     Task WritePromptAsync(string prompt, CancellationToken ct);
 
     /// <summary>Wird bei Beendigung des Prozesses ausgelöst; trägt den Exit-Code, soweit ermittelbar.</summary>

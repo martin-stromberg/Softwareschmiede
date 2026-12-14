@@ -35,8 +35,7 @@ public sealed class ScmAcpPromptSessionAdapterTests
 
         await adapter.WritePromptAsync("SCM-Prompt", TestContext.Current.CancellationToken);
 
-        agent.LastPrompt.Should().Be("SCM-Prompt");
-        adapter.ReadyStatus.Should().Be(ScmPromptReadyStatus.Ready);
+        await WaitUntilAsync(() => agent.LastPrompt == "SCM-Prompt" && adapter.ReadyStatus == ScmPromptReadyStatus.Ready);
     }
 
     /// <summary>Während eines offenen Prompt-Turns muss der Adapter Busy melden und danach wieder bereit werden.</summary>
@@ -56,6 +55,28 @@ public sealed class ScmAcpPromptSessionAdapterTests
 
         await session.CancelTurnAsync(TestContext.Current.CancellationToken);
         await promptTask.WaitAsync(TimeSpan.FromSeconds(3), TestContext.Current.CancellationToken);
+        await WaitUntilAsync(() => adapter.ReadyStatus == ScmPromptReadyStatus.Ready);
+    }
+
+    /// <summary>Die SCM-Zustellung darf nicht erst nach dem ACP-Turn-Ende zurückkehren. Erst die
+    /// späte Response beendet danach den Busy-Zustand wieder.</summary>
+    [Fact]
+    public async Task WritePromptAsync_HeldPromptResponse_ReturnsBeforeTurnEndAndKeepsBusy()
+    {
+        using var agent = FakeAcpAgent.CreateConnected(out var input, out var output);
+        agent.HoldPromptOpen = true;
+        using var connection = new AcpJsonRpcConnection(input, output, leaveOpen: true);
+        using var session = CreateSession(connection, simulator: true);
+        using var adapter = CreateAdapter(session, useSimulator: true);
+        adapter.ConfirmReady(adapter.CliRunId).Should().BeTrue();
+
+        await adapter.WritePromptAsync("SCM-Prompt", TestContext.Current.CancellationToken)
+            .WaitAsync(TimeSpan.FromSeconds(1), TestContext.Current.CancellationToken);
+
+        adapter.IsBusy.Should().BeTrue();
+        adapter.ReadyStatus.Should().Be(ScmPromptReadyStatus.Busy);
+
+        await session.CancelTurnAsync(TestContext.Current.CancellationToken);
         await WaitUntilAsync(() => adapter.ReadyStatus == ScmPromptReadyStatus.Ready);
     }
 
@@ -151,7 +172,7 @@ public sealed class ScmAcpPromptSessionAdapterTests
 
         await adapter.WritePromptAsync("Zeile 1\nZeile 2", TestContext.Current.CancellationToken);
 
-        agent.LastPrompt.Should().Be("Zeile 1\nZeile 2");
+        await WaitUntilAsync(() => agent.LastPrompt == "Zeile 1\nZeile 2");
     }
 
     /// <summary>Die CLI-Erkennung nutzt im ACP-Modus agentInfo statt Terminal-Bannern und akzeptiert die unterstützte Devin-v3000-Achse.</summary>

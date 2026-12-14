@@ -949,7 +949,8 @@ Session-Vertrag einer als ACP-Server gehosteten KI-CLI; erbt von der modusunabh�
 || `ProtocolVersion` | Ausgehandelte ACP-Protokollversion |
 || `EventLog` | Geordnetes, budgetiertes Ereignisprotokoll für die UI-Neuanbindung |
 || `PendingInteractions` / `PendingInteraction` | Ausstehende Berechtigungs-/Interaktionsanfragen in Eingangsreihenfolge |
-|| `SendPromptAsync(prompt, ct)` | Sendet einen Benutzerprompt als `session/prompt`-Request |
+|| `SendPromptAsync(prompt, ct)` | Sendet einen Benutzerprompt als `session/prompt`-Request und wartet die Response samt Turn-Ende/`stopReason` ab |
+|| `WritePromptAsync(prompt, ct)` (geerbt) | Überträgt denselben Request nur technisch und kehrt nach abgeschlossenem Schreiben zurück; die späte Response wird von `AcpSession` intern weiterverfolgt |
 || `CancelTurnAsync(ct)` | Bricht den aktiven Turn per `session/cancel`-Notification ab |
 || `RespondToInteractionAsync(requestId, optionId, ct)` | Beantwortet eine ausstehende Interaktion mit einer angebotenen Option |
 || `SessionUpdate` (Event) | Feuert pro neu normalisiertem `AcpSessionEvent` |
@@ -976,4 +977,4 @@ Die Quelle ist `AiExecutionService.GetAcpTranscript(workItemId)` — der `AcpTra
 
 ### `ScmAcpPromptSessionAdapter`
 
-`IScmPromptSessionAdapter`-Implementierung für den ACP-Modus: Prompt-Zustellung über `session/prompt`, Bereitschaft aus dem Protokollzustand, CLI-Erkennung über `AgentName`/`AgentVersion`; dateibasierter Antwortkanal unverändert. Die Zugriffsauswertung erfolgt über `ScmCliAccessEvaluator.EvaluateAcp`, sodass `RequestedSessionModeId` als bereits protokollseitig verifizierter Bestandteil des effektiven Startvertrags gilt.
+`IScmPromptSessionAdapter`-Implementierung für den ACP-Modus: Prompt-Zustellung über `session/prompt` mit technischer Submit-Semantik (kein synchrones Warten auf das Turn-Ende), Bereitschaft aus dem Protokollzustand, CLI-Erkennung über `AgentName`/`AgentVersion`; dateibasierter Antwortkanal unverändert. Die Zugriffsauswertung erfolgt über `ScmCliAccessEvaluator.EvaluateAcp`, sodass `RequestedSessionModeId` als bereits protokollseitig verifizierter Bestandteil des effektiven Startvertrags gilt.

@@ -85,6 +85,39 @@ public sealed class AcpJsonRpcConnection : IDisposable
         }
     }
 
+    /// <summary>Sendet einen JSON-RPC-Request und kehrt nach der vollständigen technischen Übertragung
+    /// zurück, ohne auf die korrelierte Antwort zu warten. Die Antwort muss über die zurückgegebene
+    /// Aufgabe weiterverfolgt werden; andernfalls bleiben Agentenfehler unbeobachtet.</summary>
+    /// <param name="method">Methodenname.</param>
+    /// <param name="parameters">Parameterobjekt.</param>
+    /// <param name="ct">Abbruch-Token für die Übertragung. Nach erfolgreichem Schreiben bricht dieses
+    /// Token die spätere Antwortverfolgung nicht mehr ab.</param>
+    /// <returns>Die Request-ID und die Aufgabe der korrelierten Antwort.</returns>
+    public async Task<(string RequestId, Task<JsonElement> Response)> SubmitRequestAsync(string method, object? parameters, CancellationToken ct = default)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        var id = Interlocked.Increment(ref _nextRequestId);
+        var key = id.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        var completion = new TaskCompletionSource<JsonElement>(TaskCreationOptions.RunContinuationsAsynchronously);
+        _pendingRequests[key] = completion;
+        try
+        {
+            await WriteMessageAsync(new Dictionary<string, object?>
+            {
+                ["jsonrpc"] = "2.0",
+                ["id"] = id,
+                ["method"] = method,
+                ["params"] = parameters,
+            }, method, ct).ConfigureAwait(false);
+        }
+        catch
+        {
+            _pendingRequests.TryRemove(key, out _);
+            throw;
+        }
+        return (key, completion.Task);
+    }
+
     /// <summary>Sendet eine JSON-RPC-Notification ohne Antwort.</summary>
     /// <param name="method">Methodenname.</param>
     /// <param name="parameters">Parameterobjekt.</param>
@@ -211,7 +244,10 @@ public sealed class AcpJsonRpcConnection : IDisposable
             {
                 var key = IdKey(idElement);
                 SafeInvoke(FrameTransmitted, handler => handler(new AcpFrame(AcpFrameDirection.Incoming, "response", line, DateTimeOffset.UtcNow)));
-                if (!_pendingRequests.TryGetValue(key, out var completion))
+                // Eine Response ist die terminale Behandlung ihres Requests. Sie wird hier bewusst
+                // entfernt statt nur gelesen: Submit-and-Track-Aufrufer besitzen keinen finally-Pfad,
+                // der die Registrierung nach dem await der Response wieder freigeben könnte.
+                if (!_pendingRequests.TryRemove(key, out var completion))
                     return;
 
                 if (root.TryGetProperty("error", out var error) && error.ValueKind == JsonValueKind.Object)
