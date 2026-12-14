@@ -26,7 +26,9 @@ public interface IAcpSession : ICliSession
     /// <summary>Älteste aktuell ausstehende Berechtigungs-/Interaktionsanfrage, falls vorhanden.</summary>
     AcpPendingInteraction? PendingInteraction { get; }
 
-    /// <summary>Sendet einen Benutzerprompt als <c>session/prompt</c>-Request.</summary>
+    /// <summary>Sendet einen Benutzerprompt als <c>session/prompt</c>-Request und wartet im
+    /// Gegensatz zu <see cref="ICliSession.WritePromptAsync"/> die protokollseitige Antwort samt
+    /// Turn-Ende/<c>stopReason</c> ab.</summary>
     Task SendPromptAsync(string prompt, CancellationToken ct = default);
 
     /// <summary>Bricht den aktiven Turn per <c>session/cancel</c>-Notification ab.</summary>
