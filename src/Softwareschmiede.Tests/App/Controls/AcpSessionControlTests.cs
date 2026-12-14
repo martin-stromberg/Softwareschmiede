@@ -58,6 +58,63 @@ public sealed class AcpSessionControlTests
         xaml.Should().Contain("Strg+Enter sendet");
     }
 
+    /// <summary>Alle vier Eintragsart-Symbole der linken Symbolspalte (💬/🗨/💭/🛠) beziehen ihre
+    /// Vordergrundfarbe einheitlich über den zentralen Style <c>AcpEntrySymbolStyle</c>, der die Farbe
+    /// ausschließlich als DynamicResource (<c>SecondaryTextBrush</c>) auflöst — keine feste Farbe,
+    /// die nur in einem Theme funktionieren würde.</summary>
+    [Fact]
+    public void Xaml_EntrySymbols_UseCentralThemeAwareStyle()
+    {
+        var xaml = ReadControlXaml();
+
+        xaml.Should().Contain("<Style x:Key=\"AcpEntrySymbolStyle\" TargetType=\"TextBlock\">",
+            "die Eintragsart-Symbole müssen über einen zentralen Style einheitlich gefärbt werden");
+        xaml.Should().Contain("<Setter Property=\"Foreground\" Value=\"{DynamicResource SecondaryTextBrush}\" />",
+            "die Symbolfarbe muss als DynamicResource aufgelöst werden, damit sie dem aktiven Theme folgt");
+
+        foreach (var glyph in new[] { "&#x1F4AC;", "&#x1F5E8;", "&#x1F4AD;", "&#x1F6E0;" })
+        {
+            var glyphIndex = xaml.IndexOf(glyph, StringComparison.Ordinal);
+            glyphIndex.Should().BeGreaterThanOrEqualTo(0, $"das Eintragsart-Symbol {glyph} muss im Template vorhanden sein");
+            var lineEnd = xaml.IndexOf("/>", glyphIndex, StringComparison.Ordinal);
+            var elementText = xaml.Substring(glyphIndex, lineEnd - glyphIndex);
+            elementText.Should().Contain("Style=\"{StaticResource AcpEntrySymbolStyle}\"",
+                $"das Eintragsart-Symbol {glyph} muss den zentralen Symbol-Style verwenden");
+            elementText.Should().NotContain("Foreground=",
+                $"das Eintragsart-Symbol {glyph} darf keine eigene (feste) Vordergrundfarbe setzen — die Farbe kommt zentral aus dem Style");
+        }
+
+        CountOccurrences(xaml, "Style=\"{StaticResource AcpEntrySymbolStyle}\"").Should().Be(4,
+            "alle vier Eintragsart-Symbole (Agentennachricht, Benutzernachricht, Denkspur, Tool-Aufruf) müssen den zentralen Style nutzen");
+    }
+
+    /// <summary>Die Statusglyphen der Tool-Ausgänge (✓/✗/⊘/⟳) verwenden ausschließlich
+    /// DynamicResource-Theme-Schlüssel (AccentBrush/SuccessBrush/ErrorBrush/SecondaryTextBrush)
+    /// und keine festen Farben — getrennt von der Eintragsart-Symbol-Färbung.</summary>
+    [Fact]
+    public void Xaml_ToolStatusGlyph_UsesOnlyDynamicResourceThemeKeys()
+    {
+        var xaml = ReadControlXaml();
+
+        var glyphIndex = xaml.IndexOf("{Binding StatusGlyph}", StringComparison.Ordinal);
+        glyphIndex.Should().BeGreaterThanOrEqualTo(0, "das Tool-Statusglyph muss im ToolCallEntryTemplate vorhanden sein");
+        var styleEnd = xaml.IndexOf("</TextBlock>", glyphIndex, StringComparison.Ordinal);
+        var glyphSection = xaml.Substring(glyphIndex, styleEnd - glyphIndex);
+
+        glyphSection.Should().Contain("<Setter Property=\"Foreground\" Value=\"{DynamicResource AccentBrush}\" />",
+            "der laufende Status (⟳) muss über die AccentBrush-Theme-Ressource gefärbt werden");
+        glyphSection.Should().Contain("<Setter Property=\"Foreground\" Value=\"{DynamicResource SuccessBrush}\" />",
+            "der erfolgreiche Status (✓) muss über die SuccessBrush-Theme-Ressource gefärbt werden");
+        glyphSection.Should().Contain("<Setter Property=\"Foreground\" Value=\"{DynamicResource ErrorBrush}\" />",
+            "der fehlgeschlagene Status (✗) muss über die ErrorBrush-Theme-Ressource gefärbt werden");
+        glyphSection.Should().Contain("<Setter Property=\"Foreground\" Value=\"{DynamicResource SecondaryTextBrush}\" />",
+            "der abgebrochene Status (⊘) muss über die SecondaryTextBrush-Theme-Ressource gefärbt werden");
+
+        CountOccurrences(glyphSection, "Foreground").Should().Be(
+            CountOccurrences(glyphSection, "Foreground\" Value=\"{DynamicResource "),
+            "jede Foreground-Setzung des Statusglyphs muss eine DynamicResource verwenden — feste Farben sind unzulässig");
+    }
+
     private static int CountOccurrences(string text, string token)
     {
         var count = 0;

@@ -104,6 +104,32 @@ public partial class End2EndTest
             taskDetail.AnswerAcpPermission("Einmal erlauben");
             taskDetail.WaitForAcpEntryText($"ACP_TEST_DONE: {ctrlEnterPrompt}");
 
+            // Fehlgeschlagener Tool-Ausgang: Der Testserver schließt den Tool-Call bei
+            // ACP_TEST_FAILTOOL-Prompts mit Status "failed" ab. Zusammen mit den zuvor
+            // abgeschlossenen Tool-Aufrufen liegen damit beide semantischen Statusfarben
+            // (✓ SuccessBrush / ✗ ErrorBrush) als Verlaufszeilen im selben Verlauf vor.
+            const string failToolPrompt = "ACP_TEST_FAILTOOL: Nachweis";
+            taskDetail.SendAcpPrompt(failToolPrompt);
+            taskDetail.WaitForAcpPermissionCard();
+            taskDetail.AnswerAcpPermission("Einmal erlauben");
+            taskDetail.WaitForAcpEntryText($"ACP_TEST_DONE: {failToolPrompt}");
+            taskDetail.WaitForAcpEntryText("Status: fehlgeschlagen");
+            taskDetail.WaitForAcpEntryText("Status: abgeschlossen");
+
+            // Screenshot-Nachweise im dunklen Theme (Ausgangstheme der Test-App), getrennt für
+            // (a) die Eintragsart-Symbole der linken Symbolspalte und (b) die semantischen
+            // Tool-Statusfarben — die sichtbare Verlaufssicht enthält alle vier Eintragsarten
+            // sowie Verlaufszeilen mit erfolgreichem (✓) und fehlgeschlagenem (✗) Tool-Ausgang.
+            // (a) Eintragsart-Symbole: die Verlaufsliste selbst mit allen vier Eintragsarten.
+            // Das UIA-Rechteck der ItemsControl umfasst auch ausgeblendeten Scroll-Inhalt und
+            // wuerde fremde Fenster ins Bild holen — der ScrollViewer clippt auf den sichtbaren Ausschnitt.
+            var acpEntriesDark = WaitForElement(mainWindow, cf => cf.ByName("AcpEntriesViewport"), Medium);
+            CaptureEvidence(acpEntriesDark, "10-acp-eintragssymbole-dark.png");
+            // (b) Tool-Statusfarben: das Gesamtpanel mit den Verlaufszeilen erfolgreicher (✓)
+            // und fehlgeschlagener (✗) Tool-Ausgänge.
+            var acpPanelDark = WaitForElement(mainWindow, cf => cf.ByName("AcpSessionPanel"), Medium);
+            CaptureEvidence(acpPanelDark, "11-acp-toolstatusfarben-dark.png");
+
             // UI-Neuanbindung: Das neue AcpSessionViewModel muss den vollständigen Verlauf aus dem
             // geordneten Session-Eventlog hydratisieren, auch wenn die Live-Events längst gelaufen sind.
             taskDetail.GoBack();
@@ -122,6 +148,33 @@ public partial class End2EndTest
             var jsonl = File.ReadAllText(exportPath);
             jsonl.Should().Contain("session/prompt");
             jsonl.Should().Contain("session/update");
+
+            // Screenshot-Nachweise im hellen Theme: Umschaltung über die echte Einstellungs-UI,
+            // erneutes Öffnen derselben Aufgabe (Verlauf wird aus dem Session-Eventlog
+            // hydratisiert) und CaptureEvidence desselben Verlaufs — wieder getrennt für
+            // (a) Eintragsart-Symbole und (b) Tool-Statusfarben (✓/✗ in hellen Farben).
+            var themeSettings = new SettingsView(mainWindow).ForceShow();
+            themeSettings.SetDesignMode("Light");
+            themeSettings.SaveSettings();
+            var projectListLight = themeSettings.Menu.NavigateToDashboard().Menu.NavigateToProjects();
+            taskDetail = projectListLight.OpenProject(projectName).OpenFirstTask();
+            taskDetail.SwitchPanel("CliViewButton");
+            taskDetail.WaitForAcpSessionPanel();
+            taskDetail.WaitForAcpEntryText("ACP_TEST_THOUGHT");
+            taskDetail.WaitForAcpEntryText("Status: fehlgeschlagen");
+            taskDetail.WaitForAcpEntryText("Status: abgeschlossen");
+            var acpEntriesLight = WaitForElement(mainWindow, cf => cf.ByName("AcpEntriesViewport"), Medium);
+            CaptureEvidence(acpEntriesLight, "12-acp-eintragssymbole-light.png");
+            var acpPanelLight = WaitForElement(mainWindow, cf => cf.ByName("AcpSessionPanel"), Medium);
+            CaptureEvidence(acpPanelLight, "13-acp-toolstatusfarben-light.png");
+
+            // Rückwechsel ins dunkle Theme, damit das zweite Szenario desselben App-Lifecycle
+            // unveränderte Ausgangsbedingungen vorfindet.
+            var themeSettingsBack = new SettingsView(mainWindow).ForceShow();
+            themeSettingsBack.SetDesignMode("Dark");
+            themeSettingsBack.SaveSettings();
+            themeSettingsBack.Menu.NavigateToDashboard();
+
             new ErrorView(mainWindow).IsVisible.Should().BeFalse();
         }
         finally
