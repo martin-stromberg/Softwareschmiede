@@ -20,6 +20,12 @@ namespace Softwareschmiede.TestSupport;
 internal sealed record ScmAiProfile(string Prefix, string Arguments, string Banner, string Prompt,
     IReadOnlyDictionary<string, string?> EnvironmentVariables, Func<string, Task>? OnWritePrompt = null, bool IsAcp = false)
 {
+    /// <summary>Verwendet statt einer gemockten Schnittstelle eine echte AcpSession mit FakeAcpAgent.</summary>
+    internal bool UseRealAcpSession { get; init; }
+
+    /// <summary>Promptabhängige Hold-Entscheidung des realen ACP-Testagenten.</summary>
+    internal Func<string, bool>? HoldAcpPromptOpen { get; init; }
+
     /// <summary>Bisheriges Verhalten: deterministischer JSON-Simulator im SCM-Modus.</summary>
     internal static ScmAiProfile Simulator => CreateSimulator();
 
@@ -39,6 +45,10 @@ internal sealed record ScmAiProfile(string Prefix, string Arguments, string Bann
     internal static ScmAiProfile AcpDevin(Func<string, Task>? onWritePrompt = null) => new("Softwareschmiede.Devin",
         "acp --permission-mode accept-edits --respect-workspace-trust false",
         "Devin CLI\nv3000.11.92", "❭", new Dictionary<string, string?>(), onWritePrompt, IsAcp: true);
+
+    /// <summary>Devin-ACP-Profil mit echtem JSON-RPC-/AcpSession-Stack statt Schnittstellenmock.</summary>
+    internal static ScmAiProfile RealAcpDevin(Func<string, Task>? onWritePrompt = null)
+        => AcpDevin(onWritePrompt) with { UseRealAcpSession = true };
 }
 
 /// <summary>Echtes SQLite und echte Services mit isoliertem SCM-Transport und deterministischer Terminal-Grenze.</summary>
@@ -70,6 +80,7 @@ internal sealed class ScmDispatchFixture : IAsyncDisposable
     internal Func<Task>? CloneGate { get; set; }
     internal string Prompt { get; set; }
     private readonly List<Process> _processes = [];
+    private readonly List<FakeAcpAgent> _acpAgents = [];
     private readonly bool _ownsRoot;
     private readonly bool _hasAssignmentSource;
 
@@ -203,6 +214,21 @@ internal sealed class ScmDispatchFixture : IAsyncDisposable
                 {
                     var process = Process.Start(new ProcessStartInfo("cmd.exe", "/c ping -n 300 127.0.0.1 > nul") { UseShellExecute = false, CreateNoWindow = true })!;
                     _processes.Add(process);
+                    if (AiProfile.UseRealAcpSession)
+                    {
+                        var agent = FakeAcpAgent.CreateConnected(out var input, out var output);
+                        agent.ShouldHoldPromptOpen = AiProfile.HoldAcpPromptOpen;
+                        agent.PromptReceivedAsync = async prompt =>
+                        {
+                            if (AiProfile.OnWritePrompt is { } handler) await handler(prompt);
+                            else Prompts.Add(prompt);
+                        };
+                        _acpAgents.Add(agent);
+                        var connection = new AcpJsonRpcConnection(input, output, leaveOpen: true);
+                        var realSession = new AcpSession(process, connection, "fixture-acp-" + taskId.ToString("N"),
+                            "Devin CLI", "3000.11.92", 1);
+                        return Task.FromResult(new AcpSessionStartResult(process, realSession));
+                    }
                     var session = new Mock<IAcpSession>();
                     session.SetupGet(x => x.Process).Returns(process);
                     session.SetupGet(x => x.SessionId).Returns("fixture-acp-" + taskId.ToString("N"));
@@ -393,6 +419,9 @@ internal sealed class ScmDispatchFixture : IAsyncDisposable
                 "main", "sha1", "owner/repo", "https://github.com/owner/repo.git", "refs/heads/feature/branch",
                 body));
 
+    /// <summary>Reale ACP-Testagenten dieser Fixture, falls das Profil sie verwendet.</summary>
+    internal IReadOnlyList<FakeAcpAgent> AcpAgents => _acpAgents;
+
     /// <summary>Der Monitoring-Dienst aus dem Service-Provider der Fixture.</summary>
     internal ScmEventMonitoringService Monitor => Services.GetRequiredService<ScmEventMonitoringService>();
 
@@ -543,6 +572,7 @@ internal sealed class ScmDispatchFixture : IAsyncDisposable
             catch (InvalidOperationException) { }
         }
         await Services.DisposeAsync();
+        foreach (var agent in _acpAgents) agent.Dispose();
         foreach (var process in _processes) process.Dispose();
         if (_ownsRoot) TempDirectoryCleanup.DeleteBestEffort(Root);
     }

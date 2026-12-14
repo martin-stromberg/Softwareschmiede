@@ -953,6 +953,7 @@ Session-Vertrag einer als ACP-Server gehosteten KI-CLI; erbt von der modusunabh�
 || `PendingInteractions` / `PendingInteraction` | Ausstehende Berechtigungs-/Interaktionsanfragen in Eingangsreihenfolge |
 || `IsTurnInFlight` | `true` von der Turn-Zulassung bis zum korrelierten Turn-Abschluss bzw. terminalen Verbindungsende — unabhängig davon, ob ein Aufrufer wartet; auch während einer ausstehenden Berechtigungsanfrage `true` |
 || `SendPromptAsync(prompt, ct)` | Sendet einen Benutzerprompt als `session/prompt`-Request; Rückgabe `CliPromptSubmission` (Übergabe bei abgeschlossenem Frame-Schreiben bestätigt, Turn endet erst mit der korrelierten Response). Bei einem in-flight Turn wird jeder weitere Aufruf atomar vor dem ersten Transportbyte synchron mit `InvalidOperationException` abgelehnt — Beobachtbarkeit über `IsTurnInFlight` |
+|| `WritePromptAsync(prompt, ct)` (geerbt) | Derselbe zweiphasige `CliPromptSubmission`-Vertrag; Aufrufer wählen je nach Bedarf `Handover` (nur bestätigte technische Übertragung, z. B. SCM-Zustellung) oder `TurnCompletion` (Turn-Ende samt `stopReason`) |
 || `CancelTurnAsync(ct)` | Bricht den aktiven Turn per `session/cancel`-Notification ab |
 || `RespondToInteractionAsync(requestId, optionId, ct)` | Beantwortet eine ausstehende Interaktion mit einer angebotenen Option |
 || `SessionUpdate` (Event) | Feuert pro neu normalisiertem `AcpSessionEvent` |
@@ -979,4 +980,4 @@ Die Quelle ist `AiExecutionService.GetAcpTranscript(workItemId)` — der `AcpTra
 
 ### `ScmAcpPromptSessionAdapter`
 
-`IScmPromptSessionAdapter`-Implementierung für den ACP-Modus: Prompt-Zustellung über `session/prompt`, Bereitschaft aus dem Protokollzustand, CLI-Erkennung über `AgentName`/`AgentVersion`; dateibasierter Antwortkanal unverändert. Die Zugriffsauswertung erfolgt über `ScmCliAccessEvaluator.EvaluateAcp`, sodass `RequestedSessionModeId` als bereits protokollseitig verifizierter Bestandteil des effektiven Startvertrags gilt.
+`IScmPromptSessionAdapter`-Implementierung für den ACP-Modus: Prompt-Zustellung über `session/prompt` mit technischer Submit-Semantik (kein synchrones Warten auf das Turn-Ende), Bereitschaft aus dem Protokollzustand, CLI-Erkennung über `AgentName`/`AgentVersion`; dateibasierter Antwortkanal unverändert. Die Zugriffsauswertung erfolgt über `ScmCliAccessEvaluator.EvaluateAcp`, sodass `RequestedSessionModeId` als bereits protokollseitig verifizierter Bestandteil des effektiven Startvertrags gilt.

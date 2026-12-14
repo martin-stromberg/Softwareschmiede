@@ -195,7 +195,7 @@ public sealed class AcpSessionTests
         using var session = CreateSession(connection);
 
         var promptTask = session.SendPromptAsync("Lang laufender Turn", TestContext.Current.CancellationToken).TurnCompletion;
-        await WaitUntilAsync(() => agent.Methods.Contains("session/prompt") && session.RuntimeStatus == CliRuntimeStatus.Running);
+        await WaitUntilAsync(() => agent.Methods.Contains("session/prompt") && agent.IsPromptHeld && session.RuntimeStatus == CliRuntimeStatus.Running);
 
         await session.CancelTurnAsync(TestContext.Current.CancellationToken);
         await promptTask.WaitAsync(TimeSpan.FromSeconds(3), TestContext.Current.CancellationToken);

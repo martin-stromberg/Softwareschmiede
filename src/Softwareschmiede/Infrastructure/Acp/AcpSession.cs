@@ -214,6 +214,7 @@ public sealed class AcpSession : IAcpSession
     private async Task RunPromptTurnAsync(string prompt, CancellationToken ct, TaskCompletionSource handover, TaskCompletionSource turnCompletion)
     {
         var promptResponseReceived = false;
+        var handoverConfirmed = false;
         Exception? turnError = null;
         try
         {
@@ -224,6 +225,7 @@ public sealed class AcpSession : IAcpSession
             // Übergabepunkt: Der korrelierte session/prompt-Frame ist vollständig hinter
             // WriteMessageAsync unter dem Schreib-Lock in den Prozess-Eingabestrom geschrieben.
             handover.TrySetResult();
+            handoverConfirmed = true;
 
             var result = await responseTask.ConfigureAwait(false);
             promptResponseReceived = true;
@@ -236,6 +238,14 @@ public sealed class AcpSession : IAcpSession
                 RawPayload = result.ValueKind == JsonValueKind.Undefined ? default : result,
             });
         }
+        catch (OperationCanceledException ex) when (_disposed)
+        {
+            // Beim Session-Dispose werden ausstehende Responses abgebrochen. Das ist ein erwarteter
+            // Shutdown und kein zusätzlich meldepflichtiger Agentenfehler; der Turn-Ausgang wird
+            // dennoch für etwaige Wartende sichtbar abgeschlossen.
+            turnError = ex;
+            handover.TrySetException(ex);
+        }
         catch (Exception ex)
         {
             // War die Übergabe bereits bestätigt, ist das TrySetException auf handover wirkungslos —
@@ -243,6 +253,18 @@ public sealed class AcpSession : IAcpSession
             // faultieren beide Phasen: Es hat nie eine wirksame Übergabe stattgefunden.
             turnError = ex;
             handover.TrySetException(ex);
+            if (handoverConfirmed)
+            {
+                // SCM- und Orchestrierungspfade warten bewusst nicht auf das Turn-Ende. Ein später
+                // JSON-RPC-/Agentenfehler darf deshalb nicht nur in einem unbeobachteten Folge-Task
+                // verschwinden, sondern gehört als sichtbares Session-Ereignis ins Protokoll.
+                AppendEvent(new AcpSessionEvent
+                {
+                    Kind = AcpSessionEventKind.Error,
+                    Text = $"Der Antwortschritt konnte nicht abgeschlossen werden: {ex.Message}",
+                    RawPayload = default,
+                });
+            }
         }
 
         // Die Zustandsräumung muss VOR dem sichtbaren Turn-Abschluss abgeschlossen sein: Erst wenn

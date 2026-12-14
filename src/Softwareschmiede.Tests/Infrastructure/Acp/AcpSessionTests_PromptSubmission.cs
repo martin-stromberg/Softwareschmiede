@@ -26,7 +26,7 @@ public sealed class AcpSessionTests_PromptSubmission
         await submission.Handover.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
         submission.TurnCompletion.IsCompleted.Should().BeFalse("die Übergabe darf nicht erst am Turn-Ende bestätigt werden");
         session.IsTurnInFlight.Should().BeTrue("der Turn ist transportiert, aber noch nicht abgeschlossen");
-        await WaitForConditionAsync(() => agent.LastPrompt == "Langsamer Turn");
+        await WaitForConditionAsync(() => agent.LastPrompt == "Langsamer Turn" && agent.IsPromptHeld);
 
         agent.CompletePrompt();
         await submission.TurnCompletion.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
@@ -52,7 +52,7 @@ public sealed class AcpSessionTests_PromptSubmission
 
         act.Should().Throw<InvalidOperationException>()
             .WithMessage("*vorherigen Prompt*", "die Busy-Ablehnung muss eine frühe, verständliche Rückmeldung sein");
-        await WaitForConditionAsync(() => agent.LastPrompt == "Erster Prompt");
+        await WaitForConditionAsync(() => agent.LastPrompt == "Erster Prompt" && agent.IsPromptHeld);
         agent.LastPrompt.Should().Be("Erster Prompt", "die Ablehnung muss vor dem ersten Transportbyte erfolgen — kein zweiter session/prompt-Frame");
         session.EventLog.Count(e => e.Kind == AcpSessionEventKind.UserMessage).Should().Be(echoCountBefore, "die Ablehnung erfolgt vor dem lokalen Echo");
         session.IsTurnInFlight.Should().BeTrue("die Ablehnung darf den laufenden Turn-Zustand nicht verändern");
@@ -63,7 +63,7 @@ public sealed class AcpSessionTests_PromptSubmission
 
         var second = session.SendPromptAsync("Zweiter Prompt", TestContext.Current.CancellationToken);
         await second.Handover.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
-        await WaitForConditionAsync(() => agent.LastPrompt == "Zweiter Prompt");
+        await WaitForConditionAsync(() => agent.LastPrompt == "Zweiter Prompt" && agent.IsPromptHeld);
 
         agent.CompletePrompt();
         await second.TurnCompletion.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
@@ -83,6 +83,7 @@ public sealed class AcpSessionTests_PromptSubmission
 
         var submission = session.SendPromptAsync("Trotz Abbruch wirksam", cts.Token);
         await submission.Handover.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        await WaitForConditionAsync(() => agent.LastPrompt == "Trotz Abbruch wirksam" && agent.IsPromptHeld);
 
         await cts.CancelAsync();
 
@@ -111,6 +112,7 @@ public sealed class AcpSessionTests_PromptSubmission
 
         results.Count(r => r.admitted).Should().Be(1, "die atomare Zulassungsprüfung darf nur einen Turn transportieren");
         results.Count(r => !r.admitted).Should().Be(1, "der zweite Versuch muss vor dem Transport abgelehnt werden");
+        await WaitForConditionAsync(() => agent.IsPromptHeld);
 
         agent.CompletePrompt();
         var admitted = results.Single(r => r.admitted).submission!;

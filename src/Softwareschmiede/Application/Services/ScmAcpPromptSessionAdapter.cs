@@ -224,7 +224,7 @@ public sealed class ScmAcpPromptSessionAdapter : IScmPromptSessionAdapter, IDisp
     private async Task SendAccessProbeAsync(CancellationToken ct)
     {
         SetReady(ScmPromptReadyStatus.Busy);
-        await _session.WritePromptAsync(ScmEventExchangeProtocol.BuildAccessProbePrompt(_accessProbe!, _sessionName), ct).TurnCompletion.WaitAsync(ct).ConfigureAwait(false);
+        await _session.WritePromptAsync(ScmEventExchangeProtocol.BuildAccessProbePrompt(_accessProbe!, _sessionName), ct).Handover.WaitAsync(ct).ConfigureAwait(false);
         _accessProbeSends++;
         _accessProbeSentUtc = _time.GetUtcNow();
     }
@@ -262,11 +262,12 @@ public sealed class ScmAcpPromptSessionAdapter : IScmPromptSessionAdapter, IDisp
             if (!IsAlive || EvaluateReadyStatus() != ScmPromptReadyStatus.Ready)
                 throw new InvalidOperationException("CLI ist nicht mehr am bestätigten Eingabeprompt.");
             SetReady(ScmPromptReadyStatus.Busy);
-            // Verhaltensgleiche Migration: Der SCM-Zustellpfad awaitet weiterhin den Turn-Abschluss
-            // (bisheriges await-Ende). Die vertragsseitige Busy-Ablehnung propagiert dabei als
-            // nicht bestätigte Übergabe. Die Differenzierung des Zustellstatus auf die bestätigte
-            // Übergabe ist Gegenstand des Zustellstatus-Schritts.
-            await _session.WritePromptAsync(prompt, ct).TurnCompletion.WaitAsync(ct).ConfigureAwait(false);
+            // SCM-Zustellungen sind bewusst an die bestätigte technische Übergabe gekoppelt, nicht
+            // an das protokollseitige Turn-Ende: Langlaufende Agenten-Turns dürfen das sequenzielle
+            // SCM-Polling nicht blockieren. Die vertragsseitige Busy-Ablehnung propagiert als nicht
+            // bestätigte Übergabe; die weitere fachliche Zustellstatus-Differenzierung erfolgt im
+            // Aktivitätsschritt.
+            await _session.WritePromptAsync(prompt, ct).Handover.WaitAsync(ct).ConfigureAwait(false);
         }, ct).ConfigureAwait(false);
     }
 

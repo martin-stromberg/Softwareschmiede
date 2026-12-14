@@ -85,16 +85,15 @@ public sealed class AcpJsonRpcConnection : IDisposable
         }
     }
 
-    /// <summary>Schreibt einen JSON-RPC-Request-Frame unter dem Schreib-Lock und gibt die Aufgabe der
-    /// korrelierten Antwort zurück, <em>ohne</em> das Warten auf die Antwort an das übergebene
-    /// Abbruchtoken zu koppeln. Das Token gilt ausschließlich für den Schreibvorgang: Ein bereits
-    /// geschriebener Request bleibt beim Agenten wirksam, die Antwort-Task endet mit der korrelierten
-    /// Response oder dem Verbindungsende.</summary>
+    /// <summary>Sendet einen JSON-RPC-Request und kehrt nach der vollständigen technischen Übertragung
+    /// zurück, ohne auf die korrelierte Antwort zu warten. Die Antwort muss über die zurückgegebene
+    /// Aufgabe weiterverfolgt werden; andernfalls bleiben Agentenfehler unbeobachtet.</summary>
     /// <param name="method">Methodenname.</param>
     /// <param name="parameters">Parameterobjekt.</param>
-    /// <param name="ct">Abbruch-Token (nur Schreibphase).</param>
-    /// <returns>Die Task der korrelierten JSON-RPC-Antwort als <see cref="JsonElement"/>.</returns>
-    internal async Task<Task<JsonElement>> BeginRequestAsync(string method, object? parameters, CancellationToken ct)
+    /// <param name="ct">Abbruch-Token für die Übertragung. Nach erfolgreichem Schreiben bricht dieses
+    /// Token die spätere Antwortverfolgung nicht mehr ab.</param>
+    /// <returns>Die Request-ID und die Aufgabe der korrelierten Antwort.</returns>
+    public async Task<(string RequestId, Task<JsonElement> Response)> SubmitRequestAsync(string method, object? parameters, CancellationToken ct = default)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         var id = Interlocked.Increment(ref _nextRequestId);
@@ -117,20 +116,20 @@ public sealed class AcpJsonRpcConnection : IDisposable
             throw;
         }
 
-        return AwaitResponseAsync();
-
-        async Task<JsonElement> AwaitResponseAsync()
-        {
-            try
-            {
-                return await completion.Task.ConfigureAwait(false);
-            }
-            finally
-            {
-                _pendingRequests.TryRemove(key, out _);
-            }
-        }
+        return (key, completion.Task);
     }
+
+    /// <summary>Schreibt einen JSON-RPC-Request-Frame unter dem Schreib-Lock und gibt die Aufgabe der
+    /// korrelierten Antwort zurück, <em>ohne</em> das Warten auf die Antwort an das übergebene
+    /// Abbruchtoken zu koppeln. Das Token gilt ausschließlich für den Schreibvorgang: Ein bereits
+    /// geschriebener Request bleibt beim Agenten wirksam, die Antwort-Task endet mit der korrelierten
+    /// Response oder dem Verbindungsende.</summary>
+    /// <param name="method">Methodenname.</param>
+    /// <param name="parameters">Parameterobjekt.</param>
+    /// <param name="ct">Abbruch-Token (nur Schreibphase).</param>
+    /// <returns>Die Task der korrelierten JSON-RPC-Antwort als <see cref="JsonElement"/>.</returns>
+    internal async Task<Task<JsonElement>> BeginRequestAsync(string method, object? parameters, CancellationToken ct)
+        => (await SubmitRequestAsync(method, parameters, ct).ConfigureAwait(false)).Response;
 
     /// <summary>Sendet eine JSON-RPC-Notification ohne Antwort.</summary>
     /// <param name="method">Methodenname.</param>
@@ -258,7 +257,10 @@ public sealed class AcpJsonRpcConnection : IDisposable
             {
                 var key = IdKey(idElement);
                 SafeInvoke(FrameTransmitted, handler => handler(new AcpFrame(AcpFrameDirection.Incoming, "response", line, DateTimeOffset.UtcNow)));
-                if (!_pendingRequests.TryGetValue(key, out var completion))
+                // Eine Response ist die terminale Behandlung ihres Requests. Sie wird hier bewusst
+                // entfernt statt nur gelesen, damit die Registrierung auch dann nicht zurückbleibt,
+                // wenn ein Submit-and-Track-Aufrufer die Antwort nicht mehr selbst awaitet.
+                if (!_pendingRequests.TryRemove(key, out var completion))
                     return;
 
                 if (root.TryGetProperty("error", out var error) && error.ValueKind == JsonValueKind.Object)

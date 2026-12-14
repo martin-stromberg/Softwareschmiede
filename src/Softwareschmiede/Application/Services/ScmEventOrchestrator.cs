@@ -1300,20 +1300,28 @@ public sealed class ScmEventOrchestrator(
         var timeout = item.AcceptedUtc is null ? options.Value.AcceptanceTimeout : options.Value.CompletionTimeout;
         var began = item.AcceptedUtc ?? item.DeliveredUtc ?? now;
         var session = cli.GetScmPromptSession(item.WorkItemId);
-        // Eine lebende, korrelierte Sitzung belegt laufende Verarbeitung und widerspricht der
-        // Diagnose „Abschluss fehlt oder Sitzung beendet" — der Timeout allein deklariert dann
-        // nicht unklar; flag-würdig bleibt der tatsächliche Korrelationsverlust (fehlende,
-        // tote oder fremd zugeordnete Sitzung), ggf. zusammen mit der überschrittenen Frist.
+        // Eine lebende, korrelierte und beschäftigte Sitzung belegt laufende Verarbeitung und
+        // widerspricht der Diagnose „Abschluss fehlt oder Sitzung beendet" — der Timeout allein
+        // deklariert dann nicht unklar. Ist dieselbe Sitzung dagegen wieder eingabebereit, ohne
+        // dass die fachliche Annahme im Exchange eingetroffen ist, ist die Zustellung nach Ablauf
+        // der Annahme-Frist ebenfalls unklar: Technisch übertragene ACP-Prompts können erst nach
+        // ihrer Übergabe protokollseitig verworfen worden sein oder ohne Annahme geendet haben.
         var sessionProblem = session is null ? "CLI-Sitzung fehlt"
             : !session.IsAlive ? "CLI-Sitzung beendet"
             : session.CliRunId != runId ? "CLI-Sitzung gehört zu einem anderen Lauf"
             : null;
-        if (sessionProblem is null) return;
-        item.Status = ScmIncomingEventStatus.VerarbeitungUngeklärt;
         var timedOut = now - began > timeout.TotalMilliseconds;
+        var acceptanceMissingInIdleSession = item.AcceptedUtc is null
+            && timedOut
+            && sessionProblem is null
+            && session?.IsBusy == false;
+        if (sessionProblem is null && !acceptanceMissingInIdleSession) return;
+        item.Status = ScmIncomingEventStatus.VerarbeitungUngeklärt;
         var timeoutNote = timedOut ? $" (Frist von {timeout:g} überschritten)" : string.Empty;
         item.Reason = item.AcceptedUtc is null
-            ? $"Annahme fehlt oder {sessionProblem}{timeoutNote}. Kein automatischer Neuversand."
+            ? sessionProblem is not null
+                ? $"Annahme fehlt oder {sessionProblem}{timeoutNote}. Kein automatischer Neuversand."
+                : $"Annahme fehlt, obwohl die korrelierte CLI-Sitzung nicht mehr beschäftigt ist{timeoutNote}. Kein automatischer Neuversand."
             : $"Korrelierter Abschluss fehlt oder {sessionProblem}{timeoutNote}.";
     }
 
