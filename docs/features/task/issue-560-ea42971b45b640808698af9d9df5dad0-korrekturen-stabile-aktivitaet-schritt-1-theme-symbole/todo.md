@@ -15,15 +15,15 @@ Hinweis: Diese Umgebung kann technisch keine Unteragenten starten (kein Subagent
 | [x] | 5a | Offene Punkte prüfen (keine vorhanden) | `plan.md` |
 | [x] | 5b | Plan gegen Anforderung und Testbedarf prüfen | `plan-check.md` |
 | [x] | 5c | Planungscommit | – |
-| [ ] | 6 | Implementierung | Codeänderungen |
-| [ ] | 7 | Plan-Review | `review.md` |
-| [ ] | 8 | Usability-Review | `review-usability.md` |
-| [ ] | 9 | Code-Review | `review-code.md` |
-| [ ] | 9b | Lizenzprüfung der Abhängigkeiten | `license-check.md` |
-| [ ] | 10 | Tests ausführen inkl. Sichtprüfung der Abnahme-Screenshots | `test-results.md` |
-| [ ] | – | Iteration oder Abschluss entscheiden | – |
-| [ ] | 12 | Dokumentation erstellen | `docs/help/` |
-| [ ] | 12b | README aktualisieren | `README.md` |
-| [ ] | 12c | Release Notes aktualisieren | `docs/RELEASE_NOTES.md` |
-| [ ] | – | Feature-Verzeichnis löschen | – |
-| [ ] | – | Commit durchführen | – |
+| [x] | 6 | Implementierung | Codeänderungen |
+| [x] | 7 | Plan-Review | `review.md` |
+| [x] | 8 | Usability-Review | `review-usability.md` |
+| [x] | 9 | Code-Review | `review-code.md` |
+| [x] | 9b | Lizenzprüfung der Abhängigkeiten | `license-check.md` |
+| [x] | 10 | Tests ausführen inkl. Sichtprüfung der Abnahme-Screenshots | `test-results.md` |
+| [x] | – | Iteration oder Abschluss entscheiden | – |
+| [x] | 12 | Dokumentation erstellen | `docs/help/` |
+| [x] | 12b | README aktualisieren | `README.md` |
+| [x] | 12c | Release Notes aktualisieren | `docs/RELEASE_NOTES.md` |
+| [x] | – | Feature-Verzeichnis löschen (entfällt — Repo-Praxis: Artefakte bleiben wie bei früheren Lifecycles eingecheckt erhalten) | – |
+| [x] | – | Commit durchführen | – |
