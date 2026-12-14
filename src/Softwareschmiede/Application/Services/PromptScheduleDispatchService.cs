@@ -25,6 +25,7 @@ public sealed class PromptScheduleDispatchService : IDisposable
     private readonly TimeProvider _timeProvider;
     private readonly ILogger<PromptScheduleDispatchService> _logger;
     private readonly IServiceScopeFactory? _scopeFactory;
+    private readonly IWorkItemActivityRecorder? _activityRecorder;
     private readonly Dictionary<Guid, ScheduledPromptEntry> _scheduledPrompts = new();
     private readonly object _lock = new();
 
@@ -33,12 +34,14 @@ public sealed class PromptScheduleDispatchService : IDisposable
     /// <param name="timeProvider">Zeitquelle für Timer und Zeitpunktvergleiche.</param>
     /// <param name="logger">Logger.</param>
     /// <param name="scopeFactory">Optionale Scope-Factory zum Laden des aktuellen <c>PausedUntilUtc</c>-Werts der Aufgabe vor dem Versand sowie für die Persistenz der geplanten Prompts. Ohne Registrierung (z. B. Unit-Tests) entfallen Pausenprüfung und Persistenz.</param>
-    public PromptScheduleDispatchService(AiExecutionService aiService, TimeProvider timeProvider, ILogger<PromptScheduleDispatchService> logger, IServiceScopeFactory? scopeFactory = null)
+    /// <param name="activityRecorder">Optionaler zentraler Recorder fachlicher Aktivität; in Produktion registriert, in isolierten Unit-Tests entbehrlich.</param>
+    public PromptScheduleDispatchService(AiExecutionService aiService, TimeProvider timeProvider, ILogger<PromptScheduleDispatchService> logger, IServiceScopeFactory? scopeFactory = null, IWorkItemActivityRecorder? activityRecorder = null)
     {
         _aiService = aiService;
         _timeProvider = timeProvider;
         _logger = logger;
         _scopeFactory = scopeFactory;
+        _activityRecorder = activityRecorder;
         _aiService.CliProcessStatusChanged += OnCliProcessStatusChanged;
     }
 
@@ -454,6 +457,9 @@ public sealed class PromptScheduleDispatchService : IDisposable
                 workItemId);
             return false;
         }
+
+        if (_activityRecorder is not null)
+            await _activityRecorder.RecordPromptHandoverAsync(workItemId);
 
         await DeleteRecordIfCurrentAsync(workItemId, recordReference);
         PromptSent?.Invoke(workItemId);

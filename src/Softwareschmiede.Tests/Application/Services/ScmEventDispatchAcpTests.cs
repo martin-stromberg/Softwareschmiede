@@ -1,4 +1,5 @@
 using Softwareschmiede.TestSupport;
+using Softwareschmiede.Tests.Helpers;
 
 namespace Softwareschmiede.Tests.Application.Services;
 
@@ -18,15 +19,16 @@ public sealed class ScmEventDispatchAcpTests
         // Der Antwortkanal-Nachweis ist modusunabhängig Pflicht: Die Probe läuft hier ebenfalls
         // als session/prompt durch die ACP-Session und wird im selben Rutsch beantwortet.
         var eventPrompts = new List<string>();
+        var activityRecorder = new FakeWorkItemActivityRecorder();
         await using var fixture = new ScmDispatchFixture(ai: ScmAiProfile.AcpDevin(onWritePrompt: prompt =>
         {
             if (prompt.Contains("challengePath", StringComparison.Ordinal))
                 return ScmDispatchFixture.CompleteProbeAsync(prompt);
             eventPrompts.Add(prompt);
             return Task.CompletedTask;
-        }));
+        }), activityRecorder: activityRecorder);
         await fixture.InitializeAsync();
-        var (_, eventId) = await fixture.AddAsync(configured: true);
+        var (taskId, eventId) = await fixture.AddAsync(configured: true);
 
         await fixture.DispatchAsync(eventId);
 
@@ -35,12 +37,19 @@ public sealed class ScmEventDispatchAcpTests
         Assert.Equal("Wartend", item.Status);
         Assert.Contains("Antwortkanal", item.Reason);
         Assert.Empty(eventPrompts);
+        Assert.Equal(0, activityRecorder.Count);
+        // Auch nach abgeschlossener asynchroner Probe-Verarbeitung bleibt die technische
+        // Kanalprobe ohne Aktivitätsaufzeichnung.
+        await Task.Delay(300, TestContext.Current.CancellationToken);
+        Assert.Equal(0, activityRecorder.Count);
 
         await fixture.DispatchAsync(eventId);
 
         item = await fixture.EventAsync(eventId);
         Assert.Equal("Zugestellt", item.Status);
         Assert.Single(eventPrompts);
+        Assert.Equal(1, activityRecorder.Count);
+        Assert.Equal(taskId, activityRecorder.RecordedWorkItemIds[0]);
         // Kein Terminal gestartet: Die Zustellung lief ausschließlich über die ACP-Session.
         Assert.Empty(fixture.Sessions);
     }
@@ -118,8 +127,13 @@ public sealed class ScmEventDispatchAcpTests
 
         var item = await fixture.EventAsync(eventId);
         Assert.Equal("Zugestellt", item.Status);
+        // Die Übergabe war bereits bestätigt: Der spätere protokollseitige Turn-Fehler entwertet
+        // weder Zustellstatus noch die bereits aufgezeichnete fachliche Aktivität.
+        await fixture.WaitForLastActivityAsync(taskId);
         await ScmDispatchFixture.WaitForAsync(() => Task.FromResult(!adapter.IsBusy),
             "die späte Fehlerresponse muss den ACP-Turn wieder als beendet nachführen");
+        item = await fixture.EventAsync(eventId);
+        Assert.Equal("Zugestellt", item.Status);
 
         Assert.IsType<TestTimeProvider>(fixture.Time).Advance(TimeSpan.FromMinutes(3));
         await fixture.DispatchAsync(eventId);

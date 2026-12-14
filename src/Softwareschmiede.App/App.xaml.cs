@@ -290,6 +290,7 @@ public sealed partial class App : System.Windows.Application
         services.AddScoped<TodoService>();
         services.AddScoped<WorkItemService>();
         services.AddScoped<IActiveWorkItemsService>(sp => sp.GetRequiredService<WorkItemService>());
+        services.AddSingleton<IWorkItemActivityRecorder, WorkItemActivityRecorder>();
         services.AddScoped<RepositoryCanonicalizer>();
         services.AddScoped<RepositoryUniquenessService>();
         services.AddScoped<ProjectService>();

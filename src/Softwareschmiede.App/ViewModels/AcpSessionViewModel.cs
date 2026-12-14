@@ -1,6 +1,7 @@
 using System.Collections.ObjectModel;
 using System.Windows.Input;
 using Softwareschmiede.App.Services;
+using Softwareschmiede.Application.Services;
 using Softwareschmiede.Infrastructure;
 using Softwareschmiede.Infrastructure.Acp;
 using Softwareschmiede.Infrastructure.Terminal;
@@ -75,6 +76,8 @@ public sealed class AcpSessionViewModel : ViewModelBase, IDisposable
 {
     private readonly IAcpSession _session;
     private readonly Action<Action> _dispatcherInvoke;
+    private readonly IWorkItemActivityRecorder? _activityRecorder;
+    private readonly Guid _workItemId;
     private readonly Queue<AcpPendingInteraction> _interactionQueue = new();
     private readonly object _interactionSync = new();
     private readonly HashSet<long> _seenSequences = [];
@@ -88,10 +91,15 @@ public sealed class AcpSessionViewModel : ViewModelBase, IDisposable
     /// <summary>Erstellt ein ViewModel und bindet es an eine bestehende ACP-Session.</summary>
     /// <param name="session">Die anzuzeigende ACP-Session.</param>
     /// <param name="dispatcherInvoke">Optionaler UI-Thread-Marshaller für Tests.</param>
-    public AcpSessionViewModel(IAcpSession session, Action<Action>? dispatcherInvoke = null)
+    /// <param name="activityRecorder">Optionaler zentraler Aktivitätsrecorder der produktiven Einbettung.</param>
+    /// <param name="workItemId">ID der Aufgabe dieser Session; ohne gültige ID kann keine Aktivität aufgezeichnet werden.</param>
+    public AcpSessionViewModel(IAcpSession session, Action<Action>? dispatcherInvoke = null,
+        IWorkItemActivityRecorder? activityRecorder = null, Guid workItemId = default)
     {
         _session = session;
         _dispatcherInvoke = DispatcherInvokeFactory.CreateNonBlocking(dispatcherInvoke);
+        _activityRecorder = activityRecorder;
+        _workItemId = workItemId;
 
         SendPromptCommand = new AsyncRelayCommand(SendPromptAsync, () => CanSendPrompt);
         RespondToInteractionCommand = new AsyncRelayCommand<string>(RespondToInteractionAsync, optionId => PendingInteraction is not null && !string.IsNullOrWhiteSpace(optionId));
@@ -227,8 +235,19 @@ public sealed class AcpSessionViewModel : ViewModelBase, IDisposable
             return;
         }
 
+        // Die Aufzeichnung liegt außerhalb des Übergabe-Catchs: Nach diesem Punkt ist der Prompt
+        // fachlich unumkehrbar zugestellt, und ein Aktivitätsfehler darf weder als Übergabefehler
+        // erscheinen noch die Leerung des Eingabefelds verhindern. Sie wird deshalb gestartet,
+        // bevor die Leerung in den Dispatcher eingereiht wird; die Persistenz selbst verzögert die
+        // sichtbare Übergabebestätigung nicht.
+        var activityRecording = _activityRecorder is not null && _workItemId != Guid.Empty
+            ? _activityRecorder.RecordPromptHandoverAsync(_workItemId)
+            : null;
+
         _dispatcherInvoke(() => PromptInput = string.Empty);
         _ = ObserveTurnCompletionAsync(submission);
+        if (activityRecording is not null)
+            await activityRecording.ConfigureAwait(false);
     }
 
     /// <summary>Beobachtet den Turn-Ausgang einer bereits bestätigt übergebenen Prompts ohne jede

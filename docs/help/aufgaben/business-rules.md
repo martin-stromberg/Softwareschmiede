@@ -397,6 +397,31 @@
 
 ---
 
+## Persistente Aktivitätserfassung (`LastActivityUtc`)
+
+**Beschreibung:** Jede Aufgabe besitzt den persistenten historischen Fachwert `LastActivityUtc` — den UTC-Zeitpunkt der letzten erfolgreichen und bestätigten Übergabe eines fachlichen Chat-Prompts an ihre Agentensitzung. Der Wert ist kein flüchtiger Laufzustand und bleibt über CLI-Prozessende und Anwendungsende erhalten.
+
+**Aktualisierende fachliche Prompts:**
+- manuell im strukturierten ACP-Verlauf abgesendete Prompts,
+- unmittelbar versendete Promptvorlagen,
+- initiale Analyse-Prompts der Issue-Aufbereitung,
+- SCM-/Issue-/PR-Folgeprompts mit Ereignisinhalt,
+- zeitgesteuerte Prompts,
+- tatsächlich zugestellte Orchestrierungs-Prompts über MCP-`send_prompt`.
+
+**Niemals aktualisierende Ereignisse:**
+- technische Zugriffs-/Kanalproben und maschinelle SCM-Korrektur-/Retry-Steuerinteraktionen,
+- direkte Tastatur-/Paste-Eingaben in ein Konsolen-Terminal (`WriteInputAsync`),
+- fehlgeschlagene oder vertragsseitig abgelehnte Übergaben (z. B. Busy bei einem noch laufenden ACP-Turn),
+- Orchestrierungsaufrufe ohne tatsächliche Übergabe (`NOT_RUNNING`, Confirmation-Challenge, Pause, `INTERNAL_ERROR`/Gateway-`false`),
+- empfangene Antworten, Streaming-Chunks, Tool-Ausgaben, Heartbeats, Laufzeitstatuswechsel und sonstige Protokollnachrichten.
+
+**Zeitpunkt und Monotonie:** Der Zeitpunkt entsteht erst nach bestätigtem Transport-Schreibvorgang (`CliPromptSubmission.Handover`) — nicht beim Klick/Versuch und nicht erst am Turn-Ende. Ein später fehlschlagender oder abgebrochener Turn entwertet eine bereits erfolgte Übergabe nicht. Der Wert wird mit Unix-ms-Genauigkeit gespeichert und als einzelnes bedingtes Datenbank-Update atomar nur vorgezogen; ein gleicher oder neuerer bereits persistierter Wert bleibt bei konkurrierenden oder verspäteten Schreibern erhalten.
+
+**Migration/Backfill:** Bestehende Datenbanken erhalten die Spalte nicht destruktiv. Der initiale Rückfüllwert ist `LastCliStartUtc ?? CreatedAt`. Das ist eine dokumentierte Näherung: Für Bestandsdaten ist kein historischer Prompt-Übergabezeitpunkt mehr exakt rekonstruierbar; der letzte CLI-Start ist der beste bisher persistierte Näherungswert, kann aber auch reine Starts oder Wiederherstellungen ohne Prompt-Übergabe enthalten. Die Aktivitätserfassung ist in diesem Schritt noch keine Sortierquelle der Aufgabenliste; die Sortierumstellung erfolgt separat.
+
+---
+
 ## Zeitgesteuerter Prompt-Versand
 
 **Beschreibung:** Pro Aufgabe kann maximal ein Prompt zeitgesteuert geplant sein. Ein erneut geplanter Prompt ersetzt den vorherigen. Der Plan wird persistiert (Tabelle `ZeitgesteuertePrompts`) und überlebt das Verlassen der Detailansicht, einen CLI-Stopp und einen App-Neustart.
@@ -409,10 +434,10 @@
 
 **Verhalten:**
 - Liegt die Zielzeit in der Vergangenheit/Gegenwart: Prompt wird sofort versendet (kein Eintrag in der Warteschlange, kein persistierter Datensatz). Schlägt auch der Sofortversand fehl, wird der Plan persistiert und wartet auf die nächste Session.
-- Liegt die Zielzeit in der Zukunft: Der Plan wird zuerst als `ScheduledPrompt`-Datensatz persistiert, danach wird ein Timer gestartet; bei Fälligkeit wird der Prompt automatisch versendet und der Datensatz gelöscht.
+- Liegt die Zielzeit in der Zukunft: Der Plan wird zuerst als `ScheduledPrompt`-Datensatz persistiert, danach wird ein Timer gestartet; bei Fälligkeit wird der Prompt automatisch versendet. Der Plan gilt bereits bei bestätigter Transportübergabe als zugestellt: Datensatz löschen, `PromptSent` und Abschlussprotokollierung erfolgen ohne Warten auf das Turn-Ende; ein später fehlschlagender Turn löst keine erneute Zustellung aus.
 - Ein bereits geplanter Prompt für dieselbe Aufgabe wird ersetzt (vorheriger Timer wird abgebrochen, Datensatz per Upsert überschrieben); die Ersetzungsregel ist datenbankseitig über einen Unique-Index auf `WorkItemId` abgesichert.
 - Ist die Aufgabe zum Planungs- oder Fälligkeitszeitpunkt pausiert (`PausedUntilUtc` in der Zukunft), wird die Zielzeit auf das Pausenende verschoben — der Prompt bleibt geplant, der persistierte Zielzeitpunkt wird mitaktualisiert.
-- Ist zum Fälligkeitszeitpunkt keine CLI-Session aktiv oder schlägt der Versand fehl, wird der Plan **nicht** verworfen: Er geht in den Zustand „wartet auf Session" über (Statusanzeige „Prompt wartet auf CLI-Start") und wird beim nächsten CLI-Start der Aufgabe zugestellt (`CliProcessStatusChanged` → `Started`). Es gibt keinen Retry-Timer und keinen Verfall — ein wartender Plan bleibt unbegrenzt bestehen.
+- Ist zum Fälligkeitszeitpunkt keine CLI-Session aktiv oder schlägt die Übergabe fehl — einschließlich der vertragsseitigen Busy-Ablehnung bei einem noch laufenden ACP-Turn —, wird der Plan **nicht** verworfen: Er geht in den Zustand „wartet auf Session" über (Statusanzeige „Prompt wartet auf CLI-Start") und wird beim nächsten CLI-Start der Aufgabe zugestellt (`CliProcessStatusChanged` → `Started`). Es gibt keinen Retry-Timer und keinen Verfall — ein wartender Plan bleibt unbegrenzt bestehen; eine Busy-Ablehnung löst weder `PromptSent` noch eine `LastActivityUtc`-Aktualisierung aus.
 - Beim App-Start werden alle persistierten Pläne wiederhergestellt: zukünftige Zielzeiten armierten einen neuen Timer, verstrichene Zielzeiten gehen in „wartet auf Session" über (nach einem Neustart existiert noch keine Session). Datensätze zu nicht mehr vorhandenen Aufgaben werden verworfen.
 - Verlassen oder Schließen der Detailansicht sowie ein CLI-Stopp stornieren den Plan **nicht**. Storniert wird er über den Button „Wartestellung aufheben", durch Ersetzen, beim Aufgabenabschluss oder beim Löschen der Aufgabe (Cascade).
 - Versendet der Timer- oder Sofortpfad ohne geöffnete Detailansicht bzw. erfolgt eine Nachzustellung nach einem CLI-Start, wird ein `LogEntryType.SystemMessage`-Eintrag auf der Aufgabe geschrieben; ein Fehler beim Protokollieren beeinflusst den erfolgreichen Versand nicht.

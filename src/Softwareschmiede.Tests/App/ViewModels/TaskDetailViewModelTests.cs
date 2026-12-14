@@ -37,6 +37,7 @@ public sealed class TaskDetailViewModelTests : IDisposable
     private readonly TestTempDirectoryFixture _tempDirectoryFixture = new();
     private readonly InMemoryCredentialStore _acpCredentialStore;
     private readonly Mock<Softwareschmiede.Infrastructure.Acp.IAcpSessionFactory> _acpSessionFactoryMock;
+    private readonly FakeWorkItemActivityRecorder _activityRecorder = new();
 
     /// <summary>TaskDetailViewModelTests.</summary>
     public TaskDetailViewModelTests()
@@ -206,7 +207,8 @@ public sealed class TaskDetailViewModelTests : IDisposable
             TimeProvider.System,
             fileExplorerViewModel,
             new TodoListViewModel(_todoService, NullLogger<TodoListViewModel>.Instance),
-            workingDirectoryOpenService);
+            workingDirectoryOpenService,
+            activityRecorder: _activityRecorder);
         vm.BackAction = backAction;
         return vm;
     }
@@ -2821,5 +2823,66 @@ public sealed class TaskDetailViewModelTests : IDisposable
         started.Should().OnlyContain(s => ReferenceEquals(s, session.Object));
         sut.CurrentAcpSession.Should().BeSameAs(session.Object);
         sut.CliStatusText.Should().Be("CLI-Status: Wartet auf Eingabe");
+    }
+
+    /// <summary>Fachliche Grenze des Konsolenmodus: Direkte Tastatur-/Paste-Bytes über
+    /// <c>WriteInputAsync</c> besitzen keinen Aufrufpfad zum Aktivitätsrecorder und verändern
+    /// <c>LastActivityUtc</c> nicht — auch nicht bei einer laufenden Session.</summary>
+    [Fact]
+    public async Task DirectConsoleWriteInput_DoesNotRecordActivity()
+    {
+        var workItem = await CreateWorkItem(WorkItemStatus.New);
+        var sut = CreateSut();
+        sut.WorkItemId = workItem.Id;
+        await ((AsyncRelayCommand)sut.LoadCommand).ExecuteAsync();
+        _dialogServiceMock
+            .Setup(d => d.ShowPluginSelectionDialogAsync(It.IsAny<IEnumerable<string>>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new PluginSelectionResult("Softwareschmiede.TestKi", false));
+        await ((AsyncRelayCommand)sut.StartCommand).ExecuteAsync();
+        var terminal = sut.GetTerminalSession();
+        terminal.Should().NotBeNull("Prüfbedingung: der Konsolenpfad besitzt eine direkte Eingabesession");
+
+        await terminal!.WriteInputAsync(System.Text.Encoding.UTF8.GetBytes("direkte Tastatureingabe\r"), TestContext.Current.CancellationToken);
+
+        _activityRecorder.Count.Should().Be(0,
+            "rohe Konsolen-Tastatur-/Paste-Eingaben sind ausdrücklich keine fachliche Prompt-Übergabe");
+    }
+
+
+    /// <summary>Die vertragsseitige Busy-Ablehnung einer Promptvorlage ist keine bestätigte
+    /// Übergabe: kein Versandereignis und keine Aktivitätsaufzeichnung.</summary>
+    [Fact]
+    public async Task SelectPromptTemplateCommand_AcpBusyRejection_DoesNotRecordActivityOrReportSent()
+    {
+        var session = ConfigureAcpMode();
+        session.Setup(x => x.WritePromptAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .Throws(new InvalidOperationException("Die ACP-Session verarbeitet noch den vorherigen Prompt."));
+        var template = await _promptTemplatesService.CreateAsync("Weitermachen", "Mach bitte weiter", TestContext.Current.CancellationToken);
+        var sut = await StartAcpWorkItemAsync();
+        var sentReported = false;
+        sut.PromptTemplateSent += () => sentReported = true;
+
+        await ((AsyncRelayCommand<PromptTemplate>)sut.SelectPromptTemplateCommand).ExecuteAsync(template);
+
+        _activityRecorder.Count.Should().Be(0, "die Busy-Ablehnung ist keine bestätigte Übergabe");
+        sentReported.Should().BeFalse("eine vertragsseitig abgelehnte Vorlage darf nicht als versendet gemeldet werden");
+    }
+
+    /// <summary>Eine im ACP-Modus bestätigt übergebene Promptvorlage zeichnet die fachliche Aktivität
+    /// genau an dieser Aufgabe auf — die Aufzeichnung erfolgt erst nach der Übergabebestätigung.</summary>
+    [Fact]
+    public async Task SelectPromptTemplateCommand_AcpConfirmedHandover_RecordsActivity()
+    {
+        var session = ConfigureAcpMode();
+        session.Setup(x => x.WritePromptAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .Returns(() => Softwareschmiede.Infrastructure.CliPromptSubmission.CreateCompleted());
+        var template = await _promptTemplatesService.CreateAsync("Weitermachen", "Mach bitte weiter", TestContext.Current.CancellationToken);
+        var sut = await StartAcpWorkItemAsync();
+
+        await ((AsyncRelayCommand<PromptTemplate>)sut.SelectPromptTemplateCommand).ExecuteAsync(template);
+
+        _activityRecorder.RecordedWorkItemIds.Should().HaveCount(1,
+            "nur die bestätigte Übergabe der Vorlage ist die fachliche Aktivität");
+        _activityRecorder.RecordedWorkItemIds[0].Should().Be(sut.WorkItemId);
     }
 }
