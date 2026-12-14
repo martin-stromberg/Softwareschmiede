@@ -1016,6 +1016,33 @@ public sealed class WorkItemService : IActiveWorkItemsService
     }
 
     /// <summary>
+    /// Aktualisiert <see cref="WorkItem.LastActivityUtc"/> atomar monoton auf den übergebenen
+    /// Übergabezeitpunkt eines fachlichen Prompts. Die Aktualisierung erfolgt als einzelnes
+    /// bedingtes Datenbank-UPDATE ohne Read-Modify-Write: Nur ein fehlender oder kleinerer
+    /// persistierter Wert wird ersetzt. Dadurch kann ein verspäteter oder konkurrierender
+    /// älterer Schreiber einen bereits persistierten neueren Wert niemals zurücksetzen — auch
+    /// nicht über getrennte DbContexts oder App-Prozesse hinweg. Der Zeitstempel wird entsprechend
+    /// der DbContext-Unix-ms-Konvention auf Millisekunden normiert.
+    /// </summary>
+    /// <param name="id">ID der Aufgabe.</param>
+    /// <param name="activityUtc">UTC-Zeitpunkt der bestätigten fachlichen Prompt-Übergabe.</param>
+    /// <param name="ct">Token zum Abbrechen der Operation.</param>
+    /// <returns><see langword="true"/>, wenn der persistierte Wert tatsächlich vorgezogen wurde;
+    /// <see langword="false"/>, wenn bereits ein gleicher oder neuerer Wert persistiert ist oder die Aufgabe fehlt.</returns>
+    public async Task<bool> TryAdvanceLastActivityUtcAsync(Guid id, DateTimeOffset activityUtc, CancellationToken ct = default)
+    {
+        var activityAtUnixMs = DateTimeOffset.FromUnixTimeMilliseconds(activityUtc.ToUnixTimeMilliseconds());
+        var updatedRows = await _db.WorkItems
+            .Where(workItem => workItem.Id == id
+                && (!workItem.LastActivityUtc.HasValue || workItem.LastActivityUtc.Value < activityAtUnixMs))
+            .ExecuteUpdateAsync(
+                setters => setters.SetProperty(workItem => workItem.LastActivityUtc, (DateTimeOffset?)activityAtUnixMs),
+                ct);
+
+        return updatedRows > 0;
+    }
+
+    /// <summary>
     /// Markiert eine Aufgabe als aktuell aktiv ausgeführt: setzt <see cref="WorkItem.ActiveRunId"/> auf die
     /// übergebene Lauf-ID, aktualisiert <see cref="WorkItem.LastHeartbeatUtc"/> für den Laufstatus und
     /// speichert <see cref="WorkItem.LastCliStartUtc"/> als Zeitstempel des echten CLI-Prozessstarts.

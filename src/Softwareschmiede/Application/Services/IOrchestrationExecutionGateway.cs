@@ -1,5 +1,6 @@
 using Softwareschmiede.Domain.Entities;
 using Softwareschmiede.Domain.Enums;
+using Softwareschmiede.Infrastructure;
 
 namespace Softwareschmiede.Application.Services;
 
@@ -37,7 +38,8 @@ public interface IOrchestrationExecutionGateway
 public sealed class OrchestrationExecutionGateway(
     DevelopmentProcessService developmentProcess,
     AiExecutionService aiExecution,
-    PromptScheduleDispatchService promptDispatch) : IOrchestrationExecutionGateway
+    PromptScheduleDispatchService promptDispatch,
+    IWorkItemActivityRecorder? activityRecorder = null) : IOrchestrationExecutionGateway
 {
     /// <inheritdoc/>
     public bool IsRunning(Guid workItemId) => aiExecution.IsRunning(workItemId);
@@ -82,13 +84,13 @@ public sealed class OrchestrationExecutionGateway(
             return false;
         }
 
+        CliPromptSubmission submission;
         try
         {
-            var submission = session.WritePromptAsync(promptText, ct);
+            submission = session.WritePromptAsync(promptText, ct);
             // delivered ist verbindlich an die bestätigte Transportübergabe gebunden — nicht ans
             // Turn-Ende: Ein nach bestätigter Übergabe fehlschlagender Turn ändert das Ergebnis nicht.
             await submission.Handover.ConfigureAwait(false);
-            return true;
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -97,5 +99,12 @@ public sealed class OrchestrationExecutionGateway(
             // bestätigte Übergabe und darf niemals als Zustellung erscheinen.
             return false;
         }
+
+        // Die Aktivitätsaufzeichnung steht außerhalb des Übergabe-Fehlerpfads: Ab hier ist die
+        // Zustellung fachlich erfolgt, und ein Persistenzproblem darf delivered nicht nachträglich
+        // auf false drehen (sonst entstünde eine gefährliche Doppelzustellung).
+        if (activityRecorder is not null)
+            await activityRecorder.RecordPromptHandoverAsync(workItemId);
+        return true;
     }
 }

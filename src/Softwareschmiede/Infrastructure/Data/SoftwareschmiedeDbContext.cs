@@ -246,6 +246,7 @@ public sealed class SoftwareschmiedeDbContext : DbContext
             e.Property(a => a.CompletedAt).HasConversion(NullableUnixMillisConverter);
             e.Property(a => a.LastHeartbeatUtc).HasConversion(NullableUnixMillisConverter);
             e.Property(a => a.LastCliStartUtc).HasConversion(NullableUnixMillisConverter);
+            e.Property(a => a.LastActivityUtc).HasConversion(NullableUnixMillisConverter);
             e.Property(a => a.RunStatus).HasConversion<string>();
             e.Property(a => a.SuggestedExecuteAfterUtc).HasConversion(NullableUnixMillisConverter);
             e.Property(a => a.PausedUntilUtc).HasConversion(NullableUnixMillisConverter);

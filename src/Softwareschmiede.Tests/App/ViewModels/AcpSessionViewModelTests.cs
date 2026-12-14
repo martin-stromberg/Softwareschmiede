@@ -135,6 +135,26 @@ public sealed class AcpSessionViewModelTests
         viewModel.Entries.Count.Should().Be(countBeforeDispose);
     }
 
+
+    /// <summary>Empfangene Agenten-Ausgaben und Streaming-/Protokollereignisse besitzen keinen
+    /// Aktivitätsaufrufpfad: Sie sind keine vom Benutzer bestätigt übergebene fachliche Prompts.</summary>
+    [Fact]
+    public void SessionUpdates_DoNotRecordActivity()
+    {
+        using var session = new ReplayableFakeAcpSession([]);
+        var activityRecorder = new FakeWorkItemActivityRecorder();
+        using var viewModel = new AcpSessionViewModel(session, action => action(), activityRecorder, Guid.NewGuid());
+
+        session.FireUpdate(new AcpSessionEvent
+        {
+            Kind = AcpSessionEventKind.AgentMessage,
+            Text = "Nur eine empfangene Antwort",
+        });
+
+        viewModel.Entries.Should().Contain(e => e.Text == "Nur eine empfangene Antwort");
+        activityRecorder.Count.Should().Be(0);
+    }
+
     /// <summary>Die Eingabezeile sendet ihren Text als session/prompt und wird danach geleert.</summary>
     [Fact]
     public async Task SendPrompt_EnqueuesSessionPrompt()
@@ -163,7 +183,9 @@ public sealed class AcpSessionViewModelTests
         var handover = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var turn = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         session.PromptSubmissionFactory = (_, _) => new CliPromptSubmission(handover.Task, turn.Task);
-        using var viewModel = new AcpSessionViewModel(session, action => action());
+        var activityRecorder = new FakeWorkItemActivityRecorder();
+        var workItemId = Guid.NewGuid();
+        using var viewModel = new AcpSessionViewModel(session, action => action(), activityRecorder, workItemId);
         viewModel.PromptInput = "Prompt während eines langen Turns";
 
         var executeTask = ((AsyncRelayCommand)viewModel.SendPromptCommand).ExecuteAsync();
@@ -176,13 +198,43 @@ public sealed class AcpSessionViewModelTests
 
         viewModel.PromptInput.Should().BeEmpty(
             "mit der bestätigten Übergabe ist der Prompt beim Agenten wirksam und das Feld wird sofort frei — nicht erst am Turn-Ende");
+        activityRecorder.RecordedWorkItemIds.Should().HaveCount(1, "die bestätigte Übergabe ist die fachliche Aktivität");
+        activityRecorder.RecordedWorkItemIds[0].Should().Be(workItemId);
         turn.Task.IsCompleted.Should().BeFalse("der Turn läuft zu diesem Zeitpunkt noch");
 
         // Ein späterer Turn-Fehler darf den abgesendeten Text niemals zurückholen.
         turn.SetException(new InvalidOperationException("Turn fehlgeschlagen"));
         await WaitForConditionAsync(() => viewModel.ErrorMessage is not null);
         viewModel.PromptInput.Should().BeEmpty("Turn-Fehler nach bestätigter Übergabe dürfen den Eingabetext nicht wiederherstellen");
+        activityRecorder.Count.Should().Be(1, "Turn-Fehler nach bestätigter Übergabe ändern die einmal erfolgte Aktivitätsaufzeichnung nicht");
         viewModel.ErrorMessage.Should().Contain("Antwortschritt");
+    }
+
+
+    /// <summary>Die sichtbare Übergabebestätigung darf nicht auf die best-effort Aktivitätspersistenz
+    /// warten: Schon während der Recorder noch beschäftigt ist, ist das Eingabefeld frei.</summary>
+    [Fact]
+    public async Task SendPrompt_PendingActivityRecording_DoesNotDelayInputClearing()
+    {
+        using var session = new ReplayableFakeAcpSession([]);
+        var turn = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        session.PromptSubmissionFactory = (_, _) => new CliPromptSubmission(Task.CompletedTask, turn.Task);
+        var recordingGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var activityRecorder = new FakeWorkItemActivityRecorder
+        {
+            OnRecordAsync = _ => recordingGate.Task,
+        };
+        using var viewModel = new AcpSessionViewModel(session, action => action(), activityRecorder, Guid.NewGuid());
+        viewModel.PromptInput = "Sofort frei nach der Übergabe";
+
+        var executeTask = ((AsyncRelayCommand)viewModel.SendPromptCommand).ExecuteAsync();
+
+        await WaitForConditionAsync(() => viewModel.PromptInput.Length == 0);
+        executeTask.IsCompleted.Should().BeFalse("die Aktivitätsaufzeichnung ist zu diesem Zeitpunkt bewusst noch nicht abgeschlossen");
+        activityRecorder.Count.Should().Be(1);
+
+        recordingGate.SetResult();
+        await executeTask;
     }
 
     /// <summary>Bei fehlgeschlagener Übergabe (fehlerhafter Handover-Task) bleibt der Eingabetext
@@ -194,13 +246,15 @@ public sealed class AcpSessionViewModelTests
         session.PromptSubmissionFactory = (_, _) => new CliPromptSubmission(
             Task.FromException(new InvalidOperationException("Transportkanal gebrochen")),
             Task.FromException(new InvalidOperationException("Transportkanal gebrochen")));
-        using var viewModel = new AcpSessionViewModel(session, action => action());
+        var activityRecorder = new FakeWorkItemActivityRecorder();
+        using var viewModel = new AcpSessionViewModel(session, action => action(), activityRecorder, Guid.NewGuid());
         viewModel.PromptInput = "Wichtiger nicht zugestellter Text";
 
         await ((AsyncRelayCommand)viewModel.SendPromptCommand).ExecuteAsync();
 
         viewModel.PromptInput.Should().Be("Wichtiger nicht zugestellter Text",
             "eine nicht bestätigte Übergabe darf den formulierten Text nicht zerstören");
+        activityRecorder.Count.Should().Be(0, "eine fehlgeschlagene Übergabe darf keine Aktivität aufzeichnen");
         viewModel.ErrorMessage.Should().Contain("konnte nicht gesendet werden");
     }
 
@@ -211,12 +265,14 @@ public sealed class AcpSessionViewModelTests
     {
         using var session = new ReplayableFakeAcpSession([]);
         session.PromptSubmissionFactory = (_, _) => throw new InvalidOperationException("Die ACP-Session verarbeitet noch den vorherigen Prompt.");
-        using var viewModel = new AcpSessionViewModel(session, action => action());
+        var activityRecorder = new FakeWorkItemActivityRecorder();
+        using var viewModel = new AcpSessionViewModel(session, action => action(), activityRecorder, Guid.NewGuid());
         viewModel.PromptInput = "Text im Race-Fall";
 
         await ((AsyncRelayCommand)viewModel.SendPromptCommand).ExecuteAsync();
 
         viewModel.PromptInput.Should().Be("Text im Race-Fall");
+        activityRecorder.Count.Should().Be(0, "die synchrone Busy-Ablehnung ist keine bestätigte Übergabe");
         viewModel.ErrorMessage.Should().Contain("konnte nicht gesendet werden");
     }
 
