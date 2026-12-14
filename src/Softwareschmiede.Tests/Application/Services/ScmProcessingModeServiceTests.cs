@@ -184,7 +184,17 @@ public sealed class ScmProcessingModeServiceTests : IDisposable
     {
         await using var harness = new OrchestrationSessionHarness();
         await harness.EnableSmartOrchestrationAsync();
+        var turnGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        harness.Backend.PromptHandler = async context =>
+        {
+            if (context.Prompt.Contains("ev-moduswechsel", StringComparison.Ordinal))
+                await turnGate.Task;
+        };
         await harness.IngestEventAsync("ev-moduswechsel");
+        await harness.Manager.NotifyEventIngestedAsync(harness.ProjectId, TestContext.Current.CancellationToken);
+        await OrchestrationSessionHarness.WaitForAsync(
+            () => harness.Backend.Prompts.Any(x => x.Prompt.Contains("ev-moduswechsel", StringComparison.Ordinal)),
+            "Beginn des noch offenen Orchestrierungs-Turns");
         using var scope = harness.Provider.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<SoftwareschmiedeDbContext>();
         var settings = scope.ServiceProvider.GetRequiredService<AppSettingService>();
@@ -215,7 +225,16 @@ public sealed class ScmProcessingModeServiceTests : IDisposable
         watermarkUtcMs!.Value.Should().BeInRange(beforeUtcMs, afterUtcMs);
         var transition = await scope.ServiceProvider.GetRequiredService<ProjectOrchestrationService>()
             .GetTransitionStateAsync(harness.ProjectId, TestContext.Current.CancellationToken);
+        turnGate.TrySetResult();
         transition.Should().Be(ProjectOrchestrationTransitionState.Completing,
-            "der kontrollierte Abschluss wird persistent sichtbar eingeleitet");
+            "der kontrollierte Abschluss wird persistent sichtbar eingeleitet, solange noch zugestellte Verarbeitung offen ist");
+        await OrchestrationSessionHarness.WaitForAsync(
+            async () =>
+            {
+                using var verifyScope = harness.Provider.CreateScope();
+                return await verifyScope.ServiceProvider.GetRequiredService<ProjectOrchestrationService>()
+                    .GetTransitionStateAsync(harness.ProjectId, TestContext.Current.CancellationToken) == ProjectOrchestrationTransitionState.None;
+            },
+            "kontrolliertes Ende nach dem Ende des offenen Turns");
     }
 }
