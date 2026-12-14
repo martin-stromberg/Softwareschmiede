@@ -26,7 +26,10 @@ public interface IOrchestrationExecutionGateway
     /// <summary>Beendet eine Aufgabe über denselben Geschäftsvorgang wie die manuelle UI.</summary>
     Task CompleteAsync(Guid workItemId, CancellationToken ct);
 
-    /// <summary>Sendet einen Prompt unmittelbar an die aktive Session; <see langword="false"/> bei fehlender/verweigerter Zustellung.</summary>
+    /// <summary>Sendet einen Prompt unmittelbar an die aktive Session; <see langword="true"/>, sobald die
+    /// Transportübergabe bestätigt ist (auch wenn der Turn danach noch läuft oder später fehlschlägt);
+    /// <see langword="false"/> bei fehlender/verweigerter/nicht bestätigter Zustellung — einschließlich der
+    /// vertragsseitigen Ablehnung bei einem in-flight ACP-Turn.</summary>
     Task<bool> SendPromptAsync(Guid workItemId, string promptText, CancellationToken ct);
 }
 
@@ -81,11 +84,17 @@ public sealed class OrchestrationExecutionGateway(
 
         try
         {
-            await session.WritePromptAsync(promptText, ct);
+            var submission = session.WritePromptAsync(promptText, ct);
+            // delivered ist verbindlich an die bestätigte Transportübergabe gebunden — nicht ans
+            // Turn-Ende: Ein nach bestätigter Übergabe fehlschlagender Turn ändert das Ergebnis nicht.
+            await submission.Handover.ConfigureAwait(false);
             return true;
         }
-        catch (ObjectDisposedException)
+        catch (Exception ex) when (ex is not OperationCanceledException)
         {
+            // Jeder Ausnahmefehler des Versands — fehlgeschlagener Schreibvorgang, verworfene Session
+            // oder die vertragsseitige Busy-Ablehnung eines in-flight ACP-Turns — ist eine nicht
+            // bestätigte Übergabe und darf niemals als Zustellung erscheinen.
             return false;
         }
     }

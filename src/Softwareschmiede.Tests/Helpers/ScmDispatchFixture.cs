@@ -165,10 +165,18 @@ internal sealed class ScmDispatchFixture : IAsyncDisposable
                 session.SetupGet(x => x.Process).Returns(process);
                 session.SetupGet(x => x.Buffer).Returns(Screen(AiProfile.Banner, Prompt));
                 session.Setup(x => x.WritePromptAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
-                    .Returns(async (string prompt, CancellationToken _) =>
+                    .Returns((string prompt, CancellationToken _) =>
                     {
-                        if (AiProfile.OnWritePrompt is { } handler) await handler(prompt);
-                        else Prompts.Add(prompt);
+                        // Im Konsolen-Modus fallen Übergabe und Turn-Abschluss zusammen: Die Aufzeichnung
+                        // ist zugleich beide Phasen des Versandergebnisses.
+                        var recording = RecordConsolePromptAsync(prompt);
+                        return new Softwareschmiede.Infrastructure.CliPromptSubmission(recording, recording);
+
+                        async Task RecordConsolePromptAsync(string text)
+                        {
+                            if (AiProfile.OnWritePrompt is { } handler) await handler(text);
+                            else Prompts.Add(text);
+                        }
                     });
                 Sessions.Add(taskId, session);
                 return Task.FromResult(new TerminalSessionStartResult(process, session.Object, false));
@@ -215,9 +223,16 @@ internal sealed class ScmDispatchFixture : IAsyncDisposable
                             new CliRuntimeStatusChangedEventArgs(CliRuntimeStatus.WaitingForInput));
                     }
                     session.Setup(x => x.SendPromptAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
-                        .Returns(async (string prompt, CancellationToken _) => await RecordPromptAsync(prompt));
+                        .Returns((string prompt, CancellationToken _) => CreateSubmission(prompt));
                     session.Setup(x => x.WritePromptAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
-                        .Returns(async (string prompt, CancellationToken _) => await RecordPromptAsync(prompt));
+                        .Returns((string prompt, CancellationToken _) => CreateSubmission(prompt));
+                    Softwareschmiede.Infrastructure.CliPromptSubmission CreateSubmission(string prompt)
+                    {
+                        // Die Aufzeichnung inklusive Status-Rückmeldung bildet hier beide Phasen ab:
+                        // Die Fixture hat keinen echten Transport, daher enden Übergabe und Turn gemeinsam.
+                        var recording = RecordPromptAsync(prompt);
+                        return new Softwareschmiede.Infrastructure.CliPromptSubmission(recording, recording);
+                    }
                     return Task.FromResult(new AcpSessionStartResult(process, session.Object));
                 });
             services.AddSingleton<IAcpSessionFactory>(acpFactory.Object);

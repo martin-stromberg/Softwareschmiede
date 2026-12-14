@@ -129,7 +129,9 @@ Schreibt einen Prompt als Texteingabe inkl. abschließendem Submit (`\r`) in den
 
 **Parameter:**
 - `prompt`: Der zu sendende Prompt-Text
-- `ct`: Abbruch-Token
+- `ct`: Abbruch-Token (gilt nur für die Übergabephase)
+
+**Rückgabe:** `CliPromptSubmission` — aufrufbezogenes Versandergebnis mit zwei getrennt beobachtbaren Phasen: `Handover` (die Übergabe; erfolgreich = Transport-Schreibvorgang vollständig abgeschlossen) und `TurnCompletion` (der Turn-Abschluss; im Konsolen-Modus identisch mit der Übergabe, weil es dort keinen protokollierbaren Turn-Zustand gibt). Ausnahmen vor dem ersten Transportbyte (Validierung, verworfene Session, im ACP-Modus die Turn-Zulassungsablehnung bei in-flight Turn) werden bereits synchron geworfen; beide Fehlerkanäle bedeuten fachlich dasselbe: keine bestätigte Übergabe. Nach bestätigter Übergabe bleibt der Request beim Agenten wirksam — ein Abbruch des Aufrufer-Tokens beendet den Turn nicht.
 
 #### `DrainOutputAsync(TimeSpan timeout, CancellationToken ct = default)`
 
@@ -949,7 +951,8 @@ Session-Vertrag einer als ACP-Server gehosteten KI-CLI; erbt von der modusunabh�
 || `ProtocolVersion` | Ausgehandelte ACP-Protokollversion |
 || `EventLog` | Geordnetes, budgetiertes Ereignisprotokoll für die UI-Neuanbindung |
 || `PendingInteractions` / `PendingInteraction` | Ausstehende Berechtigungs-/Interaktionsanfragen in Eingangsreihenfolge |
-|| `SendPromptAsync(prompt, ct)` | Sendet einen Benutzerprompt als `session/prompt`-Request |
+|| `IsTurnInFlight` | `true` von der Turn-Zulassung bis zum korrelierten Turn-Abschluss bzw. terminalen Verbindungsende — unabhängig davon, ob ein Aufrufer wartet; auch während einer ausstehenden Berechtigungsanfrage `true` |
+|| `SendPromptAsync(prompt, ct)` | Sendet einen Benutzerprompt als `session/prompt`-Request; Rückgabe `CliPromptSubmission` (Übergabe bei abgeschlossenem Frame-Schreiben bestätigt, Turn endet erst mit der korrelierten Response). Bei einem in-flight Turn wird jeder weitere Aufruf atomar vor dem ersten Transportbyte synchron mit `InvalidOperationException` abgelehnt — Beobachtbarkeit über `IsTurnInFlight` |
 || `CancelTurnAsync(ct)` | Bricht den aktiven Turn per `session/cancel`-Notification ab |
 || `RespondToInteractionAsync(requestId, optionId, ct)` | Beantwortet eine ausstehende Interaktion mit einer angebotenen Option |
 || `SessionUpdate` (Event) | Feuert pro neu normalisiertem `AcpSessionEvent` |

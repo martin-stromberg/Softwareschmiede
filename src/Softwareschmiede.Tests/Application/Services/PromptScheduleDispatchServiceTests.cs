@@ -240,6 +240,42 @@ public sealed class PromptScheduleDispatchServiceTests : IDisposable
         _sut.GetScheduledPromptStatus(workItemId).Should().BeNull("nach dem Versand darf kein Eintrag mehr in der Warteschlange sein");
     }
 
+    /// <summary>Erfolg ist die bestätigte Übergabe — nicht der Turn-Abschluss: Schlägt der Turn nach
+    /// bestätigter Übergabe fehl, gilt der Plan dennoch als zugestellt und wird nicht erneut versendet
+    /// (der Prompt ist beim Agenten wirksam; eine Doppelzustellung wäre die schlimmere Alternative).</summary>
+    [Fact]
+    public async Task SendPrompt_SuccessAtHandover_TurnFailureDoesNotReschedule()
+    {
+        var workItemId = Guid.NewGuid();
+        var turnCompletion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var sessionMock = new Mock<ITerminalSession>();
+        sessionMock
+            .Setup(s => s.WritePromptAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .Returns(() => new Softwareschmiede.Infrastructure.CliPromptSubmission(Task.CompletedTask, turnCompletion.Task));
+        RegisterSession(workItemId, sessionMock.Object);
+        var versendet = new TaskCompletionSource<Guid>();
+        _sut.PromptSent += id => versendet.TrySetResult(id);
+
+        await _sut.SchedulePromptAsync(workItemId, "Testprompt", _timeProvider.GetUtcNow().AddMinutes(5));
+        _timeProvider.Advance(TimeSpan.FromMinutes(5));
+
+        var finished = await Task.WhenAny(versendet.Task, Task.Delay(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken));
+        finished.Should().Be(versendet.Task, "die bestätigte Übergabe allein muss den Versand auslösen — ohne Warten auf den Turn");
+        _sut.GetScheduledPromptStatus(workItemId).Should().BeNull("nach der bestätigten Übergabe darf kein Wartestellungs-Eintrag verbleiben");
+
+        // Der Turn schlägt nachträglich fehl: Das darf weder eine erneute Zustellung noch eine
+        // Wartestellung auslösen — die Übergabe war bereits bestätigt.
+        turnCompletion.SetException(new InvalidOperationException("Turn nach Übergabe fehlgeschlagen"));
+        _timeProvider.Advance(TimeSpan.FromMinutes(30));
+        await Task.Delay(TimeSpan.FromMilliseconds(500), TestContext.Current.CancellationToken);
+
+        sessionMock.Verify(
+            s => s.WritePromptAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()),
+            Times.Once,
+            "ein nach bestätigter Übergabe fehlschlagender Turn darf keine erneute Zustellung auslösen");
+        _sut.GetScheduledPromptStatus(workItemId).Should().BeNull();
+    }
+
     /// <summary>CancelScheduledPromptAsync entfernt den geplanten Prompt; auch nach Ablauf der Zielzeit erfolgt kein Versand mehr.</summary>
     [Fact]
     public async Task CancelScheduledPromptAsync_RemovesPlannedPrompt()
@@ -486,7 +522,7 @@ public sealed class PromptScheduleDispatchServiceTests : IDisposable
         var faultySession = new Mock<ITerminalSession>();
         faultySession
             .Setup(s => s.WritePromptAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
-            .ThrowsAsync(new InvalidOperationException("Sendefehler"));
+            .Throws(new InvalidOperationException("Sendefehler"));
         RegisterSession(workItemId, faultySession.Object);
 
         var versendet = new TaskCompletionSource<Guid>();
@@ -813,7 +849,7 @@ public sealed class PromptScheduleDispatchServiceTests : IDisposable
         var sessionMock = new Mock<ITerminalSession>();
         sessionMock
             .Setup(s => s.WritePromptAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
-            .Returns(Task.CompletedTask);
+            .Returns(Softwareschmiede.Infrastructure.CliPromptSubmission.CreateCompleted());
         RegisterSession(workItemId, sessionMock.Object);
         RaiseCliProcessStatusChanged(workItemId, CliProcessStatus.Started);
 
@@ -877,7 +913,9 @@ public sealed class PromptScheduleDispatchServiceTests : IDisposable
             .Returns(() =>
             {
                 writeStarted.TrySetResult();
-                return writeBlock.Task;
+                // Der blockierte Schreibvorgang ist die Übergabephase: Erst mit seinem Abschluss
+                // gilt die Übergabe als bestätigt (Konsolen-Modus: Turn identisch).
+                return new Softwareschmiede.Infrastructure.CliPromptSubmission(writeBlock.Task, writeBlock.Task);
             });
         RegisterSession(workItemId, sessionMock.Object);
 
@@ -914,11 +952,19 @@ public sealed class PromptScheduleDispatchServiceTests : IDisposable
         var sessionMock = new Mock<ITerminalSession>();
         sessionMock
             .Setup(s => s.WritePromptAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
-            .Returns(async () =>
+            .Returns(() =>
             {
                 writeStarted.TrySetResult();
-                await writeBlock.Task;
-                throw new InvalidOperationException("Sendefehler");
+                // Der blockierte Schreibvorgang ist die Übergabephase: Sie schlägt fehl, sobald
+                // der Block freigegeben wird — eine nicht bestätigte Übergabe.
+                var handover = FailAfterBlockAsync();
+                return new Softwareschmiede.Infrastructure.CliPromptSubmission(handover, handover);
+
+                async Task FailAfterBlockAsync()
+                {
+                    await writeBlock.Task;
+                    throw new InvalidOperationException("Sendefehler");
+                }
             });
         RegisterSession(workItemId, sessionMock.Object);
 
@@ -944,7 +990,7 @@ public sealed class PromptScheduleDispatchServiceTests : IDisposable
         // Session wieder funktionsfähig: Der neue Timer muss zur neuen Zielzeit den NEUEN Text senden.
         sessionMock
             .Setup(s => s.WritePromptAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
-            .Returns(Task.CompletedTask);
+            .Returns(Softwareschmiede.Infrastructure.CliPromptSubmission.CreateCompleted());
         _timeProvider.Advance(TimeSpan.FromMinutes(10));
         await Task.Delay(TimeSpan.FromMilliseconds(500), TestContext.Current.CancellationToken);
 
@@ -1021,11 +1067,19 @@ public sealed class PromptScheduleDispatchServiceTests : IDisposable
         var sessionMock = new Mock<ITerminalSession>();
         sessionMock
             .Setup(s => s.WritePromptAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
-            .Returns(async () =>
+            .Returns(() =>
             {
                 writeStarted.TrySetResult();
-                await writeBlock.Task;
-                throw new InvalidOperationException("Sendefehler");
+                // Der blockierte Schreibvorgang ist die Übergabephase: Sie schlägt fehl, sobald
+                // der Block freigegeben wird — eine nicht bestätigte Übergabe.
+                var handover = FailAfterBlockAsync();
+                return new Softwareschmiede.Infrastructure.CliPromptSubmission(handover, handover);
+
+                async Task FailAfterBlockAsync()
+                {
+                    await writeBlock.Task;
+                    throw new InvalidOperationException("Sendefehler");
+                }
             });
         RegisterSession(workItemId, sessionMock.Object);
 
@@ -1101,7 +1155,7 @@ public sealed class PromptScheduleDispatchServiceTests : IDisposable
         var sessionMock = new Mock<ITerminalSession>();
         sessionMock
             .Setup(s => s.WritePromptAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
-            .Returns(Task.CompletedTask);
+            .Returns(Softwareschmiede.Infrastructure.CliPromptSubmission.CreateCompleted());
         RegisterSession(workItemId, sessionMock.Object);
 
         await sut.SchedulePromptAsync(workItemId, "Testprompt", _timeProvider.GetUtcNow().AddMinutes(5));

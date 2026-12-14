@@ -20,7 +20,7 @@ public sealed class AcpSessionViewModelTests
         using var session = CreateSession(connection);
         using var viewModel = new AcpSessionViewModel(session, action => action());
 
-        await session.SendPromptAsync("Zeige Einträge", TestContext.Current.CancellationToken);
+        await session.SendPromptAsync("Zeige Einträge", TestContext.Current.CancellationToken).TurnCompletion;
 
         viewModel.Entries.Should().Contain(e => e.Kind == AcpSessionEntryKind.AgentMessage && e.Text == "Fake-Antwort");
         viewModel.Entries.Should().Contain(e => e.Kind == AcpSessionEntryKind.Plan && e.Text.Contains("Fake-Plan"));
@@ -46,7 +46,7 @@ public sealed class AcpSessionViewModelTests
         using var session = CreateSession(connection);
         using var viewModel = new AcpSessionViewModel(session, action => action());
 
-        await session.SendPromptAsync("Chunks", TestContext.Current.CancellationToken);
+        await session.SendPromptAsync("Chunks", TestContext.Current.CancellationToken).TurnCompletion;
 
         var agentEntries = viewModel.Entries.Where(e => e.Kind == AcpSessionEntryKind.AgentMessage).ToArray();
         agentEntries.Should().HaveCount(2);
@@ -67,7 +67,7 @@ public sealed class AcpSessionViewModelTests
         using var session = CreateSession(connection);
         using var viewModel = new AcpSessionViewModel(session, action => action());
 
-        _ = session.SendPromptAsync("Zwei Berechtigungen", TestContext.Current.CancellationToken);
+        _ = session.SendPromptAsync("Zwei Berechtigungen", TestContext.Current.CancellationToken).TurnCompletion;
         await WaitUntilAsync(() => session.PendingInteractions.Count == 2 && viewModel.PendingInteraction is not null);
         var firstShown = viewModel.PendingInteraction!;
 
@@ -90,7 +90,7 @@ public sealed class AcpSessionViewModelTests
         using var session = CreateSession(connection);
         using var viewModel = new AcpSessionViewModel(session, action => action());
 
-        var promptTask = session.SendPromptAsync("Bitte berechtigen", TestContext.Current.CancellationToken);
+        var promptTask = session.SendPromptAsync("Bitte berechtigen", TestContext.Current.CancellationToken).TurnCompletion;
         await WaitUntilAsync(() => viewModel.PendingInteraction is not null);
         viewModel.HasPendingInteraction.Should().BeTrue();
 
@@ -108,7 +108,7 @@ public sealed class AcpSessionViewModelTests
         using var agent = FakeAcpAgent.CreateConnected(out var input, out var output);
         using var connection = new AcpJsonRpcConnection(input, output, leaveOpen: true);
         using var session = CreateSession(connection);
-        await session.SendPromptAsync("Verlauf", TestContext.Current.CancellationToken);
+        await session.SendPromptAsync("Verlauf", TestContext.Current.CancellationToken).TurnCompletion;
         var expectedCount = session.EventLog.Count(e => e.Kind != AcpSessionEventKind.ToolCall || e.Status == "completed");
 
         using var reattached = new AcpSessionViewModel(session, action => action());
@@ -126,11 +126,11 @@ public sealed class AcpSessionViewModelTests
         using var connection = new AcpJsonRpcConnection(input, output, leaveOpen: true);
         using var session = CreateSession(connection);
         var viewModel = new AcpSessionViewModel(session, action => action());
-        await session.SendPromptAsync("Vor Dispose", TestContext.Current.CancellationToken);
+        await session.SendPromptAsync("Vor Dispose", TestContext.Current.CancellationToken).TurnCompletion;
         var countBeforeDispose = viewModel.Entries.Count;
 
         viewModel.Dispose();
-        await session.SendPromptAsync("Nach Dispose", TestContext.Current.CancellationToken);
+        await session.SendPromptAsync("Nach Dispose", TestContext.Current.CancellationToken).TurnCompletion;
 
         viewModel.Entries.Count.Should().Be(countBeforeDispose);
     }
@@ -147,8 +147,134 @@ public sealed class AcpSessionViewModelTests
 
         await ((AsyncRelayCommand)viewModel.SendPromptCommand).ExecuteAsync();
 
-        agent.LastPrompt.Should().Be("Manueller Prompt");
+        // Der Befehl endet vertragsgemäß mit der bestätigten Übergabe — die Verarbeitung des Frames
+        // durch den Agenten läuft transportbedingt asynchron nach.
+        await WaitForConditionAsync(() => agent.LastPrompt == "Manueller Prompt");
         viewModel.PromptInput.Should().BeEmpty();
+    }
+
+    /// <summary>Kernvertrag der sofortigen Leerung: Das Eingabefeld wird bereits mit der bestätigten
+    /// Übergabe geleert — nicht erst am Turn-Ende. Solange die Übergabe nicht bestätigt ist, bleibt der
+    /// formulierte Text dagegen vollständig erhalten.</summary>
+    [Fact]
+    public async Task SendPrompt_ClearsInputAtHandoverNotAtTurnEnd()
+    {
+        using var session = new ReplayableFakeAcpSession([]);
+        var handover = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var turn = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        session.PromptSubmissionFactory = (_, _) => new CliPromptSubmission(handover.Task, turn.Task);
+        using var viewModel = new AcpSessionViewModel(session, action => action());
+        viewModel.PromptInput = "Prompt während eines langen Turns";
+
+        var executeTask = ((AsyncRelayCommand)viewModel.SendPromptCommand).ExecuteAsync();
+
+        viewModel.PromptInput.Should().Be("Prompt während eines langen Turns",
+            "vor der bestätigten Übergabe darf der Text nicht verloren gehen");
+
+        handover.SetResult();
+        await executeTask;
+
+        viewModel.PromptInput.Should().BeEmpty(
+            "mit der bestätigten Übergabe ist der Prompt beim Agenten wirksam und das Feld wird sofort frei — nicht erst am Turn-Ende");
+        turn.Task.IsCompleted.Should().BeFalse("der Turn läuft zu diesem Zeitpunkt noch");
+
+        // Ein späterer Turn-Fehler darf den abgesendeten Text niemals zurückholen.
+        turn.SetException(new InvalidOperationException("Turn fehlgeschlagen"));
+        await WaitForConditionAsync(() => viewModel.ErrorMessage is not null);
+        viewModel.PromptInput.Should().BeEmpty("Turn-Fehler nach bestätigter Übergabe dürfen den Eingabetext nicht wiederherstellen");
+        viewModel.ErrorMessage.Should().Contain("Antwortschritt");
+    }
+
+    /// <summary>Bei fehlgeschlagener Übergabe (fehlerhafter Handover-Task) bleibt der Eingabetext
+    /// erhalten und eine verständliche Fehlermeldung wird gezeigt.</summary>
+    [Fact]
+    public async Task SendPrompt_FailedHandover_PreservesInput()
+    {
+        using var session = new ReplayableFakeAcpSession([]);
+        session.PromptSubmissionFactory = (_, _) => new CliPromptSubmission(
+            Task.FromException(new InvalidOperationException("Transportkanal gebrochen")),
+            Task.FromException(new InvalidOperationException("Transportkanal gebrochen")));
+        using var viewModel = new AcpSessionViewModel(session, action => action());
+        viewModel.PromptInput = "Wichtiger nicht zugestellter Text";
+
+        await ((AsyncRelayCommand)viewModel.SendPromptCommand).ExecuteAsync();
+
+        viewModel.PromptInput.Should().Be("Wichtiger nicht zugestellter Text",
+            "eine nicht bestätigte Übergabe darf den formulierten Text nicht zerstören");
+        viewModel.ErrorMessage.Should().Contain("konnte nicht gesendet werden");
+    }
+
+    /// <summary>Die synchron geworfene vertragsseitige Busy-Ablehnung der Session (Race-Fall) wird
+    /// ebenfalls als nicht bestätigte Übergabe behandelt: Text bleibt erhalten, Fehlermeldung erscheint.</summary>
+    [Fact]
+    public async Task SendPrompt_SynchronousRejection_PreservesInput()
+    {
+        using var session = new ReplayableFakeAcpSession([]);
+        session.PromptSubmissionFactory = (_, _) => throw new InvalidOperationException("Die ACP-Session verarbeitet noch den vorherigen Prompt.");
+        using var viewModel = new AcpSessionViewModel(session, action => action());
+        viewModel.PromptInput = "Text im Race-Fall";
+
+        await ((AsyncRelayCommand)viewModel.SendPromptCommand).ExecuteAsync();
+
+        viewModel.PromptInput.Should().Be("Text im Race-Fall");
+        viewModel.ErrorMessage.Should().Contain("konnte nicht gesendet werden");
+    }
+
+    /// <summary>Während eines offenen Turns ist das geleerte Feld sofort wieder beschreibbar: Neu
+    /// formulierter Text bleibt über den Turn-Abschluss hinweg unangetastet erhalten.</summary>
+    [Fact]
+    public async Task SendPrompt_InputEditableDuringOpenTurn()
+    {
+        using var session = new ReplayableFakeAcpSession([]);
+        var turn = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        session.PromptSubmissionFactory = (_, _) => new CliPromptSubmission(Task.CompletedTask, turn.Task);
+        using var viewModel = new AcpSessionViewModel(session, action => action());
+        viewModel.PromptInput = "Erster Prompt";
+
+        await ((AsyncRelayCommand)viewModel.SendPromptCommand).ExecuteAsync();
+        viewModel.PromptInput.Should().BeEmpty("Prüfbedingung: das Feld ist nach der Übergabe geleert");
+
+        viewModel.PromptInput = "Neuer Entwurf während des Turns";
+        turn.SetResult();
+        await Task.Delay(50, TestContext.Current.CancellationToken);
+
+        viewModel.PromptInput.Should().Be("Neuer Entwurf während des Turns",
+            "der Turn-Abschluss darf einen bereits begonnenen Folgeprompt niemals verwerfen");
+        viewModel.ErrorMessage.Should().BeNull();
+    }
+
+    /// <summary>Bei bekanntem in-flight Turn gibt die Oberfläche eine frühe verständliche Rückmeldung,
+    /// ohne den Versand überhaupt zu versuchen — der formulierte Text bleibt erhalten.</summary>
+    [Fact]
+    public async Task SendPrompt_WhileTurnInFlight_EarlyFeedbackWithoutSendAttempt()
+    {
+        using var session = new ReplayableFakeAcpSession([]);
+        var sendAttempts = 0;
+        session.PromptSubmissionFactory = (_, _) =>
+        {
+            sendAttempts++;
+            return CliPromptSubmission.CreateCompleted();
+        };
+        session.IsTurnInFlight = true;
+        using var viewModel = new AcpSessionViewModel(session, action => action());
+        viewModel.PromptInput = "Wartet auf Turn-Ende";
+
+        await ((AsyncRelayCommand)viewModel.SendPromptCommand).ExecuteAsync();
+
+        sendAttempts.Should().Be(0, "bei bekanntem in-flight-Zustand darf gar nicht erst versucht werden zu senden");
+        viewModel.PromptInput.Should().Be("Wartet auf Turn-Ende", "der Text bleibt für den erneuten Versand erhalten");
+        viewModel.ErrorMessage.Should().Contain("verarbeitet noch den vorherigen Prompt");
+    }
+
+    private static async Task WaitForConditionAsync(Func<bool> condition)
+    {
+        for (var i = 0; i < 100; i++)
+        {
+            if (condition())
+                return;
+            await Task.Delay(20);
+        }
+        condition().Should().BeTrue("die Bedingung muss innerhalb des Zeitbudgets eintreten");
     }
 
     /// <summary>Der Laufzeitstatus der Session steuert die Arbeitsanzeige: Nur ein aktiver
@@ -330,8 +456,16 @@ public sealed class AcpSessionViewModelTests
             RuntimeStatusChanged?.Invoke(this, new CliRuntimeStatusChangedEventArgs(status));
         }
 
-        public Task WritePromptAsync(string prompt, CancellationToken ct) => Task.CompletedTask;
-        public Task SendPromptAsync(string prompt, CancellationToken ct = default) => Task.CompletedTask;
+        /// <summary>Optional steuerbare Fabrik für das Versandergebnis einzelner Prompts; ohne Belegung
+        /// gilt jeder Prompt als sofort vollständig übergeben und abgeschlossen.</summary>
+        public Func<string, CancellationToken, CliPromptSubmission>? PromptSubmissionFactory { get; set; }
+
+        public bool IsTurnInFlight { get; set; }
+
+        public CliPromptSubmission WritePromptAsync(string prompt, CancellationToken ct) => SendPromptAsync(prompt, ct);
+
+        public CliPromptSubmission SendPromptAsync(string prompt, CancellationToken ct = default) =>
+            PromptSubmissionFactory?.Invoke(prompt, ct) ?? CliPromptSubmission.CreateCompleted();
         public Task CancelTurnAsync(CancellationToken ct = default) => Task.CompletedTask;
         public Task RespondToInteractionAsync(string requestId, string optionId, CancellationToken ct = default) => Task.CompletedTask;
 
