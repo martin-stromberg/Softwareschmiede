@@ -46,7 +46,7 @@
 <body>
   <div class="card">
     <h1>Korrekturen — stabile Aktivitätssortierung der Aufgabenliste und ACP-Chat-UX (Issue #560)</h1>
-    <div class="meta">Branch <code>task/issue-560-ea42971b45b640808698af9d9df5dad0-korrekturen-stabile-aktivitaet</code> · Stand 15.12.2026 00:07</div>
+    <div class="meta">Branch <code>task/issue-560-ea42971b45b640808698af9d9df5dad0-korrekturen-stabile-aktivitaet</code> · Stand 15.12.2026 02:07</div>
     <p class="overview">**Projekttitel:** Korrekturen: stabile Aktivitätssortierung der Aufgabenliste und ACP-Chat-UX
 
 **Gesamtziel:** Die aktive Aufgabenliste erhält im Datums-Modus eine stabile, nachvollziehbare chronologische Reihenfolge auf Basis eines neuen persistenten historischen Fachwerts `LastActivityUtc` (UTC-Zeitpunkt der letzten erfolgreichen Übergabe eines fachlichen Chat-Prompts an die Agentensitzung). Ergänzend werden drei ACP-Chat-UX-Korrekturen umgesetzt: theme-taugliche Eintragsart-Symbole, sofortiges Leeren der Prompt-Eingabe bei erfolgreicher Übergabe sowie sparsame, minutengenau rehydrierbare Zeitmarken im Verlauf.
@@ -60,13 +60,13 @@
 - Tests: `WorkItemsListsViewTests`, `AcpSessionViewModelTests`, konsolidierte FlaUI-E2E (`E2E_WorkItemsListModes`, `E2E_AcpSessionMode`), `Softwareschmiede.AcpTestServer`</p>
     
     <div class="progress-wrap">
-      <div class="progress-label"><span>Fortschritt</span><span>3/5 Schritte abgeschlossen (60%)</span></div>
-      <div class="progress-bar"><div class="progress-fill" style="width:60%"></div></div>
+      <div class="progress-label"><span>Fortschritt</span><span>4/5 Schritte abgeschlossen (80%)</span></div>
+      <div class="progress-bar"><div class="progress-fill" style="width:80%"></div></div>
     </div>
-    <div class="badges"><div class="badge"><span class="dot" style="background:#2e7d32"></span>Fertig: 3</div><div class="badge"><span class="dot" style="background:#1565c0"></span>In Arbeit: 1</div><div class="badge"><span class="dot" style="background:#616161"></span>Offen: 1</div><div class="badge"><span class="dot" style="background:#c62828"></span>Blockiert: 0</div></div>
+    <div class="badges"><div class="badge"><span class="dot" style="background:#2e7d32"></span>Fertig: 4</div><div class="badge"><span class="dot" style="background:#1565c0"></span>In Arbeit: 0</div><div class="badge"><span class="dot" style="background:#616161"></span>Offen: 1</div><div class="badge"><span class="dot" style="background:#c62828"></span>Blockiert: 0</div></div>
     <table>
       <thead><tr><th>#</th><th>Titel</th><th>Abhängigkeiten</th><th>Status</th></tr></thead>
-      <tbody><tr><td class="num">1</td><td>Theme-taugliche Eintragsart-Symbole im ACP-Verlauf</td><td class="deps">Keine</td><td><span class="pill" style="background:#2e7d32">Fertig</span></td></tr><tr><td class="num">2</td><td>Sofortiges Leeren der Prompt-Eingabe bei erfolgreicher Übergabe</td><td class="deps">Keine</td><td><span class="pill" style="background:#2e7d32">Fertig</span></td></tr><tr><td class="num">3</td><td>Persistente Aktivitätserfassung `LastActivityUtc` inkl. Migration, Backfill, Monotonie</td><td class="deps">2</td><td><span class="pill" style="background:#2e7d32">Fertig</span></td></tr><tr><td class="num">4</td><td>Stabile Aktivitätssortierung der Aufgabenliste im Datums-Modus</td><td class="deps">3</td><td><span class="pill" style="background:#1565c0">In Arbeit</span></td></tr><tr><td class="num">5</td><td>Sparsame Zeitmarken im ACP-Verlauf</td><td class="deps">Keine</td><td><span class="pill" style="background:#616161">Offen</span></td></tr></tbody>
+      <tbody><tr><td class="num">1</td><td>Theme-taugliche Eintragsart-Symbole im ACP-Verlauf</td><td class="deps">Keine</td><td><span class="pill" style="background:#2e7d32">Fertig</span></td></tr><tr><td class="num">2</td><td>Sofortiges Leeren der Prompt-Eingabe bei erfolgreicher Übergabe</td><td class="deps">Keine</td><td><span class="pill" style="background:#2e7d32">Fertig</span></td></tr><tr><td class="num">3</td><td>Persistente Aktivitätserfassung `LastActivityUtc` inkl. Migration, Backfill, Monotonie</td><td class="deps">2</td><td><span class="pill" style="background:#2e7d32">Fertig</span></td></tr><tr><td class="num">4</td><td>Stabile Aktivitätssortierung der Aufgabenliste im Datums-Modus</td><td class="deps">3</td><td><span class="pill" style="background:#2e7d32">Fertig</span></td></tr><tr><td class="num">5</td><td>Sparsame Zeitmarken im ACP-Verlauf</td><td class="deps">Keine</td><td><span class="pill" style="background:#616161">Offen</span></td></tr></tbody>
     </table>
     <div class="footer">Automatisch generiert aus steps.md — kein manuell zu pflegendes Dokument.</div>
   </div>
