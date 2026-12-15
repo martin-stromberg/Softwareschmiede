@@ -361,18 +361,7 @@ public partial class End2EndTest
         // gruppierten Modus oben — der OpenTodos-Button muss ohne Clipping sichtbar und
         // die Symbolzeile bei verfügbarer Breite einzeilig bleiben (Top des Buttons ≈
         // Top des Status-Glyphs — der einzige Zeilen-Anker ohne Visibility-Bindung).
-        var dashboardList = mainWindow.FindFirstDescendant(cf => cf.ByAutomationId("ActiveWorkItemsListDashboard"))!;
-        var dashboardStatusGlyph = WaitForElement(
-            dashboardList,
-            cf => cf.ByAutomationId($"ActiveWorkItemStatusGlyph_{titleWithRepo}"),
-            Medium);
-        var dashboardTodosButton = menu.GetOpenTodosButton(titleWithRepo, "ActiveWorkItemsListDashboard");
-        AssertOpenTodosInsideTile(
-            menu.GetWorkItemTile(titleWithRepo, "ActiveWorkItemsListDashboard"),
-            dashboardTodosButton);
-        Assert.True(
-            Math.Abs(dashboardTodosButton.BoundingRectangle.Top - dashboardStatusGlyph.BoundingRectangle.Top) <= 2,
-            $"Die Dashboard-Symbolzeile muss einzeilig bleiben (OpenTodos-Top={dashboardTodosButton.BoundingRectangle.Top}, StatusGlyph-Top={dashboardStatusGlyph.BoundingRectangle.Top}).");
+        AssertDashboardSymbolRowGeometryStable(mainWindow, titleWithRepo);
 
         CaptureEvidence(mainWindow, "03-dashboard-repository-gruppen.png");
 
@@ -585,6 +574,98 @@ public partial class End2EndTest
             && buttonBounds.Top >= tileBounds.Top - 4
             && buttonBounds.Bottom <= tileBounds.Bottom + 4,
             $"Der OpenTodos-Button ({buttonBounds}) muss vollständig innerhalb der Kachel ({tileBounds}) liegen.");
+    }
+
+    /// <summary>Prüft die Dashboard-Einbettung des Kachel-Templates (OpenTodos ohne Clipping
+    /// innerhalb der Kachel, Symbolzeile einzeilig) mit einer gegen den periodischen
+    /// Listen-Refresh race-freien Messung: Die Aufgabenliste wird alle fünf Sekunden neu
+    /// aufgebaut — ein zwischen getrennten UIA-Einzelabfragen ablaufender Refresh ersetzt
+    /// die Item-Container, woraufhin stale Elemente leere Bounds (Top=0) liefern oder eine
+    /// Ausnahme werfen. Deshalb werden Kachel, OpenTodos-Button und Status-Glyph je
+    /// Messdurchlauf frisch aus demselben aktuellen Listenbaum gelesen; leere/0-Bounds,
+    /// fehlende Elemente und Stale-Ausnahmen gelten als noch nicht messbar und werden bis
+    /// zum Ablauf des Medium-Zeitlimits erneut versucht. Als Konsistenzprobe wird das Glyph vor und nach
+    /// der Button-Messung gelesen — weicht die zweite Lesung ab, lief ein Refresh mitten in
+    /// der Messung und die Werte werden verworfen. Die geometrischen Anforderungen selbst
+    /// bleiben unverändert streng; ein echter Verstoß (Clipping oder zweizeilige Symbolzeile)
+    /// scheitert weiterhin an derselben harten Assertion.</summary>
+    /// <param name="mainWindow">Das Hauptfenster der Anwendung.</param>
+    /// <param name="taskTitle">Der Titel der Aufgabe, deren Kachel gemessen wird.</param>
+    private static void AssertDashboardSymbolRowGeometryStable(Window mainWindow, string taskTitle)
+    {
+        var deadline = DateTime.UtcNow + Medium;
+        var gemessen = false;
+        var tileBounds = System.Drawing.Rectangle.Empty;
+        var todosBounds = System.Drawing.Rectangle.Empty;
+        var glyphTop = 0.0;
+        var todosOffscreen = true;
+
+        while (DateTime.UtcNow < deadline)
+        {
+            try
+            {
+                var list = mainWindow.FindFirstDescendant(cf => cf.ByAutomationId("ActiveWorkItemsListDashboard"));
+                var tile = list?.FindFirstDescendant(cf => cf.ByName($"WorkItemNavigate:{taskTitle}"));
+                var todos = list?.FindFirstDescendant(cf => cf.ByName($"OpenTodos:{taskTitle}"));
+                var glyph = list?.FindFirstDescendant(cf => cf.ByAutomationId($"ActiveWorkItemStatusGlyph_{taskTitle}"));
+                if (tile is null || todos is null || glyph is null)
+                {
+                    Thread.Sleep(200);
+                    continue;
+                }
+
+                var glyphVor = glyph.BoundingRectangle;
+                var tileJetzt = tile.BoundingRectangle;
+                var todosJetzt = todos.BoundingRectangle;
+                var offscreenJetzt = todos.IsOffscreen;
+                var glyphNach = glyph.BoundingRectangle;
+
+                if (!glyphVor.Equals(glyphNach)
+                    || glyphVor.IsEmpty || tileJetzt.IsEmpty || todosJetzt.IsEmpty
+                    || glyphVor.Top <= 0 || todosJetzt.Top <= 0)
+                {
+                    Thread.Sleep(200);
+                    continue;
+                }
+
+                tileBounds = tileJetzt;
+                todosBounds = todosJetzt;
+                glyphTop = glyphVor.Top;
+                todosOffscreen = offscreenJetzt;
+                gemessen = true;
+
+                // Ein transient durch den Refresh ausgeblendeter Button heilt sich im
+                // nächsten Messdurchlauf — nur ein dauerhaft gemessener Nicht-Offscreen-Wert
+                // beendet die Schleife sofort; ansonsten entscheiden am Ende die strengen
+                // Assertions über den zuletzt stabil gemessenen Wert.
+                if (!todosOffscreen)
+                {
+                    break;
+                }
+
+                Thread.Sleep(200);
+            }
+            catch (Exception)
+            {
+                // Stale-Element-Ausnahme durch einen Listen-Refresh mitten in der Messung:
+                // kein Testfehler — der nächste Durchlauf misst frisch.
+                Thread.Sleep(200);
+            }
+        }
+
+        Assert.True(gemessen,
+            $"Die Dashboard-Symbolzeile von '{taskTitle}' konnte innerhalb des Zeitlimits nicht stabil gemessen werden.");
+        Assert.False(todosOffscreen,
+            $"Der OpenTodos-Button ({todosBounds}) darf nicht IsOffscreen sein.");
+        Assert.True(
+            todosBounds.Left >= tileBounds.Left - 4
+            && todosBounds.Right <= tileBounds.Right + 4
+            && todosBounds.Top >= tileBounds.Top - 4
+            && todosBounds.Bottom <= tileBounds.Bottom + 4,
+            $"Der OpenTodos-Button ({todosBounds}) muss vollständig innerhalb der Kachel ({tileBounds}) liegen.");
+        Assert.True(
+            Math.Abs(todosBounds.Top - glyphTop) <= 2,
+            $"Die Dashboard-Symbolzeile muss einzeilig bleiben (OpenTodos-Top={todosBounds.Top}, StatusGlyph-Top={glyphTop}).");
     }
 
     /// <summary>Sucht das erste übergeordnete Element mit Scroll-Pattern (den umgebenden
