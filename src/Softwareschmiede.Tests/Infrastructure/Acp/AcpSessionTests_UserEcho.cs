@@ -19,7 +19,7 @@ public sealed class AcpSessionTests_UserEcho
         using var connection = new AcpJsonRpcConnection(input, output, leaveOpen: true);
         using var session = CreateSession(connection);
 
-        await session.SendPromptAsync("Implementiere den Test", TestContext.Current.CancellationToken);
+        await session.SendPromptAsync("Implementiere den Test", TestContext.Current.CancellationToken).TurnCompletion;
 
         session.EventLog.Should().ContainSingle(
             e => e.Kind == AcpSessionEventKind.UserMessage && e.Text == "Implementiere den Test",
@@ -40,7 +40,7 @@ public sealed class AcpSessionTests_UserEcho
         using var connection = new AcpJsonRpcConnection(input, output, leaveOpen: true);
         using var session = CreateSession(connection);
 
-        await session.SendPromptAsync("Implementiere den Test", TestContext.Current.CancellationToken);
+        await session.SendPromptAsync("Implementiere den Test", TestContext.Current.CancellationToken).TurnCompletion;
 
         session.EventLog.Should().ContainSingle(
             e => e.Kind == AcpSessionEventKind.UserMessage && e.Text == "Implementiere den Test",
@@ -60,7 +60,7 @@ public sealed class AcpSessionTests_UserEcho
         using var connection = new AcpJsonRpcConnection(input, output, leaveOpen: true);
         using var session = CreateSession(connection);
 
-        await session.SendPromptAsync("Implementiere den Test", TestContext.Current.CancellationToken);
+        await session.SendPromptAsync("Implementiere den Test", TestContext.Current.CancellationToken).TurnCompletion;
 
         session.EventLog.Should().ContainSingle(e => e.Kind == AcpSessionEventKind.UserMessage);
     }
@@ -78,7 +78,7 @@ public sealed class AcpSessionTests_UserEcho
         using var connection = new AcpJsonRpcConnection(input, output, leaveOpen: true);
         using var session = CreateSession(connection);
 
-        await session.SendPromptAsync("Implementiere den Test", TestContext.Current.CancellationToken);
+        await session.SendPromptAsync("Implementiere den Test", TestContext.Current.CancellationToken).TurnCompletion;
 
         session.EventLog.Should().Contain(e => e.Kind == AcpSessionEventKind.UserMessage && e.Text == "Implementiere den Test");
         session.EventLog.Should().Contain(e => e.Kind == AcpSessionEventKind.UserMessage && e.Text == "Ganz andere Nutzernachricht");

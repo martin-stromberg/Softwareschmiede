@@ -18,7 +18,7 @@ public sealed class AcpSessionTests
         using var connection = new AcpJsonRpcConnection(input, output, leaveOpen: true);
         using var session = CreateSession(connection);
 
-        await session.SendPromptAsync("Implementiere den Test", TestContext.Current.CancellationToken);
+        await session.SendPromptAsync("Implementiere den Test", TestContext.Current.CancellationToken).TurnCompletion;
 
         agent.LastPrompt.Should().Be("Implementiere den Test");
         session.EventLog.Should().Contain(e => e.Kind == AcpSessionEventKind.AgentMessage && e.Text == "Fake-Antwort");
@@ -39,7 +39,7 @@ public sealed class AcpSessionTests
         using var connection = new AcpJsonRpcConnection(input, output, leaveOpen: true);
         using var session = CreateSession(connection);
 
-        var promptTask = session.SendPromptAsync("Bitte ausführen", TestContext.Current.CancellationToken);
+        var promptTask = session.SendPromptAsync("Bitte ausführen", TestContext.Current.CancellationToken).TurnCompletion;
         await WaitUntilAsync(() => session.PendingInteraction is not null);
 
         var interaction = session.PendingInteraction!;
@@ -75,7 +75,7 @@ public sealed class AcpSessionTests
                 statuses.Add(args.Status);
         };
 
-        var promptTask = session.SendPromptAsync("Bitte ausführen", TestContext.Current.CancellationToken);
+        var promptTask = session.SendPromptAsync("Bitte ausführen", TestContext.Current.CancellationToken).TurnCompletion;
         await WaitUntilAsync(() => session.PendingInteraction is not null && session.RuntimeStatus == CliRuntimeStatus.WaitingForInput);
         await session.RespondToInteractionAsync(session.PendingInteraction!.RequestId, "allow_once", TestContext.Current.CancellationToken);
 
@@ -99,7 +99,7 @@ public sealed class AcpSessionTests
         using var connection = new AcpJsonRpcConnection(input, output, leaveOpen: true);
         using var session = CreateSession(connection);
 
-        var promptTask = session.SendPromptAsync("Bitte ausführen", TestContext.Current.CancellationToken);
+        var promptTask = session.SendPromptAsync("Bitte ausführen", TestContext.Current.CancellationToken).TurnCompletion;
         await WaitUntilAsync(() => session.PendingInteraction is not null);
         var interaction = session.PendingInteraction!;
 
@@ -127,7 +127,7 @@ public sealed class AcpSessionTests
         using var connection = new AcpJsonRpcConnection(input, output, leaveOpen: true);
         using var session = CreateSession(connection);
 
-        await session.SendPromptAsync("Toolstatus testen", TestContext.Current.CancellationToken);
+        await session.SendPromptAsync("Toolstatus testen", TestContext.Current.CancellationToken).TurnCompletion;
 
         session.EventLog.Where(e => e.Kind == AcpSessionEventKind.ToolCall && e.ToolCallId == "tool-x")
             .Select(e => e.Status).Should().Equal("pending", "running", "completed");
@@ -153,7 +153,7 @@ public sealed class AcpSessionTests
         using var connection = new AcpJsonRpcConnection(input, output, leaveOpen: true);
         using var session = CreateSession(connection);
 
-        await session.SendPromptAsync("Plane", TestContext.Current.CancellationToken);
+        await session.SendPromptAsync("Plane", TestContext.Current.CancellationToken).TurnCompletion;
 
         var plan = session.EventLog.Should().ContainSingle(e => e.Kind == AcpSessionEventKind.Plan).Subject;
         plan.PlanEntries.Should().HaveCount(2);
@@ -172,7 +172,7 @@ public sealed class AcpSessionTests
         using var process = StartLongRunningProcess();
         using var session = new AcpSession(process, connection, "fake-acp-session", "Devin CLI", "3000.11.0", 1);
 
-        var promptTask = session.SendPromptAsync("Bitte ausführen", TestContext.Current.CancellationToken);
+        var promptTask = session.SendPromptAsync("Bitte ausführen", TestContext.Current.CancellationToken).TurnCompletion;
         await WaitUntilAsync(() => session.PendingInteraction is not null);
         var interaction = session.PendingInteraction!;
 
@@ -194,8 +194,8 @@ public sealed class AcpSessionTests
         using var connection = new AcpJsonRpcConnection(input, output, leaveOpen: true);
         using var session = CreateSession(connection);
 
-        var promptTask = session.SendPromptAsync("Lang laufender Turn", TestContext.Current.CancellationToken);
-        await WaitUntilAsync(() => agent.Methods.Contains("session/prompt") && session.RuntimeStatus == CliRuntimeStatus.Running);
+        var promptTask = session.SendPromptAsync("Lang laufender Turn", TestContext.Current.CancellationToken).TurnCompletion;
+        await WaitUntilAsync(() => agent.Methods.Contains("session/prompt") && agent.IsPromptHeld && session.RuntimeStatus == CliRuntimeStatus.Running);
 
         await session.CancelTurnAsync(TestContext.Current.CancellationToken);
         await promptTask.WaitAsync(TimeSpan.FromSeconds(3), TestContext.Current.CancellationToken);
@@ -216,7 +216,7 @@ public sealed class AcpSessionTests
         var statuses = new List<CliRuntimeStatus>();
         session.RuntimeStatusChanged += (_, args) => statuses.Add(args.Status);
 
-        await session.SendPromptAsync("Fertig werden", TestContext.Current.CancellationToken);
+        await session.SendPromptAsync("Fertig werden", TestContext.Current.CancellationToken).TurnCompletion;
 
         session.RuntimeStatus.Should().Be(CliRuntimeStatus.WaitingForInput);
         statuses.Should().Contain(CliRuntimeStatus.Running);
@@ -250,7 +250,7 @@ public sealed class AcpSessionTests
         using var connection = new AcpJsonRpcConnection(input, output, leaveOpen: true);
         using var session = CreateSession(connection);
 
-        await session.SendPromptAsync("Verlauf erzeugen", TestContext.Current.CancellationToken);
+        await session.SendPromptAsync("Verlauf erzeugen", TestContext.Current.CancellationToken).TurnCompletion;
         var replay = session.EventLog;
 
         replay.Should().NotBeEmpty();
@@ -275,7 +275,7 @@ public sealed class AcpSessionTests
         using var connection = new AcpJsonRpcConnection(input, output, leaveOpen: true);
         using var session = CreateSession(connection);
 
-        var promptTask = session.SendPromptAsync("Zwei Berechtigungen", TestContext.Current.CancellationToken);
+        var promptTask = session.SendPromptAsync("Zwei Berechtigungen", TestContext.Current.CancellationToken).TurnCompletion;
         await WaitUntilAsync(() => session.PendingInteractions.Count == 2);
         var first = session.PendingInteractions[0];
         var second = session.PendingInteractions[1];
@@ -307,7 +307,7 @@ public sealed class AcpSessionTests
         session.InteractionRequested += _ => throw new InvalidOperationException("UI-Subscriber-Fehler");
         session.InteractionRequested += interaction => received.Add(interaction.RequestId);
 
-        var promptTask = session.SendPromptAsync("Bitte ausführen", TestContext.Current.CancellationToken);
+        var promptTask = session.SendPromptAsync("Bitte ausführen", TestContext.Current.CancellationToken).TurnCompletion;
         await WaitUntilAsync(() => session.PendingInteraction is not null);
 
         received.Should().HaveCount(1, "der zweite Subscriber muss trotz des werfenden ersten die Anfrage erhalten");
@@ -331,7 +331,7 @@ public sealed class AcpSessionTests
         session.SessionUpdate += _ => throw new InvalidOperationException("UI-Subscriber-Fehler");
         session.SessionUpdate += _ => Interlocked.Increment(ref receivedCount);
 
-        await session.SendPromptAsync("Updates testen", TestContext.Current.CancellationToken);
+        await session.SendPromptAsync("Updates testen", TestContext.Current.CancellationToken).TurnCompletion;
 
         receivedCount.Should().BeGreaterThan(0, "der zweite Subscriber muss trotz des werfenden ersten Ereignisse erhalten");
         session.EventLog.Should().Contain(e => e.Kind == AcpSessionEventKind.AgentMessage && e.Text == "Fake-Antwort");

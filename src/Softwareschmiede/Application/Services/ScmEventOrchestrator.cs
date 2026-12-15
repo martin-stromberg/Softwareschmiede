@@ -19,7 +19,7 @@ public sealed class ScmEventOrchestrator(
     ScmEventChangeNotifier notifier, IServiceScopeFactory scopes, TimeProvider time, IOptions<ScmEventOptions> options,
     AppSettingService settings, PullRequestReferenceService pullRequestReferences,
     LogService log, ScmEventExecutionLimitService executionLimits,
-    ILogger<ScmEventOrchestrator> logger, ScmStartCheckTrigger? startCheckTrigger = null)
+    ILogger<ScmEventOrchestrator> logger, IWorkItemActivityRecorder activityRecorder, ScmStartCheckTrigger? startCheckTrigger = null)
 {
     /// <summary>Fest verdrahtete Stabilisierungsfrist vor jeder Prompt-Zustellung: Erst wenn die
     /// laufende CLI-Sitzung mindestens so lange ununterbrochen eingabebereit
@@ -433,6 +433,10 @@ public sealed class ScmEventOrchestrator(
                 {
                     if (await IsCancelledAsync(item.Id, ct)) return;
                     await adapter.WritePromptAsync(attempt.Prompt, ct);
+                    // Die Übergabe ist mit dem erfolgreichen Adapter-Rücklauf bereits fachlich
+                    // unumkehrbar. Selbst ein unmittelbar danach entdeckter Abbruch darf die
+                    // Aktivität nicht unterdrücken — er verhindert nur das SCM-Zustellungsflag.
+                    await activityRecorder.RecordPromptHandoverAsync(task.Id);
                     if (await IsCancelledAsync(item.Id, CancellationToken.None)) return;
                     item.Status = ScmIncomingEventStatus.Zugestellt;
                 }
@@ -930,6 +934,10 @@ public sealed class ScmEventOrchestrator(
             {
                 if (await IsCancelledAsync(item.Id, ct)) return;
                 await adapter.WritePromptAsync(attempt.Prompt, ct);
+                // Die Übergabe ist mit dem erfolgreichen Adapter-Rücklauf bereits fachlich
+                // unumkehrbar. Selbst ein unmittelbar danach entdeckter Abbruch darf die
+                // Aktivität nicht unterdrücken — er verhindert nur das SCM-Zustellungsflag.
+                await activityRecorder.RecordPromptHandoverAsync(task.Id);
                 if (await IsCancelledAsync(item.Id, CancellationToken.None)) return;
                 item.Status = ScmIncomingEventStatus.Zugestellt;
                 // Issue #451: Mit der erfolgreichen Zustellung des Analyse-Prompts ist die

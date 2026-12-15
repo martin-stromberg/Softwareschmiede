@@ -54,6 +54,7 @@ internal static class ScmTestServices
         services.AddScoped<PullRequestReferenceService>();
         services.AddScoped<TodoService>();
         services.AddScoped<WorkItemService>();
+        services.AddSingleton<IWorkItemActivityRecorder, WorkItemActivityRecorder>();
         services.AddScoped<LogService>();
         services.AddScoped<AppSettingService>();
         services.AddScoped<PluginDefaultSettingsService>();

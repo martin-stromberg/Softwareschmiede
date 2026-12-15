@@ -213,7 +213,7 @@ public sealed class TerminalReplaySessionTests
         var act = async () =>
         {
             await session.WriteInputAsync(new byte[] { 0x41 });
-            await session.WritePromptAsync("echo x", CancellationToken.None);
+            await session.WritePromptAsync("echo x", CancellationToken.None).TurnCompletion;
             session.MarkInputActivity();
             session.MarkOutputActivity();
         };

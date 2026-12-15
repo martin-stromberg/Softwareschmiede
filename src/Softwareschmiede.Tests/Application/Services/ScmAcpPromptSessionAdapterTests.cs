@@ -52,6 +52,7 @@ public sealed class ScmAcpPromptSessionAdapterTests
         var promptTask = adapter.WritePromptAsync("SCM-Prompt", TestContext.Current.CancellationToken);
         await WaitUntilAsync(() => adapter.IsBusy);
         adapter.ReadyStatus.Should().Be(ScmPromptReadyStatus.Busy);
+        await WaitUntilAsync(() => agent.IsPromptHeld);
 
         await session.CancelTurnAsync(TestContext.Current.CancellationToken);
         await promptTask.WaitAsync(TimeSpan.FromSeconds(3), TestContext.Current.CancellationToken);
@@ -75,6 +76,7 @@ public sealed class ScmAcpPromptSessionAdapterTests
 
         adapter.IsBusy.Should().BeTrue();
         adapter.ReadyStatus.Should().Be(ScmPromptReadyStatus.Busy);
+        await WaitUntilAsync(() => agent.IsPromptHeld);
 
         await session.CancelTurnAsync(TestContext.Current.CancellationToken);
         await WaitUntilAsync(() => adapter.ReadyStatus == ScmPromptReadyStatus.Ready);
@@ -94,7 +96,7 @@ public sealed class ScmAcpPromptSessionAdapterTests
         using var adapter = CreateAdapter(session, useSimulator: true);
         adapter.ConfirmReady(adapter.CliRunId).Should().BeTrue();
 
-        var promptTask = session.SendPromptAsync("Permission-Turn", TestContext.Current.CancellationToken);
+        var promptTask = session.SendPromptAsync("Permission-Turn", TestContext.Current.CancellationToken).TurnCompletion;
         await WaitUntilAsync(() => session.PendingInteraction is not null);
         adapter.ReadyStatus.Should().Be(ScmPromptReadyStatus.Busy);
 
@@ -117,8 +119,8 @@ public sealed class ScmAcpPromptSessionAdapterTests
         using var session = CreateSession(connection, simulator: true);
         using var adapter = CreateAdapter(session, useSimulator: true);
         adapter.ConfirmReady(adapter.CliRunId).Should().BeTrue();
-        var holdingPrompt = session.SendPromptAsync("Turn blockiert", TestContext.Current.CancellationToken);
-        await WaitUntilAsync(() => session.RuntimeStatus == Softwareschmiede.Infrastructure.Terminal.CliRuntimeStatus.Running);
+        var holdingPrompt = session.SendPromptAsync("Turn blockiert", TestContext.Current.CancellationToken).TurnCompletion;
+        await WaitUntilAsync(() => session.RuntimeStatus == Softwareschmiede.Infrastructure.Terminal.CliRuntimeStatus.Running && agent.IsPromptHeld);
 
         var act = async () => await adapter.WritePromptAsync("SCM-Prompt", TestContext.Current.CancellationToken);
 
@@ -218,7 +220,7 @@ public sealed class ScmAcpPromptSessionAdapterTests
         using var adapter = CreateAdapter(session, useSimulator: true);
         adapter.ConfirmReady(adapter.CliRunId).Should().BeTrue();
 
-        var promptTask = session.SendPromptAsync("Permission-Turn", TestContext.Current.CancellationToken);
+        var promptTask = session.SendPromptAsync("Permission-Turn", TestContext.Current.CancellationToken).TurnCompletion;
         await WaitUntilAsync(() => session.PendingInteraction is not null);
         adapter.ReadyStatus.Should().Be(ScmPromptReadyStatus.Busy);
 

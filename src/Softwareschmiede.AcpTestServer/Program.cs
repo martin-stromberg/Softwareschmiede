@@ -49,6 +49,12 @@ if (string.Equals(scenario, "stderr-exit", StringComparison.OrdinalIgnoreCase))
     return 4;
 }
 
+// Optionaler Beobachtungskanal für Tests: Ist ACP_TEST_PROMPT_LOG gesetzt, schreibt der Server je
+// eingehendem session/prompt-Request eine Zeile mit dem Prompttext in die benannte Datei. Damit ist
+// serverseitig nachweisbar, welche Prompts den Transport tatsächlich erreicht haben (z. B. dass ein
+// vertragsseitig abgelehnter zweiter Prompt während eines Busy-Turns niemals beim Server ankam).
+var promptLogPath = Environment.GetEnvironmentVariable("ACP_TEST_PROMPT_LOG");
+
 var loadSessionCapability = !string.Equals(Environment.GetEnvironmentVariable("ACP_TEST_LOAD_CAPABILITY"), "false", StringComparison.OrdinalIgnoreCase);
 var failSessionLoad = string.Equals(Environment.GetEnvironmentVariable("ACP_TEST_LOAD_FAILURE"), "1", StringComparison.OrdinalIgnoreCase);
 var protocolVersion = int.TryParse(Environment.GetEnvironmentVariable("ACP_TEST_PROTOCOL_VERSION"), out var configuredProtocolVersion)
@@ -111,6 +117,8 @@ JsonElement? pendingPromptId = null;
 string? pendingPromptText = null;
 var nextServerRequestId = 9000;
 var activePermissionId = 0;
+var activeToolCallId = "tool-1";
+var toolCallCounter = 1;
 
 async Task WriteAsync(object message)
 {
@@ -176,7 +184,12 @@ while (await reader.ReadLineAsync() is { } line)
             && idElement.ValueKind == JsonValueKind.Number && idElement.GetInt32() == activePermissionId)
         {
             activePermissionId = 0;
-            await SessionUpdateAsync(new { sessionUpdate = "tool_call_update", toolCallId = "tool-1", status = "completed" });
+            // ACP_TEST_FAILTOOL-Prompts schließen den Tool-Call bewusst mit "failed" ab, damit
+            // E2E-Nachweise der semantischen Statusfarben (✗ ErrorBrush) möglich sind.
+            var finalToolStatus = pendingPromptText is not null && pendingPromptText.StartsWith("ACP_TEST_FAILTOOL", StringComparison.Ordinal)
+                ? "failed"
+                : "completed";
+            await SessionUpdateAsync(new { sessionUpdate = "tool_call_update", toolCallId = activeToolCallId, status = finalToolStatus });
             await FinishPromptAsync("end_turn");
             continue;
         }
@@ -281,12 +294,24 @@ while (await reader.ReadLineAsync() is { } line)
 
                 pendingPromptId = Clone(idElement);
                 pendingPromptText = promptText;
+                if (!string.IsNullOrWhiteSpace(promptLogPath))
+                {
+                    try
+                    {
+                        File.AppendAllText(promptLogPath, promptText.ReplaceLineEndings(" ") + "\n");
+                    }
+                    catch (Exception)
+                    {
+                        // Der Beobachtungskanal ist Testdiagnose und darf den Serverablauf nie brechen.
+                    }
+                }
                 if (promptText.StartsWith("ACP_TEST_BUSY:", StringComparison.Ordinal))
                     await Task.Delay(2500);
                 await SessionUpdateAsync(new { sessionUpdate = "user_message_chunk", content = new { type = "text", text = promptText } });
                 await SessionUpdateAsync(new { sessionUpdate = "agent_thought_chunk", content = new { type = "text", text = "ACP_TEST_THOUGHT" } });
                 await SessionUpdateAsync(new { sessionUpdate = "plan", entries = new object[] { new { content = "ACP_TEST_PLAN_STEP", priority = "medium", status = "in_progress" } } });
-                await SessionUpdateAsync(new { sessionUpdate = "tool_call", toolCallId = "tool-1", title = "ACP_TEST_TOOL", status = "running", kind = "execute" });
+                activeToolCallId = $"tool-{toolCallCounter++}";
+                await SessionUpdateAsync(new { sessionUpdate = "tool_call", toolCallId = activeToolCallId, title = "ACP_TEST_TOOL", status = "running", kind = "execute" });
 
                 if (string.Equals(scenario, "permission", StringComparison.OrdinalIgnoreCase) || string.Equals(scenario, "happy", StringComparison.OrdinalIgnoreCase))
                 {
@@ -299,7 +324,7 @@ while (await reader.ReadLineAsync() is { } line)
                         ["params"] = new
                         {
                             sessionId,
-                            toolCall = new { toolCallId = "tool-1", title = "ACP_TEST_PERMISSION" },
+                            toolCall = new { toolCallId = activeToolCallId, title = "ACP_TEST_PERMISSION" },
                             options = new object[]
                             {
                                 new { optionId = "allow_once", name = "Einmal erlauben", kind = "allow_once" },
@@ -310,7 +335,7 @@ while (await reader.ReadLineAsync() is { } line)
                 }
                 else
                 {
-                    await SessionUpdateAsync(new { sessionUpdate = "tool_call_update", toolCallId = "tool-1", status = "completed" });
+                    await SessionUpdateAsync(new { sessionUpdate = "tool_call_update", toolCallId = activeToolCallId, status = "completed" });
                     await FinishPromptAsync("end_turn");
                 }
                 break;

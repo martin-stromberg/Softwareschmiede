@@ -154,53 +154,13 @@ public sealed class AcpSession : IAcpSession
     }
 
     /// <inheritdoc/>
-    /// <summary>Überträgt den Prompt technisch in die ACP-Session und kehrt danach zurück. Das
-    /// protokollbedingt erst mit der <c>stopReason</c> endende Turn-Ende wird intern weiterverfolgt;
-    /// im Gegensatz zu <see cref="SendPromptAsync"/> ist diese Methode damit kein synchroner
-    /// Remote-Procedure-Call über die gesamte Agentenbearbeitung.</summary>
-    public async Task WritePromptAsync(string prompt, CancellationToken ct)
-    {
-        StartPromptTurn(prompt);
-        Task<JsonElement> response;
-        try
-        {
-            response = (await _connection.SubmitRequestAsync(
-                "session/prompt",
-                AcpProtocol.SessionPromptParams(SessionId, prompt),
-                ct).ConfigureAwait(false)).Response;
-        }
-        catch
-        {
-            EndPromptTurn(promptResponseReceived: false);
-            throw;
-        }
-
-        _ = ObserveSubmittedPromptTurnAsync(response);
-    }
+    public bool IsTurnInFlight { get { lock (_sync) return _turnInFlight; } }
 
     /// <inheritdoc/>
-    public async Task SendPromptAsync(string prompt, CancellationToken ct = default)
-    {
-        StartPromptTurn(prompt);
-        var promptResponseReceived = false;
-        try
-        {
-            var result = await _connection.SendRequestAsync(
-                "session/prompt",
-                AcpProtocol.SessionPromptParams(SessionId, prompt),
-                ct).ConfigureAwait(false);
-            promptResponseReceived = true;
-            AppendPromptStopNotice(result);
-        }
-        finally
-        {
-            EndPromptTurn(promptResponseReceived);
-        }
-    }
+    public CliPromptSubmission WritePromptAsync(string prompt, CancellationToken ct) => SendPromptAsync(prompt, ct);
 
-    /// <summary>Validiert den Prompt, markiert den Turn als laufend und protokolliert das lokale
-    /// Benutzer-Echo. Diese Schritte gehören zur synchronen Vorphase beider Prompt-APIs.</summary>
-    private void StartPromptTurn(string prompt)
+    /// <inheritdoc/>
+    public CliPromptSubmission SendPromptAsync(string prompt, CancellationToken ct = default)
     {
         if (string.IsNullOrWhiteSpace(prompt))
             throw new ArgumentException("Der ACP-Prompt darf nicht leer sein.", nameof(prompt));
@@ -209,6 +169,14 @@ public sealed class AcpSession : IAcpSession
         CliRuntimeStatusChangedEventArgs? statusChanged;
         lock (_sync)
         {
+            // Vertragsseitige Turn-Zulassungsprüfung: Solange ein vorheriger Turn in-flight ist, darf
+            // kein zweiter session/prompt-Transport begonnen werden. Die Ablehnung erfolgt atomar unter
+            // dem Lock — vor dem ersten Transportbyte, vor dem Echo und vor jeder Statusänderung —
+            // und gilt für alle fachlichen Aufrufschichten gleichermaßen: _pendingUserEcho und die
+            // Pending-Interaction-Verwaltung sind nicht überlappungsfest, und das ACP-Protokoll
+            // korreliert den Turn über genau eine ausstehende session/prompt-Response.
+            if (_turnInFlight)
+                throw new InvalidOperationException("Die ACP-Session verarbeitet noch den vorherigen Prompt. Ein weiterer Prompt kann erst nach Abschluss des laufenden Antwortschritts übergeben werden.");
             _turnInFlight = true;
             statusChanged = SetRuntimeStatusLocked(CliRuntimeStatus.Running);
         }
@@ -225,75 +193,112 @@ public sealed class AcpSession : IAcpSession
             Kind = AcpSessionEventKind.UserMessage,
             Text = prompt,
         });
+
+        var handover = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var turnCompletion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        // Die Turn-Pipeline läuft bewusst unabhängig vom Aufrufer-await weiter: Der in-flight-Zustand
+        // und die Zustandsräumung hängen am realen Turn-Abschluss (korrelierte Response bzw. terminales
+        // Verbindungsende), nicht daran, ob oder wie lange der jeweilige Aufrufer noch wartet.
+        _ = RunPromptTurnAsync(prompt, ct, handover, turnCompletion);
+        return new CliPromptSubmission(handover.Task, turnCompletion.Task);
     }
 
-    /// <summary>Verfolgt einen bereits vollständig übertragenen Prompt bis zur späten JSON-RPC-Response.
-    /// Die Methode ist die beobachtende Hintergrundfortsetzung von <see cref="WritePromptAsync"/>:
-    /// Sie darf selbst nie fehlerhaft enden, damit kein Agentenfehler unbeobachtet bleibt.</summary>
-    private async Task ObserveSubmittedPromptTurnAsync(Task<JsonElement> response)
+    /// <summary>Interne Fortsetzungspipeline eines zugelassenen Prompt-Turns: Die Schreibphase honoriert
+    /// das Aufrufer-Abbruchtoken (Abbruch vor/während des Schreibens = fehlgeschlagene Übergabe); die
+    /// Antwortphase wartet dagegen unabhängig vom Aufrufer-Token auf die korrelierte Response, weil der
+    /// geschriebene Request beim Agenten wirksam bleibt. Die Übergabe ist mit dem vollständig
+    /// abgeschlossenen Transport-Schreibvorgang bestätigt — Fehler oder Abbrüche des Turns danach
+    /// verändern das Übergabe-Ergebnis nicht mehr. Die Zustandsräumung (in-flight, veraltete
+    /// Pending-Interactions, Laufzeitstatus) läuft in jedem Fall vor dem sichtbaren Abschluss von
+    /// TurnCompletion — Wartende beobachten den Turn-Ausgang niemals bei noch ungeräumtem Zustand.</summary>
+    private async Task RunPromptTurnAsync(string prompt, CancellationToken ct, TaskCompletionSource handover, TaskCompletionSource turnCompletion)
     {
         var promptResponseReceived = false;
+        var handoverConfirmed = false;
+        Exception? turnError = null;
         try
         {
-            var result = await response.ConfigureAwait(false);
+            var responseTask = await _connection.BeginRequestAsync(
+                "session/prompt",
+                AcpProtocol.SessionPromptParams(SessionId, prompt),
+                ct).ConfigureAwait(false);
+            // Übergabepunkt: Der korrelierte session/prompt-Frame ist vollständig hinter
+            // WriteMessageAsync unter dem Schreib-Lock in den Prozess-Eingabestrom geschrieben.
+            handover.TrySetResult();
+            handoverConfirmed = true;
+
+            var result = await responseTask.ConfigureAwait(false);
             promptResponseReceived = true;
-            AppendPromptStopNotice(result);
+            AcpProtocol.TryDeserialize<AcpSessionPromptResult>(result, out var promptResult);
+            var stopReason = promptResult?.StopReason;
+            AppendEvent(new AcpSessionEvent
+            {
+                Kind = AcpSessionEventKind.Notice,
+                Text = TranslateStopReason(stopReason),
+                RawPayload = result.ValueKind == JsonValueKind.Undefined ? default : result,
+            });
         }
-        catch (OperationCanceledException) when (_disposed)
+        catch (OperationCanceledException ex) when (_disposed)
         {
-            // Beim Session-Dispose werden ausstehende Responses abgebrochen; das ist ein erwarteter
-            // Shutdown und kein zusätzlich meldepflichtiger Agentenfehler.
+            // Beim Session-Dispose werden ausstehende Responses abgebrochen. Das ist ein erwarteter
+            // Shutdown und kein zusätzlich meldepflichtiger Agentenfehler; der Turn-Ausgang wird
+            // dennoch für etwaige Wartende sichtbar abgeschlossen.
+            turnError = ex;
+            handover.TrySetException(ex);
         }
         catch (Exception ex)
         {
-            AppendEvent(new AcpSessionEvent
+            // War die Übergabe bereits bestätigt, ist das TrySetException auf handover wirkungslos —
+            // der Fehler betrifft dann ausschließlich das Turn-Ergebnis. War sie es noch nicht,
+            // faultieren beide Phasen: Es hat nie eine wirksame Übergabe stattgefunden.
+            turnError = ex;
+            handover.TrySetException(ex);
+            if (handoverConfirmed)
             {
-                Kind = AcpSessionEventKind.Error,
-                Text = $"Der Antwortschritt konnte nicht abgeschlossen werden: {ex.Message}",
-                RawPayload = default,
-            });
-        }
-        finally
-        {
-            EndPromptTurn(promptResponseReceived);
-        }
-    }
-
-    private void AppendPromptStopNotice(JsonElement result)
-    {
-        AcpProtocol.TryDeserialize<AcpSessionPromptResult>(result, out var promptResult);
-        var stopReason = promptResult?.StopReason;
-        AppendEvent(new AcpSessionEvent
-        {
-            Kind = AcpSessionEventKind.Notice,
-            Text = TranslateStopReason(stopReason),
-            RawPayload = result.ValueKind == JsonValueKind.Undefined ? default : result,
-        });
-    }
-
-    /// <summary>Beendet die buchhalterische Turn-Phase nach Response, Fehler oder abgebrochenem Versand.</summary>
-    private void EndPromptTurn(bool promptResponseReceived)
-    {
-        CliRuntimeStatusChangedEventArgs? finallyStatusChanged;
-        lock (_sync)
-        {
-            _turnInFlight = false;
-            // Berechtigungsanfragen sind an ihren Agenten-Turn gebunden. Endet der Turn ohne
-            // Antwort auf eine noch offene Anfrage (z. B. bei überlappenden oder vom Agenten
-            // verworfenen Tool-Aufrufen), ist sie protokollisch veraltet und darf die Sitzung
-            // nicht dauerhaft als eingabewartend/blockiert markieren.
-            var cancelledPendingInteractions = promptResponseReceived && CancelPendingInteractionsLocked();
-            finallyStatusChanged = ExitCode.HasValue ? null : SetRuntimeStatusLocked(CliRuntimeStatus.WaitingForInput);
-            if (cancelledPendingInteractions && finallyStatusChanged is null && !ExitCode.HasValue)
-            {
-                // Der numerische Laufzeitstatus war durch die Permission bereits WaitingForInput,
-                // ändert sich also nicht. Die effektive Eingabebereitschaft ändert sich aber sehr
-                // wohl: Die zuvor blockierende Interaktion ist mit dem Turn-Ende entfallen. Das
-                // Ereignis dient hier als erneutes Bewertungssignal für Ready-/Busy-Beobachter.
-                finallyStatusChanged = new CliRuntimeStatusChangedEventArgs(CliRuntimeStatus.WaitingForInput);
+                // SCM- und Orchestrierungspfade warten bewusst nicht auf das Turn-Ende. Ein später
+                // JSON-RPC-/Agentenfehler darf deshalb nicht nur in einem unbeobachteten Folge-Task
+                // verschwinden, sondern gehört als sichtbares Session-Ereignis ins Protokoll.
+                AppendEvent(new AcpSessionEvent
+                {
+                    Kind = AcpSessionEventKind.Error,
+                    Text = $"Der Antwortschritt konnte nicht abgeschlossen werden: {ex.Message}",
+                    RawPayload = default,
+                });
             }
         }
-        RaiseRuntimeStatusChanged(finallyStatusChanged);
+
+        // Die Zustandsräumung muss VOR dem sichtbaren Turn-Abschluss abgeschlossen sein: Erst wenn
+        // in-flight, veraltete Pending-Interactions und Laufzeitstatus konsistent geräumt sind, darf
+        // TurnCompletion enden — sonst könnten Wartende einen bereits abgeschlossenen Turn bei noch
+        // gesetztem in-flight-Zustand oder Running-Status beobachten.
+        {
+            CliRuntimeStatusChangedEventArgs? finallyStatusChanged;
+            lock (_sync)
+            {
+                _turnInFlight = false;
+                // Berechtigungsanfragen sind an ihren Agenten-Turn gebunden. Endet der Turn ohne
+                // Antwort auf eine noch offene Anfrage (z. B. bei überlappenden oder vom Agenten
+                // verworfenen Tool-Aufrufen), ist sie protokollisch veraltet und darf die Sitzung
+                // nicht dauerhaft als eingabewartend/blockiert markieren.
+                var cancelledPendingInteractions = promptResponseReceived && CancelPendingInteractionsLocked();
+                finallyStatusChanged = ExitCode.HasValue ? null : SetRuntimeStatusLocked(CliRuntimeStatus.WaitingForInput);
+                if (cancelledPendingInteractions && finallyStatusChanged is null && !ExitCode.HasValue)
+                {
+                    // Der numerische Laufzeitstatus war durch die Permission bereits WaitingForInput,
+                    // ändert sich also nicht. Die effektive Eingabebereitschaft ändert sich aber sehr
+                    // wohl: Die zuvor blockierende Interaktion ist mit dem Turn-Ende entfallen. Das
+                    // Ereignis dient hier als erneutes Bewertungssignal für Ready-/Busy-Beobachter.
+                    finallyStatusChanged = new CliRuntimeStatusChangedEventArgs(CliRuntimeStatus.WaitingForInput);
+                }
+            }
+            RaiseRuntimeStatusChanged(finallyStatusChanged);
+        }
+
+        // Erst jetzt — nach der vollständigen Zustandsräumung — wird der Turn-Ausgang sichtbar.
+        if (turnError is null)
+            turnCompletion.TrySetResult();
+        else
+            turnCompletion.TrySetException(turnError);
     }
 
     /// <inheritdoc/>

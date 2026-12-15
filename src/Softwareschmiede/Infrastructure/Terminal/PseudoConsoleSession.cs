@@ -513,7 +513,16 @@ public sealed class PseudoConsoleSession : ITerminalSession
     /// Verzögerung und alle Submit-Versuche gehalten, damit kein Fremdinput dazwischen rutschen kann.</remarks>
     /// <param name="prompt">Der zu sendende Prompttext.</param>
     /// <param name="ct">Abbruch-Token.</param>
-    public async Task WritePromptAsync(string prompt, CancellationToken ct)
+    /// <returns>Die Versand-Submission. Im Konsolen-Modus existiert kein protokollierbarer Turn-Zustand:
+    /// Übergabe- und Turn-Task sind identisch und enden mit dem abgeschlossenen Schreiben der Prompt-
+    /// plus Submit-Bytes in den ConPTY-Eingabestrom.</returns>
+    public CliPromptSubmission WritePromptAsync(string prompt, CancellationToken ct)
+    {
+        var write = WritePromptCoreAsync(prompt, ct);
+        return new CliPromptSubmission(write, write);
+    }
+
+    private async Task WritePromptCoreAsync(string prompt, CancellationToken ct)
     {
         var text = NormalizeToCarriageReturn(prompt).TrimEnd('\r');
         if (_promptSubmitDelay <= TimeSpan.Zero)

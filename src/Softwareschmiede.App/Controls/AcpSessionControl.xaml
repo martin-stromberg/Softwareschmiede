@@ -17,6 +17,15 @@
             <Setter Property="IsTabStop" Value="False" />
             <Setter Property="AutomationProperties.Name" Value="{Binding Text}" />
         </Style>
+        <!-- Zentraler Style der linken Eintragsart-Symbole (💬/🗨/💭/🛠): die theme-taugliche
+             Vordergrundfarbe wird ausschließlich hier über die DynamicResource SecondaryTextBrush
+             aufgelöst, damit die Symbole in beiden Themes erkennbar bleiben und kein Template
+             versehentlich eine feste Farbe verwenden kann. -->
+        <Style x:Key="AcpEntrySymbolStyle" TargetType="TextBlock">
+            <Setter Property="Foreground" Value="{DynamicResource SecondaryTextBrush}" />
+            <Setter Property="Margin" Value="0,1,0,0" />
+            <Setter Property="VerticalAlignment" Value="Top" />
+        </Style>
         <Style x:Key="AcpEntryCardStyle" TargetType="Border">
             <Setter Property="Margin" Value="0,0,0,8" />
             <Setter Property="Padding" Value="10" />
@@ -26,13 +35,44 @@
             <Setter Property="BorderBrush" Value="{DynamicResource BorderBrush}" />
         </Style>
 
+        <!-- Zeitmarken sind bewusst keine Karten: zwei hauchdünne Trennlinien und ein kleiner
+             sekundärer Text geben zeitliche Orientierung, ohne den eigentlichen Verlauf visuell
+             zu überlagern. Die Farben kommen ausschließlich aus den theme-gepflegten zentralen
+             Border-/SecondaryText-Ressourcen. -->
+        <DataTemplate x:Key="TimeMarkerEntryTemplate">
+            <Grid Margin="0,1,0,7">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+                <Border Height="1"
+                        VerticalAlignment="Center"
+                        Background="{DynamicResource BorderBrush}"
+                        Opacity="0.45" />
+                <TextBlock Grid.Column="1"
+                           Text="{Binding Text}"
+                           AutomationProperties.AutomationId="AcpTimeMarker"
+                           AutomationProperties.Name="{Binding AutomationName}"
+                           Margin="8,0"
+                           FontSize="10"
+                           Opacity="0.86"
+                           Foreground="{DynamicResource SecondaryTextBrush}" />
+                <Border Grid.Column="2"
+                        Height="1"
+                        VerticalAlignment="Center"
+                        Background="{DynamicResource BorderBrush}"
+                        Opacity="0.45" />
+            </Grid>
+        </DataTemplate>
+
         <DataTemplate x:Key="AgentMessageEntryTemplate">
             <Grid Margin="0,0,0,4">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="22" />
                     <ColumnDefinition Width="*" />
                 </Grid.ColumnDefinitions>
-                <TextBlock Text="&#x1F4AC;" FontSize="13" Margin="0,1,0,0" VerticalAlignment="Top" />
+                <TextBlock Text="&#x1F4AC;" FontSize="13" Style="{StaticResource AcpEntrySymbolStyle}" />
                 <TextBox Grid.Column="1" Text="{Binding Text, Mode=OneWay}" FontSize="12" Foreground="{DynamicResource PrimaryTextBrush}" Style="{StaticResource AcpSelectableTextStyle}" />
             </Grid>
         </DataTemplate>
@@ -43,7 +83,7 @@
                     <ColumnDefinition Width="22" />
                     <ColumnDefinition Width="*" />
                 </Grid.ColumnDefinitions>
-                <TextBlock Text="&#x1F5E8;" FontSize="13" Margin="0,1,0,0" VerticalAlignment="Top" />
+                <TextBlock Text="&#x1F5E8;" FontSize="13" Style="{StaticResource AcpEntrySymbolStyle}" />
                 <StackPanel Grid.Column="1">
                     <StackPanel Orientation="Horizontal"
                                 Visibility="{Binding IsCollapsible, Converter={StaticResource BoolToVisibilityConverter}}">
@@ -108,7 +148,7 @@
                     <ColumnDefinition Width="22" />
                     <ColumnDefinition Width="*" />
                 </Grid.ColumnDefinitions>
-                <TextBlock Text="&#x1F4AD;" FontSize="13" Margin="0,1,0,0" VerticalAlignment="Top" />
+                <TextBlock Text="&#x1F4AD;" FontSize="13" Style="{StaticResource AcpEntrySymbolStyle}" />
                 <TextBox Grid.Column="1" Text="{Binding Text, Mode=OneWay}" FontSize="12" FontStyle="Italic" Foreground="{DynamicResource SecondaryTextBrush}" Style="{StaticResource AcpSelectableTextStyle}" />
             </Grid>
         </DataTemplate>
@@ -120,7 +160,7 @@
                     <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
-                <TextBlock Text="&#x1F6E0;" FontSize="12" Margin="0,1,0,0" VerticalAlignment="Top" />
+                <TextBlock Text="&#x1F6E0;" FontSize="12" Style="{StaticResource AcpEntrySymbolStyle}" />
                 <TextBox Grid.Column="1"
                          Text="{Binding ToolLine, Mode=OneWay}"
                          AutomationProperties.Name="{Binding ToolLine}"

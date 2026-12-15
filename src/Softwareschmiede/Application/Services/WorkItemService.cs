@@ -1016,6 +1016,33 @@ public sealed class WorkItemService : IActiveWorkItemsService
     }
 
     /// <summary>
+    /// Aktualisiert <see cref="WorkItem.LastActivityUtc"/> atomar monoton auf den übergebenen
+    /// Übergabezeitpunkt eines fachlichen Prompts. Die Aktualisierung erfolgt als einzelnes
+    /// bedingtes Datenbank-UPDATE ohne Read-Modify-Write: Nur ein fehlender oder kleinerer
+    /// persistierter Wert wird ersetzt. Dadurch kann ein verspäteter oder konkurrierender
+    /// älterer Schreiber einen bereits persistierten neueren Wert niemals zurücksetzen — auch
+    /// nicht über getrennte DbContexts oder App-Prozesse hinweg. Der Zeitstempel wird entsprechend
+    /// der DbContext-Unix-ms-Konvention auf Millisekunden normiert.
+    /// </summary>
+    /// <param name="id">ID der Aufgabe.</param>
+    /// <param name="activityUtc">UTC-Zeitpunkt der bestätigten fachlichen Prompt-Übergabe.</param>
+    /// <param name="ct">Token zum Abbrechen der Operation.</param>
+    /// <returns><see langword="true"/>, wenn der persistierte Wert tatsächlich vorgezogen wurde;
+    /// <see langword="false"/>, wenn bereits ein gleicher oder neuerer Wert persistiert ist oder die Aufgabe fehlt.</returns>
+    public async Task<bool> TryAdvanceLastActivityUtcAsync(Guid id, DateTimeOffset activityUtc, CancellationToken ct = default)
+    {
+        var activityAtUnixMs = DateTimeOffset.FromUnixTimeMilliseconds(activityUtc.ToUnixTimeMilliseconds());
+        var updatedRows = await _db.WorkItems
+            .Where(workItem => workItem.Id == id
+                && (!workItem.LastActivityUtc.HasValue || workItem.LastActivityUtc.Value < activityAtUnixMs))
+            .ExecuteUpdateAsync(
+                setters => setters.SetProperty(workItem => workItem.LastActivityUtc, (DateTimeOffset?)activityAtUnixMs),
+                ct);
+
+        return updatedRows > 0;
+    }
+
+    /// <summary>
     /// Markiert eine Aufgabe als aktuell aktiv ausgeführt: setzt <see cref="WorkItem.ActiveRunId"/> auf die
     /// übergebene Lauf-ID, aktualisiert <see cref="WorkItem.LastHeartbeatUtc"/> für den Laufstatus und
     /// speichert <see cref="WorkItem.LastCliStartUtc"/> als Zeitstempel des echten CLI-Prozessstarts.
@@ -1107,7 +1134,8 @@ public sealed class WorkItemService : IActiveWorkItemsService
     /// (<see cref="WorkItem.ExecutionStatus"/> = Aktiv, neue <see cref="WorkItem.ActiveRunId"/>,
     /// <see cref="WorkItem.LastHeartbeatUtc"/>, <see cref="WorkItem.RunStatus"/>); bei bereits vorhandenem Lauf
     /// wird nur der Heartbeat aufgefrischt (und optional der Substatus). Ein bekannter echter
-    /// <see cref="WorkItem.LastCliStartUtc"/>-Wert bleibt erhalten (Sortierstabilität der Aufgabenliste).
+    /// <see cref="WorkItem.LastCliStartUtc"/>-Wert bleibt erhalten (reiner Diagnosewert; die fachliche
+    /// Sortierung der Aufgabenliste folgt ausschließlich <c>LastActivityUtc</c> und ist davon unberührt).
     /// Aufgaben in terminalem Status (<see cref="WorkItemStatus.Completed"/>/<see cref="WorkItemStatus.Archived"/>)
     /// werden ohne Änderung übersprungen, damit der periodische Abgleich keine Warnungsflut erzeugt.
     /// Wird von <c>CliProcessManager</c> aus den Selbstheilungspfaden (CliRunActive, RuntimeStatusChanged,
@@ -1203,9 +1231,10 @@ public sealed class WorkItemService : IActiveWorkItemsService
         return ageMinutes;
     }
 
-    /// <summary>Gibt alle aktiven Aufgaben (Status Gestartet oder Wartend) zurück, sortiert nach letztem CLI-Start. Gemeinsame, unbegrenzte Quelle für Anzeige und Zählung — kein Mengenlimit, damit Anzeige- und Zählmenge nicht divergieren.</summary>
+    /// <summary>Gibt alle aktiven Aufgaben (Status Gestartet oder Wartend) zurück, sortiert nach letzter fachlicher Chat-Aktivität. Gemeinsame, unbegrenzte Quelle für Anzeige und Zählung — kein Mengenlimit, damit Anzeige- und Zählmenge nicht divergieren.
+    /// „Aktivität" bedeutet ausschließlich den Zeitpunkt der letzten bestätigten, anwendungsvermittelten Prompt-Übergabe an die Agentensitzung (<c>LastActivityUtc</c>); direkte Tastatur-/Paste-Eingaben im Konsolen-Terminal zählen nicht als Aktivität, ebenso wenig Antwortausgaben, Heartbeats oder Statuswechsel. Fallback für Aufgaben ohne jede bisherige Aktivität: <c>CreatedAt</c> (konsistent zum Migrations-Backfill). <c>LastCliStartUtc</c> ist keine Sortierquelle mehr und bleibt nur technischer Diagnosewert.</summary>
     /// <param name="ct">Token zum Abbrechen der Operation.</param>
-    /// <returns>Alle aktiven Aufgaben, absteigend nach letztem CLI-Start sortiert (unbegrenzt).</returns>
+    /// <returns>Alle aktiven Aufgaben, absteigend nach letzter fachlicher Chat-Aktivität sortiert (unbegrenzt).</returns>
     public async Task<List<WorkItem>> GetActiveWorkItemsAsync(CancellationToken ct = default)
     {
         return await _db.WorkItems
@@ -1213,7 +1242,7 @@ public sealed class WorkItemService : IActiveWorkItemsService
             .Include(a => a.Project)
             .Include(a => a.GitRepository)
             .Where(IsActiveOrWaitingPredicate)
-            .OrderByDescending(a => a.LastCliStartUtc ?? a.CreatedAt)
+            .OrderByDescending(a => a.LastActivityUtc ?? a.CreatedAt)
             .ThenBy(a => a.Title)
             .ThenBy(a => a.Id)
             .ToListAsync(ct);

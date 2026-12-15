@@ -18,7 +18,7 @@ public sealed class AcpSessionTests_WritePromptAsync
         using var connection = new AcpJsonRpcConnection(input, output, leaveOpen: true);
         using var session = CreateSession(connection);
 
-        await session.WritePromptAsync("Langer SCM-Prompt", TestContext.Current.CancellationToken)
+        await session.WritePromptAsync("Langer SCM-Prompt", TestContext.Current.CancellationToken).Handover
             .WaitAsync(TimeSpan.FromSeconds(1), TestContext.Current.CancellationToken);
 
         await WaitUntilAsync(() => agent.LastPrompt == "Langer SCM-Prompt");
@@ -34,9 +34,9 @@ public sealed class AcpSessionTests_WritePromptAsync
         using var connection = new AcpJsonRpcConnection(input, output, leaveOpen: true);
         using var session = CreateSession(connection);
 
-        await session.WritePromptAsync("Langer SCM-Prompt", TestContext.Current.CancellationToken)
+        await session.WritePromptAsync("Langer SCM-Prompt", TestContext.Current.CancellationToken).Handover
             .WaitAsync(TimeSpan.FromSeconds(1), TestContext.Current.CancellationToken);
-        await WaitUntilAsync(() => agent.LastPrompt == "Langer SCM-Prompt" && session.RuntimeStatus == CliRuntimeStatus.Running);
+        await WaitUntilAsync(() => agent.LastPrompt == "Langer SCM-Prompt" && agent.IsPromptHeld && session.RuntimeStatus == CliRuntimeStatus.Running);
 
         agent.CompletePrompt();
 
@@ -53,7 +53,7 @@ public sealed class AcpSessionTests_WritePromptAsync
         using var connection = new AcpJsonRpcConnection(input, output, leaveOpen: true);
         using var session = CreateSession(connection);
 
-        await session.WritePromptAsync("Fehlerhafter Prompt", TestContext.Current.CancellationToken)
+        await session.WritePromptAsync("Fehlerhafter Prompt", TestContext.Current.CancellationToken).Handover
             .WaitAsync(TimeSpan.FromSeconds(1), TestContext.Current.CancellationToken);
 
         await WaitUntilAsync(() => session.RuntimeStatus == CliRuntimeStatus.WaitingForInput

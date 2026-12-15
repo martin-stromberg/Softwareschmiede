@@ -21,7 +21,7 @@ public sealed class AcpSessionTests_SessionUpdateVariants
         using var connection = new AcpJsonRpcConnection(input, output, leaveOpen: true);
         using var session = CreateSession(connection);
 
-        await session.SendPromptAsync("Metadaten testen", TestContext.Current.CancellationToken);
+        await session.SendPromptAsync("Metadaten testen", TestContext.Current.CancellationToken).TurnCompletion;
 
         session.EventLog.Should().NotContain(e => e.Kind == AcpSessionEventKind.Error);
         session.EventLog.Should().NotContain(e => e.Text != null && e.Text.Contains("nicht kennt", StringComparison.Ordinal));
@@ -36,7 +36,7 @@ public sealed class AcpSessionTests_SessionUpdateVariants
         using var session = CreateSession(connection);
 
         await agent.SendNotificationAsync("_cognition.ai/output", new { channel = "test", message = "intern", level = "info" }, TestContext.Current.CancellationToken);
-        await session.SendPromptAsync("Extensions testen", TestContext.Current.CancellationToken);
+        await session.SendPromptAsync("Extensions testen", TestContext.Current.CancellationToken).TurnCompletion;
 
         session.EventLog.Should().NotContain(e => e.Kind == AcpSessionEventKind.Error);
         session.EventLog.Should().NotContain(e => e.Text != null && e.Text.Contains("Benachrichtigung", StringComparison.Ordinal));
@@ -54,7 +54,7 @@ public sealed class AcpSessionTests_SessionUpdateVariants
         using var connection = new AcpJsonRpcConnection(input, output, leaveOpen: true);
         using var session = CreateSession(connection);
 
-        await session.SendPromptAsync("Kaputte Nutzungsdaten testen", TestContext.Current.CancellationToken);
+        await session.SendPromptAsync("Kaputte Nutzungsdaten testen", TestContext.Current.CancellationToken).TurnCompletion;
 
         session.EventLog.Should().Contain(e => e.Kind == AcpSessionEventKind.Error && e.Text != null && e.Text.Contains("usage_update", StringComparison.Ordinal));
     }

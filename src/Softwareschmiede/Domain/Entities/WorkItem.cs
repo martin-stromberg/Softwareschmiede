@@ -76,6 +76,13 @@ public sealed class WorkItem
     /// <summary>Optional: Zeitstempel des letzten echten CLI-Prozessstarts.</summary>
     public DateTimeOffset? LastCliStartUtc { get; set; }
 
+    /// <summary>Optional: UTC-Zeitpunkt der letzten bestätigten Übergabe eines fachlichen
+    /// Chat-Prompts an die Agentensitzung dieser Aufgabe. Der Wert ist historisch persistent,
+    /// wird beim Ende eines CLI-Prozesses nicht zurückgesetzt und darf niemals rückwärtslaufen.
+    /// Direkte Tastatur-/Paste-Eingaben in Konsolen-Terminals sowie technische Proben,
+    /// Antworten, Streaming, Heartbeats und Protokollinteraktionen zählen nicht als Aktivität.</summary>
+    public DateTimeOffset? LastActivityUtc { get; set; }
+
     /// <summary>
     /// Optional: Laufzeit-Substatus der aktiven CLI-Ausführung (nur relevant, solange
     /// <see cref="ActiveRunId"/> gesetzt ist). Wird von <c>CliProcessManager</c> anhand des

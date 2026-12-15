@@ -115,8 +115,21 @@ public sealed class AcpJsonRpcConnection : IDisposable
             _pendingRequests.TryRemove(key, out _);
             throw;
         }
+
         return (key, completion.Task);
     }
+
+    /// <summary>Schreibt einen JSON-RPC-Request-Frame unter dem Schreib-Lock und gibt die Aufgabe der
+    /// korrelierten Antwort zurück, <em>ohne</em> das Warten auf die Antwort an das übergebene
+    /// Abbruchtoken zu koppeln. Das Token gilt ausschließlich für den Schreibvorgang: Ein bereits
+    /// geschriebener Request bleibt beim Agenten wirksam, die Antwort-Task endet mit der korrelierten
+    /// Response oder dem Verbindungsende.</summary>
+    /// <param name="method">Methodenname.</param>
+    /// <param name="parameters">Parameterobjekt.</param>
+    /// <param name="ct">Abbruch-Token (nur Schreibphase).</param>
+    /// <returns>Die Task der korrelierten JSON-RPC-Antwort als <see cref="JsonElement"/>.</returns>
+    internal async Task<Task<JsonElement>> BeginRequestAsync(string method, object? parameters, CancellationToken ct)
+        => (await SubmitRequestAsync(method, parameters, ct).ConfigureAwait(false)).Response;
 
     /// <summary>Sendet eine JSON-RPC-Notification ohne Antwort.</summary>
     /// <param name="method">Methodenname.</param>
@@ -245,8 +258,8 @@ public sealed class AcpJsonRpcConnection : IDisposable
                 var key = IdKey(idElement);
                 SafeInvoke(FrameTransmitted, handler => handler(new AcpFrame(AcpFrameDirection.Incoming, "response", line, DateTimeOffset.UtcNow)));
                 // Eine Response ist die terminale Behandlung ihres Requests. Sie wird hier bewusst
-                // entfernt statt nur gelesen: Submit-and-Track-Aufrufer besitzen keinen finally-Pfad,
-                // der die Registrierung nach dem await der Response wieder freigeben könnte.
+                // entfernt statt nur gelesen, damit die Registrierung auch dann nicht zurückbleibt,
+                // wenn ein Submit-and-Track-Aufrufer die Antwort nicht mehr selbst awaitet.
                 if (!_pendingRequests.TryRemove(key, out var completion))
                     return;
 

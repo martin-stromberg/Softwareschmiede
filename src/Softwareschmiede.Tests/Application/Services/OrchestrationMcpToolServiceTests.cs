@@ -1,3 +1,5 @@
+using System.Collections.Concurrent;
+using System.Reflection;
 using System.Text.Json.Nodes;
 using FluentAssertions;
 using Microsoft.EntityFrameworkCore;
@@ -9,6 +11,7 @@ using Softwareschmiede.Domain.Entities;
 using Softwareschmiede.Domain.Enums;
 using Softwareschmiede.Domain.Interfaces;
 using Softwareschmiede.Domain.ValueObjects;
+using Softwareschmiede.Infrastructure;
 using Softwareschmiede.Infrastructure.Data;
 using Softwareschmiede.Infrastructure.Orchestration.Mcp;
 using Softwareschmiede.Tests.Helpers;
@@ -544,6 +547,188 @@ public sealed class OrchestrationMcpToolServiceTests
         var challenge = await harness.Service.ExecuteAsync(session, tool, baseArguments, null, ct);
         ErrorCode(challenge).Should().Be("CONFIRMATION_REQUIRED");
         return challenge["error"]!["details"]!["confirmationId"]!.GetValue<string>();
+    }
+
+    /// <summary>End-to-end-Naht der Orchestrierungsschicht mit dem produktiven Gateway: Eine
+    /// bestätigte MCP-Zustellung erreicht den Aktivitätsrecorder genau einmal; die vorangehende
+    /// Confirmation-Challenge selbst ist noch keine Übergabe.</summary>
+    [Fact]
+    public async Task SendPrompt_ConfirmedSuccessfulGatewayHandover_RecordsActivityOnce()
+    {
+        using var harness = new Harness();
+        var projectId = await harness.AddProjectAsync();
+        var workItem = await harness.AddWorkItemAsync(projectId);
+        using var aiExecution = TestAiExecutionServiceFactory.Create();
+        var activityRecorder = new FakeWorkItemActivityRecorder();
+        var service = CreateServiceWithProductionGateway(harness, aiExecution, activityRecorder);
+        RegisterSession(aiExecution, workItem.Id, CreateSession(CliPromptSubmission.CreateCompleted()).Object);
+        var session = harness.Session(projectId);
+        var ct = TestContext.Current.CancellationToken;
+
+        var challenge = await service.ExecuteAsync(session, "send_prompt", new JsonObject
+        {
+            ["requestId"] = "act-c",
+            ["workItemId"] = workItem.Id.ToString("N"),
+            ["promptText"] = "hallo",
+        }, null, ct);
+
+        ErrorCode(challenge).Should().Be("CONFIRMATION_REQUIRED");
+        activityRecorder.Count.Should().Be(0, "eine Confirmation-Challenge ist noch keine Prompt-Übergabe");
+        var confirmationId = challenge["error"]!["details"]!["confirmationId"]!.GetValue<string>();
+
+        var delivered = await service.ExecuteAsync(session, "send_prompt", new JsonObject
+        {
+            ["requestId"] = "act-d",
+            ["workItemId"] = workItem.Id.ToString("N"),
+            ["promptText"] = "hallo",
+            ["confirm"] = true,
+            ["confirmationId"] = confirmationId,
+        }, null, ct);
+
+        delivered["ok"]!.GetValue<bool>().Should().BeTrue();
+        delivered["result"]!["state"]!.GetValue<string>().Should().Be("delivered");
+        activityRecorder.RecordedWorkItemIds.Should().HaveCount(1);
+        activityRecorder.RecordedWorkItemIds[0].Should().Be(workItem.Id);
+    }
+
+    /// <summary>MCP-Vorprüfungen ohne tatsächliche Übergabe — fehlende Session und aufgabenbezogene
+    /// Pause — erreichen den produktiven Gateway-/Aktivitätspfad nicht.</summary>
+    [Fact]
+    public async Task SendPrompt_NotRunningOrPaused_DoesNotRecordActivity()
+    {
+        using var harness = new Harness();
+        var projectId = await harness.AddProjectAsync();
+        var workItem = await harness.AddWorkItemAsync(projectId);
+        using var aiExecution = TestAiExecutionServiceFactory.Create();
+        var activityRecorder = new FakeWorkItemActivityRecorder();
+        var service = CreateServiceWithProductionGateway(harness, aiExecution, activityRecorder);
+        var session = harness.Session(projectId);
+        var ct = TestContext.Current.CancellationToken;
+
+        var notRunning = await service.ExecuteAsync(session, "send_prompt", new JsonObject
+        {
+            ["requestId"] = "act-nr",
+            ["workItemId"] = workItem.Id.ToString("N"),
+            ["promptText"] = "hallo",
+        }, null, ct);
+
+        ErrorCode(notRunning).Should().Be("NOT_RUNNING");
+
+        workItem.PausedUntilUtc = DateTimeOffset.UtcNow.AddHours(1);
+        await harness.Db.SaveChangesAsync(ct);
+        RegisterSession(aiExecution, workItem.Id, CreateSession(CliPromptSubmission.CreateCompleted()).Object);
+        var paused = await service.ExecuteAsync(session, "send_prompt", new JsonObject
+        {
+            ["requestId"] = "act-p",
+            ["workItemId"] = workItem.Id.ToString("N"),
+            ["promptText"] = "hallo",
+        }, null, ct);
+
+        ErrorCode(paused).Should().Be("PAUSED");
+        activityRecorder.Count.Should().Be(0);
+    }
+
+    /// <summary>Gateway-Rückgabe <c>false</c> bei fehlgeschlagener oder vertragsseitig busy-abgelehnter
+    /// Übergabe bleibt auch über die MCP-Naht ein retrybarer Nicht-Erfolg ohne Aktivität.</summary>
+    [Fact]
+    public async Task SendPrompt_FailedOrBusyGatewayHandover_ReturnsErrorWithoutActivity()
+    {
+        using var harness = new Harness();
+        var projectId = await harness.AddProjectAsync();
+        var workItem = await harness.AddWorkItemAsync(projectId);
+        using var aiExecution = TestAiExecutionServiceFactory.Create();
+        var activityRecorder = new FakeWorkItemActivityRecorder();
+        var service = CreateServiceWithProductionGateway(harness, aiExecution, activityRecorder);
+        var session = harness.Session(projectId);
+        var ct = TestContext.Current.CancellationToken;
+
+        var failure = Task.FromException(new InvalidOperationException("Transportkanal gebrochen"));
+        RegisterSession(aiExecution, workItem.Id, CreateSession(new CliPromptSubmission(failure, failure)).Object);
+        var confirmationId = await IssueConfirmationAsync(service, session, "send_prompt", new JsonObject
+        {
+            ["requestId"] = "act-fc",
+            ["workItemId"] = workItem.Id.ToString("N"),
+            ["promptText"] = "hallo",
+        }, ct);
+        var failed = await service.ExecuteAsync(session, "send_prompt", new JsonObject
+        {
+            ["requestId"] = "act-f",
+            ["workItemId"] = workItem.Id.ToString("N"),
+            ["promptText"] = "hallo",
+            ["confirm"] = true,
+            ["confirmationId"] = confirmationId,
+        }, null, ct);
+
+        ErrorCode(failed).Should().Be("INTERNAL_ERROR");
+        failed["error"]!["retryable"]!.GetValue<bool>().Should().BeTrue();
+
+        var busySession = new Mock<ICliSession>();
+        busySession.SetupGet(x => x.Process).Returns(System.Diagnostics.Process.GetCurrentProcess());
+        busySession.Setup(x => x.WritePromptAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .Throws(new InvalidOperationException("Die ACP-Session verarbeitet noch den vorherigen Prompt."));
+        RegisterSession(aiExecution, workItem.Id, busySession.Object);
+        confirmationId = await IssueConfirmationAsync(service, session, "send_prompt", new JsonObject
+        {
+            ["requestId"] = "act-bc",
+            ["workItemId"] = workItem.Id.ToString("N"),
+            ["promptText"] = "hallo",
+        }, ct);
+        var busy = await service.ExecuteAsync(session, "send_prompt", new JsonObject
+        {
+            ["requestId"] = "act-b",
+            ["workItemId"] = workItem.Id.ToString("N"),
+            ["promptText"] = "hallo",
+            ["confirm"] = true,
+            ["confirmationId"] = confirmationId,
+        }, null, ct);
+
+        ErrorCode(busy).Should().Be("INTERNAL_ERROR");
+        busy["error"]!["retryable"]!.GetValue<bool>().Should().BeTrue();
+        activityRecorder.Count.Should().Be(0);
+    }
+
+    private static async Task<string> IssueConfirmationAsync(OrchestrationMcpToolService service, McpSessionContext session, string tool, JsonObject baseArguments, CancellationToken ct)
+    {
+        var challenge = await service.ExecuteAsync(session, tool, baseArguments, null, ct);
+        ErrorCode(challenge).Should().Be("CONFIRMATION_REQUIRED");
+        return challenge["error"]!["details"]!["confirmationId"]!.GetValue<string>();
+    }
+
+    private static OrchestrationMcpToolService CreateServiceWithProductionGateway(
+        Harness harness,
+        AiExecutionService aiExecution,
+        FakeWorkItemActivityRecorder activityRecorder)
+    {
+        var gateway = new OrchestrationExecutionGateway(null!, aiExecution, null!, activityRecorder);
+        return new OrchestrationMcpToolService(
+            harness.Db,
+            new ProjectOrchestrationAuditService(harness.Db, NullLogger<ProjectOrchestrationAuditService>.Instance),
+            harness.PluginManager,
+            new AppSettingService(harness.Db, NullLogger<AppSettingService>.Instance),
+            new ProjectOrchestrationService(harness.Db, NullLogger<ProjectOrchestrationService>.Instance),
+            harness.WorkItems,
+            gateway,
+            harness.Time,
+            NullLogger<OrchestrationMcpToolService>.Instance);
+    }
+
+    private static Mock<ICliSession> CreateSession(CliPromptSubmission submission)
+    {
+        var session = new Mock<ICliSession>();
+        session.SetupGet(x => x.Process).Returns(System.Diagnostics.Process.GetCurrentProcess());
+        session.Setup(x => x.WritePromptAsync(It.IsAny<string>(), It.IsAny<CancellationToken>())).Returns(submission);
+        return session;
+    }
+
+    private static void RegisterSession(AiExecutionService aiExecution, Guid workItemId, ICliSession session)
+    {
+        var handle = new CliProcessHandle(workItemId, System.Diagnostics.Process.GetCurrentProcess())
+        {
+            Session = session,
+        };
+        var handlesField = typeof(AiExecutionService).GetField("_handles", BindingFlags.NonPublic | BindingFlags.Instance)!;
+        var handles = (ConcurrentDictionary<Guid, CliProcessHandle>)handlesField.GetValue(aiExecution)!;
+        handles[workItemId] = handle;
     }
 
     // ---------- Abweichung 1: send_prompt-Sicherheitsschranke ----------

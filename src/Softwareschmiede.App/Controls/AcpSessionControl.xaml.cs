@@ -65,6 +65,7 @@ public sealed class AcpSessionEntryTemplateSelector : DataTemplateSelector
 
         var key = entry.Kind switch
         {
+            AcpSessionEntryKind.TimeMarker => "TimeMarkerEntryTemplate",
             AcpSessionEntryKind.UserMessage => "UserMessageEntryTemplate",
             AcpSessionEntryKind.Thought => "ThoughtEntryTemplate",
             AcpSessionEntryKind.ToolCall => "ToolCallEntryTemplate",

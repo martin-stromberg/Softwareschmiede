@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.IO;
 using Softwareschmiede.Domain.Terminal;
 using Softwareschmiede.Domain.ValueObjects;
+using Softwareschmiede.Infrastructure;
 using Softwareschmiede.Infrastructure.Terminal;
 
 namespace Softwareschmiede.App.Services.Testing;
@@ -28,9 +29,18 @@ internal sealed class ScmE2ETerminalSessionFactory(TerminalSessionService inner,
         public int? ExitCode => inner.ExitCode;
         public TerminalSessionFailedEventArgs? Failure => inner.Failure;
         public Task WriteInputAsync(ReadOnlyMemory<byte> bytes, CancellationToken ct = default) => inner.WriteInputAsync(bytes, ct);
-        public async Task WritePromptAsync(string prompt, CancellationToken ct)
+        public CliPromptSubmission WritePromptAsync(string prompt, CancellationToken ct)
         {
-            await inner.WritePromptAsync(prompt, ct);
+            var submission = inner.WritePromptAsync(prompt, ct);
+            // Der kontrollierte Fehler simuliert einen unsicheren Transportausgang: Der Schreibversuch
+            // wurde begonnen, sein Ergebnis ist aber nicht bestätigbar — deshalb faultiert er beide Phasen.
+            var uncertain = InjectControlledFaultAsync(submission.TurnCompletion);
+            return new CliPromptSubmission(uncertain, uncertain);
+        }
+
+        private async Task InjectControlledFaultAsync(Task innerTurn)
+        {
+            await innerTurn.ConfigureAwait(false);
             var fault = Path.Combine(configuration.SimulatorDirectory, "uncertain-write");
             if (File.Exists(fault))
             {

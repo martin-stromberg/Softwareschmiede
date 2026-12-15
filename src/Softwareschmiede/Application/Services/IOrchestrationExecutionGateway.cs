@@ -1,5 +1,6 @@
 using Softwareschmiede.Domain.Entities;
 using Softwareschmiede.Domain.Enums;
+using Softwareschmiede.Infrastructure;
 
 namespace Softwareschmiede.Application.Services;
 
@@ -26,7 +27,10 @@ public interface IOrchestrationExecutionGateway
     /// <summary>Beendet eine Aufgabe über denselben Geschäftsvorgang wie die manuelle UI.</summary>
     Task CompleteAsync(Guid workItemId, CancellationToken ct);
 
-    /// <summary>Sendet einen Prompt unmittelbar an die aktive Session; <see langword="false"/> bei fehlender/verweigerter Zustellung.</summary>
+    /// <summary>Sendet einen Prompt unmittelbar an die aktive Session; <see langword="true"/>, sobald die
+    /// Transportübergabe bestätigt ist (auch wenn der Turn danach noch läuft oder später fehlschlägt);
+    /// <see langword="false"/> bei fehlender/verweigerter/nicht bestätigter Zustellung — einschließlich der
+    /// vertragsseitigen Ablehnung bei einem in-flight ACP-Turn.</summary>
     Task<bool> SendPromptAsync(Guid workItemId, string promptText, CancellationToken ct);
 }
 
@@ -34,7 +38,8 @@ public interface IOrchestrationExecutionGateway
 public sealed class OrchestrationExecutionGateway(
     DevelopmentProcessService developmentProcess,
     AiExecutionService aiExecution,
-    PromptScheduleDispatchService promptDispatch) : IOrchestrationExecutionGateway
+    PromptScheduleDispatchService promptDispatch,
+    IWorkItemActivityRecorder? activityRecorder = null) : IOrchestrationExecutionGateway
 {
     /// <inheritdoc/>
     public bool IsRunning(Guid workItemId) => aiExecution.IsRunning(workItemId);
@@ -79,14 +84,27 @@ public sealed class OrchestrationExecutionGateway(
             return false;
         }
 
+        CliPromptSubmission submission;
         try
         {
-            await session.WritePromptAsync(promptText, ct);
-            return true;
+            submission = session.WritePromptAsync(promptText, ct);
+            // delivered ist verbindlich an die bestätigte Transportübergabe gebunden — nicht ans
+            // Turn-Ende: Ein nach bestätigter Übergabe fehlschlagender Turn ändert das Ergebnis nicht.
+            await submission.Handover.ConfigureAwait(false);
         }
-        catch (ObjectDisposedException)
+        catch (Exception ex) when (ex is not OperationCanceledException)
         {
+            // Jeder Ausnahmefehler des Versands — fehlgeschlagener Schreibvorgang, verworfene Session
+            // oder die vertragsseitige Busy-Ablehnung eines in-flight ACP-Turns — ist eine nicht
+            // bestätigte Übergabe und darf niemals als Zustellung erscheinen.
             return false;
         }
+
+        // Die Aktivitätsaufzeichnung steht außerhalb des Übergabe-Fehlerpfads: Ab hier ist die
+        // Zustellung fachlich erfolgt, und ein Persistenzproblem darf delivered nicht nachträglich
+        // auf false drehen (sonst entstünde eine gefährliche Doppelzustellung).
+        if (activityRecorder is not null)
+            await activityRecorder.RecordPromptHandoverAsync(workItemId);
+        return true;
     }
 }

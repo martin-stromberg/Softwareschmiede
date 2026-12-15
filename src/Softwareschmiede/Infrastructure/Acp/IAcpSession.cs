@@ -26,10 +26,22 @@ public interface IAcpSession : ICliSession
     /// <summary>Älteste aktuell ausstehende Berechtigungs-/Interaktionsanfrage, falls vorhanden.</summary>
     AcpPendingInteraction? PendingInteraction { get; }
 
-    /// <summary>Sendet einen Benutzerprompt als <c>session/prompt</c>-Request und wartet im
-    /// Gegensatz zu <see cref="ICliSession.WritePromptAsync"/> die protokollseitige Antwort samt
-    /// Turn-Ende/<c>stopReason</c> ab.</summary>
-    Task SendPromptAsync(string prompt, CancellationToken ct = default);
+    /// <summary>Gibt an, ob ein korrelierter Turn in-flight ist — von der Turn-Zulassung eines
+    /// <c>session/prompt</c>-Aufrufs bis zum korrelierten Turn-Abschluss bzw. einem terminalen
+    /// Session-/Verbindungsende. Der Zustand besteht unabhängig davon, ob ein Aufrufer noch auf
+    /// das Turn-Ende wartet, und bleibt auch während einer ausstehenden Berechtigungsanfrage
+    /// <c>true</c> (die Permission gehört zum selben laufenden Turn).</summary>
+    bool IsTurnInFlight { get; }
+
+    /// <summary>Sendet einen Benutzerprompt als <c>session/prompt</c>-Request.</summary>
+    /// <returns>Ein dem einzelnen Aufruf zugeordnetes <see cref="CliPromptSubmission"/>: Die Übergabe ist
+    /// bestätigt, sobald der <c>session/prompt</c>-Frame vollständig unter dem Schreib-Lock in den
+    /// Transportstrom geschrieben ist; das Turn-Ergebnis endet erst mit der korrelierten Response
+    /// (<c>stopReason</c>). Solange ein vorheriger Turn in-flight ist (<see cref="IsTurnInFlight"/>),
+    /// wird jeder weitere Aufruf atomar vor dem ersten Transportbyte synchron mit einer
+    /// <see cref="InvalidOperationException"/> abgelehnt — die Übergabe ist dann nicht bestätigt, es
+    /// entstehen niemals parallele <c>session/prompt</c>-Requests einer ACP-Session.</returns>
+    CliPromptSubmission SendPromptAsync(string prompt, CancellationToken ct = default);
 
     /// <summary>Bricht den aktiven Turn per <c>session/cancel</c>-Notification ab.</summary>
     Task CancelTurnAsync(CancellationToken ct = default);

@@ -84,7 +84,7 @@ public sealed class SimulatedPseudoConsoleProcessLauncherTests
         var session = result.Session;
         try
         {
-            await session.WritePromptAsync("echo MARKER_PROMPT_TEXT", CancellationToken.None);
+            await session.WritePromptAsync("echo MARKER_PROMPT_TEXT", CancellationToken.None).TurnCompletion;
 
             var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(10);
             var found = false;

@@ -369,6 +369,68 @@ public sealed class AcpSessionServiceTests
         }
     }
 
+    /// <summary>Ende-zu-Ende-Beweis der vertragsseitigen Busy-Ablehnung gegen den echten Testserver:
+    /// Ein zweiter direkter session/prompt-Versuch während eines in-flight Busy-Turns wird vor dem ersten
+    /// Transportbyte abgelehnt — der Server sieht den abgelehnten Prompt niemals (Beobachtungskanal
+    /// ACP_TEST_PROMPT_LOG), das lokale Echo und die Pending-Verwaltung bleiben konsistent, und nach dem
+    /// Turn-Ende ist ein erneuter Prompt wieder zulässig.</summary>
+    [OsInterfaceFact]
+    public async Task SendPrompt_WhileBusyTurnInFlight_RejectedBeforeTransport_ServerNeverSeesIt()
+    {
+        var promptLogPath = Path.Combine(Path.GetTempPath(), $"acp-promptlog-{Guid.NewGuid():N}.txt");
+        var service = new AcpSessionService();
+        var spec = CreateSpec(extraEnvironment: new Dictionary<string, string?>
+        {
+            ["ACP_TEST_PROMPT_LOG"] = promptLogPath,
+        });
+
+        var result = await service.StartAsync(Guid.NewGuid(), spec, ct: TestContext.Current.CancellationToken);
+
+        try
+        {
+            var session = result.Session;
+            var first = session.SendPromptAsync("ACP_TEST_BUSY: Integrationstest", TestContext.Current.CancellationToken);
+            await first.Handover.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+            session.IsTurnInFlight.Should().BeTrue("der Busy-Turn des Testservers hält den Turn ~2,5s offen");
+
+            var act = () => session.SendPromptAsync("DarfDenServerNieErreichen", TestContext.Current.CancellationToken);
+
+            act.Should().Throw<InvalidOperationException>()
+                .WithMessage("*vorherigen Prompt*", "die Ablehnung muss synchron vor jedem Transport erfolgen");
+
+            await first.TurnCompletion.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
+
+            var logLines = File.ReadAllLines(promptLogPath);
+            logLines.Should().ContainSingle(l => l.Contains("ACP_TEST_BUSY: Integrationstest", StringComparison.Ordinal),
+                "der erste Prompt muss den Server genau einmal erreicht haben");
+            logLines.Should().NotContain(l => l.Contains("DarfDenServerNieErreichen", StringComparison.Ordinal),
+                "die vor dem Transport abgelehnte Überlappung darf niemals als session/prompt-Frame beim Server ankommen");
+
+            session.EventLog.Count(e => e.Kind == AcpSessionEventKind.UserMessage && e.Text == "DarfDenServerNieErreichen")
+                .Should().Be(0, "die Ablehnung erfolgt vor dem lokalen Echo — _pendingUserEcho bleibt konsistent");
+            session.PendingInteractions.Should().BeEmpty();
+            session.IsTurnInFlight.Should().BeFalse("nach dem Turn-Ende ist kein Turn mehr in-flight");
+
+            var second = session.SendPromptAsync("NachrichtNachTurnEnde", TestContext.Current.CancellationToken);
+            await second.TurnCompletion.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
+            File.ReadAllLines(promptLogPath).Should().Contain(l => l.Contains("NachrichtNachTurnEnde", StringComparison.Ordinal),
+                "nach dem Turn-Ende muss ein erneuter Prompt den Server wieder erreichen");
+        }
+        finally
+        {
+            KillAndDispose(result);
+            try
+            {
+                if (File.Exists(promptLogPath))
+                    File.Delete(promptLogPath);
+            }
+            catch (Exception)
+            {
+                // Temporärer Beobachtungskanal — ein verbleibender Rest ist unkritisch.
+            }
+        }
+    }
+
     /// <summary>Eine fehlende Executable muss vor dem Prozessstart mit ACP-Diagnosemarker scheitern.</summary>
     [Fact]
     public async Task ExecutableNotFound_ThrowsWithAcpMarker()

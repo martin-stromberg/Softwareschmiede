@@ -87,7 +87,7 @@ public sealed class FakeAcpAgent : IDisposable
     private readonly AcpJsonRpcConnection _connection;
     private readonly ConcurrentQueue<string> _methods = new();
 
-    private TaskCompletionSource<string>? _promptCompletion;
+    private volatile TaskCompletionSource<string>? _promptCompletion;
     private int _pendingPermissionResponses;
 
     private FakeAcpAgent(Stream input, Stream output)
@@ -133,6 +133,11 @@ public sealed class FakeAcpAgent : IDisposable
 
     /// <summary>Zuletzt empfangener Prompttext.</summary>
     public string? LastPrompt { get; private set; }
+
+    /// <summary>Gibt an, ob die session/prompt-Antwort aktuell bewusst offengehalten wird.
+    /// Im Gegensatz zu <see cref="LastPrompt"/> ist dieser Zustand erst erreicht, wenn die
+    /// Abschlusssteuerung des gehaltenen Turns angelegt wurde.</summary>
+    public bool IsPromptHeld => _promptCompletion is not null;
 
     /// <summary>Erstellt Agent und Client-Endpunkt einer In-Memory-Verbindung.</summary>
     public static FakeAcpAgent CreateConnected(out Stream clientInput, out Stream clientOutput)

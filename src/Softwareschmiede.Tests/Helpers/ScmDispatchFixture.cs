@@ -67,6 +67,9 @@ internal sealed class ScmDispatchFixture : IAsyncDisposable
     internal readonly List<string> Prompts = [];
     internal readonly List<ScmResponseRequest> Responses = [];
     internal readonly List<ScmNotification> Notifications = [];
+    /// <summary>Optionaler beobachtbarer Aktivitätsrecorder; ohne explizite Vorgabe nutzt die
+    /// Fixture den produktiven persistierenden Recorder aus <c>AddScmTestServices</c>.</summary>
+    internal IWorkItemActivityRecorder? ActivityRecorder { get; }
     internal readonly ScmEventRepository Repository = new("test-scm", "github.com", "R_1", "owner", "repo", "U_1", "U_1", "owner", true);
     /// <summary>Repository-Darstellung des dedizierten Bot-Kontos, wie die Quelle sie im Modus
     /// <see cref="ScmAccountMode.SeparateAccount"/> nach der Auflösung liefert.</summary>
@@ -85,8 +88,9 @@ internal sealed class ScmDispatchFixture : IAsyncDisposable
     private readonly bool _hasAssignmentSource;
 
     internal ScmDispatchFixture(string? root = null, TimeProvider? time = null, ScmAiProfile? ai = null, ScmAiProfile? ki2 = null,
-        bool assignmentSource = false)
+        bool assignmentSource = false, IWorkItemActivityRecorder? activityRecorder = null)
     {
+        ActivityRecorder = activityRecorder;
         AiProfile = ai ?? ScmAiProfile.Simulator;
         Ki2Profile = ki2;
         Prompt = AiProfile.Prompt;
@@ -176,10 +180,18 @@ internal sealed class ScmDispatchFixture : IAsyncDisposable
                 session.SetupGet(x => x.Process).Returns(process);
                 session.SetupGet(x => x.Buffer).Returns(Screen(AiProfile.Banner, Prompt));
                 session.Setup(x => x.WritePromptAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
-                    .Returns(async (string prompt, CancellationToken _) =>
+                    .Returns((string prompt, CancellationToken _) =>
                     {
-                        if (AiProfile.OnWritePrompt is { } handler) await handler(prompt);
-                        else Prompts.Add(prompt);
+                        // Im Konsolen-Modus fallen Übergabe und Turn-Abschluss zusammen: Die Aufzeichnung
+                        // ist zugleich beide Phasen des Versandergebnisses.
+                        var recording = RecordConsolePromptAsync(prompt);
+                        return new Softwareschmiede.Infrastructure.CliPromptSubmission(recording, recording);
+
+                        async Task RecordConsolePromptAsync(string text)
+                        {
+                            if (AiProfile.OnWritePrompt is { } handler) await handler(text);
+                            else Prompts.Add(text);
+                        }
                     });
                 Sessions.Add(taskId, session);
                 return Task.FromResult(new TerminalSessionStartResult(process, session.Object, false));
@@ -241,12 +253,25 @@ internal sealed class ScmDispatchFixture : IAsyncDisposable
                             new CliRuntimeStatusChangedEventArgs(CliRuntimeStatus.WaitingForInput));
                     }
                     session.Setup(x => x.SendPromptAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
-                        .Returns(async (string prompt, CancellationToken _) => await RecordPromptAsync(prompt));
+                        .Returns((string prompt, CancellationToken _) => CreateSubmission(prompt));
                     session.Setup(x => x.WritePromptAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
-                        .Returns(async (string prompt, CancellationToken _) => await RecordPromptAsync(prompt));
+                        .Returns((string prompt, CancellationToken _) => CreateSubmission(prompt));
+                    Softwareschmiede.Infrastructure.CliPromptSubmission CreateSubmission(string prompt)
+                    {
+                        // Die Aufzeichnung inklusive Status-Rückmeldung bildet hier beide Phasen ab:
+                        // Die Fixture hat keinen echten Transport, daher enden Übergabe und Turn gemeinsam.
+                        var recording = RecordPromptAsync(prompt);
+                        return new Softwareschmiede.Infrastructure.CliPromptSubmission(recording, recording);
+                    }
                     return Task.FromResult(new AcpSessionStartResult(process, session.Object));
                 });
             services.AddSingleton<IAcpSessionFactory>(acpFactory.Object);
+        }
+        if (activityRecorder is not null)
+        {
+            // Die späteste Singleton-Registrierung gewinnt bei GetRequiredService — so bleibt der
+            // produktive Recorder Standard, während einzelne Tests die Übergabeaufrufe exakt zählen.
+            services.AddSingleton(activityRecorder);
         }
         Services = services.BuildServiceProvider();
     }
@@ -486,6 +511,25 @@ internal sealed class ScmDispatchFixture : IAsyncDisposable
     {
         using var scope = Services.CreateScope();
         return await scope.ServiceProvider.GetRequiredService<SoftwareschmiedeDbContext>().ScmIncomingEvents.AsNoTracking().SingleAsync(x => x.Id == id);
+    }
+
+
+    /// <summary>Wartet auf den best-effort persistierten Aktivitätszeitstempel dieser Aufgabe und
+    /// gibt ihn zurück. Das Warten entkoppelt den Test von der zeitlichen Race zwischen SCM-Status-
+    /// Nachführung und der eigenständigen Scope-/Datenbankarbeit des Recorders.</summary>
+    internal async Task<DateTimeOffset> WaitForLastActivityAsync(Guid taskId)
+    {
+        DateTimeOffset? value = null;
+        await WaitForAsync(async () =>
+        {
+            using var scope = Services.CreateScope();
+            var db = scope.ServiceProvider.GetRequiredService<SoftwareschmiedeDbContext>();
+            value = await db.WorkItems.Where(x => x.Id == taskId)
+                .Select(x => x.LastActivityUtc)
+                .SingleAsync(TestContext.Current.CancellationToken);
+            return value.HasValue;
+        }, "die bestätigte Prompt-Übergabe muss den persistenten Aktivitätszeitstempel best-effort nachführen");
+        return value!.Value;
     }
 
     /// <summary>Setzt den persistierten Status eines Ereignisses direkt — Szenario-Vorgabe für
