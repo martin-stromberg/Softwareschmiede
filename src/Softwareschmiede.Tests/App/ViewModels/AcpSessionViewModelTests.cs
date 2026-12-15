@@ -537,16 +537,32 @@ public sealed class AcpSessionViewModelTests
         using var session = new ReplayableFakeAcpSession([]);
         using var viewModel = new AcpSessionViewModel(session, action => action(), timeProvider: timeProvider);
 
-        session.FireUpdate(new AcpSessionEvent { Sequence = 1, Kind = AcpSessionEventKind.ToolCall, TimestampUtc = start, ToolCallId = "tool-a", Title = "A", Status = "in_progress" });
-        session.FireUpdate(new AcpSessionEvent { Sequence = 2, Kind = AcpSessionEventKind.ToolCall, TimestampUtc = start.AddSeconds(1), ToolCallId = "tool-b", Title = "B", Status = "in_progress" });
-        session.FireUpdate(new AcpSessionEvent { Sequence = 3, Kind = AcpSessionEventKind.ToolCall, TimestampUtc = start.AddMinutes(1), ToolCallId = "tool-a", Status = "completed" });
-        session.FireUpdate(new AcpSessionEvent { Sequence = 4, Kind = AcpSessionEventKind.ToolCall, TimestampUtc = start.AddMinutes(1).AddSeconds(1), ToolCallId = "tool-b", Status = "failed" });
+        // Initiale Kartenreihenfolge ist A vor B; die Updates treffen umgekehrt (B vor A) ein.
+        // Nur wenn jede Aktualisierung ihre Karte ans Ende verschiebt, endet B vor A —
+        // ohne Verschiebung bliebe die Ursprungsreihenfolge A vor B erhalten und der Test würde fehlschlagen.
+        // Die stabile Nicht-Tool-Ausgabe in der Ursprungsminute hält diese bewohnt, damit der
+        // separat akzeptierte verwaiste-Marken-Randfall hier nicht versehentlich mitgeprüft wird.
+        session.FireUpdate(new AcpSessionEvent { Sequence = 1, Kind = AcpSessionEventKind.AgentMessage, TimestampUtc = start, Text = "stabile Ausgabe" });
+        session.FireUpdate(new AcpSessionEvent { Sequence = 2, Kind = AcpSessionEventKind.ToolCall, TimestampUtc = start.AddSeconds(1), ToolCallId = "tool-a", Title = "A", Status = "in_progress" });
+        session.FireUpdate(new AcpSessionEvent { Sequence = 3, Kind = AcpSessionEventKind.ToolCall, TimestampUtc = start.AddSeconds(2), ToolCallId = "tool-b", Title = "B", Status = "in_progress" });
+        session.FireUpdate(new AcpSessionEvent { Sequence = 4, Kind = AcpSessionEventKind.ToolCall, TimestampUtc = start.AddMinutes(1), ToolCallId = "tool-b", Status = "failed" });
+        session.FireUpdate(new AcpSessionEvent { Sequence = 5, Kind = AcpSessionEventKind.ToolCall, TimestampUtc = start.AddMinutes(1).AddSeconds(1), ToolCallId = "tool-a", Status = "completed" });
 
-        viewModel.Entries.Where(e => e.Kind == AcpSessionEntryKind.TimeMarker).Should().HaveCount(2);
-        viewModel.Entries.Where(e => e.Kind == AcpSessionEntryKind.ToolCall)
-            .Select(e => e.ToolCallId)
-            .Should().Equal(new[] { "tool-a", "tool-b" }, "die Update-Reihenfolge A vor B bestimmt die Endpositionen");
-        viewModel.Entries.Count(e => e.Kind == AcpSessionEntryKind.ToolCall).Should().Be(2);
+        var expectedSequence = new[]
+        {
+            (AcpSessionEntryKind.TimeMarker, (string?)null, "12.03.2026 10:00"),
+            (AcpSessionEntryKind.AgentMessage, (string?)null, "stabile Ausgabe"),
+            (AcpSessionEntryKind.TimeMarker, (string?)null, "10:01"),
+            (AcpSessionEntryKind.ToolCall, (string?)"tool-b", "B"),
+            (AcpSessionEntryKind.ToolCall, (string?)"tool-a", "A"),
+        };
+        viewModel.Entries.Select(e => (e.Kind, e.ToolCallId, e.Text)).Should().Equal(expectedSequence,
+            "die umgekehrte Update-Reihenfolge B vor A muss die Endpositionen B vor A erzwingen; ohne Verschiebung stünde A vor B");
+        viewModel.Entries.Count(e => e.Kind == AcpSessionEntryKind.ToolCall && e.ToolCallId == "tool-a").Should().Be(1, "je ToolCallId darf es niemals mehr als eine Karte geben");
+        viewModel.Entries.Count(e => e.Kind == AcpSessionEntryKind.ToolCall && e.ToolCallId == "tool-b").Should().Be(1, "je ToolCallId darf es niemals mehr als eine Karte geben");
+        viewModel.Entries.Where(e => e.Kind == AcpSessionEntryKind.TimeMarker)
+            .Select(e => e.Text)
+            .Should().Equal(new[] { "12.03.2026 10:00", "10:01" }, "je Minute darf höchstens eine Zeitmarke entstehen");
         viewModel.Entries.Single(e => e.ToolCallId == "tool-a").Status.Should().Be("completed");
         viewModel.Entries.Single(e => e.ToolCallId == "tool-b").Status.Should().Be("failed");
     }

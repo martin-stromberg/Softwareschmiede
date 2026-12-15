@@ -31,8 +31,8 @@
 Für Schritt 5 wurde dabei konkret geprüft:
 
 1. Eine `AcpTimeMarker`-Zeile ist im sichtbaren Verlauf vorhanden und trägt den Automation-Namen im Muster `Ausgaben um HH:mm`.
-2. Nach dem Entfernen und erneuten Einsetzen desselben Controls in das Panel — derselbe Hydratisierungsweg wie bei einer Reattach-/Neuanbindungssituation — ist die komplette Eintragschronologie exakt identisch. Damit stehen Zeitmarken und die verschobene Tool-Karte an denselben Positionen wie zuvor.
-3. Der Testserver erzeugt real `tool_call` gefolgt von `tool_call_update`; der anschließende Verlauf enthält genau eine fortgeschriebene Tool-Zeile dieser `ToolCallId` und zeigt den Abschlussstatus am chronologischen Ende.
+2. Nach dem Entfernen und erneuten Einsetzen desselben Controls in das Panel — derselbe Hydratisierungsweg wie bei einer Reattach-/Neuanbindungssituation — ist die per UIA ausgelesene Eintragschronologie (ausgewertet über die relevanten Automation-Namen) exakt identisch. Damit stehen Zeitmarken und die Tool-Karte nach der Neuanbindung positionsidentisch zu vorher; der E2E ist ein brauchbarer Reattach-/Positionsidentitätsnachweis.
+3. Der Testserver erzeugt real `tool_call` gefolgt von `tool_call_update`; der anschließende Verlauf enthält genau eine fortgeschriebene Tool-Zeile dieser `ToolCallId` mit dem Abschlussstatus. Da der Testserver zwischen `tool_call` und `tool_call_update` keine weitere sichtbare Verlaufsausgabe erzeugt, sehen In-place-Update und Endverschiebung im beobachteten Verlauf identisch aus — der E2E beweist daher die Endverschiebung nicht eigenständig. Die verbindliche Bewegungs-/Sequenzprüfung (Verschiebung ans chronologische Ende, Sequenzreihenfolge mehrerer Karten derselben Minute, höchstens eine Marke je Minute) erfolgt durch die entscheidungskräftigen Unit-Tests in `AcpSessionViewModelTests` (siehe Tabelle oben).
 4. Die bestehenden Benutzerflüsse Prompt-Leerung, Busy-Rückmeldung, Berechtigungskarte, Theme-Darstellung und ACP-Startfehler bleiben bestehen.
 
 ## Abnahme-Screenshots
