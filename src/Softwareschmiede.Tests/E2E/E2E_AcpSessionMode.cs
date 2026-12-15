@@ -81,6 +81,16 @@ public partial class End2EndTest
             taskDetail.WaitForAcpEntryText("Status: abgeschlossen");
             taskDetail.AssertAcpEntryTextSelectableAndCopyable(firstDoneText);
 
+            // Zeitmarken: Bereits der erste Verlauf beginnt mit einer eigenen dezenten Marke.
+            // Ihr Automation-Name ist barrierefrei und UI-automatisiert als "Ausgaben um HH:mm"
+            // erkennbar; die Uhrzeit selbst ist bewusst lauffähig und wird nicht hart codiert.
+            var firstTimeMarker = WaitForElement(mainWindow, cf => cf.ByAutomationId("AcpTimeMarker"), Medium);
+            firstTimeMarker.Name.Should().StartWith("Ausgaben um ",
+                "die Zeitmarke muss den verbindlichen barrierefreien Automation-Namen tragen");
+            CaptureEvidence(
+                WaitForElement(mainWindow, cf => cf.ByName("AcpEntriesViewport"), Medium),
+                "21-acp-zeitmarken-dark.png");
+
             // Ein langer mehrzeiliger Prompt erscheint als lokales Echo im Verlauf und startet
             // zugeklappt: erst die einzeilige Vorschau, nach dem Aufklappen der vollständige Text.
             var longPrompt = string.Join(Environment.NewLine, Enumerable.Range(1, 4).Select(line => $"ACP_TEST_LONGPROMPT_ZEILE{line}"));
@@ -165,6 +175,15 @@ public partial class End2EndTest
             var acpPanelDark = WaitForElement(mainWindow, cf => cf.ByName("AcpSessionPanel"), Medium);
             CaptureEvidence(acpPanelDark, "11-acp-toolstatusfarben-dark.png");
 
+            // Chronologieprobe für den Reattach-Nachweis: Die Folge enthält ausschließlich stabile
+            // Verlaufsausgaben und alle Zeitmarken in ihrer UIA-Reihenfolge. Sie vermeidet bewusst den
+            // zuvor manuell aufgeklappten Langprompt, dessen Aufklappzustand reine Ansichtssache und
+            // nach einer Neuanbindung erwartungsgemäß wieder eingeklappt ist.
+            var liveTimeMarkers = GetAcpTimeMarkerNames(mainWindow);
+            liveTimeMarkers.Should().NotBeEmpty("der Live-Verlauf muss sichtbare Zeitmarken enthalten");
+            liveTimeMarkers.Should().OnlyContain(name => name.StartsWith("Ausgaben um ", StringComparison.Ordinal));
+            var liveChronology = GetAcpHistoryChronologyProbe(mainWindow);
+
             // UI-Neuanbindung: Das neue AcpSessionViewModel muss den vollständigen Verlauf aus dem
             // geordneten Session-Eventlog hydratisieren, auch wenn die Live-Events längst gelaufen sind.
             taskDetail.GoBack();
@@ -174,6 +193,11 @@ public partial class End2EndTest
             taskDetail.WaitForAcpSessionPanel();
             taskDetail.WaitForAcpEntryText("ACP_TEST_THOUGHT");
             taskDetail.WaitForAcpEntryText($"ACP_TEST_DONE: {prompt}");
+            taskDetail.WaitForAcpEntryText($"ACP_TEST_DONE: {failToolPrompt}");
+            GetAcpTimeMarkerNames(mainWindow).Should().Equal(liveTimeMarkers,
+                "die Reattach-Hydratisierung muss dieselben Zeitmarken erzeugen");
+            GetAcpHistoryChronologyProbe(mainWindow).Should().Equal(liveChronology,
+                "Zeitmarken, Ausgaben und verschobene Tool-Karten müssen nach Reattach positionsidentisch sein");
 
             taskDetail.ExportAcpTranscript(exportPath);
             var deadline = DateTime.UtcNow + Medium;
@@ -202,6 +226,13 @@ public partial class End2EndTest
             CaptureEvidence(acpEntriesLight, "12-acp-eintragssymbole-light.png");
             var acpPanelLight = WaitForElement(mainWindow, cf => cf.ByName("AcpSessionPanel"), Medium);
             CaptureEvidence(acpPanelLight, "13-acp-toolstatusfarben-light.png");
+
+            // Zeitmarken-Nachweis auch im hellen Theme: Für diesen zweiten, separaten Screenshot
+            // wird bewusst an den Verlaufsanfang gescrollt, damit die erste (datumsführende) Marke
+            // nachweisbar sichtbar ist und die Lesbarkeit der dezenten Trenner geprüft werden kann.
+            acpEntriesLight.Patterns.Scroll.Pattern.SetScrollPercent(FlaUI.Core.Patterns.ScrollPatternConstants.NoScroll, 0);
+            Thread.Sleep(300);
+            CaptureEvidence(acpEntriesLight, "22-acp-zeitmarken-light.png");
 
             // Rückwechsel ins dunkle Theme, damit das zweite Szenario desselben App-Lifecycle
             // unveränderte Ausgangsbedingungen vorfindet.
@@ -305,6 +336,34 @@ public partial class End2EndTest
             }
         }
     }
+
+    /// <summary>Liest alle Zeitmarken der ACP-Verlaufsliste in ihrer sichtbaren UIA-Reihenfolge.</summary>
+    private static string[] GetAcpTimeMarkerNames(Window mainWindow)
+    {
+        var entriesList = WaitForElement(mainWindow, cf => cf.ByName("AcpEntriesList"), Medium);
+        return entriesList.FindAllDescendants(cf => cf.ByAutomationId("AcpTimeMarker"))
+            .Select(element => element.Name)
+            .ToArray();
+    }
+
+    /// <summary>Erzeugt eine reduzierte, aber positionsgetreue Chronologie der stabilen Testserver-Ausgaben
+    /// und Zeitmarken. Der Filter lässt ein-/ausklappbare Promptdarstellungen bewusst außen vor, weil ihr
+    /// manuell veränderter Aufklappzustand keine Verlaufs-Chronologie ist.</summary>
+    private static string[] GetAcpHistoryChronologyProbe(Window mainWindow)
+    {
+        var entriesList = WaitForElement(mainWindow, cf => cf.ByName("AcpEntriesList"), Medium);
+        return entriesList.FindAllDescendants()
+            .Select(element => element.Name)
+            .Where(IsAcpChronologyProbeName)
+            .ToArray();
+    }
+
+    private static bool IsAcpChronologyProbeName(string? name)
+        => !string.IsNullOrEmpty(name)
+           && (name.StartsWith("Ausgaben um ", StringComparison.Ordinal)
+               || name.StartsWith("ACP_TEST_DONE:", StringComparison.Ordinal)
+               || name.StartsWith("Status: ", StringComparison.Ordinal)
+               || name is "ACP_TEST_THOUGHT" or "1. ACP_TEST_PLAN_STEP" or "ACP_TEST_TOOL");
 
     /// <summary>Registriert den kontrollierten ACP-Testserver als Devin-Executable und wählt den ACP-Modus.
     /// Muss vor dem App-Start geschehen, damit Plugin-Aktivierung und Healthcheck dieselbe Konfiguration sehen.</summary>

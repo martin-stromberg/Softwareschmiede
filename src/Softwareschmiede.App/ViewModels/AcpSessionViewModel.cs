@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using System.Globalization;
 using System.Windows.Input;
 using Softwareschmiede.App.Services;
 using Softwareschmiede.Application.Services;
@@ -25,6 +26,8 @@ public enum AcpSessionEntryKind
     Notice,
     /// <summary>Fehler- oder Diagnoseeintrag.</summary>
     Error,
+    /// <summary>Dezenter Zeitmarken-Trenner vor der ersten sichtbaren Ausgabe einer Minute.</summary>
+    TimeMarker,
 }
 
 /// <summary>Ein für die ACP-Ansicht aufbereiteter Verlaufseintrag.</summary>
@@ -35,6 +38,14 @@ public sealed record AcpSessionEntry
 
     /// <summary>Art des Eintrags für die Template-Auswahl.</summary>
     public AcpSessionEntryKind Kind { get; init; }
+
+    /// <summary>UTC-Ereigniszeitpunkt, aus dem dieser Eintrag unmittelbar abgeleitet wurde.
+    /// Bei zusammengeführten oder fortgeschriebenen Karten ist dies der Zeitpunkt des letzten
+    /// eingearbeiteten Ereignisses.</summary>
+    public DateTimeOffset TimestampUtc { get; init; }
+
+    /// <summary>Barrierefreier Automation-Name für eigenständige Hilfseinträge wie Zeitmarken.</summary>
+    public string? AutomationName { get; init; }
 
     /// <summary>Haupttext des Eintrags.</summary>
     public string Text { get; init; } = string.Empty;
@@ -78,9 +89,13 @@ public sealed class AcpSessionViewModel : ViewModelBase, IDisposable
     private readonly Action<Action> _dispatcherInvoke;
     private readonly IWorkItemActivityRecorder? _activityRecorder;
     private readonly Guid _workItemId;
+    private readonly TimeProvider _timeProvider;
     private readonly Queue<AcpPendingInteraction> _interactionQueue = new();
     private readonly object _interactionSync = new();
     private readonly HashSet<long> _seenSequences = [];
+    private readonly HashSet<DateTimeOffset> _markedLocalMinutes = [];
+    private DateOnly? _lastTimeMarkerDate;
+    private const string FallbackToolText = "Der Agent verwendet ein Werkzeug.";
     private bool _disposed;
     private bool _sessionEnded;
     private bool _isAgentWorking;
@@ -93,13 +108,16 @@ public sealed class AcpSessionViewModel : ViewModelBase, IDisposable
     /// <param name="dispatcherInvoke">Optionaler UI-Thread-Marshaller für Tests.</param>
     /// <param name="activityRecorder">Optionaler zentraler Aktivitätsrecorder der produktiven Einbettung.</param>
     /// <param name="workItemId">ID der Aufgabe dieser Session; ohne gültige ID kann keine Aktivität aufgezeichnet werden.</param>
+    /// <param name="timeProvider">Optionaler Zeitgeber für die lokale Zeitzone der Zeitmarken-Ableitung (Tests); die Zeitpunkte selbst stammen weiterhin ausschließlich aus den Ereignissen.</param>
     public AcpSessionViewModel(IAcpSession session, Action<Action>? dispatcherInvoke = null,
-        IWorkItemActivityRecorder? activityRecorder = null, Guid workItemId = default)
+        IWorkItemActivityRecorder? activityRecorder = null, Guid workItemId = default,
+        TimeProvider? timeProvider = null)
     {
         _session = session;
         _dispatcherInvoke = DispatcherInvokeFactory.CreateNonBlocking(dispatcherInvoke);
         _activityRecorder = activityRecorder;
         _workItemId = workItemId;
+        _timeProvider = timeProvider ?? TimeProvider.System;
 
         SendPromptCommand = new AsyncRelayCommand(SendPromptAsync, () => CanSendPrompt);
         RespondToInteractionCommand = new AsyncRelayCommand<string>(RespondToInteractionAsync, optionId => PendingInteraction is not null && !string.IsNullOrWhiteSpace(optionId));
@@ -360,6 +378,11 @@ public sealed class AcpSessionViewModel : ViewModelBase, IDisposable
         if (entry is null)
             return;
 
+        // Jede sichtbare Ausgabe läuft zuerst durch dieselbe ereigniszeitpunktbasierte
+        // Zeitmarken-Ableitung — live wie hydratisiert. Die Marke wird höchstens einmal je
+        // lokaler Minuten-Belegung eingefügt und danach niemals verändert oder entfernt.
+        EnsureTimeMarker(sessionEvent);
+
         if (entry.Kind == AcpSessionEntryKind.ToolCall && !string.IsNullOrWhiteSpace(entry.ToolCallId))
         {
             var existingIndex = -1;
@@ -375,18 +398,24 @@ public sealed class AcpSessionViewModel : ViewModelBase, IDisposable
             {
                 // tool_call_update trägt typischerweise nur das Status-Delta und lässt Titel/Text weg.
                 // Ohne Zusammenführung würde der Update-Eintrag den ursprünglichen Aufruf verdrängen
-                // und Titel sowie Inhalt aus der Ansicht löschen.
+                // und Titel sowie Inhalt aus der Ansicht löschen. Die einmalige fortgeschriebene Karte
+                // wird danach verbindlich ans aktuelle Verlaufsende verschoben: So bleibt ihre Position
+                // eine reine Funktion der Ereignissequenz und bei Hydratisierung exakt reproduzierbar.
                 var existing = Entries[existingIndex];
                 var mergedTitle = entry.Title ?? existing.Title;
-                var mergedText = string.IsNullOrWhiteSpace(entry.Text) || string.Equals(entry.Text, entry.ToolCallId, StringComparison.Ordinal)
+                var mergedText = string.IsNullOrWhiteSpace(entry.Text)
+                    || string.Equals(entry.Text, entry.ToolCallId, StringComparison.Ordinal)
+                    || string.Equals(entry.Text, FallbackToolText, StringComparison.Ordinal)
                     ? existing.Text
                     : entry.Text;
-                Entries[existingIndex] = entry with
+                var merged = entry with
                 {
                     Title = mergedTitle,
                     Text = mergedText,
                     ToolLine = BuildToolLine(mergedTitle, mergedText),
                 };
+                Entries.RemoveAt(existingIndex);
+                Entries.Add(merged);
                 return;
             }
         }
@@ -395,14 +424,19 @@ public sealed class AcpSessionViewModel : ViewModelBase, IDisposable
         {
             var lastIndex = Entries.Count - 1;
             var last = Entries[lastIndex];
-            if (last.Kind == entry.Kind && entry.Sequence == last.Sequence + 1)
+            if (last.Kind == entry.Kind
+                && entry.Sequence == last.Sequence + 1
+                && GetLocalMinute(last.TimestampUtc) == GetLocalMinute(entry.TimestampUtc))
             {
                 // agent_*_chunk ist ein Transport-Stück einer Nachricht, keine eigene Chat-Antwort.
                 // Ununterbrochen aufeinanderfolgende Chunks derselben Sprecherart werden daher als
-                // eine wachsende, lesbare Karte gerendert statt als viele kleine Einzelkarten.
+                // eine wachsende, lesbare Karte gerendert statt als viele kleine Einzelkarten. Das
+                // Merging endet ausdrücklich an jeder Minutengrenze, damit die Zeitmarke der neuen
+                // Minute an ihrer chronologisch korrekten Position zwischen beiden Textteilen steht.
                 Entries[lastIndex] = last with
                 {
                     Sequence = entry.Sequence,
+                    TimestampUtc = entry.TimestampUtc,
                     Text = last.Text + entry.Text,
                 };
                 return;
@@ -410,6 +444,47 @@ public sealed class AcpSessionViewModel : ViewModelBase, IDisposable
         }
 
         Entries.Add(entry);
+    }
+
+    /// <summary>Fügt bei der ersten sichtbaren Ausgabe einer lokalen Minute genau eine unveränderliche
+    /// Zeitmarke am aktuellen Verlaufsende ein. Die Entscheidung nutzt ausschließlich den im Ereignis
+    /// mitgeführten UTC-Zeitpunkt und die konfigurierte lokale Benutzerzeitzone — niemals den Render-
+    /// oder Öffnungszeitpunkt. Bereits markierte Minuten bleiben markiert, auch wenn eine Tool-Karte
+    /// später an das Ende verschoben wird; dies ist die verbindlich akzeptierte Voraussetzung für den
+    /// dokumentierten Randfall einer verwaisten Marke.</summary>
+    private void EnsureTimeMarker(AcpSessionEvent sessionEvent)
+    {
+        var minute = GetLocalMinute(sessionEvent.TimestampUtc);
+        if (!_markedLocalMinutes.Add(minute))
+            return;
+
+        var date = DateOnly.FromDateTime(minute.DateTime);
+        var includeDate = _lastTimeMarkerDate is null || _lastTimeMarkerDate.Value != date;
+        _lastTimeMarkerDate = date;
+        var timeText = minute.ToString("HH:mm", CultureInfo.InvariantCulture);
+        Entries.Add(new AcpSessionEntry
+        {
+            Sequence = sessionEvent.Sequence,
+            Kind = AcpSessionEntryKind.TimeMarker,
+            TimestampUtc = sessionEvent.TimestampUtc,
+            Text = includeDate
+                ? minute.ToString("dd.MM.yyyy HH:mm", CultureInfo.InvariantCulture)
+                : timeText,
+            AutomationName = $"Ausgaben um {timeText}",
+        });
+    }
+
+    private DateTimeOffset GetLocalMinute(DateTimeOffset timestampUtc)
+    {
+        var local = TimeZoneInfo.ConvertTime(timestampUtc, _timeProvider.LocalTimeZone);
+        return new DateTimeOffset(
+            local.Year,
+            local.Month,
+            local.Day,
+            local.Hour,
+            local.Minute,
+            0,
+            local.Offset);
     }
 
     private static bool IsTextEntryKind(AcpSessionEntryKind kind)
@@ -445,7 +520,7 @@ public sealed class AcpSessionViewModel : ViewModelBase, IDisposable
             text = string.Join(Environment.NewLine, sessionEvent.PlanEntries.Select((entry, index) => $"{index + 1}. {entry.Content}"));
 
         if (string.IsNullOrWhiteSpace(text) && sessionEvent.Kind == AcpSessionEventKind.ToolCall)
-            text = sessionEvent.Title ?? "Der Agent verwendet ein Werkzeug.";
+            text = sessionEvent.Title ?? FallbackToolText;
 
         var statusText = TranslateStatus(sessionEvent.Status);
         var isCollapsible = kind == AcpSessionEntryKind.UserMessage && IsCollapsibleText(text);
@@ -454,6 +529,7 @@ public sealed class AcpSessionViewModel : ViewModelBase, IDisposable
         {
             Sequence = sessionEvent.Sequence,
             Kind = kind,
+            TimestampUtc = sessionEvent.TimestampUtc,
             Text = text,
             Title = sessionEvent.Title,
             Status = sessionEvent.Status,
