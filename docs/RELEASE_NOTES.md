@@ -7,6 +7,7 @@
 
 ## What's New
 
+- The Microsoft, EF Core, and ASP.NET Core package family was updated to the 11.0.1 security servicing line; application behavior, configuration, and update requirements remain unchanged.
 - Classic SCM event monitoring no longer blocks for the duration of a long-running Devin ACP turn: protocol prompts count as delivered after their technical submission, while the session keeps tracking the turn response asynchronously and remains busy for duplicate-delivery protection; if the technical agent response is rejected later or the exchange acceptance never appears after the session becomes idle again, the existing reconciliation marks the attempt as unclear after the acceptance timeout instead of silently resending it.
 
 - The project detail view now shows a dedicated **orchestration tile** whenever smart orchestration mode is active: live session status and activity, a restart-safe chronological session transcript including the orchestration agent's text output, durable FIFO intermediate prompts to the running session (never lost, never silently discarded, visibly retried on failure), the project-level orchestration prompt with strict 64 KiB UTF-8 validation, the project-level pause (suspend and resume delivery without losing held events), and a filterable audit view of the agent's tool calls (by outcome and free text across repository address, tool name, error code, batch and correlation id).
@@ -49,6 +50,7 @@
 
 ## Neuerungen
 
+- Die Microsoft-, EF-Core- und ASP.NET-Core-Paketfamilie wurde auf die Security-Servicinglinie 11.0.1 aktualisiert; Anwendungsverhalten, Konfiguration und Update-Voraussetzungen bleiben unverändert.
 - Die klassische SCM-Ereignisüberwachung blockiert jetzt nicht mehr für die Dauer eines langlaufenden Devin-ACP-Turns: Protokoll-Prompts gelten nach ihrer technischen Übertragung als zugestellt, während die Session die Turn-Antwort asynchron weiterverfolgt und zum Schutz vor Doppelzustellungen beschäftigt bleibt; wird die technische Agentenbearbeitung erst später abgelehnt oder bleibt die Exchange-Annahme nach wieder eingabebereiter Session aus, markiert der bestehende Abgleich den Versuch nach Ablauf der Annahme-Frist als unklar statt still erneut zu senden.
 
 - Die Projektdetailansicht zeigt bei aktivem smarten Orchestrierungsmodus eine eigene **Orchestrierungs-Kachel**: live Sessionzustand und Aktivität, neustartfester chronologischer Session-Verlauf inklusive Textausgaben des Orchestrierungsagenten, durable FIFO-Zwischenprompts an die laufende Session (kein Verlust, keine stille Verwerfung, sichtbare Wiederholung bei Fehlern), projektbezogener Orchestrierungs-Prompt mit harter 64-KiB-UTF-8-Validierung, projektbezogene Pause ohne Verlust vorgehaltener Ereignisse sowie filterbare Audit-Einsicht der Werkzeugaufrufe.
