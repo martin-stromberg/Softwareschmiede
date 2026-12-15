@@ -116,11 +116,21 @@ public static class WorkItemListLayout
     /// <summary>
     /// Erzeugt die Sortierdeskriptoren für den gegebenen Modus. Die Gruppen-Fallback-Flags werden
     /// aufsteigend sortiert, damit die Fallback-Gruppe ("Nicht ausgeführt"/"Ohne Repository") am
-    /// Ende erscheint. Danach wirkt die Prioritätsstaffel <c>Priority</c> aufsteigend — in den
-    /// Gruppenmodi sortiert sie innerhalb der Gruppe, im flachen Modus ist sie das führende
-    /// Kriterium (laufende CLI-Ausführung, dann klärungsbedürftige Aufgaben, dann der Rest);
-    /// <c>Titel</c> und <c>Id</c> dienen als stabile Tie-Breaker bei
-    /// Zeitstempel-Gleichstand (identisch zur Datenquelle <c>GetAktiveAufgabenAsync</c>).
+    /// Ende erscheint. In den gruppierten Modi (Repository/KI/Auftragsart) wirkt danach die
+    /// Prioritätsstaffel <c>Priority</c> aufsteigend innerhalb der Gruppe, gefolgt vom
+    /// <see cref="ActiveWorkItemPanelItem.SortTimestamp"/> absteigend.
+    /// Im flachen Datums-Modus (<see cref="WorkItemListMode.Date"/>) ist dagegen der
+    /// <see cref="ActiveWorkItemPanelItem.SortTimestamp"/> absteigend das <b>führende</b>
+    /// Sortierkriterium: „Datum" bedeutet hier die <b>letzte fachliche Chat-Aktivität</b> der
+    /// Aufgabe — also der Zeitpunkt der letzten bestätigten, anwendungsvermittelten
+    /// Prompt-Übergabe an die Agentensitzung (Fallback für Aufgaben ohne jede bisherige
+    /// Aktivität: Erstellungszeitpunkt). Als Aktivität zählen ausschließlich
+    /// anwendungsvermittelte Prompt-Übergaben; <b>direkte Tastatur-/Paste-Eingaben im
+    /// Konsolen-Terminal zählen nicht</b> als Aktivität, ebenso wenig Antwortausgaben,
+    /// Heartbeats oder reine Statuswechsel (läuft/wartet). Die Prioritätsstaffel wirkt im
+    /// Datums-Modus erst als zweites Kriterium innerhalb gleicher bzw. auf
+    /// Persistenzgenauigkeit (1 ms) gleicher Zeitstempel; <c>Title</c> und <c>Id</c> dienen als
+    /// stabile, deterministische Tie-Breaker bei Zeitstempel-Gleichstand.
     /// </summary>
     /// <param name="mode">Der anzuzeigende Modus.</param>
     /// <returns>Die anzuwendenden Sortierdeskriptoren.</returns>
@@ -155,8 +165,8 @@ public static class WorkItemListLayout
             ],
             _ =>
             [
-                new SortDescription(nameof(ActiveWorkItemPanelItem.Priority), ListSortDirection.Ascending),
                 new SortDescription(nameof(ActiveWorkItemPanelItem.SortTimestamp), ListSortDirection.Descending),
+                new SortDescription(nameof(ActiveWorkItemPanelItem.Priority), ListSortDirection.Ascending),
                 new SortDescription(nameof(ActiveWorkItemPanelItem.Title), ListSortDirection.Ascending),
                 new SortDescription(nameof(ActiveWorkItemPanelItem.Id), ListSortDirection.Ascending),
             ]

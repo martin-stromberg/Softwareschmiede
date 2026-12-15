@@ -25,5 +25,5 @@ Hinweis: Dieser Lauf wurde als einzelner delegierter Agent ohne weitere Unterage
 | [x] | 12 | Dokumentation erstellen | `docs/help/` |
 | [x] | 12b | README aktualisieren | `README.md` |
 | [x] | 12c | Release Notes aktualisieren | `docs/RELEASE_NOTES.md` |
-| [ ] | – | Feature-Verzeichnis löschen | – |
-| [ ] | – | Commit durchführen | – |
+| [x] | – | Feature-Verzeichnis löschen | – |
+| [x] | – | Commit durchführen | – |

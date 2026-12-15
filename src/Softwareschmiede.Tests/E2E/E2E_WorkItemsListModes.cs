@@ -18,7 +18,11 @@ namespace Softwareschmiede.Tests.E2E;
 /// in Seitenleiste und Dashboard inkl. Fallback-Gruppen, Persistenz beider
 /// AppEinstellung-Schlüssel und Wiederherstellung nach App-Neustart. Ergänzt um die
 /// Clipping-/Sichtbarkeits-Abnahme des OpenTodos-Buttons (Issue 516) und die
-/// Sichtbarkeit der Liste bei ein-/ausgeklappter Seitenleiste.
+/// Sichtbarkeit der Liste bei ein-/ausgeklappter Seitenleiste. Ergänzt um die
+/// zeitstempelgeführte Aktivitätssortierung des Datums-Modus (Issue 560, Schritt 4):
+/// sichtbare Reihenfolge nach letzter fachlicher Chat-Aktivität, Stabilität bei
+/// Statuswechsel läuft/wartet und CLI-Prozessende sowie Sprung an die Spitze nur bei
+/// neuem fachlichem Prompt.
 /// </summary>
 public partial class End2EndTest
 {
@@ -56,6 +60,9 @@ public partial class End2EndTest
         Guid workItemWithRepoId;
         Guid workItemWithoutRepoId;
         Guid repoId;
+        // Aktivitäts-Zeitlinien-Basis außerhalb des using-Scopes: Die Stabilitäts-/Sprung-Prüfung
+        // weiter unten stellt den Ausgangszustand relativ zu dieser Basis wieder her.
+        var aktivitaetsBasis = DateTimeOffset.UtcNow;
         await using (var db = OpenTestDbContext())
         {
             var project = await db.Projects.SingleAsync(p => p.Name == projectName);
@@ -71,6 +78,13 @@ public partial class End2EndTest
             db.GitRepositories.Add(repo);
             repoId = repo.Id;
 
+            // Aktivitäts-Zeitlinie für die zeitstempelgeführte flache Sortierung (Issue 560,
+            // Schritt 4): Alle Werte liegen sekundenweit auseinander, damit die erwartete
+            // Reihenfolge auch auf Persistenzgenauigkeit (1 ms) eindeutig ist. Die Zeitstempel
+            // sind bewusst gegen die Prioritätsstaffel gedreht: Die laufende Repo-Aufgabe trägt
+            // die älteste Aktivität (sortiert in der flachen Liste ans Ende), die bereite
+            // Aufgabe „Bereit-…-0" die zweitneueste — der sichtbare Beweis, dass im
+            // Datums-Modus der Aktivitätszeitstempel vor der Priorität führt.
             var workItemWithRepo = await db.WorkItems.SingleAsync(a => a.Title == titleWithRepo);
             workItemWithRepo.Status = WorkItemStatus.Started;
             workItemWithRepo.ExecutionStatus = WorkItemExecutionStatus.Active;
@@ -80,12 +94,16 @@ public partial class End2EndTest
             workItemWithRepo.LastHeartbeatUtc = DateTimeOffset.UtcNow.AddHours(1);
             workItemWithRepo.AiPluginPrefix = "Softwareschmiede.KiSimulator";
             workItemWithRepo.GitRepositoryId = repo.Id;
+            workItemWithRepo.LastActivityUtc = aktivitaetsBasis.AddSeconds(-300);
             workItemWithRepoId = workItemWithRepo.Id;
 
             var workItemWithoutRepo = await db.WorkItems.SingleAsync(a => a.Title == titleWithoutRepo);
             workItemWithoutRepo.Status = WorkItemStatus.Started;
             workItemWithoutRepo.ExecutionStatus = WorkItemExecutionStatus.Active;
             workItemWithoutRepo.Kind = WorkItemKind.Alert;
+            // Klärungsbedürftig, aber nur mittlere Aktivität: sortiert zwischen Lauf-00 und Lauf-01,
+            // statt als Klärungsfall weit vorne — Priorität wirkt nur bei Zeitstempel-Gleichstand.
+            workItemWithoutRepo.LastActivityUtc = aktivitaetsBasis.AddSeconds(-15);
             workItemWithoutRepoId = workItemWithoutRepo.Id;
 
             // Prioritätsstaffel (Running → NeedsClarification → Other) und die Aufhebung
@@ -112,7 +130,9 @@ public partial class End2EndTest
                     ExecutionStatus = WorkItemExecutionStatus.Active,
                     ActiveRunId = Guid.NewGuid().ToString("D"),
                     LastHeartbeatUtc = DateTimeOffset.UtcNow.AddHours(1),
-                    CreatedAt = DateTimeOffset.UtcNow.AddSeconds(-i)
+                    CreatedAt = DateTimeOffset.UtcNow.AddSeconds(-i),
+                    // Lauf-00 trägt die neueste Lauf-Aktivität (T-10s), Lauf-20 die älteste (T-210s).
+                    LastActivityUtc = aktivitaetsBasis.AddSeconds(-(i + 1) * 10)
                 });
             }
             for (var i = 0; i < otherTitles.Length; i++)
@@ -124,7 +144,10 @@ public partial class End2EndTest
                     ProjectId = project.Id,
                     Status = WorkItemStatus.Started,
                     ExecutionStatus = WorkItemExecutionStatus.NotStarted,
-                    CreatedAt = DateTimeOffset.UtcNow
+                    // Bereit-Aufgaben ohne jede Aktivität: Der dokumentierte Fallback ist der
+                    // Erstellungszeitpunkt — Bereit-0 (T-5s) sortiert damit vor allen Läufen,
+                    // Bereit-1 (T-250s) dahinter.
+                    CreatedAt = aktivitaetsBasis.AddSeconds(i == 0 ? -5 : -250)
                 });
             }
 
@@ -207,27 +230,96 @@ public partial class End2EndTest
             Thread.Sleep(200);
         Assert.Empty(menu.GetWorkItemsGroupsNames());
 
-        // Flache Liste: 25 Kacheln übersteigen die ehemalige 20er-Kappung sichtbar;
-        // die Prioritätsstaffel ordnet Running (Repo-Aufgabe + 21 Läufe) → NeedsClarification
-        // (freie Aufgabe mit ungeklärtem SCM-Ereignis) → Other (bereite Aufgaben).
-        var flatOrder = WaitForTileCount(menu.GetActiveWorkItemTitlesInOrder,
-            runningTitles.Length + 1 + 1 + otherTitles.Length);
-        var laufendeTitel = runningTitles.Append(titleWithRepo).ToHashSet();
-        Assert.Equal(laufendeTitel, flatOrder.Take(laufendeTitel.Count).ToHashSet());
-        Assert.Equal(titleWithoutRepo, flatOrder[laufendeTitel.Count]);
-        Assert.Equal(otherTitles.ToHashSet(), flatOrder.Skip(laufendeTitel.Count + 1).ToHashSet());
+        // Flache Liste (Datums-Modus, Issue 560 Schritt 4): 25 Kacheln übersteigen die
+        // ehemalige 20er-Kappung sichtbar; die sichtbare Reihenfolge folgt allein dem
+        // Aktivitätszeitstempel absteigend — die Prioritätsstaffel wirkt nur noch bei
+        // Zeitstempel-Gleichstand. Erwartete exakte Ordnung aus der geseedeten Zeitlinie:
+        // Bereit-0 (T-5s) → Lauf-00 (T-10s) → freie Aufgabe (T-15s) → Lauf-01 (T-20s) →
+        // Lauf-02..Lauf-20 (T-30s..T-210s) → Bereit-1 (T-250s) → Repo-Aufgabe (T-300s).
+        var erwarteteFlachOrder = new[] { otherTitles[0], runningTitles[0], titleWithoutRepo }
+            .Concat(runningTitles.Skip(1))
+            .Append(otherTitles[1])
+            .Append(titleWithRepo)
+            .ToArray();
+        var flatOrder = WaitForFlatOrder(menu.GetActiveWorkItemTitlesInOrder,
+            erwarteteFlachOrder,
+            "zeitstempelgeführte Anfangsordnung");
+        Assert.Equal(erwarteteFlachOrder, flatOrder);
 
         // Kein Badge bei unbestimmbarer Auftragsart: die Lauf-Aufgaben werden ohne Kind
         // geseedet (WorkItemKind.Unspecified → KindSymbol = null → Badge ausgeblendet).
         Assert.False(menu.HasActiveTaskKindSymbol(runningTitles[0]));
 
         // Fußzeilen-Zähler ohne frühere Kappung: 22 laufende Automatisierungen.
-        menu.WaitForAutoShutdownRunningCountText($"{laufendeTitel.Count} laufende Automatisierung(en)", Long);
+        menu.WaitForAutoShutdownRunningCountText("22 laufende Automatisierung(en)", Long);
         CaptureEvidence(mainWindow, "02-seitenleiste-flach-staffel-zaehler.png");
 
+        // Statuswechsel-/Prozessende-Stabilität (Issue 560 Schritt 4, Akzeptanz 2+3):
+        // Status flippen (Started↔Waiting), einen CLI-Prozess beenden (Laufdaten zurückgesetzt,
+        // LastCliStartUtc technisch verändert) und einem anderen Lauf einen brandneuen
+        // CLI-Startzeitpunkt verpassen — nichts davon ist fachliche Aktivität, die sichtbare
+        // Reihenfolge muss exakt erhalten bleiben (kein Fallback-Sprung auf das Erstellungsdatum).
+        var laufTitelFuerStart = runningTitles[5];
+        await using (var db = OpenTestDbContext())
+        {
+            var frei = await db.WorkItems.SingleAsync(a => a.Title == titleWithoutRepo);
+            frei.Status = WorkItemStatus.Waiting;
+            var laufFlip = await db.WorkItems.SingleAsync(a => a.Title == runningTitles[3]);
+            laufFlip.Status = WorkItemStatus.Waiting;
+            var repoAufgabe = await db.WorkItems.SingleAsync(a => a.Title == titleWithRepo);
+            repoAufgabe.ExecutionStatus = WorkItemExecutionStatus.NotStarted;
+            repoAufgabe.ActiveRunId = null;
+            repoAufgabe.LastHeartbeatUtc = null;
+            repoAufgabe.LastCliStartUtc = null;
+            var laufNeustart = await db.WorkItems.SingleAsync(a => a.Title == laufTitelFuerStart);
+            laufNeustart.LastCliStartUtc = DateTimeOffset.UtcNow;
+            await db.SaveChangesAsync();
+        }
+
+        var stabilOrder = WaitForFlatOrder(menu.GetActiveWorkItemTitlesInOrder,
+            erwarteteFlachOrder,
+            "unveränderte Ordnung nach Statuswechsel und Prozessende");
+        Assert.Equal(erwarteteFlachOrder, stabilOrder);
+        CaptureEvidence(mainWindow, "08-flach-statuswechsel-stabil.png");
+
+        // Neue fachliche Aktivität (simulierte bestätigte Prompt-Übergabe an die beendete
+        // Repo-Aufgabe, bis dahin letzte Position): Nur sie springt an die Spitze —
+        // Antwortausgaben/Statussignale aller anderen Aufgaben verändern nichts (Akzeptanz 4).
+        await using (var db = OpenTestDbContext())
+        {
+            var repoAufgabe = await db.WorkItems.SingleAsync(a => a.Title == titleWithRepo);
+            repoAufgabe.LastActivityUtc = DateTimeOffset.UtcNow.AddSeconds(1);
+            await db.SaveChangesAsync();
+        }
+
+        var nachPromptOrder = WaitForFlatOrder(menu.GetActiveWorkItemTitlesInOrder,
+            erwarteteFlachOrder.Skip(erwarteteFlachOrder.Length - 1).Concat(erwarteteFlachOrder.Take(erwarteteFlachOrder.Length - 1)).ToArray(),
+            "Prompt-Sprung der Repo-Aufgabe an die Spitze");
+        Assert.Equal(titleWithRepo, nachPromptOrder[0]);
+        Assert.Equal(otherTitles[0], nachPromptOrder[1]);
+
+        // Screenshot-Nachweis der sichtbaren Reihenfolge: an den Listenanfang scrollen —
+        // die zuvor letzte Repo-Aufgabe muss nach dem neuen fachlichen Prompt sichtbar
+        // an der Spitze liegen, gefolgt von der bereiten Aufgabe ohne jede Aktivität.
+        var flacheListe = mainWindow.FindFirstDescendant(cf => cf.ByAutomationId("ActiveWorkItemsListMenu"))!;
+        var listenScroll = FindAncestorScrollViewer(
+            flacheListe.FindFirstDescendant(cf => cf.ByName($"WorkItemNavigate:{titleWithRepo}"))!);
+        listenScroll?.Patterns.Scroll.Pattern.SetScrollPercent(ScrollPatternConstants.NoScroll, 0);
+        Thread.Sleep(400);
+        CaptureEvidence(mainWindow, "09-flach-prompt-sprung-spitze.png");
+
+        // Ausgangszustand wiederherstellen: die Aktivität der Repo-Aufgabe zurück auf den
+        // ursprünglichen Wert, damit die nachfolgenden gruppierten/Neustart-Prüfungen auf
+        // derselben Datenlage aufsetzen.
+        await using (var db = OpenTestDbContext())
+        {
+            var repoAufgabe = await db.WorkItems.SingleAsync(a => a.Title == titleWithRepo);
+            repoAufgabe.LastActivityUtc = aktivitaetsBasis.AddSeconds(-300);
+            await db.SaveChangesAsync();
+        }
+
         // Clipping-Nachweis an der breitesten Label-Variante („2 Todos"): die freie Aufgabe
-        // liegt in der flachen Liste an Position ~23 von 25 — unterhalb des Viewports —
-        // und wird daher vorab ans Listenende gescrollt.
+        // wird vorab in den sichtbaren Bereich der Liste gescrollt.
         var menuList = mainWindow.FindFirstDescendant(cf => cf.ByAutomationId("ActiveWorkItemsListMenu"))!;
         ScrollWorkItemIntoView(menuList, titleWithoutRepo);
         var todosButtonFrei = menu.GetOpenTodosButton(titleWithoutRepo);
@@ -561,6 +653,29 @@ public partial class End2EndTest
 
         throw new TimeoutException(
             $"Persistierter Gruppen-Zugeklappt-Stand '{settingsKey}' erreichte nicht innerhalb von {Medium.TotalSeconds}s den erwarteten Stand ({mode}: [{string.Join(", ", zuletzt)}]).");
+    }
+
+    /// <summary>Pollt die sichtbare flache Kachelreihenfolge, bis sie exakt der erwarteten
+    /// Ordnung entspricht (der 5-s-Refresh der Aufgabenliste übernimmt DB-Änderungen zeitversetzt),
+    /// und gibt den dann stabilen Stand zurück.</summary>
+    /// <param name="reader">Der Titelleser der flachen Liste.</param>
+    /// <param name="erwartet">Die erwartete exakte Reihenfolge der Kacheltitel.</param>
+    /// <param name="beschreibung">Kurzbeschreibung des erwarteten Zustands für die Fehlermeldung.</param>
+    /// <exception cref="TimeoutException">Die erwartete Ordnung wurde nicht rechtzeitig sichtbar.</exception>
+    private static string[] WaitForFlatOrder(Func<string[]> reader, string[] erwartet, string beschreibung)
+    {
+        var deadline = DateTime.UtcNow + Long;
+        string[]? zuletzt = null;
+        while (DateTime.UtcNow < deadline)
+        {
+            zuletzt = reader();
+            if (zuletzt.SequenceEqual(erwartet))
+                return zuletzt;
+            Thread.Sleep(300);
+        }
+
+        throw new TimeoutException(
+            $"Die flache Aufgabenliste erreichte nicht rechtzeitig die erwartete Ordnung ({beschreibung}). Erwartet: {string.Join(" | ", erwartet)} — Gesehen: {string.Join(" | ", zuletzt ?? [])}");
     }
 
     /// <summary>Wartet, bis der Titelleser genau <paramref name="expected"/> Kacheltitel

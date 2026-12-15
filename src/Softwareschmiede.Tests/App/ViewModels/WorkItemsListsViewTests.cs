@@ -8,15 +8,17 @@ namespace Softwareschmiede.Tests.App.ViewModels;
 /// <summary>Tests für die Sort-/Gruppierungsdeskriptoren von AufgabenListenAnsicht.</summary>
 public sealed class WorkItemsListsViewTests
 {
-    /// <summary>Konfiguriere im Modus Datum führt die Prioritätsstaffel, dann SortierZeitpunkt absteigend, ohne Gruppierung.</summary>
+    /// <summary>Konfiguriere im Modus Datum führt der SortierZeitpunkt absteigend (letzte fachliche Chat-Aktivität), die Prioritätsstaffel wirkt erst als zweites Kriterium bei Zeitstempel-Gleichstand, ohne Gruppierung.</summary>
     [Fact]
     public void Configure_ShouldApplyGroupingAndSorting_WhenModeIsDate()
     {
         var sort = WorkItemListLayout.CreateSortDescriptors(WorkItemListMode.Date);
         var grouping = WorkItemListLayout.CreateGroupDescriptor(WorkItemListMode.Date);
 
-        sort[0].Should().Be(new SortDescription(nameof(ActiveWorkItemPanelItem.Priority), ListSortDirection.Ascending));
-        sort[1].Should().Be(new SortDescription(nameof(ActiveWorkItemPanelItem.SortTimestamp), ListSortDirection.Descending));
+        sort[0].Should().Be(new SortDescription(nameof(ActiveWorkItemPanelItem.SortTimestamp), ListSortDirection.Descending));
+        sort[1].Should().Be(new SortDescription(nameof(ActiveWorkItemPanelItem.Priority), ListSortDirection.Ascending));
+        sort[2].Should().Be(new SortDescription(nameof(ActiveWorkItemPanelItem.Title), ListSortDirection.Ascending));
+        sort[3].Should().Be(new SortDescription(nameof(ActiveWorkItemPanelItem.Id), ListSortDirection.Ascending));
         grouping.Should().BeNull();
     }
 
@@ -81,8 +83,11 @@ public sealed class WorkItemsListsViewTests
         groups.Should().Equal("alpha-repo", "zeta-repo", WorkItemListLayout.WithoutRepository);
     }
 
-    /// <summary>Die Prioritätsstaffel ordnet flach und innerhalb einer Gruppe:
-    /// laufende Ausführung, dann klärungsbedürftig, dann der Rest; der Zeit-Tie-Breaker bleibt intakt.</summary>
+    /// <summary>Im gruppierten Modus ordnet die Prioritätsstaffel innerhalb der Gruppe weiterhin führend
+    /// (laufende Ausführung, dann klärungsbedürftig, dann der Rest). Im flachen Datums-Modus dagegen führt
+    /// der Aktivitätszeitstempel: Ein reiner Prioritäts-/Statuswechsel (läuft/wartet) verändert die zeitliche
+    /// Position nicht — die Reihenfolge folgt allein dem SortierZeitpunkt, die Priorität wirkt nur noch
+    /// bei gleichem Zeitstempel als Tie-Breaker.</summary>
     [Fact]
     public void Configure_ShouldOrderByPriorityWithinGroup_AndFlat()
     {
@@ -103,10 +108,12 @@ public sealed class WorkItemsListsViewTests
             Item("Laufend", ActiveWorkItemPriority.Running, "repo", now.AddHours(-4))
         };
 
+        // Flacher Datums-Modus: Der Aktivitätszeitstempel führt — trotz höherer Priorität bleibt
+        // "Laufend" (ältester Zeitstempel) hinten; Statuswechsel löst keine Umsortierung aus.
         var flat = new System.Windows.Data.ListCollectionView(items);
         WorkItemListLayout.Configure(flat, WorkItemListMode.Date);
         flat.Cast<ActiveWorkItemPanelItem>().Select(i => i.Title).Should().Equal(
-            "Laufend", "Klärungsbedürftig", "Rest neu", "Rest alt");
+            "Rest neu", "Klärungsbedürftig", "Rest alt", "Laufend");
 
         var grouped = new System.Windows.Data.ListCollectionView(items);
         WorkItemListLayout.Configure(grouped, WorkItemListMode.Repository);
@@ -131,6 +138,31 @@ public sealed class WorkItemsListsViewTests
 
         var title = view.Cast<ActiveWorkItemPanelItem>().Select(i => i.Title).ToArray();
         title.Should().Equal("Neu", "Mitte", "Alt");
+    }
+
+    /// <summary>Bei gleichem Aktivitätszeitstempel ist die Reihenfolge im flachen Datums-Modus
+    /// deterministisch stabil: erst Priorität aufsteigend, dann Titel aufsteigend, dann Id aufsteigend.</summary>
+    [Fact]
+    public void Configure_ShouldTieBreakDeterministically_WhenTimestampIsEqual_InDateMode()
+    {
+        var same = DateTimeOffset.UtcNow;
+        var idLow = new Guid("00000000-0000-0000-0000-000000000001");
+        var idHigh = new Guid("00000000-0000-0000-0000-000000000002");
+        var items = new List<ActiveWorkItemPanelItem>
+        {
+            new() { Id = idHigh, Title = "B Rest", Priority = ActiveWorkItemPriority.Other, SortTimestamp = same },
+            new() { Id = Guid.NewGuid(), Title = "Z Klärung", Priority = ActiveWorkItemPriority.NeedsClarification, SortTimestamp = same },
+            new() { Id = idLow, Title = "A Rest", Priority = ActiveWorkItemPriority.Other, SortTimestamp = same },
+            new() { Id = Guid.NewGuid(), Title = "Laufend", Priority = ActiveWorkItemPriority.Running, SortTimestamp = same }
+        };
+        var view = new System.Windows.Data.ListCollectionView(items);
+
+        WorkItemListLayout.Configure(view, WorkItemListMode.Date);
+
+        // Gleicher Zeitstempel für alle: Running vor NeedsClarification vor Other; innerhalb Other
+        // Titel aufsteigend ("A Rest" vor "B Rest") — die Id ist nur noch letzter Tie-Breaker.
+        view.Cast<ActiveWorkItemPanelItem>().Select(i => i.Title).Should().Equal(
+            "Laufend", "Z Klärung", "A Rest", "B Rest");
     }
 
     /// <summary>Das Symbol-Mapping liefert je sichtbarer Auftragsart den dokumentierten Glyph.</summary>
