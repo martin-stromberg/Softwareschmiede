@@ -1134,7 +1134,8 @@ public sealed class WorkItemService : IActiveWorkItemsService
     /// (<see cref="WorkItem.ExecutionStatus"/> = Aktiv, neue <see cref="WorkItem.ActiveRunId"/>,
     /// <see cref="WorkItem.LastHeartbeatUtc"/>, <see cref="WorkItem.RunStatus"/>); bei bereits vorhandenem Lauf
     /// wird nur der Heartbeat aufgefrischt (und optional der Substatus). Ein bekannter echter
-    /// <see cref="WorkItem.LastCliStartUtc"/>-Wert bleibt erhalten (Sortierstabilität der Aufgabenliste).
+    /// <see cref="WorkItem.LastCliStartUtc"/>-Wert bleibt erhalten (reiner Diagnosewert; die fachliche
+    /// Sortierung der Aufgabenliste folgt ausschließlich <c>LastActivityUtc</c> und ist davon unberührt).
     /// Aufgaben in terminalem Status (<see cref="WorkItemStatus.Completed"/>/<see cref="WorkItemStatus.Archived"/>)
     /// werden ohne Änderung übersprungen, damit der periodische Abgleich keine Warnungsflut erzeugt.
     /// Wird von <c>CliProcessManager</c> aus den Selbstheilungspfaden (CliRunActive, RuntimeStatusChanged,
@@ -1230,9 +1231,10 @@ public sealed class WorkItemService : IActiveWorkItemsService
         return ageMinutes;
     }
 
-    /// <summary>Gibt alle aktiven Aufgaben (Status Gestartet oder Wartend) zurück, sortiert nach letztem CLI-Start. Gemeinsame, unbegrenzte Quelle für Anzeige und Zählung — kein Mengenlimit, damit Anzeige- und Zählmenge nicht divergieren.</summary>
+    /// <summary>Gibt alle aktiven Aufgaben (Status Gestartet oder Wartend) zurück, sortiert nach letzter fachlicher Chat-Aktivität. Gemeinsame, unbegrenzte Quelle für Anzeige und Zählung — kein Mengenlimit, damit Anzeige- und Zählmenge nicht divergieren.
+    /// „Aktivität" bedeutet ausschließlich den Zeitpunkt der letzten bestätigten, anwendungsvermittelten Prompt-Übergabe an die Agentensitzung (<c>LastActivityUtc</c>); direkte Tastatur-/Paste-Eingaben im Konsolen-Terminal zählen nicht als Aktivität, ebenso wenig Antwortausgaben, Heartbeats oder Statuswechsel. Fallback für Aufgaben ohne jede bisherige Aktivität: <c>CreatedAt</c> (konsistent zum Migrations-Backfill). <c>LastCliStartUtc</c> ist keine Sortierquelle mehr und bleibt nur technischer Diagnosewert.</summary>
     /// <param name="ct">Token zum Abbrechen der Operation.</param>
-    /// <returns>Alle aktiven Aufgaben, absteigend nach letztem CLI-Start sortiert (unbegrenzt).</returns>
+    /// <returns>Alle aktiven Aufgaben, absteigend nach letzter fachlicher Chat-Aktivität sortiert (unbegrenzt).</returns>
     public async Task<List<WorkItem>> GetActiveWorkItemsAsync(CancellationToken ct = default)
     {
         return await _db.WorkItems
@@ -1240,7 +1242,7 @@ public sealed class WorkItemService : IActiveWorkItemsService
             .Include(a => a.Project)
             .Include(a => a.GitRepository)
             .Where(IsActiveOrWaitingPredicate)
-            .OrderByDescending(a => a.LastCliStartUtc ?? a.CreatedAt)
+            .OrderByDescending(a => a.LastActivityUtc ?? a.CreatedAt)
             .ThenBy(a => a.Title)
             .ThenBy(a => a.Id)
             .ToListAsync(ct);
