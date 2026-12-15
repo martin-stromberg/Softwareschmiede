@@ -35,6 +35,37 @@
             <Setter Property="BorderBrush" Value="{DynamicResource BorderBrush}" />
         </Style>
 
+        <!-- Zeitmarken sind bewusst keine Karten: zwei hauchdünne Trennlinien und ein kleiner
+             sekundärer Text geben zeitliche Orientierung, ohne den eigentlichen Verlauf visuell
+             zu überlagern. Die Farben kommen ausschließlich aus den theme-gepflegten zentralen
+             Border-/SecondaryText-Ressourcen. -->
+        <DataTemplate x:Key="TimeMarkerEntryTemplate">
+            <Grid Margin="0,1,0,7">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+                <Border Height="1"
+                        VerticalAlignment="Center"
+                        Background="{DynamicResource BorderBrush}"
+                        Opacity="0.45" />
+                <TextBlock Grid.Column="1"
+                           Text="{Binding Text}"
+                           AutomationProperties.AutomationId="AcpTimeMarker"
+                           AutomationProperties.Name="{Binding AutomationName}"
+                           Margin="8,0"
+                           FontSize="10"
+                           Opacity="0.86"
+                           Foreground="{DynamicResource SecondaryTextBrush}" />
+                <Border Grid.Column="2"
+                        Height="1"
+                        VerticalAlignment="Center"
+                        Background="{DynamicResource BorderBrush}"
+                        Opacity="0.45" />
+            </Grid>
+        </DataTemplate>
+
         <DataTemplate x:Key="AgentMessageEntryTemplate">
             <Grid Margin="0,0,0,4">
                 <Grid.ColumnDefinitions>

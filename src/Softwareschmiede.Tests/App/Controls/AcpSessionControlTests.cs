@@ -1,6 +1,10 @@
+using System.Windows;
+using System.Windows.Controls;
 using System.Windows.Input;
 using FluentAssertions;
 using Softwareschmiede.App.Controls;
+using Softwareschmiede.App.ViewModels;
+using static Softwareschmiede.Tests.Helpers.WpfUnitTestHelpers;
 
 namespace Softwareschmiede.Tests.App.Controls;
 
@@ -113,6 +117,39 @@ public sealed class AcpSessionControlTests
         CountOccurrences(glyphSection, "Foreground").Should().Be(
             CountOccurrences(glyphSection, "Foreground\" Value=\"{DynamicResource "),
             "jede Foreground-Setzung des Statusglyphs muss eine DynamicResource verwenden — feste Farben sind unzulässig");
+    }
+
+    /// <summary>Das Zeitmarken-Template ist ein eigener dezenter Trenner mit gebundenem
+    /// Automation-Namen und ausschließlich theme-gepflegten Ressourcen.</summary>
+    [Fact]
+    public void Xaml_TimeMarkerTemplate_IsSubtleThemeAwareSeparator()
+    {
+        var xaml = ReadControlXaml();
+
+        xaml.Should().Contain("<DataTemplate x:Key=\"TimeMarkerEntryTemplate\">");
+        xaml.Should().Contain("AutomationProperties.AutomationId=\"AcpTimeMarker\"");
+        xaml.Should().Contain("AutomationProperties.Name=\"{Binding AutomationName}\"");
+        xaml.Should().Contain("Foreground=\"{DynamicResource SecondaryTextBrush}\"");
+        xaml.Should().Contain("Background=\"{DynamicResource BorderBrush}\"");
+    }
+
+    /// <summary>Der Template-Selector bildet den neuen Eintragstyp auf das eigene Template ab.</summary>
+    [Fact]
+    public void TemplateSelector_TimeMarker_SelectsDedicatedTemplate()
+    {
+        RunOnSta(() =>
+        {
+            var container = new ContentControl();
+            var expected = new DataTemplate();
+            container.Resources.Add("TimeMarkerEntryTemplate", expected);
+            var selector = new AcpSessionEntryTemplateSelector();
+
+            var selected = selector.SelectTemplate(
+                new AcpSessionEntry { Kind = AcpSessionEntryKind.TimeMarker },
+                container);
+
+            selected.Should().BeSameAs(expected);
+        });
     }
 
     private static int CountOccurrences(string text, string token)

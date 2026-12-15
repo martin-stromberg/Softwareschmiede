@@ -959,7 +959,7 @@ Session-Vertrag einer als ACP-Server gehosteten KI-CLI; erbt von der modusunabh�
 || `SessionUpdate` (Event) | Feuert pro neu normalisiertem `AcpSessionEvent` |
 || `InteractionRequested` (Event) | Feuert bei neu eingegangener Interaktionsanfrage |
 
-`AcpSessionEvent` trägt `Sequence`, `Kind` (`AgentMessage`, `Thought`, `UserMessage`, `ToolCall`, `Plan`, `Notice`, `Error`), `Text`, `Title`, `Status`, `ToolCallId` und `PlanEntries`.
+`AcpSessionEvent` trägt `Sequence`, `Kind` (`AgentMessage`, `Thought`, `UserMessage`, `ToolCall`, `Plan`, `Notice`, `Error`), `TimestampUtc`, `Text`, `Title`, `Status`, `ToolCallId` und `PlanEntries`. `TimestampUtc` ist der fachliche UTC-Ereigniszeitpunkt und dient der UI u. a. zur lokalen, hydratisierungsstabilen Ableitung sparsamer Zeitmarken.
 
 ### `IAcpSessionFactory` / `AcpSessionService`
 

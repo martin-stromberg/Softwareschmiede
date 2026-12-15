@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using FluentAssertions;
+using Microsoft.Extensions.Time.Testing;
 using Softwareschmiede.App.ViewModels;
 using Softwareschmiede.Infrastructure;
 using Softwareschmiede.Infrastructure.Acp;
@@ -109,12 +110,13 @@ public sealed class AcpSessionViewModelTests
         using var connection = new AcpJsonRpcConnection(input, output, leaveOpen: true);
         using var session = CreateSession(connection);
         await session.SendPromptAsync("Verlauf", TestContext.Current.CancellationToken).TurnCompletion;
-        var expectedCount = session.EventLog.Count(e => e.Kind != AcpSessionEventKind.ToolCall || e.Status == "completed");
+        var expectedOutputCount = session.EventLog.Count(e => e.Kind != AcpSessionEventKind.ToolCall || e.Status == "completed");
 
         using var reattached = new AcpSessionViewModel(session, action => action());
         reattached.Entries.Should().Contain(e => e.Text == "Fake-Antwort");
         reattached.Entries.Should().Contain(e => e.Kind == AcpSessionEntryKind.Plan);
-        reattached.Entries.Count.Should().Be(expectedCount);
+        reattached.Entries.Count(e => e.Kind != AcpSessionEntryKind.TimeMarker).Should().Be(expectedOutputCount,
+            "Zeitmarken sind zusätzliche reine Anzeigeeinträge und dürfen die Hydratisierung der fachlichen Ausgaben nicht verdrängen");
     }
 
     /// <summary>Dispose meldet das ViewModel vollständig von der langlebigen Session ab; spätere
@@ -375,6 +377,268 @@ public sealed class AcpSessionViewModelTests
         agentEntries[0].Text.Should().Be("Hallo zusammen");
     }
 
+    /// <summary>Vor der ersten sichtbaren Ausgabe jeder neuen lokalen Minute steht genau eine
+    /// Zeitmarke; weitere sichtbare Ereignisse aller Verlaufsarten derselben Minute erzeugen keine weitere.</summary>
+    [Fact]
+    public void TimeMarkers_FirstVisibleOutputPerMinute_ExactlyOnceBeforeAllEntryKinds()
+    {
+        var timeProvider = CreateUtcTimeProvider();
+        var firstMinute = new DateTimeOffset(2026, 3, 12, 10, 0, 0, TimeSpan.Zero);
+        using var session = new ReplayableFakeAcpSession(
+        [
+            new AcpSessionEvent { Sequence = 1, Kind = AcpSessionEventKind.UserMessage, TimestampUtc = firstMinute, Text = "Prompt" },
+            new AcpSessionEvent { Sequence = 2, Kind = AcpSessionEventKind.AgentMessage, TimestampUtc = firstMinute.AddSeconds(20), Text = "Antwort" },
+            new AcpSessionEvent { Sequence = 3, Kind = AcpSessionEventKind.Thought, TimestampUtc = firstMinute.AddSeconds(30), Text = "Gedanke" },
+            new AcpSessionEvent { Sequence = 4, Kind = AcpSessionEventKind.Plan, TimestampUtc = firstMinute.AddSeconds(35), Text = "Planzeile" },
+            new AcpSessionEvent { Sequence = 5, Kind = AcpSessionEventKind.Notice, TimestampUtc = firstMinute.AddSeconds(40), Text = "Hinweis" },
+            new AcpSessionEvent { Sequence = 6, Kind = AcpSessionEventKind.Error, TimestampUtc = firstMinute.AddSeconds(45), Text = "Fehler" },
+            new AcpSessionEvent { Sequence = 7, Kind = AcpSessionEventKind.AgentMessage, TimestampUtc = firstMinute.AddMinutes(1), Text = "Nächste Minute" },
+        ]);
+        using var viewModel = new AcpSessionViewModel(session, action => action(), timeProvider: timeProvider);
+
+        viewModel.Entries.Select(e => e.Kind).Should().Equal(
+            AcpSessionEntryKind.TimeMarker,
+            AcpSessionEntryKind.UserMessage,
+            AcpSessionEntryKind.AgentMessage,
+            AcpSessionEntryKind.Thought,
+            AcpSessionEntryKind.Plan,
+            AcpSessionEntryKind.Notice,
+            AcpSessionEntryKind.Error,
+            AcpSessionEntryKind.TimeMarker,
+            AcpSessionEntryKind.AgentMessage);
+        var markers = viewModel.Entries.Where(e => e.Kind == AcpSessionEntryKind.TimeMarker).ToArray();
+        markers.Should().HaveCount(2, "je Minute darf höchstens eine Zeitmarke entstehen");
+        markers[0].Text.Should().Be("12.03.2026 10:00", "die erste Marke des Verlaufs macht das Datum erkennbar");
+        markers[0].AutomationName.Should().Be("Ausgaben um 10:00");
+        markers[1].Text.Should().Be("10:01", "Folgeminuten desselben Tags bleiben bewusst sparsam im HH:mm-Format");
+        markers[1].AutomationName.Should().Be("Ausgaben um 10:01");
+    }
+
+    /// <summary>Die Minutenableitung verwendet die lokale Benutzerzeitzone des injizierten TimeProviders,
+    /// aber ausschließlich den UTC-Ereigniszeitpunkt als Zeitquelle.</summary>
+    [Fact]
+    public void TimeMarkers_UtcEventTimestamp_IsShownInLocalUserTime()
+    {
+        var plusTwo = TimeZoneInfo.CreateCustomTimeZone("test-plus-2", TimeSpan.FromHours(2), "Test +2", "Test +2");
+        var timeProvider = CreateUtcTimeProvider(plusTwo);
+        using var session = new ReplayableFakeAcpSession(
+        [
+            new AcpSessionEvent
+            {
+                Sequence = 1,
+                Kind = AcpSessionEventKind.AgentMessage,
+                TimestampUtc = new DateTimeOffset(2026, 3, 12, 22, 30, 0, TimeSpan.Zero),
+                Text = "spät UTC",
+            },
+        ]);
+        using var viewModel = new AcpSessionViewModel(session, action => action(), timeProvider: timeProvider);
+
+        var marker = viewModel.Entries.Single(e => e.Kind == AcpSessionEntryKind.TimeMarker);
+        marker.Text.Should().Be("13.03.2026 00:30", "22:30 UTC ist in der +2-Testzone bereits 00:30 am Folgetag");
+        marker.AutomationName.Should().Be("Ausgaben um 00:30");
+    }
+
+    /// <summary>Schnelle Streaming-Chunks derselben Minute bleiben eine wachsende Karte; an der
+    /// Minutengrenze wird das Merging genau einmal gebrochen, damit die neue Zeitmarke chronologisch dazwischensteht.</summary>
+    [Fact]
+    public void TimeMarkers_StreamingChunks_MergeWithinMinuteAndBreakAtMinuteBoundary()
+    {
+        var timeProvider = CreateUtcTimeProvider();
+        var start = new DateTimeOffset(2026, 3, 12, 10, 0, 59, 100, TimeSpan.Zero);
+        using var session = new ReplayableFakeAcpSession([]);
+        using var viewModel = new AcpSessionViewModel(session, action => action(), timeProvider: timeProvider);
+
+        session.FireUpdate(new AcpSessionEvent { Sequence = 1, Kind = AcpSessionEventKind.AgentMessage, TimestampUtc = start, Text = "A" });
+        session.FireUpdate(new AcpSessionEvent { Sequence = 2, Kind = AcpSessionEventKind.AgentMessage, TimestampUtc = start.AddMilliseconds(400), Text = "B" });
+        session.FireUpdate(new AcpSessionEvent { Sequence = 3, Kind = AcpSessionEventKind.AgentMessage, TimestampUtc = start.AddMilliseconds(900), Text = "C" });
+        session.FireUpdate(new AcpSessionEvent { Sequence = 4, Kind = AcpSessionEventKind.AgentMessage, TimestampUtc = start.AddSeconds(2), Text = "D" });
+
+        viewModel.Entries.Select(e => (e.Kind, e.Text)).Should().Equal(
+            (AcpSessionEntryKind.TimeMarker, "12.03.2026 10:00"),
+            (AcpSessionEntryKind.AgentMessage, "AB"),
+            (AcpSessionEntryKind.TimeMarker, "10:01"),
+            (AcpSessionEntryKind.AgentMessage, "CD"));
+    }
+
+    /// <summary>Am Verlaufsbeginn und an jedem Datumswechsel ist das Datum erkennbar; weitere
+    /// Minuten desselben Tages bleiben im sparsamen HH:mm-Format.</summary>
+    [Fact]
+    public void TimeMarkers_DateChanges_IncludeDateAtHistoryStartAndDayBoundary()
+    {
+        var timeProvider = CreateUtcTimeProvider();
+        using var session = new ReplayableFakeAcpSession(
+        [
+            new AcpSessionEvent { Sequence = 1, Kind = AcpSessionEventKind.AgentMessage, TimestampUtc = new DateTimeOffset(2026, 3, 12, 23, 59, 0, TimeSpan.Zero), Text = "vor Mitternacht" },
+            new AcpSessionEvent { Sequence = 2, Kind = AcpSessionEventKind.AgentMessage, TimestampUtc = new DateTimeOffset(2026, 3, 13, 0, 0, 0, TimeSpan.Zero), Text = "Mitternacht" },
+            new AcpSessionEvent { Sequence = 3, Kind = AcpSessionEventKind.AgentMessage, TimestampUtc = new DateTimeOffset(2026, 3, 13, 0, 1, 0, TimeSpan.Zero), Text = "danach" },
+        ]);
+        using var viewModel = new AcpSessionViewModel(session, action => action(), timeProvider: timeProvider);
+
+        viewModel.Entries.Where(e => e.Kind == AcpSessionEntryKind.TimeMarker)
+            .Select(e => e.Text)
+            .Should().Equal("12.03.2026 23:59", "13.03.2026 00:00", "00:01");
+    }
+
+    /// <summary>Eine Tool-Aktualisierung in einer noch nicht zeitmarkierten Minute fügt genau eine
+    /// Marke am Ende ein und positioniert die einmalige fortgeschriebene Karte dahinter neu.</summary>
+    [Fact]
+    public void ToolCallUpdate_UnmarkedMinute_InsertsOneMarkerAndMovesSingleCardToEnd()
+    {
+        var timeProvider = CreateUtcTimeProvider();
+        var start = new DateTimeOffset(2026, 3, 12, 10, 0, 10, TimeSpan.Zero);
+        using var session = new ReplayableFakeAcpSession([]);
+        using var viewModel = new AcpSessionViewModel(session, action => action(), timeProvider: timeProvider);
+
+        session.FireUpdate(new AcpSessionEvent { Sequence = 1, Kind = AcpSessionEventKind.UserMessage, TimestampUtc = start, Text = "Prompt" });
+        session.FireUpdate(new AcpSessionEvent { Sequence = 2, Kind = AcpSessionEventKind.ToolCall, TimestampUtc = start.AddSeconds(5), ToolCallId = "tool-a", Title = "Werkzeug A", Status = "in_progress" });
+        session.FireUpdate(new AcpSessionEvent { Sequence = 3, Kind = AcpSessionEventKind.ToolCall, TimestampUtc = start.AddMinutes(1), ToolCallId = "tool-a", Status = "completed" });
+
+        viewModel.Entries.Select(e => (e.Kind, e.ToolCallId, e.Text)).Should().Equal(
+            (AcpSessionEntryKind.TimeMarker, null, "12.03.2026 10:00"),
+            (AcpSessionEntryKind.UserMessage, null, "Prompt"),
+            (AcpSessionEntryKind.TimeMarker, null, "10:01"),
+            (AcpSessionEntryKind.ToolCall, "tool-a", "Werkzeug A"));
+        viewModel.Entries.Count(e => e.Kind == AcpSessionEntryKind.ToolCall && e.ToolCallId == "tool-a").Should().Be(1);
+        viewModel.Entries.Single(e => e.ToolCallId == "tool-a").Status.Should().Be("completed");
+    }
+
+    /// <summary>Ist die Update-Minute bereits zeitmarkiert, entsteht keine weitere Marke; die Karte
+    /// wird trotzdem als sichtbare Aktualisierung ans Ende verschoben.</summary>
+    [Fact]
+    public void ToolCallUpdate_AlreadyMarkedMinute_MovesCardWithoutAdditionalMarker()
+    {
+        var timeProvider = CreateUtcTimeProvider();
+        var start = new DateTimeOffset(2026, 3, 12, 10, 0, 0, TimeSpan.Zero);
+        using var session = new ReplayableFakeAcpSession([]);
+        using var viewModel = new AcpSessionViewModel(session, action => action(), timeProvider: timeProvider);
+
+        session.FireUpdate(new AcpSessionEvent { Sequence = 1, Kind = AcpSessionEventKind.UserMessage, TimestampUtc = start, Text = "Prompt" });
+        session.FireUpdate(new AcpSessionEvent { Sequence = 2, Kind = AcpSessionEventKind.ToolCall, TimestampUtc = start.AddSeconds(1), ToolCallId = "tool-a", Title = "Werkzeug A", Status = "in_progress" });
+        session.FireUpdate(new AcpSessionEvent { Sequence = 3, Kind = AcpSessionEventKind.AgentMessage, TimestampUtc = start.AddMinutes(1), Text = "erste Ausgabe der neuen Minute" });
+        session.FireUpdate(new AcpSessionEvent { Sequence = 4, Kind = AcpSessionEventKind.ToolCall, TimestampUtc = start.AddMinutes(1).AddSeconds(10), ToolCallId = "tool-a", Status = "completed" });
+
+        viewModel.Entries.Where(e => e.Kind == AcpSessionEntryKind.TimeMarker).Should().HaveCount(2);
+        viewModel.Entries.Select(e => (e.Kind, e.ToolCallId, e.Text)).Should().Equal(
+            (AcpSessionEntryKind.TimeMarker, null, "12.03.2026 10:00"),
+            (AcpSessionEntryKind.UserMessage, null, "Prompt"),
+            (AcpSessionEntryKind.TimeMarker, null, "10:01"),
+            (AcpSessionEntryKind.AgentMessage, null, "erste Ausgabe der neuen Minute"),
+            (AcpSessionEntryKind.ToolCall, "tool-a", "Werkzeug A"));
+    }
+
+    /// <summary>Mehrere Updates unterschiedlicher Karten in derselben Minute werden strikt in
+    /// Ereignisreihenfolge ans Ende gelegt; die Minute wird nur einmal markiert und je ToolCallId
+    /// existiert weiterhin genau eine Karte.</summary>
+    [Fact]
+    public void ToolCallUpdates_MultipleCardsSameMinute_KeepEventOrderAndSingleMarker()
+    {
+        var timeProvider = CreateUtcTimeProvider();
+        var start = new DateTimeOffset(2026, 3, 12, 10, 0, 0, TimeSpan.Zero);
+        using var session = new ReplayableFakeAcpSession([]);
+        using var viewModel = new AcpSessionViewModel(session, action => action(), timeProvider: timeProvider);
+
+        // Initiale Kartenreihenfolge ist A vor B; die Updates treffen umgekehrt (B vor A) ein.
+        // Nur wenn jede Aktualisierung ihre Karte ans Ende verschiebt, endet B vor A —
+        // ohne Verschiebung bliebe die Ursprungsreihenfolge A vor B erhalten und der Test würde fehlschlagen.
+        // Die stabile Nicht-Tool-Ausgabe in der Ursprungsminute hält diese bewohnt, damit der
+        // separat akzeptierte verwaiste-Marken-Randfall hier nicht versehentlich mitgeprüft wird.
+        session.FireUpdate(new AcpSessionEvent { Sequence = 1, Kind = AcpSessionEventKind.AgentMessage, TimestampUtc = start, Text = "stabile Ausgabe" });
+        session.FireUpdate(new AcpSessionEvent { Sequence = 2, Kind = AcpSessionEventKind.ToolCall, TimestampUtc = start.AddSeconds(1), ToolCallId = "tool-a", Title = "A", Status = "in_progress" });
+        session.FireUpdate(new AcpSessionEvent { Sequence = 3, Kind = AcpSessionEventKind.ToolCall, TimestampUtc = start.AddSeconds(2), ToolCallId = "tool-b", Title = "B", Status = "in_progress" });
+        session.FireUpdate(new AcpSessionEvent { Sequence = 4, Kind = AcpSessionEventKind.ToolCall, TimestampUtc = start.AddMinutes(1), ToolCallId = "tool-b", Status = "failed" });
+        session.FireUpdate(new AcpSessionEvent { Sequence = 5, Kind = AcpSessionEventKind.ToolCall, TimestampUtc = start.AddMinutes(1).AddSeconds(1), ToolCallId = "tool-a", Status = "completed" });
+
+        var expectedSequence = new[]
+        {
+            (AcpSessionEntryKind.TimeMarker, (string?)null, "12.03.2026 10:00"),
+            (AcpSessionEntryKind.AgentMessage, (string?)null, "stabile Ausgabe"),
+            (AcpSessionEntryKind.TimeMarker, (string?)null, "10:01"),
+            (AcpSessionEntryKind.ToolCall, (string?)"tool-b", "B"),
+            (AcpSessionEntryKind.ToolCall, (string?)"tool-a", "A"),
+        };
+        viewModel.Entries.Select(e => (e.Kind, e.ToolCallId, e.Text)).Should().Equal(expectedSequence,
+            "die umgekehrte Update-Reihenfolge B vor A muss die Endpositionen B vor A erzwingen; ohne Verschiebung stünde A vor B");
+        viewModel.Entries.Count(e => e.Kind == AcpSessionEntryKind.ToolCall && e.ToolCallId == "tool-a").Should().Be(1, "je ToolCallId darf es niemals mehr als eine Karte geben");
+        viewModel.Entries.Count(e => e.Kind == AcpSessionEntryKind.ToolCall && e.ToolCallId == "tool-b").Should().Be(1, "je ToolCallId darf es niemals mehr als eine Karte geben");
+        viewModel.Entries.Where(e => e.Kind == AcpSessionEntryKind.TimeMarker)
+            .Select(e => e.Text)
+            .Should().Equal(new[] { "12.03.2026 10:00", "10:01" }, "je Minute darf höchstens eine Zeitmarke entstehen");
+        viewModel.Entries.Single(e => e.ToolCallId == "tool-a").Status.Should().Be("completed");
+        viewModel.Entries.Single(e => e.ToolCallId == "tool-b").Status.Should().Be("failed");
+    }
+
+    /// <summary>Verbindlich akzeptierter Randfall: Zieht die verschobene Tool-Karte als einzige
+    /// Ausgabe ihrer Ursprungsminute ab, bleibt deren bereits eingefügte Zeitmarke unverändert
+    /// ohne sichtbare Einträge zurück.</summary>
+    [Fact]
+    public void ToolCallUpdate_OnlyOutputLeavesMinute_OrphanedTimeMarkerIsIntentionallyPreserved()
+    {
+        var timeProvider = CreateUtcTimeProvider();
+        var start = new DateTimeOffset(2026, 3, 12, 10, 0, 0, TimeSpan.Zero);
+        using var session = new ReplayableFakeAcpSession([]);
+        using var viewModel = new AcpSessionViewModel(session, action => action(), timeProvider: timeProvider);
+
+        session.FireUpdate(new AcpSessionEvent { Sequence = 1, Kind = AcpSessionEventKind.ToolCall, TimestampUtc = start, ToolCallId = "tool-a", Title = "A", Status = "in_progress" });
+        session.FireUpdate(new AcpSessionEvent { Sequence = 2, Kind = AcpSessionEventKind.ToolCall, TimestampUtc = start.AddMinutes(1), ToolCallId = "tool-a", Status = "completed" });
+
+        // Die erste Marke ist bewusst verwaist, weil eingefügte Zeitmarken unveränderlich sind.
+        viewModel.Entries.Select(e => e.Kind).Should().Equal(
+            AcpSessionEntryKind.TimeMarker,
+            AcpSessionEntryKind.TimeMarker,
+            AcpSessionEntryKind.ToolCall);
+    }
+
+    /// <summary>Live-Verarbeitung und Reattach-Hydratisierung desselben Ereignisstroms müssen einschließlich
+    /// Zeitmarkenpositionen, Chunk-Merging-Brüchen und Tool-Kartenverschiebungen exakt identisch sein.</summary>
+    [Fact]
+    public void TimeMarkersAndToolMovement_Hydration_ReproducesLiveHistoryExactly()
+    {
+        var timeProvider = CreateUtcTimeProvider();
+        var start = new DateTimeOffset(2026, 3, 12, 10, 0, 0, TimeSpan.Zero);
+        var events = new[]
+        {
+            new AcpSessionEvent { Sequence = 1, Kind = AcpSessionEventKind.UserMessage, TimestampUtc = start, Text = "Prompt" },
+            new AcpSessionEvent { Sequence = 2, Kind = AcpSessionEventKind.AgentMessage, TimestampUtc = start.AddSeconds(10), Text = "A" },
+            new AcpSessionEvent { Sequence = 3, Kind = AcpSessionEventKind.AgentMessage, TimestampUtc = start.AddSeconds(20), Text = "B" },
+            new AcpSessionEvent { Sequence = 4, Kind = AcpSessionEventKind.ToolCall, TimestampUtc = start.AddSeconds(30), ToolCallId = "tool-a", Title = "Werkzeug A", Status = "in_progress" },
+            new AcpSessionEvent { Sequence = 5, Kind = AcpSessionEventKind.Plan, TimestampUtc = start.AddMinutes(1), Text = "Plan" },
+            new AcpSessionEvent { Sequence = 6, Kind = AcpSessionEventKind.ToolCall, TimestampUtc = start.AddMinutes(1).AddSeconds(20), ToolCallId = "tool-a", Status = "completed" },
+            new AcpSessionEvent { Sequence = 7, Kind = AcpSessionEventKind.Thought, TimestampUtc = start.AddMinutes(2), Text = "Gedanke" },
+            new AcpSessionEvent { Sequence = 8, Kind = AcpSessionEventKind.Error, TimestampUtc = start.AddMinutes(2).AddSeconds(1), Text = "Fehler" },
+            new AcpSessionEvent { Sequence = 9, Kind = AcpSessionEventKind.Notice, TimestampUtc = start.AddMinutes(3), Text = "Hinweis" },
+        };
+
+        using var liveSession = new ReplayableFakeAcpSession([]);
+        using var liveViewModel = new AcpSessionViewModel(liveSession, action => action(), timeProvider: timeProvider);
+        foreach (var sessionEvent in events)
+            liveSession.FireUpdate(sessionEvent);
+
+        using var hydratedSession = new ReplayableFakeAcpSession(events);
+        using var hydratedViewModel = new AcpSessionViewModel(hydratedSession, action => action(), timeProvider: timeProvider);
+
+        hydratedViewModel.Entries.Should().Equal(liveViewModel.Entries,
+            "derselbe (Kind, ToolCallId, TimestampUtc, Sequence)-Strom muss live und hydratisiert positionsidentisch rendern");
+        hydratedViewModel.Entries.Select(e => (e.Kind, e.ToolCallId, e.Text)).Should().Equal(
+            (AcpSessionEntryKind.TimeMarker, null, "12.03.2026 10:00"),
+            (AcpSessionEntryKind.UserMessage, null, "Prompt"),
+            (AcpSessionEntryKind.AgentMessage, null, "AB"),
+            (AcpSessionEntryKind.TimeMarker, null, "10:01"),
+            (AcpSessionEntryKind.Plan, null, "Plan"),
+            (AcpSessionEntryKind.ToolCall, "tool-a", "Werkzeug A"),
+            (AcpSessionEntryKind.TimeMarker, null, "10:02"),
+            (AcpSessionEntryKind.Thought, null, "Gedanke"),
+            (AcpSessionEntryKind.Error, null, "Fehler"),
+            (AcpSessionEntryKind.TimeMarker, null, "10:03"),
+            (AcpSessionEntryKind.Notice, null, "Hinweis"));
+    }
+
+    private static FakeTimeProvider CreateUtcTimeProvider(TimeZoneInfo? localTimeZone = null)
+    {
+        var timeProvider = new FakeTimeProvider(new DateTimeOffset(2026, 3, 12, 10, 0, 0, TimeSpan.Zero));
+        timeProvider.SetLocalTimeZone(localTimeZone ?? TimeZoneInfo.Utc);
+        return timeProvider;
+    }
+
     private static AcpSession CreateSession(AcpJsonRpcConnection connection)
         => new(new Process(), connection, "fake-acp-session", "Devin CLI", "3000.11.0", 1);
 
@@ -422,7 +686,7 @@ public sealed class AcpSessionViewModelTests
         ]);
         using var viewModel = new AcpSessionViewModel(session, action => action());
 
-        var entry = viewModel.Entries.Single();
+        var entry = viewModel.Entries.Single(e => e.Kind == AcpSessionEntryKind.UserMessage);
         entry.IsCollapsible.Should().BeTrue();
         entry.CollapsedText.Should().StartWith(new string('x', 100));
     }
@@ -438,7 +702,7 @@ public sealed class AcpSessionViewModelTests
         session.FireUpdate(new AcpSessionEvent { Sequence = 1, Kind = AcpSessionEventKind.ToolCall, ToolCallId = "tool-1", Title = "Ran python build.py", Status = "in_progress" });
         session.FireUpdate(new AcpSessionEvent { Sequence = 2, Kind = AcpSessionEventKind.ToolCall, ToolCallId = "tool-1", Status = "completed" });
 
-        var entry = viewModel.Entries.Should().ContainSingle().Subject;
+        var entry = viewModel.Entries.Should().ContainSingle(e => e.Kind == AcpSessionEntryKind.ToolCall).Subject;
         entry.ToolLine.Should().Be("Ran python build.py", "die Werkzeugzeile zeigt den Befehl aus dem Titel");
         entry.StatusGlyph.Should().Be("\u2713", "abgeschlossene Werkzeuge erhalten das Häkchen-Symbol");
         entry.StatusAutomationText.Should().Be("Status: abgeschlossen");
@@ -475,16 +739,18 @@ public sealed class AcpSessionViewModelTests
         ]);
         using var viewModel = new AcpSessionViewModel(session, action => action());
 
-        viewModel.Entries.Single().StatusGlyph.Should().Be(expectedGlyph);
+        viewModel.Entries.Single(e => e.Kind == AcpSessionEntryKind.ToolCall).StatusGlyph.Should().Be(expectedGlyph);
     }
 
     /// <summary>Minimale IAcpSession-Implementierung mit frei skriptierbarem Eventlog und manuell
     /// auslösbaren Live-Updates — für Hydratisierungs-/Deduplizierungstests ohne JSON-RPC-Stack.</summary>
     private sealed class ReplayableFakeAcpSession : IAcpSession
     {
+        private static readonly DateTimeOffset FallbackEventTimestamp = new(2026, 3, 12, 10, 0, 0, TimeSpan.Zero);
         private readonly IReadOnlyList<AcpSessionEvent> _eventLog;
 
-        public ReplayableFakeAcpSession(IReadOnlyList<AcpSessionEvent> eventLog) => _eventLog = eventLog;
+        public ReplayableFakeAcpSession(IReadOnlyList<AcpSessionEvent> eventLog)
+            => _eventLog = eventLog.Select(WithValidTimestamp).ToArray();
 
         public Process Process { get; } = new();
         public string SessionId => "replay-fake-session";
@@ -504,7 +770,12 @@ public sealed class AcpSessionViewModelTests
         public event Action<AcpSessionEvent>? SessionUpdate;
         public event Action<AcpPendingInteraction>? InteractionRequested;
 
-        public void FireUpdate(AcpSessionEvent sessionEvent) => SessionUpdate?.Invoke(sessionEvent);
+        public void FireUpdate(AcpSessionEvent sessionEvent) => SessionUpdate?.Invoke(WithValidTimestamp(sessionEvent));
+
+        private static AcpSessionEvent WithValidTimestamp(AcpSessionEvent sessionEvent)
+            => sessionEvent.TimestampUtc == default
+                ? sessionEvent with { TimestampUtc = FallbackEventTimestamp }
+                : sessionEvent;
 
         public void SetRuntimeStatus(CliRuntimeStatus status)
         {
