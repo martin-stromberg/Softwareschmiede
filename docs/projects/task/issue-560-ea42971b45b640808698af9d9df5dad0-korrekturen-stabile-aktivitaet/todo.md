@@ -15,5 +15,5 @@ Branch: `task/issue-560-ea42971b45b640808698af9d9df5dad0-korrekturen-stabile-akt
 | [x] | 9 | Planungscommit durchführen | e04f875f |
 | [x] | 10 | Entwicklungsschritte-Tracking erstellen | `steps.md`, `status.html` |
 | [x] | 11 | Entwicklungsschritte durchführen und abnehmen | `acceptance-schritt-*.md` |
-| [~] | 12 | Projekt abschließen und aufräumen | – |
-| [ ] | 13 | Pull Request und SCM-Abschlussmeldung erstellen | – |
+| [x] | 12 | Projekt abschließen und aufräumen | – |
+| [~] | 13 | Pull Request und SCM-Abschlussmeldung erstellen | – |
