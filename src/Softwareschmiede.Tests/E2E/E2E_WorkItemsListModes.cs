@@ -276,6 +276,20 @@ public partial class End2EndTest
             await db.SaveChangesAsync();
         }
 
+        // Zwingender Post-Mutations-Refresh-Nachweis vor der Stabilitätsbehauptung:
+        // Der Fußzeilen-Zähler wird in MainWindowViewModel.RefreshActiveWorkItemsAsync aus
+        // genau derselben Refresh-Instanz wie die Liste selbst berechnet (RunningAutomationsCount
+        // über die frisch neu aufgebaute ActiveWorkItemsList). Die zurückgesetzte Repo-Aufgabe
+        // klassifiziert mit ExecutionStatus NotStarted als „Bereit" statt „Läuft"
+        // (AiExecutionStatusClassification: ExecutionStatus != Active schlägt vor jeder
+        // Heartbeat-/Status-Auswertung durch) — der Zähler kann daher erst auf 21 fallen,
+        // nachdem ein echter Refresh die Mutationen aus der Datenbank übernommen hat.
+        // Die Status-Flips der übrigen Aufgaben ändern die Zählung dagegen nicht:
+        // Bei den laufenden Aufgaben greift weiterhin der aktive Heartbeat vor dem
+        // Status-zieht-Wartet-Zweig; die bereite Aufgabe bleibt wegen ExecutionStatus
+        // NotStarted in jedem Fall „Bereit".
+        menu.WaitForAutoShutdownRunningCountText("21 laufende Automatisierung(en)", Long);
+
         var stabilOrder = WaitForFlatOrder(menu.GetActiveWorkItemTitlesInOrder,
             erwarteteFlachOrder,
             "unveränderte Ordnung nach Statuswechsel und Prozessende");

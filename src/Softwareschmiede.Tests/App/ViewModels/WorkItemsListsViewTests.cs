@@ -141,7 +141,10 @@ public sealed class WorkItemsListsViewTests
     }
 
     /// <summary>Bei gleichem Aktivitätszeitstempel ist die Reihenfolge im flachen Datums-Modus
-    /// deterministisch stabil: erst Priorität aufsteigend, dann Titel aufsteigend, dann Id aufsteigend.</summary>
+    /// deterministisch stabil: erst Priorität aufsteigend, dann Titel aufsteigend, dann Id aufsteigend.
+    /// Der Id-Tie-Breaker wird dabei bewusst entscheidend geprüft: Die beiden „Gleich"-Kacheln
+    /// unterscheiden sich ausschließlich in der Id und sind entgegen der erwarteten Ordnung
+    /// vorsortiert (die höhere Id liegt in der Eingabe vorne).</summary>
     [Fact]
     public void Configure_ShouldTieBreakDeterministically_WhenTimestampIsEqual_InDateMode()
     {
@@ -150,9 +153,11 @@ public sealed class WorkItemsListsViewTests
         var idHigh = new Guid("00000000-0000-0000-0000-000000000002");
         var items = new List<ActiveWorkItemPanelItem>
         {
-            new() { Id = idHigh, Title = "B Rest", Priority = ActiveWorkItemPriority.Other, SortTimestamp = same },
+            new() { Id = idHigh, Title = "Gleich", Priority = ActiveWorkItemPriority.Other, SortTimestamp = same },
+            new() { Id = Guid.NewGuid(), Title = "B Rest", Priority = ActiveWorkItemPriority.Other, SortTimestamp = same },
             new() { Id = Guid.NewGuid(), Title = "Z Klärung", Priority = ActiveWorkItemPriority.NeedsClarification, SortTimestamp = same },
-            new() { Id = idLow, Title = "A Rest", Priority = ActiveWorkItemPriority.Other, SortTimestamp = same },
+            new() { Id = idLow, Title = "Gleich", Priority = ActiveWorkItemPriority.Other, SortTimestamp = same },
+            new() { Id = Guid.NewGuid(), Title = "A Rest", Priority = ActiveWorkItemPriority.Other, SortTimestamp = same },
             new() { Id = Guid.NewGuid(), Title = "Laufend", Priority = ActiveWorkItemPriority.Running, SortTimestamp = same }
         };
         var view = new System.Windows.Data.ListCollectionView(items);
@@ -160,9 +165,15 @@ public sealed class WorkItemsListsViewTests
         WorkItemListLayout.Configure(view, WorkItemListMode.Date);
 
         // Gleicher Zeitstempel für alle: Running vor NeedsClarification vor Other; innerhalb Other
-        // Titel aufsteigend ("A Rest" vor "B Rest") — die Id ist nur noch letzter Tie-Breaker.
-        view.Cast<ActiveWorkItemPanelItem>().Select(i => i.Title).Should().Equal(
-            "Laufend", "Z Klärung", "A Rest", "B Rest");
+        // Titel aufsteigend ("A Rest" vor "B Rest" vor "Gleich"); bei gleichem Titel entscheidet
+        // zwingend die Id aufsteigend (idLow vor idHigh, obwohl idHigh in der Eingabe vorne lag).
+        view.Cast<ActiveWorkItemPanelItem>().Select(i => (i.Title, i.Id)).Should().Equal(
+            ("Laufend", items[5].Id),
+            ("Z Klärung", items[2].Id),
+            ("A Rest", items[4].Id),
+            ("B Rest", items[1].Id),
+            ("Gleich", idLow),
+            ("Gleich", idHigh));
     }
 
     /// <summary>Das Symbol-Mapping liefert je sichtbarer Auftragsart den dokumentierten Glyph.</summary>
