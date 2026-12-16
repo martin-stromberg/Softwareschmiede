@@ -68,8 +68,11 @@ public sealed class DevinOrchestrationAgentBackend : IOrchestrationAgentBackend
                 AllowedTools: toolNames));
             var processStart = IsolatedAcpProcessFactory.Create(spec);
             var apiKey = _credentialProvider.ReadApiKey();
+            var mcpServerInjection = _plugin.McpInjectionMode == OrchestrationPluginMcpInjectionMode.SessionNewMcpServers
+                ? new OrchestratedAcpMcpServerInjection(McpServerName, access.EndpointUrl, TokenEnvironmentVariable)
+                : null;
             var session = await new OrchestratedAcpSessionFactory()
-                .StartAsync(processStart, _plugin.AuthSpec, apiKey, ct)
+                .StartAsync(processStart, _plugin.AuthSpec, apiKey, mcpServerInjection, ct)
                 .ConfigureAwait(false);
             _logger.LogInformation("Devin-Orchestrierungsprozess für Projekt {ProjektId} gestartet (Sessionkey {SessionKey}).", launch.ProjectId, launch.SessionKey);
             return new DevinAgentSession(session, layout, _plugin.RequestedSessionModeId!);
@@ -88,11 +91,10 @@ public sealed class DevinOrchestrationAgentBackend : IOrchestrationAgentBackend
 
         public async Task<string> StartNewSessionAsync(CancellationToken ct)
         {
-            var result = await inner.NewSessionAsync(layout.WorkingDirectory, ct).ConfigureAwait(false);
+            var result = await inner.NewSessionAsync(layout.WorkingDirectory, ct, modeId).ConfigureAwait(false);
             var sessionId = GetString(result, "sessionId") ?? GetString(result, "id");
             if (string.IsNullOrWhiteSpace(sessionId))
                 throw new InvalidOperationException("Der Devin-Agent hat bei session/new keine Session-ID geliefert.");
-            await inner.SetSessionModeAsync(sessionId, modeId, ct).ConfigureAwait(false);
             SessionId = sessionId;
             return sessionId;
         }
@@ -101,13 +103,19 @@ public sealed class DevinOrchestrationAgentBackend : IOrchestrationAgentBackend
         {
             try
             {
-                await inner.LoadSessionAsync(sessionId, layout.WorkingDirectory, ct).ConfigureAwait(false);
-                await inner.SetSessionModeAsync(sessionId, modeId, ct).ConfigureAwait(false);
+                await inner.LoadSessionAsync(sessionId, layout.WorkingDirectory, ct, modeId).ConfigureAwait(false);
                 SessionId = sessionId;
             }
-            catch (AcpJsonRpcException ex) when (ex.ErrorCode is not null)
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
             {
-                throw new OrchestrationSessionLoadException("Die Devin-Orchestrierungs-Session ist nicht ladbar: " + ex.Message, ex);
+                throw;
+            }
+            catch (Exception ex)
+            {
+                // Nach session/load ist die fachliche Fortsetzung untrennbar an den verbindlichen
+                // smart-Modus gekoppelt. Jeder Load-, Validierungs- oder set_mode-Fehler ist daher
+                // keine nutzbare Session und muss den kontrollierten Neuaufbau auslösen.
+                throw new OrchestrationSessionLoadException("Die Devin-Orchestrierungs-Session ist nicht ladbar oder der verbindliche Modus kann nicht etabliert werden: " + ex.Message, ex);
             }
         }
 

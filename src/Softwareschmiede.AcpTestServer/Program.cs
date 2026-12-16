@@ -54,6 +54,25 @@ if (string.Equals(scenario, "stderr-exit", StringComparison.OrdinalIgnoreCase))
 // serverseitig nachweisbar, welche Prompts den Transport tatsächlich erreicht haben (z. B. dass ein
 // vertragsseitig abgelehnter zweiter Prompt während eines Busy-Turns niemals beim Server ankam).
 var promptLogPath = Environment.GetEnvironmentVariable("ACP_TEST_PROMPT_LOG");
+var requestLogPath = Environment.GetEnvironmentVariable("ACP_TEST_REQUEST_LOG");
+var expectedApiKey = Environment.GetEnvironmentVariable("ACP_TEST_EXPECTED_API_KEY");
+
+void LogRawFrame(string line)
+{
+    if (string.IsNullOrWhiteSpace(requestLogPath))
+        return;
+    try
+    {
+        var safeLine = !string.IsNullOrEmpty(expectedApiKey)
+            ? line.Replace(expectedApiKey, "[expected-api-key]", StringComparison.Ordinal)
+            : line;
+        File.AppendAllText(requestLogPath, safeLine + "\n");
+    }
+    catch (Exception)
+    {
+        // Der Beobachtungskanal ist Testdiagnose und darf den Serverablauf nie brechen.
+    }
+}
 
 var loadSessionCapability = !string.Equals(Environment.GetEnvironmentVariable("ACP_TEST_LOAD_CAPABILITY"), "false", StringComparison.OrdinalIgnoreCase);
 var failSessionLoad = string.Equals(Environment.GetEnvironmentVariable("ACP_TEST_LOAD_FAILURE"), "1", StringComparison.OrdinalIgnoreCase);
@@ -62,6 +81,9 @@ var protocolVersion = int.TryParse(Environment.GetEnvironmentVariable("ACP_TEST_
     : 1;
 var requiresAuthentication = string.Equals(scenario, "auth-required", StringComparison.OrdinalIgnoreCase);
 var includeModes = string.Equals(Environment.GetEnvironmentVariable("ACP_TEST_MODES"), "1", StringComparison.Ordinal);
+var includeLoadModes = string.Equals(Environment.GetEnvironmentVariable("ACP_TEST_LOAD_MODES"), "1", StringComparison.Ordinal);
+var availableModeIds = (Environment.GetEnvironmentVariable("ACP_TEST_AVAILABLE_MODES") ?? "accept-edits,bypass")
+    .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
 var authMethods = string.Equals(Environment.GetEnvironmentVariable("ACP_TEST_AUTH"), "1", StringComparison.Ordinal) || requiresAuthentication
     ? new object[] { new { id = "test-auth", name = "Testanmeldung" } }
     : Array.Empty<object>();
@@ -176,6 +198,7 @@ while (await reader.ReadLineAsync() is { } line)
 
     using (document)
     {
+        LogRawFrame(line);
         var root = document.RootElement;
         var hasId = root.TryGetProperty("id", out var idElement);
         var hasMethod = root.TryGetProperty("method", out var methodElement) && methodElement.ValueKind == JsonValueKind.String;
@@ -238,11 +261,7 @@ while (await reader.ReadLineAsync() is { } line)
                         modes = new
                         {
                             currentModeId,
-                            availableModes = new object[]
-                            {
-                                new { id = "accept-edits", name = "Accept Edits" },
-                                new { id = "bypass", name = "Bypass" },
-                            },
+                            availableModes = availableModeIds.Select(id => new { id, name = id }).ToArray(),
                         },
                     }
                     : new { sessionId };
@@ -252,14 +271,15 @@ while (await reader.ReadLineAsync() is { } line)
                 var requestedModeId = parameters.ValueKind == JsonValueKind.Object && parameters.TryGetProperty("modeId", out var modeIdElement)
                     ? modeIdElement.GetString()
                     : null;
-                if (requestedModeId is not ("accept-edits" or "bypass"))
+                if (!availableModeIds.Contains(requestedModeId, StringComparer.Ordinal))
                 {
                     await RespondErrorAsync(idElement, -32602, "unknown mode");
                     break;
                 }
                 currentModeId = requestedModeId;
                 await RespondAsync(idElement, new { });
-                await SessionUpdateAsync(new { sessionUpdate = "current_mode_update", currentModeId });
+                var reportedModeId = Environment.GetEnvironmentVariable("ACP_TEST_MODE_UPDATE_OVERRIDE") ?? currentModeId;
+                await SessionUpdateAsync(new { sessionUpdate = "current_mode_update", currentModeId = reportedModeId });
                 break;
             case "session/load":
                 if (requiresAuthentication && !authenticated)
@@ -276,8 +296,19 @@ while (await reader.ReadLineAsync() is { } line)
                     ? requestedId.GetString() ?? "acp-test-session-1"
                     : "acp-test-session-1";
                 // ACP v1: LoadSessionResponse enthält keine sessionId — sie ist dem Client
-                // bereits aus dem session/load-Request bekannt.
-                await RespondAsync(idElement, new { });
+                // bereits aus dem session/load-Request bekannt. Für Mode-Validierungstests kann
+                // der Server optional dieselbe Mode-Struktur wie session/new liefern.
+                object loadResult = includeLoadModes
+                    ? new
+                    {
+                        modes = new
+                        {
+                            currentModeId,
+                            availableModes = availableModeIds.Select(id => new { id, name = id }).ToArray(),
+                        },
+                    }
+                    : new { };
+                await RespondAsync(idElement, loadResult);
                 break;
             case "session/prompt":
                 var promptText = string.Empty;

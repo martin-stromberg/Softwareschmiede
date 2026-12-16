@@ -60,6 +60,10 @@ internal sealed class FakeOrchestrationAgentBackend : IOrchestrationAgentBackend
     /// als beobachtetes ACP-Update erzeugt (für Verlaufs-/UI-Tests).</summary>
     public bool EmitAgentResponseUpdates { get; set; }
 
+    /// <summary>Anzahl der nächsten session/new-Aufrufe, die nach Zählererhöhung gezielt
+    /// fehlschlagen (z. B. simulierte verbindliche Mode-Fehler beim frischen Neuaufbau).</summary>
+    public int FailNewSessionCount { get; set; }
+
     private readonly ConcurrentQueue<OrchestratedAcpUpdateObservation> _updates = [];
 
     /// <inheritdoc/>
@@ -102,6 +106,11 @@ internal sealed class FakeOrchestrationAgentBackend : IOrchestrationAgentBackend
         {
             ObjectDisposedException.ThrowIf(_disposed, this);
             _backend._newSessionCount++;
+            if (_backend.FailNewSessionCount > 0)
+            {
+                _backend.FailNewSessionCount--;
+                throw new InvalidOperationException("Simulierter Fehler beim verbindlichen Mode-Neuaufbau.");
+            }
             SessionId = "fake-acp-session-" + Guid.NewGuid().ToString("N");
             _backend._store.KnownSessionIds[SessionId] = 0;
             return Task.FromResult(SessionId);

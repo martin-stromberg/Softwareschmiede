@@ -247,6 +247,49 @@ public sealed class ProjectOrchestrationSessionHostTests
         initial.Should().Contain("Verarbeitungsstand");
     }
 
+    /// <summary>Ein Fehler beim frischen Session-Neuaufbau (z. B. verbindlicher Mode kann nicht
+    /// etabliert werden) wird als sichtbarer Session-Fehler geführt und nicht in enger Schleife
+    /// wiederholt: Der Host zählt den Fehler, schreibt einen Verlaufseintrag und hält den Backoff ein.</summary>
+    [Fact]
+    public async Task Session_ShouldExposeBackoffError_WhenFreshSessionSetupFails()
+    {
+        await using var harness = new OrchestrationSessionHarness();
+        await harness.EnableSmartOrchestrationAsync();
+        harness.Backend.FailNewSessionCount = 1;
+        await harness.IngestEventAsync("ev-neuaufbau-fehler");
+
+        await harness.Manager.NotifyEventIngestedAsync(harness.ProjectId, TestContext.Current.CancellationToken);
+
+        await OrchestrationSessionHarness.WaitForAsync(
+            () => harness.Manager.GetRuntimeSnapshot(harness.ProjectId)?.ConsecutiveFailureCount >= 1,
+            "sichtbarer Session-Fehler nach fehlgeschlagenem Neuaufbau");
+        await OrchestrationSessionHarness.WaitForAsync(
+            async () =>
+            {
+                using var waitScope = harness.Provider.CreateScope();
+                var waitDb = waitScope.ServiceProvider.GetRequiredService<SoftwareschmiedeDbContext>();
+                return await waitDb.ProjectOrchestrationTranscriptEntries.AsNoTracking()
+                    .AnyAsync(x => x.ProjectId == harness.ProjectId && x.EntryType == "error" && x.Text.Contains("Simulierter Fehler beim verbindlichen Mode-Neuaufbau"), TestContext.Current.CancellationToken);
+            },
+            "geheimnisfreier Verlaufseintrag des Neuaufbaufehlers");
+        var snapshot = harness.Manager.GetRuntimeSnapshot(harness.ProjectId);
+        snapshot.Should().NotBeNull();
+        snapshot!.LastUnhandledError.Should().Contain("Simulierter Fehler beim verbindlichen Mode-Neuaufbau");
+        snapshot.CurrentActivity.Should().Contain("Fehlerhaft");
+
+        using var verifyScope = harness.Provider.CreateScope();
+        var verifyDb = verifyScope.ServiceProvider.GetRequiredService<SoftwareschmiedeDbContext>();
+        var transcript = await verifyDb.ProjectOrchestrationTranscriptEntries.AsNoTracking()
+            .Where(x => x.ProjectId == harness.ProjectId)
+            .ToListAsync(TestContext.Current.CancellationToken);
+        transcript.Should().Contain(x => x.EntryType == "error" && x.Text.Contains("Simulierter Fehler beim verbindlichen Mode-Neuaufbau"),
+            "der Neuaufbaufehler ist im geheimnisfreien Session-Verlauf sichtbar");
+
+        harness.Backend.NewSessionCount.Should().Be(1);
+        await Task.Delay(TimeSpan.FromMilliseconds(1200), TestContext.Current.CancellationToken);
+        harness.Backend.NewSessionCount.Should().Be(1, "der konfigurierte Backoff verhindert eine enge Fehlerschleife");
+    }
+
     /// <summary>Der kontrollierte Moduswechsel bricht einen laufenden Turn niemals ab: Er wird
     /// vollständig beendet, während niemals zugestellte Restereignisse nicht mehr orchestriert
     /// werden. Danach endet die Session kontrolliert; Übergangszustand und SessionId werden

@@ -76,7 +76,12 @@ public sealed class CopilotOrchestrationAgentBackend : IOrchestrationAgentBacken
                 AgentName,
                 toolNames));
             var processStart = IsolatedAcpProcessFactory.Create(spec);
-            var session = await new OrchestratedAcpSessionFactory().StartAsync(processStart, ct).ConfigureAwait(false);
+            var mcpServerInjection = _plugin.McpInjectionMode == OrchestrationPluginMcpInjectionMode.SessionNewMcpServers
+                ? new OrchestratedAcpMcpServerInjection(McpServerName, access.EndpointUrl, TokenEnvironmentVariable)
+                : null;
+            var session = await new OrchestratedAcpSessionFactory()
+                .StartAsync(processStart, OrchestrationPluginAuthSpec.None, null, mcpServerInjection, ct)
+                .ConfigureAwait(false);
             _logger.LogInformation("Copilot-Orchestrierungsprozess für Projekt {ProjektId} gestartet (Sessionkey {SessionKey}).", launch.ProjectId, launch.SessionKey);
             return new CopilotAgentSession(session, layout);
         }
@@ -110,11 +115,16 @@ public sealed class CopilotOrchestrationAgentBackend : IOrchestrationAgentBacken
                 await inner.LoadSessionAsync(sessionId, layout.WorkingDirectory, ct).ConfigureAwait(false);
                 SessionId = sessionId;
             }
-            catch (AcpJsonRpcException ex) when (ex.ErrorCode is not null)
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
             {
-                // Eine fachliche JSON-RPC-Fehlerantwort des Agenten auf session/load bedeutet:
-                // Die Session ist nicht ladbar (unbekannt, veraltet, beschädigt). Das ist kein
-                // Kommunikationsfehler, sondern der definierte Neuaufbau-Pfad.
+                throw;
+            }
+            catch (Exception ex)
+            {
+                // session/load ist ausschließlich eine Optimierung. Jeder Fehlschlag — fachliche
+                // RPC-Ablehnung, beschädigte Antwort oder Transportproblem in diesem optionalen
+                // Schritt — macht die alte Session unbrauchbar und folgt dem verbindlichen
+                // kontrollierten Neuaufbau statt eine Wiederholungsschleife zu sperren.
                 throw new OrchestrationSessionLoadException($"Die Orchestrierungs-Session ist nicht ladbar: {ex.Message}", ex);
             }
         }

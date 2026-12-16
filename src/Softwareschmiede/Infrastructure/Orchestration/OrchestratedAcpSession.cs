@@ -6,21 +6,45 @@ using Softwareschmiede.Infrastructure.Acp.Protocol;
 
 namespace Softwareschmiede.Infrastructure.Orchestration;
 
+/// <summary>Transiente MCP-Serverbeschreibung für den ACP-Injektionsmodus
+/// <see cref="OrchestrationPluginMcpInjectionMode.SessionNewMcpServers"/>. Der Authorization-Header
+/// enthält bewusst nur eine Umgebungsvariablenreferenz, niemals das Secret selbst.</summary>
+internal sealed record OrchestratedAcpMcpServerInjection(
+    string ServerName,
+    string ServerUrl,
+    string TokenEnvironmentVariable);
+
+/// <summary>Geheimnisfreie Diagnose der Berechtigungsbehandlung. Sie zählt ausschließlich
+/// Ereignisse und Zeitpunkte; Tooltitel, Parameter und sonstige potenziell vertrauliche Inhalte
+/// werden bewusst nicht übernommen.</summary>
+internal sealed record OrchestratedAcpPermissionDiagnostics(
+    int RequestCount,
+    int CancelledCount,
+    DateTimeOffset? LastRequestUtc);
+
 internal sealed class OrchestratedAcpSession : IAsyncDisposable
 {
     private readonly Process _process;
     private readonly AcpJsonRpcConnection _connection;
     private readonly object _sync = new();
     private readonly List<OrchestratedAcpUpdateObservation> _updates = [];
+    private readonly Dictionary<string, string> _requiredSessionModes = new(StringComparer.Ordinal);
     private bool _loadReplayWindow;
     private int _permissionRequestsCancelled;
+    private DateTimeOffset? _lastPermissionRequestUtc;
     private bool _disposed;
+    private readonly OrchestratedAcpMcpServerInjection? _mcpServerInjection;
 
-    internal OrchestratedAcpSession(Process process, AcpJsonRpcConnection connection, JsonElement initializeResult)
+    internal OrchestratedAcpSession(
+        Process process,
+        AcpJsonRpcConnection connection,
+        JsonElement initializeResult,
+        OrchestratedAcpMcpServerInjection? mcpServerInjection = null)
     {
         _process = process;
         _connection = connection;
         InitializeResult = initializeResult;
+        _mcpServerInjection = mcpServerInjection;
         _connection.NotificationReceived += OnNotification;
         _connection.IncomingRequestHandler = HandleIncomingRequestAsync;
     }
@@ -50,34 +74,171 @@ internal sealed class OrchestratedAcpSession : IAsyncDisposable
         get { lock (_sync) return _permissionRequestsCancelled; }
     }
 
-    internal async Task<JsonElement> NewSessionAsync(string workingDirectory, CancellationToken ct)
+    internal OrchestratedAcpPermissionDiagnostics PermissionDiagnostics
     {
-        ObjectDisposedException.ThrowIf(_disposed, this);
-        return await _connection.SendRequestAsync("session/new", new
+        get
         {
-            cwd = workingDirectory,
-            mcpServers = Array.Empty<object>(),
-        }, ct).ConfigureAwait(false);
+            lock (_sync)
+            {
+                return new OrchestratedAcpPermissionDiagnostics(
+                    _permissionRequestsCancelled,
+                    _permissionRequestsCancelled,
+                    _lastPermissionRequestUtc);
+            }
+        }
     }
 
-    internal async Task<JsonElement> LoadSessionAsync(string sessionId, string workingDirectory, CancellationToken ct)
+    internal async Task<JsonElement> NewSessionAsync(string workingDirectory, CancellationToken ct, string? requiredSessionModeId = null)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        var result = await _connection.SendRequestAsync("session/new", new
+        {
+            cwd = workingDirectory,
+            mcpServers = CreateMcpServersPayload(),
+        }, ct).ConfigureAwait(false);
+        if (!string.IsNullOrWhiteSpace(requiredSessionModeId))
+        {
+            var sessionId = GetString(result, "sessionId") ?? GetString(result, "id")
+                ?? throw new InvalidOperationException("session/new lieferte keine Session-ID; der verbindliche Orchestrierungsmodus kann nicht etabliert werden.");
+            await SetValidatedSessionModeAsync(sessionId, requiredSessionModeId, result, "session/new", requireAdvertisedMode: true, ct).ConfigureAwait(false);
+        }
+        return result;
+    }
+
+    internal async Task<JsonElement> LoadSessionAsync(string sessionId, string workingDirectory, CancellationToken ct, string? requiredSessionModeId = null)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         lock (_sync) _loadReplayWindow = true;
         try
         {
-            return await _connection.SendRequestAsync("session/load", new
+            var result = await _connection.SendRequestAsync("session/load", new
             {
                 sessionId,
                 cwd = workingDirectory,
-                mcpServers = Array.Empty<object>(),
+                mcpServers = CreateMcpServersPayload(),
             }, ct).ConfigureAwait(false);
+            if (!string.IsNullOrWhiteSpace(requiredSessionModeId))
+            {
+                // Eine geladene Session ist für den verbindlichen Modus nur nutzbar, wenn der Agent
+                // seine Mode-Liste erneut offenlegt. Andernfalls ist die Load-Optimierung fail-closed
+                // unbrauchbar; das Backend fällt dann kontrolliert auf session/new zurück.
+                await SetValidatedSessionModeAsync(sessionId, requiredSessionModeId, result, "session/load", requireAdvertisedMode: true, ct).ConfigureAwait(false);
+            }
+            return result;
         }
         finally
         {
             lock (_sync) _loadReplayWindow = false;
         }
     }
+
+    private object[] CreateMcpServersPayload()
+    {
+        if (_mcpServerInjection is null)
+            return Array.Empty<object>();
+        return
+        [
+            new
+            {
+                name = _mcpServerInjection.ServerName,
+                transport = "http",
+                url = _mcpServerInjection.ServerUrl,
+                headers = new Dictionary<string, string>
+                {
+                    ["Authorization"] = "Bearer ${" + _mcpServerInjection.TokenEnvironmentVariable + "}",
+                },
+            },
+        ];
+    }
+
+    private async Task SetValidatedSessionModeAsync(string sessionId, string modeId, JsonElement sessionSetupResult, string operationName, bool requireAdvertisedMode, CancellationToken ct)
+    {
+        var availableModes = GetAvailableModes(sessionSetupResult);
+        if (availableModes.Length == 0 && requireAdvertisedMode)
+            throw new InvalidOperationException("Der Agent advertisiert in " + operationName + " keine verfügbaren Modi; der verbindliche Orchestrierungsmodus '" + modeId + "' kann nicht fail-closed validiert werden.");
+        if (availableModes.Length > 0 && !availableModes.Contains(modeId, StringComparer.Ordinal))
+            throw new InvalidOperationException("Der verbindliche Orchestrierungsmodus '" + modeId + "' ist nicht in availableModes enthalten (" + string.Join(",", availableModes) + ").");
+
+        var result = await SetSessionModeAsync(sessionId, modeId, ct).ConfigureAwait(false);
+        lock (_sync) _requiredSessionModes[sessionId] = modeId;
+        var reportedCurrentMode = GetString(result, "currentModeId") ?? GetNestedString(result, "modes", "currentModeId");
+        if (!string.IsNullOrWhiteSpace(reportedCurrentMode) && !string.Equals(reportedCurrentMode, modeId, StringComparison.Ordinal))
+            throw new InvalidOperationException("Der Agent meldet nach session/set_mode den abweichenden Modus '" + reportedCurrentMode + "' statt '" + modeId + "'.");
+
+        // Viele Agenten bestätigen die Umstellung zusätzlich als trailing current_mode_update.
+        // Das Update liegt transportseitig unmittelbar hinter der RPC-Antwort; ein kurzes,
+        // begrenztes Nachlesen erkennt eine explizite Abweichung, ohne Agenten zu bestrafen,
+        // die bei erfolgreichem RPC gar keine Bestätigungsnotification senden.
+        var waitUntil = DateTimeOffset.UtcNow + TimeSpan.FromMilliseconds(150);
+        while (!HasObservedModeUpdate(sessionId) && DateTimeOffset.UtcNow < waitUntil && !ct.IsCancellationRequested)
+            await Task.Delay(10, ct).ConfigureAwait(false);
+        ValidateObservedModeConsistency(sessionId, modeId);
+    }
+
+    private bool HasObservedModeUpdate(string sessionId)
+    {
+        lock (_sync)
+        {
+            return _updates.Any(update => string.Equals(update.Kind, "current_mode_update", StringComparison.Ordinal)
+                && (update.SessionId is null || string.Equals(update.SessionId, sessionId, StringComparison.Ordinal)));
+        }
+    }
+
+    private void ValidateObservedModeConsistency(string sessionId, string requiredModeId)
+    {
+        string? observedMode = null;
+        lock (_sync)
+        {
+            for (var index = _updates.Count - 1; index >= 0; index--)
+            {
+                var update = _updates[index];
+                if (!string.Equals(update.Kind, "current_mode_update", StringComparison.Ordinal)
+                    || (update.SessionId is not null && !string.Equals(update.SessionId, sessionId, StringComparison.Ordinal)))
+                    continue;
+                observedMode = GetString(update.RawUpdate, "currentModeId");
+                break;
+            }
+        }
+        if (!string.IsNullOrWhiteSpace(observedMode) && !string.Equals(observedMode, requiredModeId, StringComparison.Ordinal))
+            throw new InvalidOperationException("Der Agent meldet per current_mode_update den abweichenden Modus '" + observedMode + "' statt '" + requiredModeId + "'.");
+    }
+
+    private void ValidateRequiredModeBeforePrompt(string sessionId)
+    {
+        string? requiredModeId;
+        lock (_sync)
+        {
+            if (!_requiredSessionModes.TryGetValue(sessionId, out requiredModeId))
+                return;
+        }
+        ValidateObservedModeConsistency(sessionId, requiredModeId);
+    }
+
+    private static string[] GetAvailableModes(JsonElement sessionSetupResult)
+        => sessionSetupResult.ValueKind == JsonValueKind.Object
+            && sessionSetupResult.TryGetProperty("modes", out var modes)
+            && modes.ValueKind == JsonValueKind.Object
+            && modes.TryGetProperty("availableModes", out var availableElement)
+            && availableElement.ValueKind == JsonValueKind.Array
+                ? availableElement.EnumerateArray()
+                    .Select(x => x.ValueKind == JsonValueKind.Object && x.TryGetProperty("id", out var id) && id.ValueKind == JsonValueKind.String ? id.GetString() : null)
+                    .Where(x => !string.IsNullOrWhiteSpace(x))
+                    .Cast<string>()
+                    .ToArray()
+                : [];
+
+    private static string? GetString(JsonElement element, string propertyName)
+        => element.ValueKind == JsonValueKind.Object
+            && element.TryGetProperty(propertyName, out var property)
+            && property.ValueKind == JsonValueKind.String
+            ? property.GetString()
+            : null;
+
+    private static string? GetNestedString(JsonElement element, string objectName, string propertyName)
+        => element.ValueKind == JsonValueKind.Object
+            && element.TryGetProperty(objectName, out var nested)
+            ? GetString(nested, propertyName)
+            : null;
 
     internal async Task<JsonElement> SetSessionModeAsync(string sessionId, string modeId, CancellationToken ct)
     {
@@ -92,6 +253,7 @@ internal sealed class OrchestratedAcpSession : IAsyncDisposable
     internal async Task<JsonElement> PromptAsync(string sessionId, string prompt, CancellationToken ct)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
+        ValidateRequiredModeBeforePrompt(sessionId);
         return await _connection.SendRequestAsync("session/prompt", new
         {
             sessionId,
@@ -164,7 +326,11 @@ internal sealed class OrchestratedAcpSession : IAsyncDisposable
     {
         if (!string.Equals(method, "session/request_permission", StringComparison.Ordinal))
             throw new AcpJsonRpcException($"Methode '{method}' ist nicht implementiert.", -32601);
-        lock (_sync) _permissionRequestsCancelled++;
+        lock (_sync)
+        {
+            _permissionRequestsCancelled++;
+            _lastPermissionRequestUtc = DateTimeOffset.UtcNow;
+        }
         // Die Orchestrierung erlaubt keine interaktive Eskalation. Erlaubte MCP-Werkzeuge sind bereits
         // per CLI-Flag automatisiert freigegeben; alles andere wird fail-closed abgebrochen.
         return Task.FromResult<object?>(AcpProtocol.PermissionCancelledOutcome());
@@ -194,15 +360,29 @@ internal sealed class OrchestratedAcpSession : IAsyncDisposable
 
 internal sealed class OrchestratedAcpSessionFactory
 {
-    private static readonly TimeSpan HandshakeTimeout = TimeSpan.FromSeconds(20);
+    private static readonly TimeSpan DefaultHandshakeTimeout = TimeSpan.FromSeconds(20);
+    private readonly TimeSpan _handshakeTimeout;
+
+    internal OrchestratedAcpSessionFactory(TimeSpan? handshakeTimeout = null)
+    {
+        _handshakeTimeout = !handshakeTimeout.HasValue || handshakeTimeout.Value <= TimeSpan.Zero ? DefaultHandshakeTimeout : handshakeTimeout.Value;
+    }
 
     internal Task<OrchestratedAcpSession> StartAsync(IsolatedAcpProcessStart processStart, CancellationToken ct = default)
         => StartAsync(processStart, OrchestrationPluginAuthSpec.None, null, ct);
+
+    internal Task<OrchestratedAcpSession> StartAsync(
+        IsolatedAcpProcessStart processStart,
+        OrchestrationPluginAuthSpec authSpec,
+        string? authenticationSecret,
+        CancellationToken ct = default)
+        => StartAsync(processStart, authSpec, authenticationSecret, null, ct);
 
     internal async Task<OrchestratedAcpSession> StartAsync(
         IsolatedAcpProcessStart processStart,
         OrchestrationPluginAuthSpec authSpec,
         string? authenticationSecret,
+        OrchestratedAcpMcpServerInjection? mcpServerInjection,
         CancellationToken ct = default)
     {
         var process = new Process
@@ -219,14 +399,14 @@ internal sealed class OrchestratedAcpSessionFactory
             var connection = new AcpJsonRpcConnection(process.StandardOutput.BaseStream, process.StandardInput.BaseStream, leaveOpen: true);
             try
             {
-                using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-                timeoutCts.CancelAfter(HandshakeTimeout);
+                using var initializeTimeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                initializeTimeoutCts.CancelAfter(_handshakeTimeout);
                 var initialize = await connection.SendRequestAsync("initialize", new
                 {
                     protocolVersion = AcpProtocol.SupportedProtocolVersion,
                     clientCapabilities = new { },
                     clientInfo = new { name = "Softwareschmiede", version = "1.0.0" },
-                }, timeoutCts.Token).ConfigureAwait(false);
+                }, initializeTimeoutCts.Token).ConfigureAwait(false);
                 if (authSpec.RequiresAuthentication)
                 {
                     var methodId = authSpec.MethodId ?? throw new InvalidOperationException("Das Plugin deklariert Authentifizierung ohne Methoden-ID.");
@@ -235,13 +415,22 @@ internal sealed class OrchestratedAcpSessionFactory
                         throw new InvalidOperationException("Der Agent advertisiert die verbindliche Authentifizierungsmethode '" + methodId + "' nicht.");
                     if (string.IsNullOrWhiteSpace(authenticationSecret))
                         throw new InvalidOperationException("Für die nicht-interaktive Agentenauthentifizierung liegt kein Secret vor.");
-                    await connection.SendRequestAsync("authenticate", new Dictionary<string, object?>
+                    using var authenticateTimeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                    authenticateTimeoutCts.CancelAfter(_handshakeTimeout);
+                    try
                     {
-                        ["methodId"] = methodId,
-                        ["_meta"] = new Dictionary<string, string> { [metaName] = authenticationSecret },
-                    }, timeoutCts.Token).ConfigureAwait(false);
+                        await connection.SendRequestAsync("authenticate", new Dictionary<string, object?>
+                        {
+                            ["methodId"] = methodId,
+                            ["_meta"] = new Dictionary<string, string> { [metaName] = authenticationSecret },
+                        }, authenticateTimeoutCts.Token).ConfigureAwait(false);
+                    }
+                    catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+                    {
+                        throw new InvalidOperationException("Der authenticate-Schritt des Agenten überschreitet das konfigurierte Zeitlimit.");
+                    }
                 }
-                return new OrchestratedAcpSession(process, connection, initialize);
+                return new OrchestratedAcpSession(process, connection, initialize, mcpServerInjection);
             }
             catch
             {
