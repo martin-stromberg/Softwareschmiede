@@ -17,6 +17,7 @@ public sealed class RecordingOrchestrationPluginCertificationService(
 {
     private static readonly TimeSpan ManualHoldPollInterval = TimeSpan.FromMilliseconds(100);
     private readonly object _sync = new();
+    private readonly List<CancellationTokenSource> _activeProbeCts = [];
 
     private static readonly OrchestrationPluginOption CopilotOption = new(
         AppSettingService.DefaultOrchestrationPluginId,
@@ -30,6 +31,27 @@ public sealed class RecordingOrchestrationPluginCertificationService(
 
     /// <inheritdoc/>
     public IReadOnlyList<OrchestrationPluginOption> GetCertifiedPlugins() => [CopilotOption, DevinOption];
+
+    /// <inheritdoc/>
+    public void CancelActiveProbe()
+    {
+        CancellationTokenSource[] active;
+        lock (_sync)
+        {
+            active = _activeProbeCts.ToArray();
+        }
+        foreach (var probeCts in active)
+        {
+            try
+            {
+                probeCts.Cancel();
+            }
+            catch (ObjectDisposedException)
+            {
+                // Die Probe endete zeitgleich kontrolliert; ein Abbruch ist dann ohnehin ohne Wirkung.
+            }
+        }
+    }
 
     /// <inheritdoc/>
     public async Task<OrchestrationPluginCertificationResult> ValidateAsync(string? pluginId, CancellationToken ct = default)
@@ -64,33 +86,53 @@ public sealed class RecordingOrchestrationPluginCertificationService(
             return new OrchestrationPluginCertificationResult(false, ex.Message, CheckId: "control-file");
         }
 
+        // Probe-eigener CancellationToken der geteilten Probe: Die explizite UI-Aktion
+        // `Probe abbrechen` (CancelActiveProbe) löst diesen Token auch dann aus, wenn der
+        // Aufrufer-Token selbst gar nicht abgebrochen ist. Beide Abbruchquellen enden die
+        // Probe kontrolliert ohne Ergebnis und ohne certification-end.
+        var probeCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        lock (_sync)
+        {
+            _activeProbeCts.Add(probeCts);
+        }
         try
         {
-            if (control.DelayMilliseconds > 0)
-                await Task.Delay(control.DelayMilliseconds, ct).ConfigureAwait(false);
-
-            if (control.ManualHold)
+            try
             {
-                // Manuell gehaltene Probe: Die Steuerdatei wird zyklisch erneut gelesen, bis der
-                // Test release schreibt. Cancellation gewinnt immer gegen das Warten.
-                while (true)
-                {
-                    ct.ThrowIfCancellationRequested();
-                    var current = RecordingOrchestrationTestControl.Load(controlFilePath!).ForPlugin(id);
-                    if (!current.ManualHold || current.Release)
-                    {
-                        control = current;
-                        break;
-                    }
+                if (control.DelayMilliseconds > 0)
+                    await Task.Delay(control.DelayMilliseconds, probeCts.Token).ConfigureAwait(false);
 
-                    await Task.Delay(ManualHoldPollInterval, ct).ConfigureAwait(false);
+                if (control.ManualHold)
+                {
+                    // Manuell gehaltene Probe: Die Steuerdatei wird zyklisch erneut gelesen, bis der
+                    // Test release schreibt. Cancellation gewinnt immer gegen das Warten.
+                    while (true)
+                    {
+                        probeCts.Token.ThrowIfCancellationRequested();
+                        var current = RecordingOrchestrationTestControl.Load(controlFilePath!).ForPlugin(id);
+                        if (!current.ManualHold || current.Release)
+                        {
+                            control = current;
+                            break;
+                        }
+
+                        await Task.Delay(ManualHoldPollInterval, probeCts.Token).ConfigureAwait(false);
+                    }
                 }
             }
+            catch (OperationCanceledException) when (probeCts.IsCancellationRequested)
+            {
+                Append($"certification-cancelled plugin={id}");
+                throw;
+            }
         }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        finally
         {
-            Append($"certification-cancelled plugin={id}");
-            throw;
+            lock (_sync)
+            {
+                _activeProbeCts.Remove(probeCts);
+            }
+            probeCts.Dispose();
         }
 
         var success = !string.Equals(control.Result, "failure", StringComparison.OrdinalIgnoreCase);

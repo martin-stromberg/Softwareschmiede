@@ -116,6 +116,9 @@ public sealed class SettingsViewModel : ViewModelBase, IDisposable
     private string _smartOrchestrationRuntimeErrorText = string.Empty;
     private string _orchestrationTransitionStatusText = string.Empty;
     private bool _isOrchestrationCompletionVisible;
+    private string _orchestrationPluginExplanationText = string.Empty;
+    private bool _isCertificationProbeRunning;
+    private bool _certificationProbeCancelRequested;
     private string _globalOrchestrationPromptByteCountText = FormatOrchestrationPromptByteCount(0);
     private ScmTaskCompletionCheckModeOption? _selectedScmTaskCompletionCheckmode = ScmTaskCompletionCheckModeOption.ForMode(ScmTaskCompletionCheckMode.EventDriven);
     private bool _isScmBackmergeDraftActivation;
@@ -341,6 +344,39 @@ public sealed class SettingsViewModel : ViewModelBase, IDisposable
         private set => SetProperty(ref _isOrchestrationCompletionVisible, value);
     }
 
+    /// <summary>Pluginabhängiger verständlicher Erklärtext zum ausgewählten Orchestrierungs-Plugin
+    /// (Zertifizierungsart, Berechtigungsmodus, Umgang mit benutzerbezogener Konfiguration).</summary>
+    public string OrchestrationPluginExplanationText
+    {
+        get => _orchestrationPluginExplanationText;
+        private set => SetProperty(ref _orchestrationPluginExplanationText, value);
+    }
+
+    /// <summary>Ob gerade eine Zertifizierungsprobe des Orchestrierungs-Plugins läuft. In dieser
+    /// Zeit sind Speichern und Pluginwechsel deaktiviert und die Schaltfläche `Probe abbrechen` sichtbar.</summary>
+    public bool IsCertificationProbeRunning
+    {
+        get => _isCertificationProbeRunning;
+        private set
+        {
+            if (!SetProperty(ref _isCertificationProbeRunning, value)) return;
+            OnPropertyChanged(nameof(IsOrchestrationPluginSelectionEnabled));
+            OnPropertyChanged(nameof(CertificationProbeWaitText));
+        }
+    }
+
+    /// <summary>Ob die Plugin-Auswahl aktuell verändert werden darf (nicht während einer laufenden Probe).</summary>
+    public bool IsOrchestrationPluginSelectionEnabled => !IsCertificationProbeRunning;
+
+    /// <summary>Verständlicher Wartezustandstext der laufenden Zertifizierungsprobe.</summary>
+    public string CertificationProbeWaitText => IsCertificationProbeRunning
+        ? "Die Kompatibilitätsprobe des Orchestrierungs-Plugins läuft — das kann bis zu ca. 3 Minuten dauern, weil genau ein kontrollierter Probe-Durchlauf des Agenten ausgeführt wird. Speichern und Pluginwechsel sind in dieser Zeit gesperrt."
+        : string.Empty;
+
+    /// <summary>Bricht die laufende Zertifizierungsprobe kontrolliert ab. Es wird kein Ergebnis
+    /// übernommen und die bisherige Auswahl bleibt unverändert.</summary>
+    public ICommand CancelCertificationProbeCommand { get; private set; } = null!;
+
     private async Task RefreshOrchestrationTransitionStatusAsync(CancellationToken ct)
     {
         var completing = (await _projectService.GetAllAsync(ct))
@@ -351,6 +387,36 @@ public sealed class SettingsViewModel : ViewModelBase, IDisposable
         IsOrchestrationCompletionVisible = completing;
     }
 
+    /// <summary>Requirement-gerechtes Anzeigelabel einer Katalogoption: versionsfeste Plugins tragen
+    /// ihre zertifizierte Version im Label; kompatibilitätsbasiert zertifizierte Plugins (Devin) werden
+    /// bewusst ohne Versionslabel angezeigt, weil keine feste Version die Freigabe trägt.</summary>
+    private static string BuildOrchestrationPluginLabel(OrchestrationPluginOption plugin)
+        => plugin.IsVersionPinned && !string.IsNullOrWhiteSpace(plugin.CertifiedVersion)
+            ? $"{plugin.DisplayName} ({plugin.CertifiedVersion})"
+            : plugin.DisplayName;
+
+    private bool IsDevinPluginSelected => string.Equals(SelectedOrchestrationPlugin?.PluginId, "devin-acp", StringComparison.Ordinal);
+
+    /// <summary>Verständlicher pluginabhängiger Erklärtext ohne interne IDs und ohne Geheimnisse.</summary>
+    private string BuildOrchestrationPluginExplanationText()
+    {
+        if (IsDevinPluginSelected)
+        {
+            return "Devin wird kompatibilitätsbasiert zertifiziert: Statt einer festen Version prüft eine Aktivierungsprobe beim Speichern die tatsächliche Installation mit genau einem kontrollierten Probe-Durchlauf (bis zu ca. 3 Minuten). "
+                + "Die Orchestrierung läuft ausschließlich im Berechtigungsmodus „smart“ mit least-privilege-Regeln: Erlaubt sind nur die internen Vertragswerkzeuge der Softwareschmiede; lokale Datei-, Shell- und Suchwerkzeuge sind gesperrt. "
+                + "Ihre eigene Devin-Konfiguration (benutzerbezogene MCP-Server, Regeln und Skills) bleibt unverändert bestehen und wird bei jeder Probe geheimnisfrei inventarisiert; belegt sie den internen Namensraum der Softwareschmiede, wird die Aktivierung verweigert. "
+                + "Nach einem CLI-Update oder einem kontrollierten Pluginwechsel wird die Session verbindlich kontrolliert neu aufgebaut statt eine möglicherweise inkompatible Historie zu laden.";
+        }
+
+        return "Nur erfolgreich zertifizierte Plugin-Versionen sind zulässig. Für die GitHub Copilot CLI ist ausschließlich die native Installation in der zertifizierten Version freigegeben; npm-/cmd-Shims werden nicht akzeptiert.";
+    }
+
+    private void CancelCertificationProbe()
+    {
+        _certificationProbeCancelRequested = true;
+        _orchestrationPluginCertificationService?.CancelActiveProbe();
+    }
+
     private void UpdateProcessingModeHint()
     {
         if (!IsSmartOrchestrationSelected)
@@ -358,13 +424,19 @@ public sealed class SettingsViewModel : ViewModelBase, IDisposable
             IsProcessingModeWarning = false;
             SmartOrchestrationGateText = string.Empty;
             SmartOrchestrationRuntimeErrorText = string.Empty;
+            OrchestrationPluginExplanationText = string.Empty;
             ProcessingModeHintText = "Eingehende SCM-Ereignisse werden wie bisher klassisch überwacht und einzeln als Aufgaben verarbeitet. Beobachtungsweg, Kontomodus, Keyword und Prompt-Anhänge bleiben wirksam.";
             return;
         }
 
         IsProcessingModeWarning = false;
-        SmartOrchestrationGateText = "Voraussetzungen beim Speichern: vollständig eingerichtete und migrierte GitHub-App, keine Repository-Mehrfachzuordnungen sowie die zertifizierte native GitHub Copilot CLI. Bei Verweigerung bleibt der bisher wirksame Modus unverändert.";
-        ProcessingModeHintText = "Eingehende SCM-Ereignisse werden projektverankert durch die GitHub Copilot CLI orchestriert. Klassischer Pull-/Inbox-Abruf, Kontomodus, Trigger-Keyword und klassische Prompt-Anhänge sind in diesem Modus vollständig außer Kraft — auch bei einem Serverausfall gibt es keinen Fallback.";
+        SmartOrchestrationGateText = IsDevinPluginSelected
+            ? "Voraussetzungen beim Speichern: vollständig eingerichtete und migrierte GitHub-App, keine Repository-Mehrfachzuordnungen sowie eine bestandene Kompatibilitätsprobe der installierten Devin CLI. Bei Verweigerung bleibt der bisher wirksame Modus unverändert."
+            : "Voraussetzungen beim Speichern: vollständig eingerichtete und migrierte GitHub-App, keine Repository-Mehrfachzuordnungen sowie die zertifizierte native GitHub Copilot CLI. Bei Verweigerung bleibt der bisher wirksame Modus unverändert.";
+        OrchestrationPluginExplanationText = BuildOrchestrationPluginExplanationText();
+        ProcessingModeHintText = IsDevinPluginSelected
+            ? "Eingehende SCM-Ereignisse werden projektverankert durch die Devin CLI orchestriert. Klassischer Pull-/Inbox-Abruf, Kontomodus, Trigger-Keyword und klassische Prompt-Anhänge sind in diesem Modus vollständig außer Kraft — auch bei einem Serverausfall gibt es keinen Fallback."
+            : "Eingehende SCM-Ereignisse werden projektverankert durch die GitHub Copilot CLI orchestriert. Klassischer Pull-/Inbox-Abruf, Kontomodus, Trigger-Keyword und klassische Prompt-Anhänge sind in diesem Modus vollständig außer Kraft — auch bei einem Serverausfall gibt es keinen Fallback.";
 
         var runtimeError = _smartOrchestrationRuntimeStatus?.Snapshot();
         if (runtimeError?.HasError == true)
@@ -958,8 +1030,9 @@ public sealed class SettingsViewModel : ViewModelBase, IDisposable
         _remoteStatusInfo.StateChanged += OnRemoteStatusStateChanged;
 
         LoadCommand = new AsyncRelayCommand(LoadAsync);
-        SaveCommand = new AsyncRelayCommand(SaveAsync);
+        SaveCommand = new AsyncRelayCommand(SaveAsync, () => !IsCertificationProbeRunning);
         DiscardCommand = new AsyncRelayCommand(DiscardAsync);
+        CancelCertificationProbeCommand = new RelayCommand(CancelCertificationProbe);
         ScmPluginSelectedCommand = new RelayCommand<IGitPlugin>(SelectPluginByReference);
         AiPluginSelectedCommand = new RelayCommand<IAiPlugin>(SelectPluginByReference);
         PluginSelectedCommand = new RelayCommand<PluginActivationEntry>(entry =>
@@ -1218,7 +1291,7 @@ public sealed class SettingsViewModel : ViewModelBase, IDisposable
             var certifiedPlugins = _orchestrationPluginCertificationService?.GetCertifiedPlugins()
                 ?? [new OrchestrationPluginOption(AppSettingService.DefaultOrchestrationPluginId, "GitHub Copilot CLI", "1.0.125")];
             foreach (var plugin in certifiedPlugins)
-                OrchestrationPluginOptions.Add(new OrchestrationPluginSelectionOption(plugin.PluginId, $"{plugin.DisplayName} ({plugin.CertifiedVersion})"));
+                OrchestrationPluginOptions.Add(new OrchestrationPluginSelectionOption(plugin.PluginId, BuildOrchestrationPluginLabel(plugin)));
             if (OrchestrationPluginOptions.All(x => x.PluginId != _persistedOrchestrationPluginId))
                 OrchestrationPluginOptions.Add(new OrchestrationPluginSelectionOption(_persistedOrchestrationPluginId, $"Nicht zertifiziert: {_persistedOrchestrationPluginId}"));
             SelectedOrchestrationPlugin = OrchestrationPluginOptions.FirstOrDefault(x => x.PluginId == _persistedOrchestrationPluginId)
@@ -1347,7 +1420,35 @@ public sealed class SettingsViewModel : ViewModelBase, IDisposable
             // Fachdienst (inkl. Watermark und kontrolliertem Abschluss).
             if (_processingModeService is not null)
             {
-                var modeChange = await _processingModeService.ChangeModeAsync(processingMode, orchestrationPluginId, ct);
+                // Sichtbarer Zertifizierungs-Wartezustand: Die Devin-Aktivierungsprobe kann wegen des
+                // einen kontrollierten Probe-Modellturns bis zu ca. 3 Minuten dauern. In dieser Zeit
+                // sind Speichern und Pluginwechsel deaktiviert; allein die explizite Schaltfläche
+                // `Probe abbrechen` beendet die Probe kontrolliert ohne Ergebnis.
+                var probeWaitState = processingMode == ScmProcessingMode.SmartOrchestration && IsDevinPluginSelected;
+                if (probeWaitState)
+                {
+                    _certificationProbeCancelRequested = false;
+                    IsCertificationProbeRunning = true;
+                }
+
+                ScmProcessingModeChangeResult modeChange;
+                try
+                {
+                    modeChange = await _processingModeService.ChangeModeAsync(processingMode, orchestrationPluginId, ct);
+                }
+                catch (OperationCanceledException) when (_certificationProbeCancelRequested)
+                {
+                    // Verständlicher Reset nach dem expliziten Probe-Abbruch: Der Moduswechsel ist der
+                    // erste Schreibschritt, daher wurde noch keine Einstellung übernommen; die bisher
+                    // wirksame Auswahl bleibt unverändert und ein erneutes Speichern startet eine neue Probe.
+                    ErrorMessage = "Die Kompatibilitätsprobe wurde abgebrochen. Es wurde nichts gespeichert — die bisher wirksame Auswahl bleibt unverändert. Sie können die Probe jederzeit erneut starten, indem Sie wieder speichern.";
+                    return;
+                }
+                finally
+                {
+                    IsCertificationProbeRunning = false;
+                }
+
                 if (!modeChange.Succeeded)
                 {
                     SmartOrchestrationGateText = string.Join("\n• ", modeChange.Reasons);

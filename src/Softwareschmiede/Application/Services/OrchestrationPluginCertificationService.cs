@@ -40,6 +40,12 @@ public interface IOrchestrationPluginCertificationService
     /// <summary>Prüft fail-closed, ob die aktuell installierte Plugin-Version der erfolgreichen
     /// Zertifizierung aus Schritt 1 entspricht.</summary>
     Task<OrchestrationPluginCertificationResult> ValidateAsync(string? pluginId, CancellationToken ct = default);
+
+    /// <summary>Bricht eine aktuell laufende geteilte Zertifizierungsprobe über ihren probe-eigenen
+    /// CancellationToken ausdrücklich ab (explizite UI-Aktion `Probe abbrechen`). Der Abbruch erzeugt
+    /// weder ein Ergebnis noch einen Cache-Eintrag; ohne laufende Probe ist der Aufruf wirkungslos.
+    /// Implementierungen ohne langlebige Probe dürfen den Aufruf als No-Op behandeln.</summary>
+    void CancelActiveProbe();
 }
 
 /// <summary>Zertifizierungsprüfung der v1-Orchestrierungs-Plugins. Grundlage ist der erfolgreiche
@@ -111,6 +117,9 @@ public sealed class OrchestrationPluginCertificationService(
         return new OrchestrationPluginCertificationResult(true, null, executable, probe.Version);
     }
 
+    /// <inheritdoc/>
+    public void CancelActiveProbe() => _devinActivationProbe.CancelActiveProbe();
+
     /// <summary>Devin-Zertifizierung über die produktive dedupliziert gecachte Aktivierungsprobe:
     /// Der einzige verbindliche Maßstab ist der fail-closed Report der Probe selbst — keine Versionspin,
     /// sondern die kompatibilitätsbasierten deterministischen Prüfpunkte.</summary>
@@ -121,8 +130,11 @@ public sealed class OrchestrationPluginCertificationService(
         {
             report = await _devinActivationProbe.GetOrRunAsync(ct).ConfigureAwait(false);
         }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        catch (OperationCanceledException)
         {
+            // Jeder Abbruch — der Aufrufer selbst oder die explizite Probe-Kündigung über den
+            // probe-eigenen Token — ist kontrolliert ohne Ergebnis: Er wird niemals in ein
+            // positives oder negatives Zertifizierungsergebnis umgewidmet.
             throw;
         }
         catch (Exception ex)

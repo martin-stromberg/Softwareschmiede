@@ -477,6 +477,7 @@
                                 <ComboBox ItemsSource="{Binding OrchestrationPluginOptions}"
                                           SelectedItem="{Binding SelectedOrchestrationPlugin, UpdateSourceTrigger=PropertyChanged}"
                                           AutomationProperties.Name="OrchestrationPluginCombo"
+                                          IsEnabled="{Binding IsOrchestrationPluginSelectionEnabled}"
                                           HorizontalAlignment="Stretch"
                                           Padding="8,6">
                                     <ComboBox.ItemTemplate>
@@ -485,10 +486,30 @@
                                         </DataTemplate>
                                     </ComboBox.ItemTemplate>
                                 </ComboBox>
-                                <TextBlock Text="Nur erfolgreich zertifizierte Plugin-Versionen sind zulässig. In dieser Version ist ausschließlich die native GitHub Copilot CLI in der zertifizierten Version freigegeben; npm-/cmd-Shims werden nicht akzeptiert."
+                                <TextBlock Text="{Binding OrchestrationPluginExplanationText}"
+                                           AutomationProperties.Name="OrchestrationPluginExplanation"
+                                           AutomationProperties.HelpText="{Binding OrchestrationPluginExplanationText}"
                                            Foreground="{DynamicResource SecondaryTextBrush}"
                                            TextWrapping="Wrap"
                                            Margin="0,4,0,0" />
+                                <StackPanel Orientation="Horizontal"
+                                            Visibility="{Binding IsCertificationProbeRunning, Converter={StaticResource BoolToVisibilityConverter}}"
+                                            Margin="0,8,0,0">
+                                    <TextBlock Text="{Binding CertificationProbeWaitText}"
+                                               AutomationProperties.Name="CertificationProbeWaitText"
+                                               AutomationProperties.HelpText="{Binding CertificationProbeWaitText}"
+                                               Foreground="{DynamicResource WarningBrush}"
+                                               FontWeight="SemiBold"
+                                               TextWrapping="Wrap"
+                                               VerticalAlignment="Center"
+                                               MaxWidth="520" />
+                                    <Button Content="Probe abbrechen"
+                                            Command="{Binding CancelCertificationProbeCommand}"
+                                            AutomationProperties.Name="CancelCertificationProbeButton"
+                                            Margin="12,0,0,0"
+                                            Padding="10,4"
+                                            VerticalAlignment="Center" />
+                                </StackPanel>
                                 <TextBlock Text="{Binding SmartOrchestrationGateText}"
                                            AutomationProperties.Name="SmartOrchestrationGateText"
                                            AutomationProperties.HelpText="{Binding SmartOrchestrationGateText}"

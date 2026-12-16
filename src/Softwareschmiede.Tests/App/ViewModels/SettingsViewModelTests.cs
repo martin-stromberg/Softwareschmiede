@@ -16,6 +16,7 @@ using Softwareschmiede.Domain.Enums;
 using Softwareschmiede.Domain.Interfaces;
 using Softwareschmiede.Domain.ValueObjects;
 using Softwareschmiede.Tests.Helpers;
+using Softwareschmiede.Infrastructure.Orchestration;
 
 namespace Softwareschmiede.Tests.App.ViewModels;
 
@@ -1321,7 +1322,238 @@ public sealed class SettingsViewModelTests : IDisposable
         sut.OrchestrationTransitionStatusText.Should().Be("Abschluss findet statt");
         sut.IsOrchestrationCompletionVisible.Should().BeTrue();
     }
+    /// <summary>Der zweielementige Katalog zeigt Copilot versionsfest mit Versionslabel und Devin
+    /// kompatibilitätsbasiert ohne Versionslabel; beide Optionen sind stabil identifizierbar.</summary>
+    [Fact]
+    public async Task Load_TwoElementCatalog_CopilotVersionPinnedDevinWithoutVersionLabel()
+    {
+        _pluginManagerMock.Setup(m => m.GetSourceCodeManagementPlugins()).Returns([]);
+        _pluginManagerMock.Setup(m => m.GetDevelopmentAutomationPlugins()).Returns([]);
+        var certification = new Mock<IOrchestrationPluginCertificationService>();
+        certification.Setup(x => x.GetCertifiedPlugins()).Returns([
+            new OrchestrationPluginOption(AppSettingService.DefaultOrchestrationPluginId, "GitHub Copilot CLI", "1.0.125", IsVersionPinned: true),
+            new OrchestrationPluginOption("devin-acp", OrchestrationPluginDisplayNames.Devin, string.Empty, IsVersionPinned: false)]);
+        var sut = CreateSut(orchestrationPluginCertificationService: certification.Object);
+
+        await ((AsyncRelayCommand)sut.LoadCommand).ExecuteAsync();
+
+        sut.OrchestrationPluginOptions.Should().HaveCount(2);
+        var copilot = sut.OrchestrationPluginOptions.Single(x => x.PluginId == AppSettingService.DefaultOrchestrationPluginId);
+        copilot.Label.Should().Be("GitHub Copilot CLI (1.0.125)", "versionsfeste Plugins tragen ihre zertifizierte Version im Label");
+        var devin = sut.OrchestrationPluginOptions.Single(x => x.PluginId == "devin-acp");
+        devin.Label.Should().Be(OrchestrationPluginDisplayNames.Devin);
+        devin.Label.Should().NotContain("(", "kompatibilitätsbasierte Plugins tragen bewusst kein Versionslabel");
+    }
+
+    /// <summary>Die pluginabhängigen Erklär- und Hinweistexte unterscheiden Copilot (versionsfest)
+    /// und Devin (kompatibilitätsbasiert, Modus smart, Inventarisierung, Probe-Modellturn) verständlich.</summary>
+    [Fact]
+    public async Task SelectingPlugin_SwitchesPluginDependentExplanationAndHints()
+    {
+        _pluginManagerMock.Setup(m => m.GetSourceCodeManagementPlugins()).Returns([]);
+        _pluginManagerMock.Setup(m => m.GetDevelopmentAutomationPlugins()).Returns([]);
+        var certification = new Mock<IOrchestrationPluginCertificationService>();
+        certification.Setup(x => x.GetCertifiedPlugins()).Returns([
+            new OrchestrationPluginOption(AppSettingService.DefaultOrchestrationPluginId, "GitHub Copilot CLI", "1.0.125", IsVersionPinned: true),
+            new OrchestrationPluginOption("devin-acp", OrchestrationPluginDisplayNames.Devin, string.Empty, IsVersionPinned: false)]);
+        var sut = CreateSut(orchestrationPluginCertificationService: certification.Object);
+        await ((AsyncRelayCommand)sut.LoadCommand).ExecuteAsync();
+        sut.SelectedProcessingMode = ScmProcessingModeOption.Smart;
+
+        sut.SelectedOrchestrationPlugin = sut.OrchestrationPluginOptions.Single(x => x.PluginId == "devin-acp");
+
+        sut.OrchestrationPluginExplanationText.Should().Contain("kompatibilitätsbasiert");
+        sut.OrchestrationPluginExplanationText.Should().Contain("smart");
+        sut.OrchestrationPluginExplanationText.Should().Contain("inventarisiert");
+        sut.OrchestrationPluginExplanationText.Should().Contain("kontrollierten Probe-Durchlauf");
+        sut.OrchestrationPluginExplanationText.Should().NotContain("devin-acp", "interne Plugin-IDs gehören nicht in Benutzertexte");
+        sut.ProcessingModeHintText.Should().Contain("Devin CLI");
+        sut.SmartOrchestrationGateText.Should().Contain("Kompatibilitätsprobe");
+
+        sut.SelectedOrchestrationPlugin = sut.OrchestrationPluginOptions.Single(x => x.PluginId == AppSettingService.DefaultOrchestrationPluginId);
+
+        sut.OrchestrationPluginExplanationText.Should().Contain("zertifizierten Version");
+        sut.OrchestrationPluginExplanationText.Should().NotContain("kompatibilitätsbasiert");
+        sut.ProcessingModeHintText.Should().Contain("Copilot");
+    }
+
+    /// <summary>Während der Devin-Probe ist der Wartezustand sichtbar: Speichern und Pluginwechsel
+    /// sind deaktiviert und die Abbruchschaltfläche wirksam; nach dem Ende normalisiert sich der Zustand.</summary>
+    [Fact]
+    public async Task SaveAsync_DevinProbe_ShowsWaitStateAndDisablesSaveAndSelection()
+    {
+        _pluginManagerMock.Setup(m => m.GetSourceCodeManagementPlugins()).Returns([]);
+        _pluginManagerMock.Setup(m => m.GetDevelopmentAutomationPlugins()).Returns([]);
+        var (sut, certification, probeGate) = CreateDevinProbeSut();
+        await ((AsyncRelayCommand)sut.LoadCommand).ExecuteAsync();
+        sut.SelectedProcessingMode = ScmProcessingModeOption.Smart;
+        sut.SelectedOrchestrationPlugin = sut.OrchestrationPluginOptions.Single(x => x.PluginId == "devin-acp");
+        sut.IsCertificationProbeRunning.Should().BeFalse();
+
+        var saveTask = ((AsyncRelayCommand)sut.SaveCommand).ExecuteAsync();
+        await WaitForAsync(() => probeGate.IsProbeEntered, "der Probe-Eintritt der Zertifizierung");
+        await WaitForAsync(() => sut.IsCertificationProbeRunning, "den sichtbaren Wartezustand");
+
+        sut.IsCertificationProbeRunning.Should().BeTrue();
+        sut.CertificationProbeWaitText.Should().Contain("3 Minuten");
+        sut.IsOrchestrationPluginSelectionEnabled.Should().BeFalse("der Pluginwechsel ist während der Probe gesperrt");
+        sut.SaveCommand.CanExecute(null).Should().BeFalse("Speichern ist während der Probe gesperrt");
+        sut.CancelCertificationProbeCommand.CanExecute(null).Should().BeTrue();
+
+        probeGate.ReleaseProbe();
+        await saveTask;
+
+        sut.IsCertificationProbeRunning.Should().BeFalse();
+        sut.IsOrchestrationPluginSelectionEnabled.Should().BeTrue();
+        sut.ErrorMessage.Should().BeNull();
+    }
+
+    /// <summary>`Probe abbrechen` löst den probe-eigenen CancellationToken der geteilten Probe aus:
+    /// kontrollierte Beendigung ohne Ergebnis, persistierte Auswahl unverändert, verständlicher
+    /// Wartezustands-Reset und eine erneute Probe beim nächsten Speichern.</summary>
+    [Fact]
+    public async Task SettingsViewModel_CancelProbe_AbortsSharedProbeWithoutResultAndKeepsSelection()
+    {
+        _pluginManagerMock.Setup(m => m.GetSourceCodeManagementPlugins()).Returns([]);
+        _pluginManagerMock.Setup(m => m.GetDevelopmentAutomationPlugins()).Returns([]);
+        var (sut, certification, probeGate) = CreateDevinProbeSut();
+        await ((AsyncRelayCommand)sut.LoadCommand).ExecuteAsync();
+        sut.SelectedProcessingMode = ScmProcessingModeOption.Smart;
+        sut.SelectedOrchestrationPlugin = sut.OrchestrationPluginOptions.Single(x => x.PluginId == "devin-acp");
+        sut.ScmTriggerKeyword = "#abbruch-nicht-speichern";
+
+        var saveTask = ((AsyncRelayCommand)sut.SaveCommand).ExecuteAsync();
+        await WaitForAsync(() => probeGate.IsProbeEntered, "der Probe-Eintritt der Zertifizierung");
+        await WaitForAsync(() => sut.IsCertificationProbeRunning, "den sichtbaren Wartezustand");
+
+        sut.CancelCertificationProbeCommand.Execute(null);
+        await saveTask;
+
+        probeGate.CancelObserved.Should().BeTrue("die Abbruchschaltfläche muss den probe-eigenen Token der geteilten Probe auslösen");
+        probeGate.ProbeCompletedWithResult.Should().BeFalse("ein Abbruch erzeugt niemals ein Ergebnis");
+        sut.IsCertificationProbeRunning.Should().BeFalse("der Wartezustand wird verständlich zurückgesetzt");
+        sut.IsOrchestrationPluginSelectionEnabled.Should().BeTrue();
+        sut.ErrorMessage.Should().Contain("abgebrochen");
+        sut.ErrorMessage.Should().Contain("nichts gespeichert");
+        (await _settingService.GetScmProcessingModeAsync(TestContext.Current.CancellationToken))
+            .Should().Be(ScmProcessingMode.ClassicMonitoring, "die Auswahl bleibt beim Abbruch unverändert");
+        (await _settingService.GetScmOrchestrationPluginIdAsync(TestContext.Current.CancellationToken))
+            .Should().Be(AppSettingService.DefaultOrchestrationPluginId, "die persistierte Plugin-Auswahl bleibt beim Abbruch unverändert");
+        (await _settingService.GetSettingAsync(AppSettingService.ScmTriggerKeywordKey, TestContext.Current.CancellationToken))
+            .Should().BeNull("auch unabhängige Einstellungen werden beim abgebrochenen Speichern nicht übernommen");
+
+        // Erneutes Speichern startet eine neue Probe; diesmal läuft sie kontrolliert zu Ende.
+        var secondSave = ((AsyncRelayCommand)sut.SaveCommand).ExecuteAsync();
+        await WaitForAsync(() => probeGate.ProbeEnterCount >= 2, "die erneute Probe nach dem Abbruch");
+        probeGate.ReleaseProbe();
+        await secondSave;
+        probeGate.ProbeEnterCount.Should().Be(2);
+        (await _settingService.GetScmProcessingModeAsync(TestContext.Current.CancellationToken))
+            .Should().Be(ScmProcessingMode.SmartOrchestration);
+    }
+
+    private sealed class ControlledProbeGate
+    {
+        private readonly object _sync = new();
+        private readonly List<CancellationTokenSource> _probeTokens = [];
+        private readonly TaskCompletionSource _release = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public bool IsProbeEntered => ProbeEnterCount > 0;
+        public int ProbeEnterCount { get; private set; }
+        public bool CancelObserved { get; private set; }
+        public bool ProbeCompletedWithResult { get; private set; }
+
+        public async Task<OrchestrationPluginCertificationResult> RunProbeAsync(CancellationToken ct)
+        {
+            var probeCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            lock (_sync)
+            {
+                ProbeEnterCount++;
+                _probeTokens.Add(probeCts);
+            }
+            try
+            {
+                // Ehrlich cancellable Probe: Sie wartet entweder auf die Testfreigabe oder auf den
+                // probe-eigenen Abbruch — genau wie die produktive geteilte Aktivierungsprobe.
+                await _release.Task.WaitAsync(probeCts.Token);
+                ProbeCompletedWithResult = true;
+                return new OrchestrationPluginCertificationResult(true, null);
+            }
+            finally
+            {
+                lock (_sync)
+                {
+                    _probeTokens.Remove(probeCts);
+                }
+                probeCts.Dispose();
+            }
+        }
+
+        public void CancelActiveProbe()
+        {
+            CancellationTokenSource[] tokens;
+            lock (_sync)
+            {
+                CancelObserved = true;
+                tokens = _probeTokens.ToArray();
+            }
+            foreach (var token in tokens)
+                token.Cancel();
+        }
+
+        public void ReleaseProbe() => _release.TrySetResult();
+    }
+
+    private (SettingsViewModel Sut, Mock<IOrchestrationPluginCertificationService> Certification, ControlledProbeGate Gate) CreateDevinProbeSut()
+    {
+        var gate = new ControlledProbeGate();
+        var admin = new Mock<IGitHubAppAdminService>();
+        admin.Setup(x => x.GetStatusAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(GitHubAppAdminResult<GitHubAppAdminConnectionsStatus>.Ok(new GitHubAppAdminConnectionsStatus(1, 1, 0, true,
+            [
+                new GitHubAppAdminConnectionSummary(Guid.NewGuid(), "app", 12, DateTimeOffset.UtcNow, DateTimeOffset.UtcNow, true, true, true),
+            ])));
+        admin.Setup(x => x.GetMigrationDiagnosticsAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(GitHubAppAdminResult<GitHubAppAdminMigrationDiagnostics>.Ok(new GitHubAppAdminMigrationDiagnostics(
+            [
+                new GitHubAppAdminConnectionMigrationDiagnostics(
+                    Guid.NewGuid(), "app", 12, true, "app", null, false,
+                    [new GitHubAppAdminMigrationEventTypeState("issues", true, true, true, true, [])]),
+            ], [])));
+        var certification = new Mock<IOrchestrationPluginCertificationService>();
+        certification.Setup(x => x.GetCertifiedPlugins()).Returns([
+            new OrchestrationPluginOption(AppSettingService.DefaultOrchestrationPluginId, "GitHub Copilot CLI", "1.0.125", IsVersionPinned: true),
+            new OrchestrationPluginOption("devin-acp", OrchestrationPluginDisplayNames.Devin, string.Empty, IsVersionPinned: false)]);
+        certification.Setup(x => x.ValidateAsync("devin-acp", It.IsAny<CancellationToken>()))
+            .Returns<string?, CancellationToken>((_, ct) => gate.RunProbeAsync(ct));
+        certification.Setup(x => x.ValidateAsync(AppSettingService.DefaultOrchestrationPluginId, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new OrchestrationPluginCertificationResult(true, null));
+        certification.Setup(x => x.CancelActiveProbe()).Callback(gate.CancelActiveProbe);
+        var modeService = new ScmProcessingModeService(
+            _db,
+            _settingService,
+            admin.Object,
+            certification.Object,
+            sessionManager: null!,
+            TimeProvider.System,
+            NullLogger<ScmProcessingModeService>.Instance,
+            new ScmProcessingModeTransitionLock());
+        var sut = CreateSut(modeService, new OrchestrationPromptService(_db, NullLogger<OrchestrationPromptService>.Instance), certification.Object);
+        return (sut, certification, gate);
+    }
+
+    private static async Task WaitForAsync(Func<bool> condition, string description, int timeoutMilliseconds = 10000)
+    {
+        var deadline = DateTime.UtcNow + TimeSpan.FromMilliseconds(timeoutMilliseconds);
+        while (!condition())
+        {
+            if (DateTime.UtcNow > deadline)
+                throw new TimeoutException($"Die Bedingung '{description}' trat nicht innerhalb von {timeoutMilliseconds} ms ein.");
+            await Task.Delay(25);
+        }
+    }
 }
+
 
 /// <summary>In-Memory Credential Store für SettingsViewModel-Tests.</summary>
 internal sealed class InMemoryCredentialStoreForSettings : ICredentialStore
