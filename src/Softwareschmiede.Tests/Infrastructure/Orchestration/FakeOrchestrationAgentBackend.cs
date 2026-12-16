@@ -62,6 +62,9 @@ internal sealed class FakeOrchestrationAgentBackend : IOrchestrationAgentBackend
 
     private readonly ConcurrentQueue<OrchestratedAcpUpdateObservation> _updates = [];
 
+    /// <inheritdoc/>
+    public string PluginId => "github-copilot-cli";
+
     /// <summary>Kontext eines eintreffenden Prompts für das scriptbare Verhalten.</summary>
     /// <param name="SessionId">Die ACP-SessionId.</param>
     /// <param name="Prompt">Der Prompt-Text.</param>

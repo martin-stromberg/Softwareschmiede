@@ -42,6 +42,9 @@ public sealed class CopilotOrchestrationAgentBackend : IOrchestrationAgentBacken
     }
 
     /// <inheritdoc/>
+    public string PluginId => _plugin.PluginId;
+
+    /// <inheritdoc/>
     public async Task<IOrchestrationAgentSession> StartAsync(OrchestrationAgentProcessLaunch launch, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(launch);
@@ -63,8 +66,11 @@ public sealed class CopilotOrchestrationAgentBackend : IOrchestrationAgentBacken
                 TokenEnvironmentVariable,
                 access.BearerToken,
                 layout.SessionRoot,
-                layout.CopilotHome,
-                layout.CacheHome,
+                new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+                {
+                    ["CopilotHome"] = layout.CopilotHome,
+                    ["CopilotCacheHome"] = layout.CacheHome,
+                },
                 layout.WorkingDirectory,
                 layout.McpConfigPath,
                 AgentName,

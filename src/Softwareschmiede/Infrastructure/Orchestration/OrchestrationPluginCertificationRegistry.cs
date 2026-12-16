@@ -17,7 +17,8 @@ public sealed class OrchestrationPluginCertificationRegistry
         ArgumentNullException.ThrowIfNull(report);
         if (!report.Succeeded
             || !string.Equals(report.PluginId, plugin.PluginId, StringComparison.Ordinal)
-            || !string.Equals(report.AgentVersion, plugin.RequiredAgentVersion, StringComparison.Ordinal))
+            || (plugin.CertificationRequirement is OrchestrationCertificationRequirement.VersionPinned pinned
+                && !string.Equals(report.AgentVersion, pinned.ExpectedVersion, StringComparison.Ordinal)))
         {
             _certified.TryRemove(plugin.PluginId, out _);
             return false;

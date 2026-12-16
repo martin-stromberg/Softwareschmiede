@@ -11,6 +11,9 @@ public sealed class RecordingOrchestrationAgentBackend(string recordingFilePath)
     private readonly object _sync = new();
 
     /// <inheritdoc/>
+    public string PluginId => "e2e-recording";
+
+    /// <inheritdoc/>
     public Task<IOrchestrationAgentSession> StartAsync(OrchestrationAgentProcessLaunch launch, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(launch);

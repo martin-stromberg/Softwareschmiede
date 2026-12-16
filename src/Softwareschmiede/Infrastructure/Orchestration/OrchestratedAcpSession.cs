@@ -79,6 +79,16 @@ internal sealed class OrchestratedAcpSession : IAsyncDisposable
         }
     }
 
+    internal async Task<JsonElement> SetSessionModeAsync(string sessionId, string modeId, CancellationToken ct)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        return await _connection.SendRequestAsync("session/set_mode", new
+        {
+            sessionId,
+            modeId,
+        }, ct).ConfigureAwait(false);
+    }
+
     internal async Task<JsonElement> PromptAsync(string sessionId, string prompt, CancellationToken ct)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
@@ -186,7 +196,14 @@ internal sealed class OrchestratedAcpSessionFactory
 {
     private static readonly TimeSpan HandshakeTimeout = TimeSpan.FromSeconds(20);
 
-    internal async Task<OrchestratedAcpSession> StartAsync(IsolatedAcpProcessStart processStart, CancellationToken ct = default)
+    internal Task<OrchestratedAcpSession> StartAsync(IsolatedAcpProcessStart processStart, CancellationToken ct = default)
+        => StartAsync(processStart, OrchestrationPluginAuthSpec.None, null, ct);
+
+    internal async Task<OrchestratedAcpSession> StartAsync(
+        IsolatedAcpProcessStart processStart,
+        OrchestrationPluginAuthSpec authSpec,
+        string? authenticationSecret,
+        CancellationToken ct = default)
     {
         var process = new Process
         {
@@ -210,6 +227,20 @@ internal sealed class OrchestratedAcpSessionFactory
                     clientCapabilities = new { },
                     clientInfo = new { name = "Softwareschmiede", version = "1.0.0" },
                 }, timeoutCts.Token).ConfigureAwait(false);
+                if (authSpec.RequiresAuthentication)
+                {
+                    var methodId = authSpec.MethodId ?? throw new InvalidOperationException("Das Plugin deklariert Authentifizierung ohne Methoden-ID.");
+                    var metaName = authSpec.MetaApiKeyParameterName ?? throw new InvalidOperationException("Das Plugin deklariert Authentifizierung ohne API-Key-Metafeld.");
+                    if (!AdvertisesAuthMethod(initialize, methodId))
+                        throw new InvalidOperationException("Der Agent advertisiert die verbindliche Authentifizierungsmethode '" + methodId + "' nicht.");
+                    if (string.IsNullOrWhiteSpace(authenticationSecret))
+                        throw new InvalidOperationException("Für die nicht-interaktive Agentenauthentifizierung liegt kein Secret vor.");
+                    await connection.SendRequestAsync("authenticate", new Dictionary<string, object?>
+                    {
+                        ["methodId"] = methodId,
+                        ["_meta"] = new Dictionary<string, string> { [metaName] = authenticationSecret },
+                    }, timeoutCts.Token).ConfigureAwait(false);
+                }
                 return new OrchestratedAcpSession(process, connection, initialize);
             }
             catch
@@ -239,6 +270,23 @@ internal sealed class OrchestratedAcpSessionFactory
                 "Isolierter ACP-Orchestrierungsstart fehlgeschlagen: " + ex.Message +
                 (stderrText.Length == 0 ? string.Empty : " | stderr: " + stderrText), ex);
         }
+    }
+
+    private static bool AdvertisesAuthMethod(JsonElement initialize, string methodId)
+    {
+        if (initialize.ValueKind != JsonValueKind.Object
+            || !initialize.TryGetProperty("authMethods", out var methods)
+            || methods.ValueKind != JsonValueKind.Array)
+            return false;
+        foreach (var method in methods.EnumerateArray())
+        {
+            if (method.ValueKind == JsonValueKind.Object
+                && method.TryGetProperty("id", out var id)
+                && id.ValueKind == JsonValueKind.String
+                && string.Equals(id.GetString(), methodId, StringComparison.Ordinal))
+                return true;
+        }
+        return false;
     }
 
     private static async Task CaptureStderrAsync(Process process, StringBuilder stderr)

@@ -93,8 +93,11 @@ public sealed class CopilotOrchestrationCertifier
                 TokenEnvironmentVariable,
                 bearerToken,
                 layout.SessionRoot,
-                layout.CopilotHome,
-                layout.CacheHome,
+                new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+                {
+                    ["CopilotHome"] = layout.CopilotHome,
+                    ["CopilotCacheHome"] = layout.CacheHome,
+                },
                 layout.WorkingDirectory,
                 layout.McpConfigPath,
                 AgentName,
@@ -109,8 +112,8 @@ public sealed class CopilotOrchestrationCertifier
             firstSession = await factory.StartAsync(processStart, ct).ConfigureAwait(false);
             agentName = GetNestedString(firstSession.InitializeResult, "agentInfo", "title") ?? GetNestedString(firstSession.InitializeResult, "agentInfo", "name");
             agentVersion = GetNestedString(firstSession.InitializeResult, "agentInfo", "version");
-            Add(checks, "initialize-version", agentVersion == plugin.RequiredAgentVersion,
-                $"Agent {agentName ?? "unbekannt"} meldet Version {agentVersion ?? "unbekannt"}; erwartet {plugin.RequiredAgentVersion}.");
+            Add(checks, "initialize-version", agentVersion == CopilotOrchestrationPlugin.CertifiedVersion,
+                $"Agent {agentName ?? "unbekannt"} meldet Version {agentVersion ?? "unbekannt"}; erwartet {CopilotOrchestrationPlugin.CertifiedVersion}.");
             Add(checks, "initialize-capabilities", HasLoadSessionAndHttpMcp(firstSession.InitializeResult),
                 "initialize meldet loadSession und HTTP-MCP-Capability.");
 
@@ -287,8 +290,11 @@ public sealed class CopilotOrchestrationCertifier
                 TokenEnvironmentVariable,
                 bearerToken,
                 probeLayout.SessionRoot,
-                probeLayout.CopilotHome,
-                probeLayout.CacheHome,
+                new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+                {
+                    ["CopilotHome"] = probeLayout.CopilotHome,
+                    ["CopilotCacheHome"] = probeLayout.CacheHome,
+                },
                 probeLayout.WorkingDirectory,
                 probeLayout.McpConfigPath,
                 AgentName,
@@ -816,7 +822,7 @@ public sealed class CopilotOrchestrationCertifier
             : null;
 
     internal static string RedactSecret(string detail, string secret)
-        => detail.Replace(secret, "[redacted-token]", StringComparison.Ordinal);
+        => OrchestrationSecretRedactor.Redact(detail, secret).Replace("[redacted-secret]", "[redacted-token]", StringComparison.Ordinal);
 
     private static void Add(List<OrchestrationCertificationCheck> checks, string id, bool passed, string detail)
         => checks.Add(new OrchestrationCertificationCheck(id, passed, detail));

@@ -85,7 +85,11 @@ public sealed class OrchestrationRealServerCertifier
 
                 var launchRequest = new OrchestrationLaunchRequest(
                     ServerName, access.EndpointUrl, TokenEnvironmentVariable, bearerToken,
-                    layout.SessionRoot, layout.CopilotHome, layout.CacheHome, layout.WorkingDirectory,
+                    layout.SessionRoot, new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+                    {
+                        ["CopilotHome"] = layout.CopilotHome,
+                        ["CopilotCacheHome"] = layout.CacheHome,
+                    }, layout.WorkingDirectory,
                     layout.McpConfigPath, AgentName, [CertifiedToolName]);
                 var launchSpec = plugin.CreateLaunchSpec(launchRequest);
                 Add(checks, "native-executable", CopilotNativeExecutableResolver.IsNativeCopilot(launchSpec.FileName) && File.Exists(launchSpec.FileName),
@@ -96,8 +100,8 @@ public sealed class OrchestrationRealServerCertifier
                 session = await factory.StartAsync(processStart, ct).ConfigureAwait(false);
                 agentName = GetNestedString(session.InitializeResult, "agentInfo", "title") ?? GetNestedString(session.InitializeResult, "agentInfo", "name");
                 agentVersion = GetNestedString(session.InitializeResult, "agentInfo", "version");
-                Add(checks, "initialize-version", agentVersion == plugin.RequiredAgentVersion,
-                    $"Agent {agentName ?? "unbekannt"} meldet Version {agentVersion ?? "unbekannt"}; erwartet {plugin.RequiredAgentVersion}.");
+                Add(checks, "initialize-version", agentVersion == CopilotOrchestrationPlugin.CertifiedVersion,
+                    $"Agent {agentName ?? "unbekannt"} meldet Version {agentVersion ?? "unbekannt"}; erwartet {CopilotOrchestrationPlugin.CertifiedVersion}.");
                 Add(checks, "initialize-capabilities", HasLoadSessionAndHttpMcp(session.InitializeResult),
                     "initialize meldet loadSession und HTTP-MCP-Capability.");
 

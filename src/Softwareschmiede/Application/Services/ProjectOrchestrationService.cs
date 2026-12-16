@@ -16,14 +16,20 @@ public sealed class ProjectOrchestrationService(SoftwareschmiedeDbContext db, IL
             .Select(x => x.OrchestrationSessionId)
             .FirstOrDefaultAsync(ct);
 
-    /// <summary>Persistiert die SessionId der Orchestrierungs-Session des Projekts;
-    /// <see langword="null"/> löscht die Zuordnung (z. B. nach kontrolliertem Session-Ende).</summary>
-    public async Task SetSessionIdAsync(Guid projectId, string? sessionId, CancellationToken ct = default)
+    /// <summary>Persistiert die SessionId samt erzeugender Plugin-ID der Orchestrierungs-Session
+    /// des Projekts; <see langword="null"/> löscht beide Zuordnungen (z. B. nach kontrolliertem
+    /// Session-Ende). Der optionale Pluginparameter bleibt für Altaufrufer Copilot-kompatibel.</summary>
+    public async Task SetSessionIdAsync(Guid projectId, string? sessionId, CancellationToken ct = default, string? pluginId = null)
     {
         OrchestrationPromptValidator.ValidateIdentifier(sessionId, nameof(sessionId));
+        OrchestrationPromptValidator.ValidateIdentifier(pluginId, nameof(pluginId));
         var project = await db.Projects.FindAsync([projectId], ct)
             ?? throw new InvalidOperationException($"Projekt {projectId} nicht gefunden.");
-        project.OrchestrationSessionId = string.IsNullOrWhiteSpace(sessionId) ? null : sessionId.Trim();
+        var hasSession = !string.IsNullOrWhiteSpace(sessionId);
+        project.OrchestrationSessionId = hasSession ? sessionId!.Trim() : null;
+        project.OrchestrationSessionPluginId = hasSession
+            ? (string.IsNullOrWhiteSpace(pluginId) ? AppSettingService.DefaultOrchestrationPluginId : pluginId.Trim())
+            : null;
         await db.SaveChangesAsync(ct);
         logger.LogInformation("Orchestrierungs-SessionId für Projekt {ProjektId} gespeichert.", projectId);
     }

@@ -508,7 +508,7 @@ public sealed class ProjectOrchestrationSessionHost : IAsyncDisposable
                 using (var scope = _scopeFactory.CreateScope())
                 {
                     var projectService = scope.ServiceProvider.GetRequiredService<ProjectOrchestrationService>();
-                    await projectService.SetSessionIdAsync(_projectId, newSessionId, CancellationToken.None).ConfigureAwait(false);
+                    await projectService.SetSessionIdAsync(_projectId, newSessionId, CancellationToken.None, pluginId: _backend.PluginId).ConfigureAwait(false);
                 }
 
                 await RecordLifecycleAuditAsync(rebuilt ? "session-rebuilt" : "session-started", null, newSessionId).ConfigureAwait(false);
@@ -591,6 +591,7 @@ public sealed class ProjectOrchestrationSessionHost : IAsyncDisposable
             if (project.OrchestrationTransitionState == ProjectOrchestrationTransitionState.Completing)
                 project.OrchestrationTransitionState = ProjectOrchestrationTransitionState.None;
             project.OrchestrationSessionId = null;
+            project.OrchestrationSessionPluginId = null;
             await db.SaveChangesAsync(CancellationToken.None).ConfigureAwait(false);
             _logger.LogInformation("Kontrollierter Orchestrierungsabschluss für Projekt {ProjektId} abgeschlossen.", _projectId);
             return true;

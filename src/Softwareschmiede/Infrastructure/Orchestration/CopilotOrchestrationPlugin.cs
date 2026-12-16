@@ -27,7 +27,17 @@ public sealed class CopilotOrchestrationPlugin : IOrchestrationAcpPlugin
     public string PluginId => "github-copilot-cli";
 
     /// <inheritdoc/>
-    public string RequiredAgentVersion => CertifiedVersion;
+    public OrchestrationCertificationRequirement CertificationRequirement { get; } =
+        new OrchestrationCertificationRequirement.VersionPinned(CertifiedVersion);
+
+    /// <inheritdoc/>
+    public OrchestrationPluginAuthSpec AuthSpec => OrchestrationPluginAuthSpec.None;
+
+    /// <inheritdoc/>
+    public OrchestrationPluginMcpInjectionMode McpInjectionMode => OrchestrationPluginMcpInjectionMode.ConfigFile;
+
+    /// <inheritdoc/>
+    public string? RequestedSessionModeId => null;
 
     /// <inheritdoc/>
     public OrchestrationLaunchSpec CreateLaunchSpec(OrchestrationLaunchRequest request)
@@ -60,8 +70,8 @@ public sealed class CopilotOrchestrationPlugin : IOrchestrationAcpPlugin
         arguments.Add(request.AgentName);
         var environment = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
         {
-            ["COPILOT_HOME"] = request.CopilotHome,
-            ["COPILOT_CACHE_HOME"] = request.CacheHome,
+            ["COPILOT_HOME"] = request.GetConfigDirectory("CopilotHome"),
+            ["COPILOT_CACHE_HOME"] = request.GetConfigDirectory("CopilotCacheHome"),
             ["COPILOT_AUTO_UPDATE"] = "false",
             [request.TokenEnvironmentVariable] = request.BearerToken,
         };

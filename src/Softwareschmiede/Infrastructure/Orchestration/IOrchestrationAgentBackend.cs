@@ -48,6 +48,9 @@ public interface IOrchestrationAgentSession : IAsyncDisposable
 /// <summary>Plugin-/testseitig austauschbare Fabrik isolierter Orchestrierungs-Agentenprozesse.</summary>
 public interface IOrchestrationAgentBackend
 {
+    /// <summary>Stabile Plugin-ID des Backends.</summary>
+    string PluginId { get; }
+
     /// <summary>Startet einen neuen isolierten Agentenprozess samt interner MCP-Anbindung.
     /// Der Aufruf erzeugt den sessionbezogenen MCP-Zugang (Token) selbständig.</summary>
     Task<IOrchestrationAgentSession> StartAsync(OrchestrationAgentProcessLaunch launch, CancellationToken ct);
