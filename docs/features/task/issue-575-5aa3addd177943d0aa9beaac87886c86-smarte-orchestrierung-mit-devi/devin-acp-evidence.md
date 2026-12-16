@@ -30,3 +30,14 @@ Lokale Devin-Version laut initialize-AgentInfo: `3000.17.20`. Secretwerte wurden
 - Protokollnachweis sichtbarer MCP-Werkzeuge ohne freien Modellprompt: **nicht nachgewiesen — fail-closed.**
 
 **Gesamtbefund:** Devin ACP ist auf dieser Installation für die geplante smarte Orchestrierung nach dem verbindlichen Plan nicht zertifizierbar. Mindestens eine sicherheitskritische Pflichtannahme ist widerlegt oder unbewiesen. Produktivcode darf diese Mechanismen nicht auf Annahmen implementieren; der Devin-Pfad bleibt fail-closed gesperrt bzw. die Umsetzung stoppt an dieser Stelle.
+
+## Revisionsvermerk (Planrevision nach Issue #575)
+
+Die obigen Rohmesswerte bleiben unverändert gültig und werden nicht verwässert. Die **Bewertung** von vier Zeilen ist durch die verbindlichen Nutzerpräzisierungen in Issue #575 und die darauf aufbauende Planrevision (`plan.md`, `requirement.md`) jedoch ersetzt:
+
+- `windows-config-isolation`: Die Beobachtung `unerwartete MCP-Kanäle=finance` und `globale Regel-/Skill-Ladungen=13` ist **kein fail-closed Befund mehr**. Benutzerbezogene Skills/Regeln/MCP-Server sind kein Ablehnungsgrund; sie werden inventarisiert/berichtet. Fail-closed bleiben nur: internes Bearer-Token in einem fremden Kanal oder Namenskollision mit dem internen Server/`mcp__softwareschmiede__*`-Präfixen. Die revidierte Zeile heißt `windows-config-coexistence`.
+- `visible-mcp-tools-protocol`: Der Befund „kein protokollbasierter Kanal ohne Modellprompt" ist als **Tatsachenfeststellung** weiterhin zutreffend und im Plan erklärt (kein freier ACP-RPC für die modell-sichtbare Gesamtwerkzeugmenge; ein MCP-Server sieht nur seine eigene Verbindung). Die daraus abgeleitete fail-closed Konsequenz entfällt; zulässiger Evidenzkanal ist jetzt ein kleiner, kontrollierter Modellprompt bzw. ein beobachteter Toolaufruf.
+- `modes-and-set-mode`: Der Befund `normalAdvertised=False` ist Tatsache; der Modus `normal` ist nicht mehr gefordert. Zielmodus ist jetzt `smart` (advertised), zulässig nur bei nachgewiesener nicht-interaktiver Nutzbarkeit der internen MCP-Werkzeuge ohne blockierende Permission Requests — das ist durch die erweiterte Probe `smart-mode-noninteractive-tools` noch zu belegen.
+- `session-load-restart`: Der Befund `Session not found` (`-32016`) nach Prozessneustart ist Tatsache und bedeutet, dass `session/load` auf dieser Installation über Prozessneustarts nicht funktioniert. Er ist **kein Zertifizierungshindernis** mehr: Der kontrollierte Neuaufbau ist der verbindliche Recovery-Pfad; `session/load` bleibt optionale Optimierung.
+
+Die nicht ausgeführten modellverbrauchenden Zeilen (`least-privilege-permissions`, `systemprompt-agents-md`) sind in der erweiterten Evidenzprobe (Tasks 3b/3c der revidierten `plan-tasks.md`) nachzuholen. Der positive Restbefund (Auth, `ConfigFile`-Injektion, Token-Expansion, Prozesslebenszyklus, `session-load-invalid`, Shutdown-Sauberkeit) bleibt verbindlich.
