@@ -16,13 +16,31 @@ internal sealed class DevinNativeExecutableResolver
     internal DevinNativeExecutableResolution Resolve(string? explicitPath = null)
     {
         var rejected = new List<string>();
+        var natives = new List<(string Path, string Source)>();
         foreach (var candidate in EnumerateCandidates(explicitPath))
         {
             if (string.IsNullOrWhiteSpace(candidate.Path) || !File.Exists(candidate.Path))
                 continue;
             if (IsNativeDevin(candidate.Path))
-                return new DevinNativeExecutableResolution(Path.GetFullPath(candidate.Path), candidate.Source, rejected);
+            {
+                natives.Add((Path.GetFullPath(candidate.Path), candidate.Source));
+                continue;
+            }
             rejected.Add(candidate.Path);
+        }
+
+        var distinctNatives = natives
+            .GroupBy(x => x.Path, StringComparer.OrdinalIgnoreCase)
+            .Select(x => x.First())
+            .ToArray();
+        if (distinctNatives.Length == 1)
+            return new DevinNativeExecutableResolution(distinctNatives[0].Path, distinctNatives[0].Source, rejected);
+        if (distinctNatives.Length > 1)
+        {
+            throw new InvalidOperationException(
+                "Es wurden mehrere unterschiedliche native devin.exe-Dateien gefunden; die Orchestrierung ist ohne eindeutige konfigurierte Executable fail-closed gesperrt. Kandidaten: "
+                + string.Join(", ", distinctNatives.Select(x => x.Path))
+                + ".");
         }
 
         var suffix = rejected.Count == 0 ? string.Empty : " Shim-/unbrauchbare Kandidaten: " + string.Join(", ", rejected) + ".";

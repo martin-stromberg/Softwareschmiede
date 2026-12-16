@@ -1,4 +1,6 @@
+using System.Diagnostics;
 using System.Security.AccessControl;
+using System.Security.Cryptography;
 using System.Security.Principal;
 using System.Text.Json;
 using System.Text.RegularExpressions;
@@ -18,7 +20,8 @@ internal sealed record DevinOrchestrationLayout(
     string DevinConfigDirectory,
     string ConfigPath,
     string AgentsPath,
-    string McpConfigPath)
+    string McpConfigPath,
+    string AgentFingerprintPath)
 {
     internal IReadOnlyDictionary<string, string> CreateConfigDirectories()
         => new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
@@ -31,6 +34,91 @@ internal sealed record DevinOrchestrationLayout(
             ["XdgCacheHome"] = XdgCacheHome,
             ["Temp"] = Temp,
         };
+}
+
+/// <summary>Geheimnisfreier, reproduzierbarer Vergleichszustand der nativen Devin-Executable
+/// einer erzeugten Orchestrierungssession. Der Pfad ist Diagnose-/Abgleichinformation; Hash,
+/// Länge und UTC-MTime sind die verbindliche Integritätsbasis.</summary>
+internal sealed record DevinAgentFingerprint(
+    string ExecutablePath,
+    string Sha256,
+    long LengthBytes,
+    long LastWriteUtcUnixMilliseconds,
+    string? Version);
+
+/// <summary>Speicher für den Devin-Agent-Fingerprint. Das Schreiben erfolgt atomar innerhalb
+/// des bereits geschützten Devin-Konfigurationsverzeichnisses; die Datei enthält keine Secrets.</summary>
+internal static class DevinAgentFingerprintStore
+{
+    private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web) { WriteIndented = true };
+
+    internal static DevinAgentFingerprint CreateForExecutable(string executablePath)
+    {
+        var fullPath = Path.GetFullPath(executablePath);
+        if (!File.Exists(fullPath))
+            throw new InvalidOperationException("Die Devin-Executable für den Agent-Fingerprint existiert nicht.");
+        string hash;
+        using (var stream = File.OpenRead(fullPath))
+        {
+            hash = Convert.ToHexString(SHA256.HashData(stream)).ToLowerInvariant();
+        }
+
+        var info = new FileInfo(fullPath);
+        var versionInfo = FileVersionInfo.GetVersionInfo(fullPath);
+        var version = !string.IsNullOrWhiteSpace(versionInfo.ProductVersion) ? versionInfo.ProductVersion : versionInfo.FileVersion;
+        return new DevinAgentFingerprint(
+            fullPath,
+            hash,
+            info.Length,
+            new DateTimeOffset(info.LastWriteTimeUtc.ToUniversalTime(), TimeSpan.Zero).ToUnixTimeMilliseconds(),
+            string.IsNullOrWhiteSpace(version) ? null : version);
+    }
+
+    internal static DevinAgentFingerprint WriteCurrent(string fingerprintPath, string executablePath)
+    {
+        var fingerprint = CreateForExecutable(executablePath);
+        var directory = Path.GetDirectoryName(fingerprintPath);
+        if (!string.IsNullOrWhiteSpace(directory))
+            Directory.CreateDirectory(directory);
+        var temporary = fingerprintPath + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        File.WriteAllText(temporary, JsonSerializer.Serialize(fingerprint, JsonOptions), System.Text.Encoding.UTF8);
+        if (File.Exists(fingerprintPath))
+            File.Replace(temporary, fingerprintPath, null);
+        else
+            File.Move(temporary, fingerprintPath);
+        return fingerprint;
+    }
+
+    internal static DevinAgentFingerprint? TryRead(string fingerprintPath)
+    {
+        try
+        {
+            if (!File.Exists(fingerprintPath))
+                return null;
+            return JsonSerializer.Deserialize<DevinAgentFingerprint>(File.ReadAllText(fingerprintPath), JsonOptions);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+        {
+            return null;
+        }
+    }
+
+    internal static bool MatchesCurrentExecutable(DevinAgentFingerprint? persisted, string executablePath)
+    {
+        if (persisted is null)
+            return false;
+        try
+        {
+            var current = CreateForExecutable(executablePath);
+            return string.Equals(persisted.Sha256, current.Sha256, StringComparison.OrdinalIgnoreCase)
+                && persisted.LengthBytes == current.LengthBytes
+                && persisted.LastWriteUtcUnixMilliseconds == current.LastWriteUtcUnixMilliseconds;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
+        {
+            return false;
+        }
+    }
 }
 
 internal sealed class DevinOrchestrationLayoutFactory
@@ -96,7 +184,8 @@ internal sealed class DevinOrchestrationLayoutFactory
             devinConfig,
             Path.Combine(devinConfig, "config.json"),
             Path.Combine(devinConfig, "AGENTS.md"),
-            Path.Combine(devinConfig, "mcp_config.json"));
+            Path.Combine(devinConfig, "mcp_config.json"),
+            Path.Combine(devinConfig, "agent-fingerprint.json"));
     }
 
     private static void ValidateInputs(string sessionRoot, string mcpServerName, string mcpServerUrl, string tokenEnvironmentVariable, IReadOnlyList<string> allowedTools)

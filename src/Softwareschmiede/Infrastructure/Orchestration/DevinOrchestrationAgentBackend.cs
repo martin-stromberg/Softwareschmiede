@@ -75,7 +75,7 @@ public sealed class DevinOrchestrationAgentBackend : IOrchestrationAgentBackend
                 .StartAsync(processStart, _plugin.AuthSpec, apiKey, mcpServerInjection, ct)
                 .ConfigureAwait(false);
             _logger.LogInformation("Devin-Orchestrierungsprozess für Projekt {ProjektId} gestartet (Sessionkey {SessionKey}).", launch.ProjectId, launch.SessionKey);
-            return new DevinAgentSession(session, layout, _plugin.RequestedSessionModeId!);
+            return new DevinAgentSession(session, layout, _plugin.RequestedSessionModeId!, _mcpServer, launch.ProjectId, launch.SessionKey);
         }
         catch
         {
@@ -85,7 +85,13 @@ public sealed class DevinOrchestrationAgentBackend : IOrchestrationAgentBackend
         }
     }
 
-    private sealed class DevinAgentSession(OrchestratedAcpSession inner, DevinOrchestrationLayout layout, string modeId) : IOrchestrationAgentSession
+    private sealed class DevinAgentSession(
+        OrchestratedAcpSession inner,
+        DevinOrchestrationLayout layout,
+        string modeId,
+        IOrchestrationMcpServer mcpServer,
+        Guid projectId,
+        string sessionKey) : IOrchestrationAgentSession
     {
         public string? SessionId { get; private set; }
 
@@ -132,6 +138,7 @@ public sealed class DevinOrchestrationAgentBackend : IOrchestrationAgentBackend
         public async ValueTask DisposeAsync()
         {
             await inner.TerminateAsync().ConfigureAwait(false);
+            await mcpServer.EndSessionAsync(projectId, sessionKey, CancellationToken.None).ConfigureAwait(false);
         }
 
         private static string? GetString(JsonElement element, string name)

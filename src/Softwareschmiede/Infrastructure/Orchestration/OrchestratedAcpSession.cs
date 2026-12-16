@@ -396,7 +396,7 @@ internal sealed class OrchestratedAcpSessionFactory
             if (!process.Start())
                 throw new InvalidOperationException("Der Orchestrierungsprozess konnte nicht gestartet werden.");
             _ = CaptureStderrAsync(process, stderr);
-            var connection = new AcpJsonRpcConnection(process.StandardOutput.BaseStream, process.StandardInput.BaseStream, leaveOpen: true);
+            var connection = new AcpJsonRpcConnection(process.StandardOutput.BaseStream, process.StandardInput.BaseStream, leaveOpen: true, [authenticationSecret]);
             try
             {
                 using var initializeTimeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);

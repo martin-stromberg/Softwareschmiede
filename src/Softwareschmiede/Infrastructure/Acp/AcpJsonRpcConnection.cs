@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Text;
 using System.Text.Json;
 using Softwareschmiede.Infrastructure.Acp.Protocol;
+using Softwareschmiede.Infrastructure.Orchestration;
 
 namespace Softwareschmiede.Infrastructure.Acp;
 
@@ -30,6 +31,7 @@ public sealed class AcpJsonRpcConnection : IDisposable
     private readonly ConcurrentDictionary<string, TaskCompletionSource<JsonElement>> _pendingRequests = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, Task> _incomingRequestTasks = new(StringComparer.Ordinal);
     private readonly CancellationTokenSource _disposeCts = new();
+    private readonly string?[] _redactionSecrets;
     private readonly Task _receiveLoop;
     private long _nextRequestId;
     private bool _disposed;
@@ -47,11 +49,13 @@ public sealed class AcpJsonRpcConnection : IDisposable
     /// <param name="input">Stream, von dem JSON-RPC-Nachrichten gelesen werden.</param>
     /// <param name="output">Stream, in den JSON-RPC-Nachrichten geschrieben werden.</param>
     /// <param name="leaveOpen"><c>true</c>, um die Streams beim Dispose offen zu lassen.</param>
-    public AcpJsonRpcConnection(Stream input, Stream output, bool leaveOpen = false)
+    /// <param name="redactionSecrets">Dynamische Secretwerte, die in Diagnose-Frame-Payloads maskiert werden.</param>
+    public AcpJsonRpcConnection(Stream input, Stream output, bool leaveOpen = false, IEnumerable<string?>? redactionSecrets = null)
     {
         _input = input;
         _output = output;
         _leaveOpen = leaveOpen;
+        _redactionSecrets = redactionSecrets?.ToArray() ?? [];
         _receiveLoop = Task.Run(ReceiveLoopAsync);
     }
 
@@ -248,7 +252,7 @@ public sealed class AcpJsonRpcConnection : IDisposable
             {
                 var method = methodElement.GetString()!;
                 var parameters = root.TryGetProperty("params", out var notificationParams) ? AcpProtocol.Clone(notificationParams) : default;
-                SafeInvoke(FrameTransmitted, handler => handler(new AcpFrame(AcpFrameDirection.Incoming, method, line, DateTimeOffset.UtcNow)));
+                SafeInvoke(FrameTransmitted, handler => handler(CreateFrame(AcpFrameDirection.Incoming, method, line)));
                 SafeInvoke(NotificationReceived, handler => handler(method, parameters));
                 return;
             }
@@ -256,7 +260,7 @@ public sealed class AcpJsonRpcConnection : IDisposable
             if (hasId)
             {
                 var key = IdKey(idElement);
-                SafeInvoke(FrameTransmitted, handler => handler(new AcpFrame(AcpFrameDirection.Incoming, "response", line, DateTimeOffset.UtcNow)));
+                SafeInvoke(FrameTransmitted, handler => handler(CreateFrame(AcpFrameDirection.Incoming, "response", line)));
                 // Eine Response ist die terminale Behandlung ihres Requests. Sie wird hier bewusst
                 // entfernt statt nur gelesen, damit die Registrierung auch dann nicht zurückbleibt,
                 // wenn ein Submit-and-Track-Aufrufer die Antwort nicht mehr selbst awaitet.
@@ -287,7 +291,7 @@ public sealed class AcpJsonRpcConnection : IDisposable
     private async Task HandleIncomingRequestAsync(string payload, string method, JsonElement idElement, JsonElement parameters)
     {
         var requestId = IdKey(idElement);
-        SafeInvoke(FrameTransmitted, handler => handler(new AcpFrame(AcpFrameDirection.Incoming, method, payload, DateTimeOffset.UtcNow)));
+        SafeInvoke(FrameTransmitted, handler => handler(CreateFrame(AcpFrameDirection.Incoming, method, payload)));
 
         object? result;
         try
@@ -339,13 +343,16 @@ public sealed class AcpJsonRpcConnection : IDisposable
         {
             await _output.WriteAsync(bytes, ct).ConfigureAwait(false);
             await _output.FlushAsync(ct).ConfigureAwait(false);
-            SafeInvoke(FrameTransmitted, handler => handler(new AcpFrame(AcpFrameDirection.Outgoing, methodOrType, payload, DateTimeOffset.UtcNow)));
+            SafeInvoke(FrameTransmitted, handler => handler(CreateFrame(AcpFrameDirection.Outgoing, methodOrType, payload)));
         }
         finally
         {
             _writeLock.Release();
         }
     }
+
+    private AcpFrame CreateFrame(AcpFrameDirection direction, string methodOrType, string payload)
+        => new(direction, methodOrType, OrchestrationSecretRedactor.Redact(payload, _redactionSecrets), DateTimeOffset.UtcNow);
 
     /// <summary>Ruft jeden Event-Subscriber isoliert auf. Eine fehlerhafte UI-/Protokollkomponente
     /// darf weder andere Subscriber noch die JSON-RPC-Empfangsschleife terminieren.</summary>
