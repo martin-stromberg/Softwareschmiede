@@ -102,7 +102,7 @@ public sealed class RealCopilotOrchestrationChainTests
         var manager = new ProjectOrchestrationSessionManager(
             provider.GetRequiredService<IServiceScopeFactory>(),
             mcpServer,
-            backend,
+            new FixedOrchestrationAgentBackendFactory(backend),
             NullLoggerFactory.Instance,
             NullLogger<ProjectOrchestrationSessionManager>.Instance,
             sessionRoot,

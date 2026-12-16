@@ -12,6 +12,7 @@ using Softwareschmiede.Domain.Enums;
 using Softwareschmiede.Domain.Interfaces;
 using Softwareschmiede.Domain.ValueObjects;
 using Softwareschmiede.Infrastructure.Data;
+using Softwareschmiede.Infrastructure.Orchestration;
 using System.Windows.Input;
 
 namespace Softwareschmiede.App.ViewModels;
@@ -369,7 +370,11 @@ public sealed class SettingsViewModel : ViewModelBase, IDisposable
         if (runtimeError?.HasError == true)
         {
             var since = runtimeError.SinceUtc?.ToLocalTime().ToString("g") ?? "unbekannt";
-            SmartOrchestrationRuntimeErrorText = $"Offener Fehler seit {since}: {runtimeError.ErrorMessage}";
+            // Geheimnisfreier Plugin-Kontext der Laufzeitzeile: bevorzugt der gemeldete aktive
+            // Kontext, sonst die zuletzt verbindlich persistierte Auswahl (Legacy/Default = Copilot).
+            var pluginDisplay = runtimeError.ActivePluginDisplayName
+                ?? OrchestrationPluginDisplayNames.Resolve(_persistedOrchestrationPluginId);
+            SmartOrchestrationRuntimeErrorText = $"Plugin: {pluginDisplay} — Offener Fehler seit {since}: {runtimeError.ErrorMessage}";
         }
         else
         {
@@ -1208,6 +1213,7 @@ public sealed class SettingsViewModel : ViewModelBase, IDisposable
             OnPropertyChanged(nameof(WorkItemsExecuteStatusText));
             SelectedProcessingMode = ScmProcessingModeOption.ForMode(_persistedProcessingMode);
             _persistedOrchestrationPluginId = await _settingService.GetScmOrchestrationPluginIdAsync(ct);
+            _smartOrchestrationRuntimeStatus?.SetActivePlugin(_persistedOrchestrationPluginId);
             OrchestrationPluginOptions.Clear();
             var certifiedPlugins = _orchestrationPluginCertificationService?.GetCertifiedPlugins()
                 ?? [new OrchestrationPluginOption(AppSettingService.DefaultOrchestrationPluginId, "GitHub Copilot CLI", "1.0.125")];

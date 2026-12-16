@@ -440,19 +440,39 @@ public sealed partial class App : System.Windows.Application
         services.AddScoped<SmartOrchestrationIngestionService>();
         services.AddScoped<ScmProcessingModeService>();
         services.AddSingleton<SmartOrchestrationRuntimeStatus>();
-        services.AddSingleton<IOrchestrationPluginCertificationService, OrchestrationPluginCertificationService>();
-        services.AddSingleton<IOrchestrationAgentBackend>(sp =>
+        // Backend-Auswahl zur Laufzeit: produktiv sind Copilot und Devin als benannte
+        // Singleton-Backends registriert; die auswahlauflösende Factory liest die persistierte
+        // Plugin-ID je Sessionstart erneut und lehnt unbekannte IDs fail-closed ab. Ausschließlich
+        // im explizit instrumentierten E2E-Testmodus ersetzt die Aufzeichnungs-Factory die
+        // externen Agentenprozesse (mit angefordertem Plugin-Kontext) und der steuerbare
+        // Aufzeichnungs-Zertifizierungsdienst die reale Probe — niemals produktiv.
+        var orchestrationRecordingPath = Environment.GetEnvironmentVariable("SOFTWARESCHMIEDE_TEST_ORCHESTRATION_LOG");
+        var orchestrationTestMode = TestModeDetector.IsTestMode() && !string.IsNullOrWhiteSpace(orchestrationRecordingPath);
+        if (orchestrationTestMode)
         {
-            // Ausschließlich im explizit instrumentierten E2E-Testmodus wird der externe
-            // Agentenprozess durch den prozesslosen Aufzeichnungs-Agenten ersetzt. Produktiv
-            // oder ohne expliziten Aufzeichnungspfad bleibt Copilot das einzige Backend.
-            var recordingPath = Environment.GetEnvironmentVariable("SOFTWARESCHMIEDE_TEST_ORCHESTRATION_LOG");
-            if (TestModeDetector.IsTestMode() && !string.IsNullOrWhiteSpace(recordingPath))
-                return new RecordingOrchestrationAgentBackend(recordingPath);
-            return new CopilotOrchestrationAgentBackend(
-                sp.GetRequiredService<IOrchestrationMcpServer>(),
-                sp.GetRequiredService<ILogger<CopilotOrchestrationAgentBackend>>());
-        });
+            services.AddSingleton<IOrchestrationPluginCertificationService>(
+                new RecordingOrchestrationPluginCertificationService(
+                    orchestrationRecordingPath,
+                    Environment.GetEnvironmentVariable("SOFTWARESCHMIEDE_TEST_ORCHESTRATION_CONTROL")));
+            services.AddSingleton<IOrchestrationAgentBackendFactory>(sp =>
+                new RecordingOrchestrationAgentBackendFactory(
+                    sp.GetRequiredService<IServiceScopeFactory>(),
+                    orchestrationRecordingPath));
+        }
+        else
+        {
+            services.AddSingleton<IOrchestrationPluginCertificationService, OrchestrationPluginCertificationService>();
+            services.AddSingleton<IOrchestrationAgentBackend>(sp =>
+                new CopilotOrchestrationAgentBackend(
+                    sp.GetRequiredService<IOrchestrationMcpServer>(),
+                    sp.GetRequiredService<ILogger<CopilotOrchestrationAgentBackend>>()));
+            services.AddSingleton<IOrchestrationAgentBackend>(sp =>
+                new DevinOrchestrationAgentBackend(
+                    sp.GetRequiredService<IOrchestrationMcpServer>(),
+                    sp.GetRequiredService<ILogger<DevinOrchestrationAgentBackend>>(),
+                    credentialStore: sp.GetService<ICredentialStore>()));
+            services.AddSingleton<IOrchestrationAgentBackendFactory, OrchestrationAgentBackendFactory>();
+        }
         services.AddSingleton<ProjectOrchestrationSessionManager>();
         services.AddSingleton<OrchestrationRetentionService>();
         services.AddHostedService(sp => sp.GetRequiredService<OrchestrationRetentionService>());

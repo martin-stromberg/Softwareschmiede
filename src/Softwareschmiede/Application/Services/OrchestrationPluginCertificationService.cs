@@ -20,11 +20,13 @@ public sealed record OrchestrationPluginOption(string PluginId, string DisplayNa
 /// <param name="Reason">Verständlicher Ablehnungsgrund; <see langword="null"/> bei Erfolg.</param>
 /// <param name="ExecutablePath">Der nativ aufgelöste Executable-Pfad, soweit ermittelt.</param>
 /// <param name="ObservedVersion">Die beobachtete Version, soweit ermittelt.</param>
+/// <param name="CheckId">Die geheimnisfreie Prüfpunkt-ID des leitenden Fehlschlags; <see langword="null"/> bei Erfolg oder nicht prüfpunktbezogenen Ergebnissen.</param>
 public sealed record OrchestrationPluginCertificationResult(
     bool IsCertified,
     string? Reason,
     string? ExecutablePath = null,
-    string? ObservedVersion = null);
+    string? ObservedVersion = null,
+    string? CheckId = null);
 
 /// <summary>Prüfung der aktuellen Orchestrierungs-Plugin-Zertifizierung.</summary>
 public interface IOrchestrationPluginCertificationService

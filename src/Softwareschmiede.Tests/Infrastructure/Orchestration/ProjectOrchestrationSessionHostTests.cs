@@ -137,7 +137,7 @@ public sealed class ProjectOrchestrationSessionHostTests
         var manager2 = new ProjectOrchestrationSessionManager(
             harness.Provider.GetRequiredService<IServiceScopeFactory>(),
             harness.McpServer,
-            backend2,
+            new FixedOrchestrationAgentBackendFactory(backend2),
             Microsoft.Extensions.Logging.Abstractions.NullLoggerFactory.Instance,
             NullLogger<ProjectOrchestrationSessionManager>.Instance,
             Path.Combine(Path.GetTempPath(), "orch-test-r2-" + Guid.NewGuid().ToString("N")),
@@ -196,7 +196,7 @@ public sealed class ProjectOrchestrationSessionHostTests
         var manager2 = new ProjectOrchestrationSessionManager(
             harness.Provider.GetRequiredService<IServiceScopeFactory>(),
             harness.McpServer,
-            backend2,
+            new FixedOrchestrationAgentBackendFactory(backend2),
             NullLoggerFactory.Instance,
             NullLogger<ProjectOrchestrationSessionManager>.Instance,
             Path.Combine(Path.GetTempPath(), "orch-test-r3-" + Guid.NewGuid().ToString("N")),

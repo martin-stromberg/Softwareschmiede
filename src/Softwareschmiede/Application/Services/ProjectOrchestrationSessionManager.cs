@@ -17,7 +17,7 @@ public sealed class ProjectOrchestrationSessionManager : IAsyncDisposable, IDisp
 {
     private readonly IServiceScopeFactory _scopeFactory;
     private readonly IOrchestrationMcpServer _mcpServer;
-    private readonly IOrchestrationAgentBackend _backend;
+    private readonly IOrchestrationAgentBackendFactory _backendFactory;
     private readonly ILoggerFactory _loggerFactory;
     private readonly ILogger<ProjectOrchestrationSessionManager> _logger;
     private readonly string _sessionRootBase;
@@ -36,7 +36,7 @@ public sealed class ProjectOrchestrationSessionManager : IAsyncDisposable, IDisp
     /// <summary>Erstellt den Manager.</summary>
     /// <param name="scopeFactory">Scope-Fabrik für die scoped Persistenzdienste.</param>
     /// <param name="mcpServer">Der interne MCP-Server (Token-Erzeugung/-Widerruf, Batch-Korrelation).</param>
-    /// <param name="backend">Das Orchestrierungs-Agenten-Backend (produktiv Copilot, in Tests gefälscht).</param>
+    /// <param name="backendFactory">Die auswahlauflösende Orchestrierungs-Agenten-Backend-Factory (produktiv Copilot/Devin benannt, in Tests gefälscht/aufzeichnend). Sie wird je Sessionstart befragt, damit Auswahländerungen ohne Anwendungsneustart wirken.</param>
     /// <param name="loggerFactory">Loggerfabrik für die Hosts.</param>
     /// <param name="logger">Logger.</param>
     /// <param name="sessionRootBase">Wurzelverzeichnis der geschützten Sessionverzeichnisse;
@@ -46,7 +46,7 @@ public sealed class ProjectOrchestrationSessionManager : IAsyncDisposable, IDisp
     public ProjectOrchestrationSessionManager(
         IServiceScopeFactory scopeFactory,
         IOrchestrationMcpServer mcpServer,
-        IOrchestrationAgentBackend backend,
+        IOrchestrationAgentBackendFactory backendFactory,
         ILoggerFactory loggerFactory,
         ILogger<ProjectOrchestrationSessionManager> logger,
         string? sessionRootBase = null,
@@ -54,7 +54,7 @@ public sealed class ProjectOrchestrationSessionManager : IAsyncDisposable, IDisp
     {
         _scopeFactory = scopeFactory;
         _mcpServer = mcpServer;
-        _backend = backend;
+        _backendFactory = backendFactory;
         _loggerFactory = loggerFactory;
         _logger = logger;
         _hostIdleWaitInterval = hostIdleWaitInterval;
@@ -94,7 +94,11 @@ public sealed class ProjectOrchestrationSessionManager : IAsyncDisposable, IDisp
                 host.LastUnhandledError,
                 host.ConsecutiveFailureCount,
                 host.IsControlledCompletionRequested,
-                host.UserToolingInventorySummary);
+                host.UserToolingInventorySummary,
+                host.ActivePluginId,
+                host.ActivePluginDisplayName,
+                host.BoundSessionPluginId,
+                host.PluginRuntimeState);
         }
     }
 
@@ -284,7 +288,7 @@ public sealed class ProjectOrchestrationSessionManager : IAsyncDisposable, IDisp
             var host = new ProjectOrchestrationSessionHost(
                 projectId,
                 _scopeFactory,
-                _backend,
+                _backendFactory,
                 _mcpServer,
                 sessionRoot,
                 _loggerFactory.CreateLogger<ProjectOrchestrationSessionHost>(),

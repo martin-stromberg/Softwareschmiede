@@ -31,7 +31,7 @@ public sealed class ProjectOrchestrationSessionHost : IAsyncDisposable
 
     private readonly Guid _projectId;
     private readonly IServiceScopeFactory _scopeFactory;
-    private readonly IOrchestrationAgentBackend _backend;
+    private readonly IOrchestrationAgentBackendFactory _backendFactory;
     private readonly IOrchestrationMcpServer _mcpServer;
     private readonly string _sessionRootPath;
     private readonly ILogger _logger;
@@ -46,13 +46,16 @@ public sealed class ProjectOrchestrationSessionHost : IAsyncDisposable
     private volatile string _currentActivity = "Wird initialisiert";
     private volatile string? _lastUnhandledError;
     private volatile string? _userToolingInventorySummary;
+    private volatile string? _activePluginId;
+    private volatile string? _boundSessionPluginId;
+    private volatile bool _hasActiveAgentSession;
     private bool _disposed;
 
     /// <summary>Erstellt den Host eines Projekts.</summary>
     public ProjectOrchestrationSessionHost(
         Guid projectId,
         IServiceScopeFactory scopeFactory,
-        IOrchestrationAgentBackend backend,
+        IOrchestrationAgentBackendFactory backendFactory,
         IOrchestrationMcpServer mcpServer,
         string sessionRootPath,
         ILogger logger,
@@ -60,7 +63,7 @@ public sealed class ProjectOrchestrationSessionHost : IAsyncDisposable
     {
         _projectId = projectId;
         _scopeFactory = scopeFactory;
-        _backend = backend;
+        _backendFactory = backendFactory;
         _mcpServer = mcpServer;
         _sessionRootPath = sessionRootPath;
         _logger = logger;
@@ -81,6 +84,28 @@ public sealed class ProjectOrchestrationSessionHost : IAsyncDisposable
 
     /// <summary>Geheimnisfreies benutzerbezogenes Devin-/MCP-Inventar des aktuellen Backend-Starts, sofern das Plugin eine solche Inventarisierung besitzt.</summary>
     public string? UserToolingInventorySummary => _userToolingInventorySummary;
+
+    /// <summary>Plugin-ID des zuletzt von diesem Host gestarteten Backends; <see langword="null"/> vor dem ersten Sessionstart.</summary>
+    public string? ActivePluginId => _activePluginId;
+
+    /// <summary>Geheimnisfreier Anzeigename des aktiven Plugins; <see langword="null"/> vor dem ersten Sessionstart.</summary>
+    public string? ActivePluginDisplayName => _activePluginId is null ? null : OrchestrationPluginDisplayNames.Resolve(_activePluginId);
+
+    /// <summary>Die beim letzten Sessionstart gelesene persistierte Plugin-Bindung (unnormalisiert; leer = Legacy/Copilot).</summary>
+    public string? BoundSessionPluginId => _boundSessionPluginId;
+
+    /// <summary>Flüchtiger Laufzeitzustand des aktiven Plugins dieses Hosts.</summary>
+    public OrchestrationPluginRuntimeState PluginRuntimeState
+    {
+        get
+        {
+            if (!string.IsNullOrWhiteSpace(_lastUnhandledError))
+                return OrchestrationPluginRuntimeState.Faulted;
+            if (_hasActiveAgentSession)
+                return OrchestrationPluginRuntimeState.Active;
+            return _activePluginId is not null ? OrchestrationPluginRuntimeState.Ready : OrchestrationPluginRuntimeState.Inactive;
+        }
+    }
 
     /// <summary>Weckt die Zustellschleife nicht blockierend (z. B. nach einer Ereignisaufnahme).</summary>
     public void NotifyEventsAvailable()
@@ -463,17 +488,28 @@ public sealed class ProjectOrchestrationSessionHost : IAsyncDisposable
             return;
         }
 
+        // Das Backend wird je Sessionstart über die Factory zur aktuell persistierten
+        // Plugin-Auswahl aufgelöst — eine geänderte Auswahl wirkt damit ohne Anwendungsneustart.
+        // Unbekannte Auswahlen lehnt die Factory fail-closed ab; der Fehler wird wie jeder
+        // Sessionfehler als offener Dauerfehler sichtbar statt still auf ein anderes Plugin
+        // oder den klassischen Modus zu fallen.
+        var backend = await _backendFactory.CreateForCurrentSelectionAsync(ct).ConfigureAwait(false);
+
         string? persistedSessionId;
+        string? persistedPluginId;
         string globalPrompt;
         string projectPrompt;
         using (var scope = _scopeFactory.CreateScope())
         {
             var projectService = scope.ServiceProvider.GetRequiredService<ProjectOrchestrationService>();
             var promptService = scope.ServiceProvider.GetRequiredService<OrchestrationPromptService>();
-            persistedSessionId = await projectService.GetSessionIdAsync(_projectId, ct).ConfigureAwait(false);
+            (persistedSessionId, persistedPluginId) = await projectService.GetSessionBindingAsync(_projectId, ct).ConfigureAwait(false);
             globalPrompt = await promptService.GetAsync(ct).ConfigureAwait(false);
             projectPrompt = await projectService.GetOrchestrationPromptAsync(_projectId, ct).ConfigureAwait(false);
         }
+
+        _activePluginId = backend.PluginId;
+        _boundSessionPluginId = persistedPluginId;
 
         var sessionKey = Guid.NewGuid().ToString("N");
         var launch = new OrchestrationAgentProcessLaunch(
@@ -481,8 +517,8 @@ public sealed class ProjectOrchestrationSessionHost : IAsyncDisposable
             OrchestrationPromptComposer.BuildSystemPrompt(),
             sessionKey,
             _sessionRootPath);
-        var session = await _backend.StartAsync(launch, ct).ConfigureAwait(false);
-        _userToolingInventorySummary = _backend is IOrchestrationUserToolingInventoryDiagnostics inventoryDiagnostics
+        var session = await backend.StartAsync(launch, ct).ConfigureAwait(false);
+        _userToolingInventorySummary = backend is IOrchestrationUserToolingInventoryDiagnostics inventoryDiagnostics
             ? inventoryDiagnostics.UserToolingInventorySummary
             : null;
 
@@ -490,11 +526,25 @@ public sealed class ProjectOrchestrationSessionHost : IAsyncDisposable
         var rebuilt = false;
         try
         {
-            if (!string.IsNullOrWhiteSpace(persistedSessionId))
+            // Plugin-Bindung: session/load ist nur zulässig, wenn die persistierte Bindung exakt
+            // dem aktuell ausgewählten Plugin entspricht. Legacy-Sessions ohne Plugin-ID gelten
+            // als Copilot. Jede Abweichung — auch eine postmigratorische Datenintegritätsverletzung —
+            // führt ohne Ladeversuch zum kontrollierten Neuaufbau unter dem aktuellen Plugin.
+            var effectiveBoundPluginId = OrchestrationPluginDisplayNames.NormalizeBinding(persistedPluginId, AppSettingService.DefaultOrchestrationPluginId);
+            var pluginBindingMatches = string.Equals(effectiveBoundPluginId, backend.PluginId, StringComparison.Ordinal);
+            var loadable = !string.IsNullOrWhiteSpace(persistedSessionId) && pluginBindingMatches;
+            if (!string.IsNullOrWhiteSpace(persistedSessionId) && !pluginBindingMatches)
+            {
+                _logger.LogWarning("Die persistierte Orchestrierungs-Session {SessionId} für Projekt {ProjektId} ist an Plugin '{Gebunden}' gebunden, die aktuelle Auswahl ist '{Aktiv}'; kontrollierter Neuaufbau ohne session/load.", persistedSessionId, _projectId, effectiveBoundPluginId, backend.PluginId);
+                await RecordLifecycleAuditAsync("session-plugin-mismatch", null, persistedSessionId).ConfigureAwait(false);
+                rebuilt = true;
+            }
+
+            if (loadable)
             {
                 try
                 {
-                    await session.LoadSessionAsync(persistedSessionId, ct).ConfigureAwait(false);
+                    await session.LoadSessionAsync(persistedSessionId!, ct).ConfigureAwait(false);
                     restarted = true;
                     await RecordLifecycleAuditAsync("session-loaded", null, persistedSessionId).ConfigureAwait(false);
                     _logger.LogInformation("Orchestrierungs-Session {SessionId} für Projekt {ProjektId} geladen.", persistedSessionId, _projectId);
@@ -504,7 +554,8 @@ public sealed class ProjectOrchestrationSessionHost : IAsyncDisposable
                     // Kontrollierter Neuaufbau: kein blindes Vertrauen in session/load — der
                     // Verarbeitungsstand wird über den durable projektbezogenen Speicher und
                     // die Schnittstelle wiederhergestellt. Derselbe Mechanismus gilt für
-                    // CLI-Update, geändertes COPILOT_HOME, Absturz und unzustellbare Sessions.
+                    // CLI-Update (Fingerprint-Mismatch), geändertes COPILOT_HOME/Devin-Home,
+                    // Absturz und unzustellbare Sessions.
                     _logger.LogWarning(ex, "Die persistierte Orchestrierungs-Session {SessionId} für Projekt {ProjektId} ist nicht ladbar; kontrollierter Neuaufbau.", persistedSessionId, _projectId);
                     rebuilt = true;
                 }
@@ -516,9 +567,10 @@ public sealed class ProjectOrchestrationSessionHost : IAsyncDisposable
                 using (var scope = _scopeFactory.CreateScope())
                 {
                     var projectService = scope.ServiceProvider.GetRequiredService<ProjectOrchestrationService>();
-                    await projectService.SetSessionIdAsync(_projectId, newSessionId, CancellationToken.None, pluginId: _backend.PluginId).ConfigureAwait(false);
+                    await projectService.SetSessionIdAsync(_projectId, newSessionId, CancellationToken.None, pluginId: backend.PluginId).ConfigureAwait(false);
                 }
 
+                _boundSessionPluginId = backend.PluginId;
                 await RecordLifecycleAuditAsync(rebuilt ? "session-rebuilt" : "session-started", null, newSessionId).ConfigureAwait(false);
                 _logger.LogInformation("Neue Orchestrierungs-Session {SessionId} für Projekt {ProjektId} gestartet (Neuaufbau: {Neuaufbau}).", newSessionId, _projectId, rebuilt);
             }
@@ -580,6 +632,7 @@ public sealed class ProjectOrchestrationSessionHost : IAsyncDisposable
 
         _session = session;
         _sessionKey = sessionKey;
+        _hasActiveAgentSession = true;
     }
 
     /// <summary>Schließt den persistenten Übergang nach dem kontrollierten Beenden ab. Die alte
@@ -643,6 +696,7 @@ public sealed class ProjectOrchestrationSessionHost : IAsyncDisposable
         var sessionKey = _sessionKey;
         _session = null;
         _sessionKey = null;
+        _hasActiveAgentSession = false;
         if (session is not null)
         {
             try { await session.DisposeAsync().ConfigureAwait(false); }

@@ -12,6 +12,7 @@ public sealed class SmartOrchestrationRuntimeStatus
     private readonly object _sync = new();
     private string? _errorMessage;
     private DateTimeOffset? _sinceUtc;
+    private string? _activePluginId;
 
     /// <summary>Meldet einen offenen Fehlerzustand. Gleiche Fehler behalten ihren ersten
     /// Sichtbarkeitszeitpunkt; neue Fehler ersetzen den Zustand.</summary>
@@ -38,12 +39,27 @@ public sealed class SmartOrchestrationRuntimeStatus
         }
     }
 
+    /// <summary>Meldet den aktiven geheimnisfreien Plugin-Kontext der smarten Orchestrierung
+    /// (die zuletzt verbindlich persistierte Auswahl). Der Kontext ist reine Diagnoseinformation
+    /// und verändert niemals die Verarbeitung.</summary>
+    public void SetActivePlugin(string? pluginId)
+    {
+        lock (_sync)
+        {
+            _activePluginId = string.IsNullOrWhiteSpace(pluginId) ? null : pluginId.Trim();
+        }
+    }
+
     /// <summary>Liefert eine immutable Momentaufnahme des aktuellen Zustands.</summary>
     public SmartOrchestrationRuntimeSnapshot Snapshot()
     {
         lock (_sync)
         {
-            return new SmartOrchestrationRuntimeSnapshot(_errorMessage, _sinceUtc);
+            return new SmartOrchestrationRuntimeSnapshot(
+                _errorMessage,
+                _sinceUtc,
+                _activePluginId,
+                _activePluginId is null ? null : OrchestrationPluginDisplayNames.Resolve(_activePluginId));
         }
     }
 }
@@ -51,7 +67,11 @@ public sealed class SmartOrchestrationRuntimeStatus
 /// <summary>Momentaufnahme des smarten Laufzeitstatus.</summary>
 /// <param name="ErrorMessage">Die verständliche offene Fehlerdiagnose oder <see langword="null"/>.</param>
 /// <param name="SinceUtc">Der erste Sichtbarkeitszeitpunkt des aktuellen Fehlers.</param>
-public sealed record SmartOrchestrationRuntimeSnapshot(string? ErrorMessage, DateTimeOffset? SinceUtc)
+public sealed record SmartOrchestrationRuntimeSnapshot(
+    string? ErrorMessage,
+    DateTimeOffset? SinceUtc,
+    string? ActivePluginId = null,
+    string? ActivePluginDisplayName = null)
 {
     /// <summary>Ob aktuell ein offener Fehlerzustand vorliegt.</summary>
     public bool HasError => !string.IsNullOrWhiteSpace(ErrorMessage);

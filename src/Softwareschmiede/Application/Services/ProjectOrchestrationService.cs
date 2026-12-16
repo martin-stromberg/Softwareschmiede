@@ -16,6 +16,27 @@ public sealed class ProjectOrchestrationService(SoftwareschmiedeDbContext db, IL
             .Select(x => x.OrchestrationSessionId)
             .FirstOrDefaultAsync(ct);
 
+    /// <summary>Liefert die gemeinsam persistierte Bindung aus SessionId und erzeugender
+    /// Plugin-ID der Orchestrierungs-Session des Projekts. Beide Werte werden stets zusammen
+    /// geschrieben und zusammen gelöscht; eine leere Plugin-ID bei vorhandener SessionId stammt
+    /// aus Legacy-Sessions vor der Plugin-Bindung und gilt als Copilot.</summary>
+    public async Task<(string? SessionId, string? PluginId)> GetSessionBindingAsync(Guid projectId, CancellationToken ct = default)
+    {
+        var row = await db.Projects.AsNoTracking()
+            .Where(x => x.Id == projectId)
+            .Select(x => new { x.OrchestrationSessionId, x.OrchestrationSessionPluginId })
+            .FirstOrDefaultAsync(ct);
+        return row is null ? (null, null) : (row.OrchestrationSessionId, row.OrchestrationSessionPluginId);
+    }
+
+    /// <summary>Liefert die persistierte Plugin-ID, mit der die Orchestrierungs-Session des
+    /// Projekts erzeugt wurde; <see langword="null"/>, solange keine Session besteht.</summary>
+    public async Task<string?> GetSessionPluginIdAsync(Guid projectId, CancellationToken ct = default)
+        => await db.Projects.AsNoTracking()
+            .Where(x => x.Id == projectId)
+            .Select(x => x.OrchestrationSessionPluginId)
+            .FirstOrDefaultAsync(ct);
+
     /// <summary>Persistiert die SessionId samt erzeugender Plugin-ID der Orchestrierungs-Session
     /// des Projekts; <see langword="null"/> löscht beide Zuordnungen (z. B. nach kontrolliertem
     /// Session-Ende). Der optionale Pluginparameter bleibt für Altaufrufer Copilot-kompatibel.</summary>

@@ -24,10 +24,11 @@ internal sealed class FakeOrchestrationAgentBackend : IOrchestrationAgentBackend
     private readonly PersistedStore _store;
     private readonly IOrchestrationMcpServer? _mcpServer;
 
-    internal FakeOrchestrationAgentBackend(PersistedStore store, IOrchestrationMcpServer? mcpServer = null)
+    internal FakeOrchestrationAgentBackend(PersistedStore store, IOrchestrationMcpServer? mcpServer = null, string? pluginId = null)
     {
         _store = store;
         _mcpServer = mcpServer;
+        PluginId = string.IsNullOrWhiteSpace(pluginId) ? "github-copilot-cli" : pluginId.Trim();
     }
 
     /// <summary>Die beim Start erzeugten MCP-Sessionzugänge je Sessionkey — spiegelt exakt das
@@ -67,7 +68,7 @@ internal sealed class FakeOrchestrationAgentBackend : IOrchestrationAgentBackend
     private readonly ConcurrentQueue<OrchestratedAcpUpdateObservation> _updates = [];
 
     /// <inheritdoc/>
-    public string PluginId => "github-copilot-cli";
+    public string PluginId { get; }
 
     /// <summary>Kontext eines eintreffenden Prompts für das scriptbare Verhalten.</summary>
     /// <param name="SessionId">Die ACP-SessionId.</param>

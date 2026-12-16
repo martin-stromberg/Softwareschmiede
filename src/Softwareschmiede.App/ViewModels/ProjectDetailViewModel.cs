@@ -13,6 +13,7 @@ using Softwareschmiede.Domain.Entities;
 using Softwareschmiede.Domain.Enums;
 using Softwareschmiede.Domain.Interfaces;
 using Softwareschmiede.Domain.ValueObjects;
+using Softwareschmiede.Infrastructure.Orchestration;
 
 namespace Softwareschmiede.App.ViewModels;
 
@@ -68,6 +69,7 @@ public sealed class ProjectDetailViewModel : ViewModelBase, IDisposable
     private bool _isBackmergeAutoMergeEnabled;
     private bool _isBackmergeModeProjektbezogen;
     private bool _isOrchestrationSectionVisible;
+    private string _orchestrationPluginStatusText = string.Empty;
     private string _orchestrationStatusText = "Keine aktive Session";
     private string _orchestrationSessionText = "—";
     private string _orchestrationActivityText = "—";
@@ -269,6 +271,14 @@ public sealed class ProjectDetailViewModel : ViewModelBase, IDisposable
     {
         get => _orchestrationStatusText;
         private set => SetProperty(ref _orchestrationStatusText, value);
+    }
+
+    /// <summary>Geheimnisfreie Plugin-Laufzeitdiagnose der Orchestrierung mit verständlichen
+    /// bereit/aktiv/fehlerhaft-Texten; leer, solange kein Plugin-Kontext besteht.</summary>
+    public string OrchestrationPluginStatusText
+    {
+        get => _orchestrationPluginStatusText;
+        private set => SetProperty(ref _orchestrationPluginStatusText, value);
     }
 
     /// <summary>Anzeige der durable bzw. aktuell laufenden Sessionkennung.</summary>
@@ -676,6 +686,34 @@ public sealed class ProjectDetailViewModel : ViewModelBase, IDisposable
         }
     }
 
+    /// <summary>Stellt die geheimnisfreie Plugin-Laufzeitzeile zusammen: fehlerhaft mit
+    /// redigiertem Fehlerauszug, aktiv bei laufender Agentensession, bereit bei bestehendem
+    /// Plugin-Kontext ohne aktive Session. Ohne jeden Plugin-Kontext bleibt die Zeile leer,
+    /// statt eine falsche Plugin-Zuordnung vorzutäuschen.</summary>
+    internal static string BuildPluginStatusText(ProjectOrchestrationInsight insight)
+    {
+        var displayName = insight.ActivePluginDisplayName
+            ?? (insight.BoundSessionPluginId is not null || insight.PersistedSessionId is not null
+                ? OrchestrationPluginDisplayNames.Resolve(insight.BoundSessionPluginId)
+                : null);
+        if (displayName is null)
+            return string.Empty;
+
+        var faulted = insight.PluginRuntimeState == OrchestrationPluginRuntimeState.Faulted
+            || !string.IsNullOrWhiteSpace(insight.LastUnhandledError);
+        if (faulted)
+        {
+            var firstErrorLine = (insight.LastUnhandledError ?? string.Empty).Split('\n')[0].Trim();
+            return string.IsNullOrWhiteSpace(firstErrorLine)
+                ? $"Plugin: {displayName} — fehlerhaft"
+                : $"Plugin: {displayName} — fehlerhaft: {firstErrorLine}";
+        }
+
+        return insight.PluginRuntimeState == OrchestrationPluginRuntimeState.Active
+            ? $"Plugin: {displayName} — aktiv"
+            : $"Plugin: {displayName} — bereit";
+    }
+
     private void ApplyOrchestrationInsight(ProjectOrchestrationInsight insight)
     {
         var hasSession = !string.IsNullOrWhiteSpace(insight.RuntimeSessionId) || !string.IsNullOrWhiteSpace(insight.PersistedSessionId);
@@ -689,6 +727,7 @@ public sealed class ProjectDetailViewModel : ViewModelBase, IDisposable
                     : hasSession
                         ? "Aktiv"
                         : "Keine aktive Session";
+        OrchestrationPluginStatusText = BuildPluginStatusText(insight);
         OrchestrationSessionText = insight.RuntimeSessionId ?? insight.PersistedSessionId ?? "—";
         OrchestrationActivityText = $"{insight.RuntimeActivity} — vorgehaltene Ereignisse: {insight.PendingEventCount}, wartende Zwischenprompts: {insight.PendingUserPromptCount}, in Verarbeitung: {insight.ProcessingUserPromptCount}";
         OrchestrationErrorText = string.Join(Environment.NewLine, new[] { insight.LastUnhandledError, insight.LastUserPromptError }.Where(x => !string.IsNullOrWhiteSpace(x)));

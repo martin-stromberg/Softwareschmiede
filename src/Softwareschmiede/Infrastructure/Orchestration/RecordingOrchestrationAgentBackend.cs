@@ -6,12 +6,24 @@ namespace Softwareschmiede.Infrastructure.Orchestration;
 /// automatisierte WPF-Ende-zu-Ende-Tests. Es startet keinen externen Agenten, erzeugt aber
 /// dieselbe durable Host-/Sequenzierungsinteraktion und synthetische Agentenmeldungen. Die
 /// Registrierung erfolgt nur im Testmodus mit explizit gesetztem Aufzeichnungspfad.</summary>
-public sealed class RecordingOrchestrationAgentBackend(string recordingFilePath) : IOrchestrationAgentBackend
+public sealed class RecordingOrchestrationAgentBackend : IOrchestrationAgentBackend
 {
-    private readonly object _sync = new();
+    private readonly string _recordingFilePath;
+    private readonly object _sync;
+
+    /// <summary>Erstellt das Aufzeichnungs-Backend. Im Factory-Testmodus wird die jeweils
+    /// angeforderte Plugin-ID als Kontext übergeben, damit das Aufzeichnungsprotokoll den
+    /// Pluginwechsel ehrlich abbildet; das geteilte Sperrobjekt serialisiert den Dateizugriff
+    /// über die je Sessionstart neu erzeugten Backend-Instanzen hinweg.</summary>
+    public RecordingOrchestrationAgentBackend(string recordingFilePath, string? pluginId = null, object? sharedSync = null)
+    {
+        _recordingFilePath = recordingFilePath;
+        PluginId = string.IsNullOrWhiteSpace(pluginId) ? "e2e-recording" : pluginId.Trim();
+        _sync = sharedSync ?? new object();
+    }
 
     /// <inheritdoc/>
-    public string PluginId => "e2e-recording";
+    public string PluginId { get; }
 
     /// <inheritdoc/>
     public Task<IOrchestrationAgentSession> StartAsync(OrchestrationAgentProcessLaunch launch, CancellationToken ct)
@@ -20,15 +32,15 @@ public sealed class RecordingOrchestrationAgentBackend(string recordingFilePath)
         ct.ThrowIfCancellationRequested();
         lock (_sync)
         {
-            Directory.CreateDirectory(Path.GetDirectoryName(recordingFilePath)!);
-            File.AppendAllText(recordingFilePath,
-                $"--- session-start project={launch.ProjectId} key={launch.SessionKey} ---{Environment.NewLine}");
+            Directory.CreateDirectory(Path.GetDirectoryName(_recordingFilePath)!);
+            File.AppendAllText(_recordingFilePath,
+                $"--- session-start project={launch.ProjectId} key={launch.SessionKey} plugin={PluginId} ---{Environment.NewLine}");
         }
 
-        return Task.FromResult<IOrchestrationAgentSession>(new Session(recordingFilePath, launch, _sync));
+        return Task.FromResult<IOrchestrationAgentSession>(new Session(_recordingFilePath, launch, _sync, PluginId));
     }
 
-    private sealed class Session(string recordingFilePath, OrchestrationAgentProcessLaunch launch, object sync) : IOrchestrationAgentSession
+    private sealed class Session(string recordingFilePath, OrchestrationAgentProcessLaunch launch, object sync, string pluginId) : IOrchestrationAgentSession
     {
         private readonly List<OrchestratedAcpUpdateObservation> _updates = [];
         private bool _disposed;
@@ -84,7 +96,7 @@ public sealed class RecordingOrchestrationAgentBackend(string recordingFilePath)
         public ValueTask DisposeAsync()
         {
             _disposed = true;
-            Append($"session/end key={launch.SessionKey}");
+            Append($"session/end key={launch.SessionKey} plugin={pluginId}");
             return ValueTask.CompletedTask;
         }
 

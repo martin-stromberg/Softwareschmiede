@@ -23,6 +23,7 @@ internal sealed class OrchestrationSessionHarness : IAsyncDisposable
     public ServiceProvider Provider { get; }
     public OrchestrationMcpServer McpServer { get; }
     public FakeOrchestrationAgentBackend Backend { get; }
+    public FixedOrchestrationAgentBackendFactory BackendFactory { get; }
     public FakeOrchestrationAgentBackend.PersistedStore AgentStore { get; } = new();
     public ProjectOrchestrationSessionManager Manager { get; }
     public Guid ProjectId { get; }
@@ -71,11 +72,12 @@ internal sealed class OrchestrationSessionHarness : IAsyncDisposable
             Provider.GetRequiredService<IServiceScopeFactory>(),
             NullLogger<OrchestrationMcpServer>.Instance);
         Backend = new FakeOrchestrationAgentBackend(AgentStore, McpServer);
+        BackendFactory = new FixedOrchestrationAgentBackendFactory(Backend);
         _root = Path.Combine(Path.GetTempPath(), "orch-test-" + Guid.NewGuid().ToString("N"));
         Manager = new ProjectOrchestrationSessionManager(
             Provider.GetRequiredService<IServiceScopeFactory>(),
             McpServer,
-            Backend,
+            BackendFactory,
             NullLoggerFactory.Instance,
             NullLogger<ProjectOrchestrationSessionManager>.Instance,
             _root,

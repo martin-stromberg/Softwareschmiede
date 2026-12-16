@@ -25,7 +25,11 @@ public sealed record ProjectOrchestrationInsight(
     int ProcessingUserPromptCount,
     int CompletedUserPromptCount,
     string? LastUserPromptError,
-    string? UserToolingInventorySummary = null);
+    string? UserToolingInventorySummary = null,
+    string? ActivePluginId = null,
+    string? ActivePluginDisplayName = null,
+    string? BoundSessionPluginId = null,
+    OrchestrationPluginRuntimeState PluginRuntimeState = OrchestrationPluginRuntimeState.Inactive);
 
 /// <summary>Liest die projektbezogene Orchestrierungs-Einsicht: Sessionfakten, chronologischen
 /// Verlauf, Zwischenprompts sowie filterbare Audit-Einträge. Es werden ausschließlich bereits
@@ -46,6 +50,7 @@ public sealed class ProjectOrchestrationInsightService(
                 x.OrchestrationPausedUntilUtc,
                 x.OrchestrationTransitionState,
                 x.OrchestrationPrompt,
+                x.OrchestrationSessionPluginId,
             })
             .FirstOrDefaultAsync(ct).ConfigureAwait(false)
             ?? throw new InvalidOperationException($"Projekt {projectId} nicht gefunden.");
@@ -84,7 +89,16 @@ public sealed class ProjectOrchestrationInsightService(
             Count(ProjectOrchestrationUserPromptStatus.Processing),
             Count(ProjectOrchestrationUserPromptStatus.Completed),
             OrchestrationSecretRedactor.Redact(lastUserPromptError),
-            runtime?.UserToolingInventorySummary);
+            runtime?.UserToolingInventorySummary,
+            runtime?.ActivePluginId,
+            // Der Anzeigename folgt dem aktiven Plugin; ohne laufenden Host wird die durable
+            // Bindung (Legacy-leer = Copilot) geheimnisfrei aufgelöst, damit die Diagnose niemals
+            // eine falsche Plugin-Zuordnung vortäuscht.
+            runtime?.ActivePluginDisplayName ?? (project.OrchestrationSessionPluginId is not null || project.OrchestrationSessionId is not null
+                ? OrchestrationPluginDisplayNames.Resolve(project.OrchestrationSessionPluginId)
+                : null),
+            project.OrchestrationSessionPluginId ?? runtime?.BoundSessionPluginId,
+            runtime?.PluginRuntimeState ?? OrchestrationPluginRuntimeState.Inactive);
     }
 
     /// <summary>Listet den kuratierten Session-Verlauf chronologisch (älteste zuerst).</summary>
