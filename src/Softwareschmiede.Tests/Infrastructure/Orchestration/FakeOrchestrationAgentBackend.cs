@@ -74,7 +74,9 @@ internal sealed class FakeOrchestrationAgentBackend : IOrchestrationAgentBackend
     /// <param name="SessionId">Die ACP-SessionId.</param>
     /// <param name="Prompt">Der Prompt-Text.</param>
     /// <param name="Launch">Der zugehörige Prozesslaunch (inkl. Sessionkey und MCP-Anbindungsdaten der Produktion — im Fake ohne Token).</param>
-    internal sealed record FakePromptContext(string SessionId, string Prompt, OrchestrationAgentProcessLaunch Launch);
+    /// <param name="CancellationToken">Das Abbruchtoken des zustellenden Turns; ein ehrlicher Handler
+    /// beendet verzögerte oder gehaltene Turns bei seiner Auslösung (Turn-Abbruch des Pluginwechsels).</param>
+    internal sealed record FakePromptContext(string SessionId, string Prompt, OrchestrationAgentProcessLaunch Launch, CancellationToken CancellationToken);
 
     public async Task<IOrchestrationAgentSession> StartAsync(OrchestrationAgentProcessLaunch launch, CancellationToken ct)
     {
@@ -138,7 +140,7 @@ internal sealed class FakeOrchestrationAgentBackend : IOrchestrationAgentBackend
             _backend.Prompts.Enqueue((SessionId, prompt));
             if (_backend.PromptHandler is { } handler)
             {
-                await handler(new FakePromptContext(SessionId, prompt, _launch));
+                await handler(new FakePromptContext(SessionId, prompt, _launch, ct));
             }
 
             if (_backend.EmitAgentResponseUpdates)

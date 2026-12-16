@@ -43,6 +43,10 @@ public sealed class ProjectOrchestrationSessionHost : IAsyncDisposable
     private int _consecutiveFailures;
     private long _recoveryHintUpToSequence;
     private volatile bool _controlledCompletionRequested;
+    private volatile bool _pluginSwitchTerminationRequested;
+    private int _pluginSwitchResetDone;
+    private volatile CancellationTokenSource? _loopCancellation;
+    private readonly TaskCompletionSource _loopEnded = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private volatile string _currentActivity = "Wird initialisiert";
     private volatile string? _lastUnhandledError;
     private volatile string? _userToolingInventorySummary;
@@ -136,10 +140,96 @@ public sealed class ProjectOrchestrationSessionHost : IAsyncDisposable
     /// <summary>Ob dieser Host im kontrollierten Abschluss ist (diagnostisch/testbar).</summary>
     public bool IsControlledCompletionRequested => _controlledCompletionRequested;
 
+    /// <summary>Ob dieser Host für den Pluginwechsel beendet wird/wurde (diagnostisch/testbar).</summary>
+    public bool IsPluginSwitchTerminationRequested => _pluginSwitchTerminationRequested;
+
+    /// <summary>Beendet die Session dieses Hosts kontrolliert für den Pluginwechsel (Variante B):
+    /// kein fachlicher Drain — ein laufender Turn wird über das schleifeneigene Abbruchtoken
+    /// abgebrochen, der Agentenprozess endet kontrolliert, der MCP-Sessionzugang wird widerrufen
+    /// und nicht quittierte durable Arbeit (Ereignisbatches wie Benutzer-Zwischenprompts) wird
+    /// mit Recovery-/Unsicherheitsmarker auf pending zurückgesetzt. Bereits quittierte oder
+    /// abgeschlossene Einträge bleiben unverändert. Die persistierte Session-Bindung bleibt
+    /// bewusst erhalten: beim Fehlschlag-Rollback unter der alten Auswahl darf die Alt-Session
+    /// über <c>session/load</c> fortgesetzt werden, beim erfolgreichen Wechsel erzwingt die
+    /// Plugin-Bindung ohnehin den kontrollierten Neuaufbau. Die Methode kehrt erst zurück,
+    /// wenn die Zustellschleife beendet und der Reset durable abgeschlossen ist; sie ist
+    /// mehrfachaufruf- und nebenläufigkeitssicher.</summary>
+    public async Task TerminateForPluginSwitchAsync(CancellationToken ct = default)
+    {
+        _pluginSwitchTerminationRequested = true;
+        _currentActivity = "Kontrollierte Beendigung für Pluginwechsel";
+        try { _loopCancellation?.Cancel(); }
+        catch (ObjectDisposedException) { }
+        if (_loopEnded.Task.IsCompleted)
+        {
+            // Die Schleife endete, bevor der Abbruch wirken konnte (z. B. bereits beendeter
+            // Host ohne laufenden Turn). Der Reset ist idempotent und wird hier direkt
+            // nachgeholt, damit kein in-flight Stand ungeklärt zurückbleibt.
+            await PerformPluginSwitchTerminationResetAsync().ConfigureAwait(false);
+            return;
+        }
+
+        await _loopEnded.Task.WaitAsync(ct).ConfigureAwait(false);
+    }
+
+    /// <summary>Führt den Pluginwechsel-Reset genau einmal aus: Prozessende/Tokenwiderruf über
+    /// den Session-Teardown sowie durable Rückstellung aller nicht quittierten Ereignisse und
+    /// unterbrochenen Benutzer-Zwischenprompts mit Recovery-/Unsicherheitsvermerk.</summary>
+    private async Task PerformPluginSwitchTerminationResetAsync()
+    {
+        if (Interlocked.Exchange(ref _pluginSwitchResetDone, 1) != 0)
+            return;
+
+        await TeardownSessionAsync().ConfigureAwait(false);
+        try
+        {
+            using var scope = _scopeFactory.CreateScope();
+            var store = scope.ServiceProvider.GetRequiredService<ProjectOrchestrationEventStore>();
+            var resetEvents = await store.ResetUnfinishedToPendingAsync(_projectId, CancellationToken.None).ConfigureAwait(false);
+            var db = scope.ServiceProvider.GetRequiredService<SoftwareschmiedeDbContext>();
+            var interruptedPrompts = await db.ProjectOrchestrationUserPrompts
+                .Where(x => x.ProjectId == _projectId && x.Status == ProjectOrchestrationUserPromptStatus.Processing)
+                .ToListAsync(CancellationToken.None).ConfigureAwait(false);
+            foreach (var prompt in interruptedPrompts)
+            {
+                prompt.Status = ProjectOrchestrationUserPromptStatus.Pending;
+                prompt.CompletedUtc = null;
+                prompt.DeliveryError = "Der vorherige Zustellversuch wurde durch den Pluginwechsel unterbrochen; der Verarbeitungsstand ist ungeklärt.";
+            }
+
+            if (interruptedPrompts.Count > 0)
+                await db.SaveChangesAsync(CancellationToken.None).ConfigureAwait(false);
+            await RecordLifecycleAuditAsync("session-terminated-plugin-switch", null, null).ConfigureAwait(false);
+            _logger.LogInformation("Orchestrierungs-Session für Projekt {ProjektId} wurde für den Pluginwechsel beendet ({Ereignisse} Ereignisse und {Prompts} Zwischenprompts mit Unsicherheitsvermerk wieder vorgehalten).",
+                _projectId, resetEvents, interruptedPrompts.Count);
+        }
+        catch (Exception ex)
+        {
+            // Der Reset darf die Beendigung nicht verklemmen: Der durable Stand bleibt durch
+            // die Neustart-Recovery (ResetUnfinishedToPending beim Sessionstart) zusätzlich
+            // abgesichert; der Fehler ist im Log sichtbar.
+            _logger.LogError(ex, "Der Pluginwechsel-Reset für Projekt {ProjektId} konnte nicht vollständig ausgeführt werden; die Neustart-Recovery bleibt als Sicherheitsnetz wirksam.", _projectId);
+        }
+    }
+
     /// <summary>Die langlaufende Zustellschleife des Hosts. Sie endet mit dem Abbruchtoken
-    /// (Anwendungsende) oder nach kontrolliertem Abschluss des Moduswechsels.</summary>
+    /// (Anwendungsende), nach kontrolliertem Abschluss des Moduswechsels oder nach der
+    /// angeforderten Beendigung für einen Pluginwechsel.</summary>
     public async Task RunAsync(CancellationToken ct)
     {
+        // Das schleifeneigene Abbruchtoken erlaubt die Beendigung genau dieses Hosts für den
+        // Pluginwechsel, ohne das managerweite Anwendungstoken auszulösen. Alle inneren
+        // Zustell-/Wartepfade laufen ausschließlich über dieses verlinkte Token.
+        using var linkedCancellation = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        _loopCancellation = linkedCancellation;
+        if (_pluginSwitchTerminationRequested)
+        {
+            // Die Beendigung wurde angefordert, bevor diese Schleife ihr Abbruchtoken angelegt
+            // hatte (Startlücke der Task-Ausführung); der Abbruch wird unmittelbar nachgeholt.
+            linkedCancellation.Cancel();
+        }
+
+        ct = linkedCancellation.Token;
         try
         {
             while (!ct.IsCancellationRequested)
@@ -203,15 +293,31 @@ public sealed class ProjectOrchestrationSessionHost : IAsyncDisposable
         }
         finally
         {
-            if (_controlledCompletionRequested)
+            try
             {
-                await TeardownSessionAsync().ConfigureAwait(false);
-                var completionPersisted = await CompleteControlledCompletionAsync().ConfigureAwait(false);
-                await RecordLifecycleAuditAsync("session-controlled-completion", null, null).ConfigureAwait(false);
-                if (completionPersisted)
+                if (_pluginSwitchTerminationRequested)
                 {
-                    DeleteSessionRootAfterControlledCompletion();
+                    // Variante B: kein Drain, keine Sessionroot-Löschung und keine Bindungslöschung —
+                    // die durable Arbeit wird mit Unsicherheitsvermerk wieder vorgehalten; die
+                    // Fortsetzung entscheidet sich erst bei der Wiederaufnahme unter der dann
+                    // wirksamen Plugin-Auswahl.
+                    await PerformPluginSwitchTerminationResetAsync().ConfigureAwait(false);
                 }
+
+                if (_controlledCompletionRequested)
+                {
+                    await TeardownSessionAsync().ConfigureAwait(false);
+                    var completionPersisted = await CompleteControlledCompletionAsync().ConfigureAwait(false);
+                    await RecordLifecycleAuditAsync("session-controlled-completion", null, null).ConfigureAwait(false);
+                    if (completionPersisted)
+                    {
+                        DeleteSessionRootAfterControlledCompletion();
+                    }
+                }
+            }
+            finally
+            {
+                _loopEnded.TrySetResult();
             }
         }
     }

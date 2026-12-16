@@ -39,7 +39,8 @@ public sealed class ScmProcessingModeService(
     IOrchestrationPluginCertificationService certificationService,
     ProjectOrchestrationSessionManager sessionManager,
     TimeProvider timeProvider,
-    ILogger<ScmProcessingModeService> logger)
+    ILogger<ScmProcessingModeService> logger,
+    ScmProcessingModeTransitionLock transitionLock)
 {
     /// <summary>Liest den aktuell wirksamen Verarbeitungsmodus.</summary>
     public Task<ScmProcessingMode> GetModeAsync(CancellationToken ct = default)
@@ -143,6 +144,11 @@ public sealed class ScmProcessingModeService(
         if (!Enum.IsDefined(targetMode))
             throw new ArgumentOutOfRangeException(nameof(targetMode), targetMode, "Unbekannter Verarbeitungsmodus.");
 
+        // Prozessweite Serialisierung: Modus- und Pluginwechsel sind mehrstufige Übergänge
+        // (Gating, Terminierung, atomares Schreiben, Wiederaufnahme) und dürfen auch aus
+        // unterschiedlichen DI-Scopes niemals gleichzeitig laufen.
+        using var transitionGuard = await transitionLock.AcquireAsync(ct).ConfigureAwait(false);
+
         var previous = await settings.GetScmProcessingModeAsync(ct).ConfigureAwait(false);
         var pluginId = string.IsNullOrWhiteSpace(orchestrationPluginId)
             ? AppSettingService.DefaultOrchestrationPluginId
@@ -153,8 +159,9 @@ public sealed class ScmProcessingModeService(
             // Eine neue Aktivierung oder ein Pluginwechsel wird vollständig geprüft. Bleibt der
             // bereits wirksame smarte Modus unverändert, blockiert ein vorübergehender Serverausfall
             // nicht das Speichern unabhängiger Einstellungen; der offene Laufzeitfehler wird separat sichtbar.
+            var persistedPluginId = await settings.GetScmOrchestrationPluginIdAsync(ct).ConfigureAwait(false);
             var requiresGate = previous != ScmProcessingMode.SmartOrchestration
-                || !string.Equals(await settings.GetScmOrchestrationPluginIdAsync(ct).ConfigureAwait(false), pluginId, StringComparison.Ordinal);
+                || !string.Equals(persistedPluginId, pluginId, StringComparison.Ordinal);
             if (requiresGate)
             {
                 var gate = await ValidateSmartActivationAsync(pluginId, ct).ConfigureAwait(false);
@@ -163,6 +170,43 @@ public sealed class ScmProcessingModeService(
                     logger.LogInformation("Die Aktivierung der smarten Orchestrierung wurde verweigert: {Gruende}", string.Join(" | ", gate.Reasons));
                     return new ScmProcessingModeChangeResult(false, previous, previous, gate.Reasons, false);
                 }
+            }
+
+            var pluginSwitchRequired = previous == ScmProcessingMode.SmartOrchestration
+                && !string.Equals(persistedPluginId, pluginId, StringComparison.Ordinal);
+            if (pluginSwitchRequired)
+            {
+                // Variante B im bereits aktiven smarten Modus: erst die koordinierte Beendigung
+                // aller alten Sessions (kein Parallelbetrieb), dann das atomare Schreiben der
+                // Zielauswahl, danach die deterministische zweistufige Wiederaufnahme. Bei einem
+                // Fehlschlag der Beendigung bleibt die Auswahl unverändert; der Manager hat den
+                // aktiven Rollback-Wiederanstoß unter der alten Auswahl bereits ausgeführt.
+                var begin = await sessionManager.BeginPluginSwitchAsync(pluginId, ct).ConfigureAwait(false);
+                if (!begin.Success)
+                {
+                    logger.LogWarning("Der Pluginwechsel auf '{ZielPlugin}' wurde abgebrochen, ohne die Auswahl zu ändern: {Gruende}", pluginId, string.Join(" | ", begin.FailureReasons));
+                    return new ScmProcessingModeChangeResult(false, previous, previous, begin.FailureReasons, false);
+                }
+
+                try
+                {
+                    await settings.SetSettingsAsync(new Dictionary<string, string?>
+                    {
+                        [AppSettingService.ScmOrchestrationPluginKey] = pluginId,
+                        [AppSettingService.ScmProcessingModeKey] = ((int)ScmProcessingMode.SmartOrchestration).ToString(System.Globalization.CultureInfo.InvariantCulture),
+                    }, ct).ConfigureAwait(false);
+                }
+                catch
+                {
+                    // Das atomare Schreiben ist fehlgeschlagen: Die alte Auswahl bleibt wirksam;
+                    // beendete Projekte werden unter ihr wieder angestoßen (aktiver Rollback).
+                    await sessionManager.RollbackPluginSwitchAsync(CancellationToken.None).ConfigureAwait(false);
+                    throw;
+                }
+
+                await sessionManager.CommitPluginSwitchAsync(ct).ConfigureAwait(false);
+                logger.LogInformation("Der Orchestrierungs-Pluginwechsel auf '{ZielPlugin}' wurde abgeschlossen (Terminierung, atomare Auswahl, Wiederaufnahme).", pluginId);
+                return new ScmProcessingModeChangeResult(true, previous, ScmProcessingMode.SmartOrchestration, [], false);
             }
 
             await settings.SetSettingsAsync(new Dictionary<string, string?>

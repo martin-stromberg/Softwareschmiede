@@ -1243,7 +1243,8 @@ public sealed class SettingsViewModelTests : IDisposable
             certification.Object,
             sessionManager: null!,
             TimeProvider.System,
-            NullLogger<ScmProcessingModeService>.Instance);
+            NullLogger<ScmProcessingModeService>.Instance,
+            new ScmProcessingModeTransitionLock());
         var promptService = new OrchestrationPromptService(_db, NullLogger<OrchestrationPromptService>.Instance);
         var sut = CreateSut(modeService, promptService, certification.Object);
         await ((AsyncRelayCommand)sut.LoadCommand).ExecuteAsync();

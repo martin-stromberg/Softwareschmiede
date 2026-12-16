@@ -7,6 +7,7 @@ using Softwareschmiede.Domain.Entities;
 using Softwareschmiede.Domain.Enums;
 using Softwareschmiede.Domain.Interfaces;
 using Softwareschmiede.Infrastructure.Data;
+using Softwareschmiede.Infrastructure.Orchestration;
 using Softwareschmiede.Infrastructure.Orchestration.Mcp;
 
 namespace Softwareschmiede.Tests.Infrastructure.Orchestration;
@@ -31,7 +32,10 @@ internal sealed class OrchestrationSessionHarness : IAsyncDisposable
     /// <summary>Der geschützte sessionbezogene COPILOT_HOME-Pfad dieses Projekts im Testharness.</summary>
     public string SessionRootPath => Path.Combine(_root, ProjectId.ToString("N"));
 
-    public OrchestrationSessionHarness()
+    public OrchestrationSessionHarness(
+        TimeSpan? hostSwitchTerminationTimeout = null,
+        TimeSpan? pluginSwitchTotalBudget = null,
+        IOrchestrationAgentBackendFactory? backendFactoryOverride = null)
     {
         var services = new ServiceCollection();
         _databasePath = Path.Combine(Path.GetTempPath(), "sws-orch-host-" + Guid.NewGuid().ToString("N") + ".db");
@@ -77,11 +81,49 @@ internal sealed class OrchestrationSessionHarness : IAsyncDisposable
         Manager = new ProjectOrchestrationSessionManager(
             Provider.GetRequiredService<IServiceScopeFactory>(),
             McpServer,
-            BackendFactory,
+            backendFactoryOverride ?? BackendFactory,
             NullLoggerFactory.Instance,
             NullLogger<ProjectOrchestrationSessionManager>.Instance,
             _root,
-            TimeSpan.FromMilliseconds(120));
+            TimeSpan.FromMilliseconds(120),
+            hostSwitchTerminationTimeout,
+            pluginSwitchTotalBudget);
+    }
+
+    /// <summary>Fügt ein weiteres Projekt mit Repository-Zuordnung hinzu (Mehrprojekt-Tests des
+    /// Pluginwechsels) und liefert seine Projekt-ID.</summary>
+    public async Task<Guid> AddProjectAsync(string name)
+    {
+        using var scope = Provider.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<SoftwareschmiedeDbContext>();
+        var projectId = Guid.NewGuid();
+        db.Projects.Add(new Project { Id = projectId, Name = name, CreatedAt = DateTimeOffset.UtcNow });
+        db.GitRepositories.Add(new GitRepository
+        {
+            Id = Guid.NewGuid(),
+            ProjectId = projectId,
+            PluginType = "test-scm",
+            RepositoryUrl = "https://github.com/owner/" + name,
+            RepositoryName = name,
+            CanonicalAddress = "test-scm|github.com/owner/" + name,
+        });
+        await db.SaveChangesAsync();
+        return projectId;
+    }
+
+    /// <summary>Setzt die persistierte Orchestrierungs-Plugin-Auswahl direkt (Testaufbau bzw.
+    /// Nachbildung des atomaren Auswahl-Commits der Modussteuerung).</summary>
+    public async Task SetPluginSelectionAsync(string pluginId)
+    {
+        using var scope = Provider.CreateScope();
+        await scope.ServiceProvider.GetRequiredService<AppSettingService>().SetScmOrchestrationPluginIdAsync(pluginId);
+    }
+
+    /// <summary>Liest die persistierte Orchestrierungs-Plugin-Auswahl.</summary>
+    public async Task<string> GetPluginSelectionAsync()
+    {
+        using var scope = Provider.CreateScope();
+        return await scope.ServiceProvider.GetRequiredService<AppSettingService>().GetScmOrchestrationPluginIdAsync();
     }
 
     /// <summary>Aktiviert die interne smarte Orchestrierung.</summary>
@@ -108,14 +150,14 @@ internal sealed class OrchestrationSessionHarness : IAsyncDisposable
     }
 
     /// <summary>Nimmt ein Ereignis direkt in den projektbezogenen Speicher auf.</summary>
-    public async Task<long> IngestEventAsync(string eventKey, int payloadSizeBytes = 0, string kind = "issueOpened")
+    public async Task<long> IngestEventAsync(string eventKey, int payloadSizeBytes = 0, string kind = "issueOpened", Guid? projectId = null)
     {
         using var scope = Provider.CreateScope();
         var store = scope.ServiceProvider.GetRequiredService<ProjectOrchestrationEventStore>();
         var payload = payloadSizeBytes > 0
             ? "{\"fill\":\"" + new string('x', payloadSizeBytes) + "\"}"
             : "{\"eventKey\":\"" + eventKey + "\"}";
-        var result = await store.IngestAsync(ProjectId, new ProjectOrchestrationEventInput(
+        var result = await store.IngestAsync(projectId ?? ProjectId, new ProjectOrchestrationEventInput(
             eventKey, "issues.opened", kind, payload, DateTimeOffset.UtcNow));
         return result.Event.LocalSequence;
     }
@@ -123,20 +165,20 @@ internal sealed class OrchestrationSessionHarness : IAsyncDisposable
     /// <summary>Nimmt einen Benutzer-Zwischenprompt direkt durable auf und weckt den Host.
     /// Die fachlichen Ablehnungsregeln des UI-seitigen Enqueue-Dienstes sind separat in
     /// <see cref="UserPromptEnqueueTests"/> testbelegt; hier steht die Laufzeitsequenzierung im Vordergrund.</summary>
-    public async Task<Guid> IngestUserPromptAsync(string promptText)
+    public async Task<Guid> IngestUserPromptAsync(string promptText, Guid? promptProjectId = null)
     {
         using var scope = Provider.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<SoftwareschmiedeDbContext>();
         var prompt = new ProjectOrchestrationUserPrompt
         {
-            ProjectId = ProjectId,
+            ProjectId = promptProjectId ?? ProjectId,
             PromptText = promptText,
             Status = ProjectOrchestrationUserPromptStatus.Pending,
             CreatedUtc = DateTimeOffset.UtcNow,
         };
         db.ProjectOrchestrationUserPrompts.Add(prompt);
         await db.SaveChangesAsync();
-        await Manager.NotifyUserPromptEnqueuedAsync(ProjectId, TestContext.Current.CancellationToken);
+        await Manager.NotifyUserPromptEnqueuedAsync(promptProjectId ?? ProjectId, TestContext.Current.CancellationToken);
         return prompt.Id;
     }
 

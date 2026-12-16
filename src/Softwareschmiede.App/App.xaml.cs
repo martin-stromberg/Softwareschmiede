@@ -439,6 +439,10 @@ public sealed partial class App : System.Windows.Application
         // und sichtbarer offener Laufzeitfehler ohne klassischen Fallback.
         services.AddScoped<SmartOrchestrationIngestionService>();
         services.AddScoped<ScmProcessingModeService>();
+        // Prozessweite Serialisierung aller smarten Modus-/Pluginwechsel: Der scoped Modusdienst
+        // teilt sich dieselbe Singleton-Sperre, damit auch Saves aus verschiedenen Scopes die
+        // mehrstufige Pluginwechsel-Zustandsmaschine niemals gleichzeitig steuern.
+        services.AddSingleton<ScmProcessingModeTransitionLock>();
         services.AddSingleton<SmartOrchestrationRuntimeStatus>();
         // Backend-Auswahl zur Laufzeit: produktiv sind Copilot und Devin als benannte
         // Singleton-Backends registriert; die auswahlauflösende Factory liest die persistierte
@@ -452,12 +456,12 @@ public sealed partial class App : System.Windows.Application
         {
             services.AddSingleton<IOrchestrationPluginCertificationService>(
                 new RecordingOrchestrationPluginCertificationService(
-                    orchestrationRecordingPath,
+                    orchestrationRecordingPath!,
                     Environment.GetEnvironmentVariable("SOFTWARESCHMIEDE_TEST_ORCHESTRATION_CONTROL")));
             services.AddSingleton<IOrchestrationAgentBackendFactory>(sp =>
                 new RecordingOrchestrationAgentBackendFactory(
                     sp.GetRequiredService<IServiceScopeFactory>(),
-                    orchestrationRecordingPath));
+                    orchestrationRecordingPath!));
         }
         else
         {

@@ -22,6 +22,15 @@ public sealed class OrchestrationRealServerCertificationOptions
 
     /// <summary>Maximale Dauer des einen echten Modell-Prompts.</summary>
     public TimeSpan PromptTimeout { get; init; } = TimeSpan.FromSeconds(180);
+
+    /// <summary>Zu zertifizierendes Plugin (<c>github-copilot-cli</c> oder <c>devin-acp</c>); standardmäßig Copilot.</summary>
+    public string PluginId { get; init; } = "github-copilot-cli";
+
+    /// <summary>Injizierbarer Devin-Credential-Provider (nur für Tests des Devin-Pfads).</summary>
+    internal DevinCredentialProvider? DevinCredentialProvider { get; init; }
+
+    /// <summary>Injizierbarer Devin-Inventarscanner (nur für Tests des Devin-Pfads).</summary>
+    internal DevinUserToolingInventoryScanner? DevinInventoryScanner { get; init; }
 }
 
 /// <summary>Ende-zu-Ende-Zertifizierung der realen Copilot CLI gegen den realen
@@ -59,6 +68,8 @@ public sealed class OrchestrationRealServerCertifier
         IServiceScopeFactory scopeFactory, Guid projectId, CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(scopeFactory);
+        if (string.Equals(_options.PluginId, "devin-acp", StringComparison.Ordinal))
+            return await CertifyDevinAsync(scopeFactory, projectId, ct).ConfigureAwait(false);
         var started = DateTimeOffset.UtcNow;
         var checks = new List<OrchestrationCertificationCheck>();
         string? agentName = null;
@@ -172,6 +183,139 @@ public sealed class OrchestrationRealServerCertifier
         }
 
         return new OrchestrationCertificationReport(plugin.PluginId, agentName, agentVersion, started, DateTimeOffset.UtcNow, checks);
+    }
+
+    /// <summary>Devin-Variante der realen Serverzertifizierung: kontrolliertes isoliertes Devin-Home,
+    /// nicht-interaktive Authentifizierung über das reale Credential, verbindlicher Modus smart und
+    /// derselbe serverseitige Audit-Nachweis des Vertragswerkzeugaufrufs wie im Copilot-Pfad.</summary>
+    private async Task<OrchestrationCertificationReport> CertifyDevinAsync(
+        IServiceScopeFactory scopeFactory, Guid projectId, CancellationToken ct)
+    {
+        var started = DateTimeOffset.UtcNow;
+        var checks = new List<OrchestrationCertificationCheck>();
+        string? agentName = null;
+        string? agentVersion = null;
+        var plugin = new DevinOrchestrationPlugin(_options.ExecutablePath);
+        var sessionRoot = _options.SessionRoot ?? Path.Combine(Path.GetTempPath(), "sws-devin-realserver-certification-" + Guid.NewGuid().ToString("N"));
+        using var server = new OrchestrationMcpServer(scopeFactory, NullLogger<OrchestrationMcpServer>.Instance);
+        OrchestratedAcpSession? session = null;
+        var contractToolNames = McpToolContract.Tools.Select(tool => tool.Name).ToArray();
+        const string devinServerName = DevinOrchestrationAgentBackend.McpServerName;
+
+        try
+        {
+            var sessionId = "certification-" + Guid.NewGuid().ToString("N");
+            var access = await server.StartSessionAsync(projectId, sessionId, ct).ConfigureAwait(false);
+            var bearerToken = access.BearerToken;
+            using var secretScope = OrchestrationSecretRedactor.CreateScope();
+            secretScope.Add(bearerToken);
+            try
+            {
+                Add(checks, "endpoint-loopback", access.EndpointUrl.StartsWith("http://127.0.0.1:", StringComparison.Ordinal),
+                    "Der reale Server lauscht ausschließlich auf dem Loopback-Interface mit dynamischem Port.");
+                await VerifyRealServerHandshakePathsAsync(access.EndpointUrl, bearerToken, checks, ct).ConfigureAwait(false);
+
+                var credentialProvider = _options.DevinCredentialProvider ?? new DevinCredentialProvider();
+                string apiKey;
+                try
+                {
+                    apiKey = credentialProvider.ReadApiKey();
+                    secretScope.Add(apiKey);
+                    Add(checks, "credential-source-present", true,
+                        "Die reale Devin-Credential-Quelle liefert einen eindeutigen nicht-leeren API-Key.");
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    Add(checks, "credential-source-present", false, "Die reale Devin-Credential-Quelle ist nicht verfügbar: " + ex.Message);
+                    return new OrchestrationCertificationReport(plugin.PluginId, agentName, agentVersion, started, DateTimeOffset.UtcNow, checks);
+                }
+
+                var layout = new DevinOrchestrationLayoutFactory().CreateOrRefresh(
+                    sessionRoot, devinServerName, access.EndpointUrl, TokenEnvironmentVariable, contractToolNames);
+                VerifyDevinLayoutEvidence(layout, bearerToken, checks);
+
+                var inventory = (_options.DevinInventoryScanner ?? new DevinUserToolingInventoryScanner()).Scan(layout.WorkingDirectory);
+                checks.Add(inventory.CreateCertificationCheck());
+
+                var launchRequest = new OrchestrationLaunchRequest(
+                    devinServerName, access.EndpointUrl, TokenEnvironmentVariable, bearerToken,
+                    layout.SessionRoot, layout.CreateConfigDirectories(), layout.WorkingDirectory,
+                    layout.McpConfigPath, AgentName, contractToolNames);
+                var launchSpec = plugin.CreateLaunchSpec(launchRequest);
+                Add(checks, "native-executable", DevinNativeExecutableResolver.IsNativeDevin(launchSpec.FileName) && File.Exists(launchSpec.FileName),
+                    "Der Start verwendet eine native devin.exe statt eines npm-/cmd-Shims.");
+                var processStart = IsolatedAcpProcessFactory.Create(launchSpec);
+
+                var factory = new OrchestratedAcpSessionFactory();
+                session = await factory.StartAsync(processStart, plugin.AuthSpec, apiKey, null, ct).ConfigureAwait(false);
+                agentName = GetNestedString(session.InitializeResult, "agentInfo", "title") ?? GetNestedString(session.InitializeResult, "agentInfo", "name");
+                agentVersion = GetNestedString(session.InitializeResult, "agentInfo", "version");
+                Add(checks, "authenticate-noninteractive", true,
+                    "Der nicht-interaktive authenticate-Schritt über devin-browser/_meta.api_key wurde akzeptiert.");
+
+                var sessionNew = await session.NewSessionAsync(launchSpec.WorkingDirectory, ct, plugin.RequestedSessionModeId).ConfigureAwait(false);
+                var acpSessionId = GetString(sessionNew, "sessionId") ?? GetString(sessionNew, "id");
+                Add(checks, "session-new-id", !string.IsNullOrWhiteSpace(acpSessionId), "session/new lieferte eine Session-ID.");
+                if (string.IsNullOrWhiteSpace(acpSessionId))
+                {
+                    throw new InvalidOperationException("Ohne Session-ID ist keine sinnvolle Fortsetzung der Zertifizierung möglich.");
+                }
+                Add(checks, "permission-mode-smart", true,
+                    "Der verbindliche Modus 'smart' wurde per validiertem session/set_mode etabliert (andernfalls hätte session/new fail-closed abgebrochen).");
+
+                using var promptCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                promptCts.CancelAfter(_options.PromptTimeout);
+                var cliToolName = "mcp__" + devinServerName + "__" + CertifiedToolName;
+                var prompt = "This is a machine-checked certification probe against a live server. Perform these steps in order: "
+                    + $"1. Call the MCP tool {cliToolName} exactly once with empty arguments {{}}. "
+                    + "2. Your final answer must contain PROBE_REAL_SERVER_DONE unchanged. Omitting it fails the certification.";
+                var promptResult = await session.PromptAsync(acpSessionId, prompt, promptCts.Token).ConfigureAwait(false);
+                Add(checks, "prompt-stop", GetString(promptResult, "stopReason") == "end_turn",
+                    $"Der Zertifizierungsprompt endete mit stopReason '{GetString(promptResult, "stopReason") ?? "unbekannt"}'.");
+                Add(checks, "no-permission-escalation", session.PermissionRequestsCancelled == 0,
+                    $"Nicht bedienbare Berechtigungsanfragen im Zertifizierungsturn: {session.PermissionRequestsCancelled} (erwartet: 0).");
+
+                await VerifyServerSideAuditAsync(scopeFactory, projectId, sessionId, checks, ct).ConfigureAwait(false);
+
+                var rootPid = session.Process.Id;
+                var descendants = session.GetCurrentDescendantProcessIds();
+                await session.TerminateAsync(ct).ConfigureAwait(false);
+                session = null;
+                VerifyProcessTreeEnded(rootPid, descendants, checks);
+                VerifyTokenAbsentFromSessionFiles(layout.SessionRoot, bearerToken, checks);
+            }
+            finally
+            {
+                await server.EndSessionAsync(projectId, sessionId, CancellationToken.None).ConfigureAwait(false);
+                if (bearerToken is not null)
+                {
+                    await VerifyRevokedTokenRejectedAsync(access.EndpointUrl, bearerToken, checks).ConfigureAwait(false);
+                }
+            }
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            Add(checks, "unhandled-certification-error", false, ex.GetType().Name + ": " + ex.Message);
+        }
+        finally
+        {
+            if (session is not null)
+            {
+                await session.TerminateAsync(CancellationToken.None).ConfigureAwait(false);
+            }
+        }
+
+        return new OrchestrationCertificationReport(plugin.PluginId, agentName, agentVersion, started, DateTimeOffset.UtcNow, checks);
+    }
+
+    private static void VerifyDevinLayoutEvidence(DevinOrchestrationLayout layout, string bearerToken, List<OrchestrationCertificationCheck> checks)
+    {
+        var mcpConfig = File.ReadAllText(layout.McpConfigPath);
+        Add(checks, "mcp-token-reference", mcpConfig.Contains("${" + TokenEnvironmentVariable + "}", StringComparison.Ordinal)
+            && !mcpConfig.Contains(bearerToken, StringComparison.Ordinal),
+            "Die MCP-Konfiguration enthält ausschließlich die Environment-Referenz — der Bearer-Wert liegt nur in der Kindprozessumgebung und wird von der CLI selbst expandiert.");
+        Add(checks, "empty-working-directory", Directory.Exists(layout.WorkingDirectory) && !Directory.EnumerateFileSystemEntries(layout.WorkingDirectory).Any(),
+            "Das Arbeitsverzeichnis existiert und ist vor dem Start leer.");
     }
 
     private static async Task VerifyRealServerHandshakePathsAsync(

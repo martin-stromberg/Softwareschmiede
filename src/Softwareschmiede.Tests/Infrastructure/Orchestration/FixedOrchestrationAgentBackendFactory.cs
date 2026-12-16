@@ -25,10 +25,29 @@ internal sealed class FixedOrchestrationAgentBackendFactory(IOrchestrationAgentB
 /// persistierte Plugin-Auswahl über denselben Scoped-Einstellungsdienst wie die produktive
 /// Factory und bildet damit den produktiven Auflösungspfad inklusive Pluginwechsel ehrlich ab.
 /// Unbekannte IDs werden wie produktiv fail-closed abgelehnt.</summary>
-internal sealed class SelectionDrivenFakeBackendFactory(
-    IServiceScopeFactory scopeFactory,
-    IReadOnlyDictionary<string, IOrchestrationAgentBackend> backendsByPluginId) : IOrchestrationAgentBackendFactory
+internal sealed class SelectionDrivenFakeBackendFactory : IOrchestrationAgentBackendFactory
 {
+    private readonly Func<IServiceScopeFactory> _scopeFactoryProvider;
+    private readonly IReadOnlyDictionary<string, IOrchestrationAgentBackend> _backendsByPluginId;
+
+    internal SelectionDrivenFakeBackendFactory(
+        IServiceScopeFactory scopeFactory,
+        IReadOnlyDictionary<string, IOrchestrationAgentBackend> backendsByPluginId)
+        : this(() => scopeFactory, backendsByPluginId)
+    {
+    }
+
+    /// <summary>Variante mit verzögert aufgelöstem Scope-Zugang für Harness-Verdrahtungen, bei denen
+    /// die Factory vor dem Service-Provider erzeugt werden muss, die Auflösung aber ohnehin erst beim
+    /// ersten Sessionstart stattfindet.</summary>
+    internal SelectionDrivenFakeBackendFactory(
+        Func<IServiceScopeFactory> scopeFactoryProvider,
+        IReadOnlyDictionary<string, IOrchestrationAgentBackend> backendsByPluginId)
+    {
+        _scopeFactoryProvider = scopeFactoryProvider;
+        _backendsByPluginId = backendsByPluginId;
+    }
+
     /// <summary>Die aufgelösten Plugin-IDs in Reihenfolge (diagnostisch/testbar).</summary>
     public List<string> ResolvedPluginIds { get; } = [];
     private readonly object _sync = new();
@@ -37,7 +56,7 @@ internal sealed class SelectionDrivenFakeBackendFactory(
     public async Task<IOrchestrationAgentBackend> CreateForCurrentSelectionAsync(CancellationToken ct)
     {
         string pluginId;
-        using (var scope = scopeFactory.CreateScope())
+        using (var scope = _scopeFactoryProvider().CreateScope())
         {
             var settings = scope.ServiceProvider.GetRequiredService<Softwareschmiede.Application.Services.AppSettingService>();
             pluginId = await settings.GetScmOrchestrationPluginIdAsync(ct).ConfigureAwait(false);
@@ -48,7 +67,7 @@ internal sealed class SelectionDrivenFakeBackendFactory(
             ResolvedPluginIds.Add(pluginId);
         }
 
-        return backendsByPluginId.TryGetValue(pluginId, out var backend)
+        return _backendsByPluginId.TryGetValue(pluginId, out var backend)
             ? backend
             : throw new InvalidOperationException($"Testfabrik: unbekannte Plugin-ID '{pluginId}'.");
     }

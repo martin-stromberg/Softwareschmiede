@@ -42,7 +42,8 @@ public sealed class ScmProcessingModeServiceTests : IDisposable
             certification,
             sessionManager: null!,
             TimeProvider.System,
-            NullLogger<ScmProcessingModeService>.Instance);
+            NullLogger<ScmProcessingModeService>.Instance,
+            new ScmProcessingModeTransitionLock());
 
     private static GitHubAppAdminConnectionsStatus CompleteStatus()
         => new(1, 1, 0, true,
@@ -232,7 +233,8 @@ public sealed class ScmProcessingModeServiceTests : IDisposable
             certification.Object,
             harness.Manager,
             TimeProvider.System,
-            NullLogger<ScmProcessingModeService>.Instance);
+            NullLogger<ScmProcessingModeService>.Instance,
+            new ScmProcessingModeTransitionLock());
 
         var beforeUtcMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
         var result = await sut.ChangeModeAsync(ScmProcessingMode.ClassicMonitoring,

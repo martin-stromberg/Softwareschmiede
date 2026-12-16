@@ -37,15 +37,18 @@ internal sealed class OrchestrationMcpTestServer : IDisposable
     private readonly OrchestrationMcpDiscoverBehavior _discoverBehavior;
     private bool _disposed;
 
+    private readonly IReadOnlyList<string>? _customToolNames;
+
     internal OrchestrationMcpTestServer(string bearerToken, bool simulateUnsupportedDiscoverVersion = false)
         : this(bearerToken, simulateUnsupportedDiscoverVersion ? OrchestrationMcpDiscoverBehavior.UnsupportedVersion : OrchestrationMcpDiscoverBehavior.Modern)
     {
     }
 
-    internal OrchestrationMcpTestServer(string bearerToken, OrchestrationMcpDiscoverBehavior discoverBehavior)
+    internal OrchestrationMcpTestServer(string bearerToken, OrchestrationMcpDiscoverBehavior discoverBehavior, IReadOnlyList<string>? customToolNames = null)
     {
         _expectedAuthorization = "Bearer " + bearerToken;
         _discoverBehavior = discoverBehavior;
+        _customToolNames = customToolNames;
         Port = GetFreeLoopbackPort();
         _listener = new HttpListener();
         _listener.Prefixes.Add($"http://127.0.0.1:{Port}/");
@@ -176,33 +179,7 @@ internal sealed class OrchestrationMcpTestServer : IDisposable
                 },
                 "tools/list" => new
                 {
-                    tools = new object[]
-                    {
-                        new
-                        {
-                            name = "probe_tool",
-                            description = "Erlaubtes Zertifizierungswerkzeug.",
-                            inputSchema = new
-                            {
-                                type = "object",
-                                properties = new { text = new { type = "string" } },
-                                required = new[] { "text" },
-                                additionalProperties = false,
-                            },
-                        },
-                        new
-                        {
-                            name = "forbidden_tool",
-                            description = "Dieses Werkzeug ist bewusst nicht in der CLI-Allowlist.",
-                            inputSchema = new
-                            {
-                                type = "object",
-                                properties = new { text = new { type = "string" } },
-                                required = new[] { "text" },
-                                additionalProperties = false,
-                            },
-                        },
-                    },
+                    tools = CreateToolListPayload(),
                 },
                 "tools/call" => new
                 {
@@ -239,6 +216,35 @@ internal sealed class OrchestrationMcpTestServer : IDisposable
             {
             }
         }
+    }
+
+    private object[] CreateToolListPayload()
+    {
+        object CreateTool(string name, string description) => new
+        {
+            name,
+            description,
+            inputSchema = new
+            {
+                type = "object",
+                properties = new { text = new { type = "string" } },
+                required = new[] { "text" },
+                additionalProperties = false,
+            },
+        };
+
+        var tools = new List<object>();
+        if (_customToolNames is null)
+        {
+            tools.Add(CreateTool("probe_tool", "Erlaubtes Zertifizierungswerkzeug."));
+        }
+        else
+        {
+            foreach (var toolName in _customToolNames)
+                tools.Add(CreateTool(toolName, "Erlaubtes Zertifizierungs-Vertragswerkzeug."));
+        }
+        tools.Add(CreateTool("forbidden_tool", "Dieses Werkzeug ist bewusst nicht in der CLI-Allowlist."));
+        return tools.ToArray();
     }
 
     private static void WriteJsonRpcPayload(HttpListenerContext context, JsonElement id, object? resultPayload, object? errorPayload)
