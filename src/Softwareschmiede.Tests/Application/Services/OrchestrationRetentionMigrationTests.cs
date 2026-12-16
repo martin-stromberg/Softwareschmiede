@@ -39,12 +39,18 @@ public sealed class OrchestrationRetentionMigrationTests : IDisposable
             var migrator = db.GetService<IMigrator>();
             await migrator.MigrateAsync(PreRetentionMigration, TestContext.Current.CancellationToken);
 
-            db.Projects.Add(new Project
-            {
-                Id = projectId,
-                Name = "Altbestand",
-                CreatedAt = ingestedUtc.AddDays(-1),
-            });
+            // Das Projekt wird bewusst per Roh-SQL statt über das aktuelle EF-Modell eingefügt:
+            // Die Datenbank steht hier absichtlich auf einer älteren Migration, in der spätere
+            // Modellspalten (z. B. OrchestrationSessionPluginId) noch nicht existieren. EF würde
+            // alle aktuell gemappten Spalten schreiben und damit am Altschema scheitern.
+            // Die Guid wird in der von Microsoft.Data.Sqlite verwendeten Großschreibung geschrieben, damit der Fremdschlüssel
+            // der anschließend per EF eingefügten Ereigniszeile exakt übereinstimmt.
+            await db.Database.ExecuteSqlRawAsync(
+                "INSERT INTO Projekte (Id, Name, ErstellungsDatum, Status) VALUES ({0}, {1}, {2}, {3})",
+                projectId.ToString().ToUpperInvariant(),
+                "Altbestand",
+                ingestedUtc.AddDays(-1).ToUnixTimeMilliseconds(),
+                "Aktiv");
             db.ProjectOrchestrationEvents.Add(new ProjectOrchestrationEvent
             {
                 Id = Guid.NewGuid(),

@@ -1,3 +1,5 @@
+using Softwareschmiede.Infrastructure.Orchestration;
+
 namespace Softwareschmiede.Application.Services;
 
 /// <summary>Thread-sicherer, aktuell offener Laufzeitfehlerzustand des smarten
@@ -16,6 +18,7 @@ public sealed class SmartOrchestrationRuntimeStatus
     public void ReportError(string message, DateTimeOffset nowUtc)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(message);
+        message = OrchestrationSecretRedactor.Redact(message);
         lock (_sync)
         {
             if (string.Equals(_errorMessage, message, StringComparison.Ordinal))

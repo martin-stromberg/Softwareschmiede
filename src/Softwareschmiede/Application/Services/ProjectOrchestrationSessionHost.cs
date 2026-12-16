@@ -45,6 +45,7 @@ public sealed class ProjectOrchestrationSessionHost : IAsyncDisposable
     private volatile bool _controlledCompletionRequested;
     private volatile string _currentActivity = "Wird initialisiert";
     private volatile string? _lastUnhandledError;
+    private volatile string? _userToolingInventorySummary;
     private bool _disposed;
 
     /// <summary>Erstellt den Host eines Projekts.</summary>
@@ -77,6 +78,9 @@ public sealed class ProjectOrchestrationSessionHost : IAsyncDisposable
 
     /// <summary>Anzahl aufeinanderfolgender Session-/Zustellfehler des aktuellen Hosts.</summary>
     public int ConsecutiveFailureCount => _consecutiveFailures;
+
+    /// <summary>Geheimnisfreies benutzerbezogenes Devin-/MCP-Inventar des aktuellen Backend-Starts, sofern das Plugin eine solche Inventarisierung besitzt.</summary>
+    public string? UserToolingInventorySummary => _userToolingInventorySummary;
 
     /// <summary>Weckt die Zustellschleife nicht blockierend (z. B. nach einer Ereignisaufnahme).</summary>
     public void NotifyEventsAvailable()
@@ -136,12 +140,13 @@ public sealed class ProjectOrchestrationSessionHost : IAsyncDisposable
                     // Ereignisse bleiben dabei ausgeschlossen. Nicht behandelbare Dauerfehler bleiben
                     // sichtbar offen (Log + Audit), ein Fallback in den klassischen Modus existiert nicht.
                     _consecutiveFailures++;
-                    _lastUnhandledError = ex.Message;
+                    var redactedError = OrchestrationSecretRedactor.Redact(ex.Message);
+                    _lastUnhandledError = redactedError;
                     _currentActivity = "Fehlerhaft — kontrollierter Neustart wird vorbereitet";
                     _logger.LogError(ex, "Orchestrierungs-Session für Projekt {ProjektId} fehlgeschlagen (Versuch {Versuch}); kontrollierter Neustart folgt.", _projectId, _consecutiveFailures);
                     await TeardownSessionAsync().ConfigureAwait(false);
                     await RecordLifecycleAuditAsync("session-error", ex.GetType().Name, null).ConfigureAwait(false);
-                    await RecordTranscriptAsync("error", $"Die Orchestrierungs-Session ist fehlgeschlagen und wird kontrolliert neu gestartet: {ex.Message}", null, null).ConfigureAwait(false);
+                    await RecordTranscriptAsync("error", $"Die Orchestrierungs-Session ist fehlgeschlagen und wird kontrolliert neu gestartet: {redactedError}", null, null).ConfigureAwait(false);
                     var backoff = TimeSpan.FromTicks(Math.Min(MinimumBackoff.Ticks * (1L << Math.Min(_consecutiveFailures - 1, 6)), MaximumBackoff.Ticks));
                     try
                     {
@@ -339,7 +344,7 @@ public sealed class ProjectOrchestrationSessionHost : IAsyncDisposable
             {
                 failed.Status = ProjectOrchestrationUserPromptStatus.Pending;
                 failed.CompletedUtc = null;
-                failed.DeliveryError = ex.Message;
+                failed.DeliveryError = OrchestrationSecretRedactor.Redact(ex.Message);
                 await failureDb.SaveChangesAsync(CancellationToken.None).ConfigureAwait(false);
             }
 
@@ -477,6 +482,9 @@ public sealed class ProjectOrchestrationSessionHost : IAsyncDisposable
             sessionKey,
             _sessionRootPath);
         var session = await _backend.StartAsync(launch, ct).ConfigureAwait(false);
+        _userToolingInventorySummary = _backend is IOrchestrationUserToolingInventoryDiagnostics inventoryDiagnostics
+            ? inventoryDiagnostics.UserToolingInventorySummary
+            : null;
 
         var restarted = false;
         var rebuilt = false;

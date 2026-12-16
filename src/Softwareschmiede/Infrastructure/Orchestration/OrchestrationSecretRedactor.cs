@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Text.RegularExpressions;
 
 namespace Softwareschmiede.Infrastructure.Orchestration;
@@ -8,6 +9,76 @@ namespace Softwareschmiede.Infrastructure.Orchestration;
 /// geheimnisfrei und wirft bei leerem Eingabetext keine Ausnahme.</summary>
 public static partial class OrchestrationSecretRedactor
 {
+    private static readonly ConcurrentDictionary<string, int> RegisteredSecrets = new(StringComparer.Ordinal);
+
+    /// <summary>Erzeugt eine leere, besitzende Registrierung dynamischer Secretwerte. Mehrere
+    /// Sessions können denselben Wert (z. B. einen API-Key) gleichzeitig registrieren; interne
+    /// Referenzzählung stellt sicher, dass er erst nach der letzten Beendigung entfernt wird.</summary>
+    public static SecretRegistrationScope CreateScope() => new();
+
+    private static void RegisterSecret(string secret)
+        => RegisteredSecrets.AddOrUpdate(secret, 1, static (_, count) => count + 1);
+
+    private static void UnregisterSecret(string secret)
+    {
+        while (RegisteredSecrets.TryGetValue(secret, out var count))
+        {
+            if (count <= 1)
+            {
+                if (RegisteredSecrets.TryRemove(new KeyValuePair<string, int>(secret, count)))
+                    return;
+            }
+            else if (RegisteredSecrets.TryUpdate(secret, count - 1, count))
+            {
+                return;
+            }
+        }
+    }
+
+    private static IEnumerable<string?> EffectiveSecrets(IEnumerable<string?> explicitSecrets)
+        => RegisteredSecrets.Keys.Cast<string?>().Concat(explicitSecrets);
+
+    /// <summary>Besitzende Registrierung dynamischer Secretwerte für die Lebensdauer einer
+    /// Zertifizierung oder Agentensession. Das Dispose entfernt exakt die hier hinzugefügten
+    /// Registrierungen wieder; parallel aktive gleiche Secretwerte bleiben referenzzählerbasiert wirksam.</summary>
+    public sealed class SecretRegistrationScope : IDisposable
+    {
+        private readonly object _sync = new();
+        private readonly List<string> _secrets = [];
+        private bool _disposed;
+
+        /// <summary>Registriert einen zusätzlichen exakt bekannten Secretwert für zentrale Redaction.</summary>
+        /// <param name="secret">Secretwert; leere Werte werden ignoriert.</param>
+        public void Add(string? secret)
+        {
+            if (string.IsNullOrWhiteSpace(secret))
+                return;
+            lock (_sync)
+            {
+                ObjectDisposedException.ThrowIf(_disposed, this);
+                RegisterSecret(secret);
+                _secrets.Add(secret);
+            }
+        }
+
+        /// <inheritdoc/>
+        public void Dispose()
+        {
+            string[] secrets;
+            lock (_sync)
+            {
+                if (_disposed)
+                    return;
+                _disposed = true;
+                secrets = _secrets.ToArray();
+                _secrets.Clear();
+            }
+
+            foreach (var secret in secrets)
+                UnregisterSecret(secret);
+        }
+    }
+
     /// <summary>Redigiert dynamische Secretwerte und Secret-Felder in einem Diagnosetext.</summary>
     /// <param name="text">Beliebiger Diagnosetext.</param>
     /// <param name="secrets">Zusätzliche exakt bekannte Secretwerte (Bearer-Token/API-Keys).</param>
@@ -18,7 +89,7 @@ public static partial class OrchestrationSecretRedactor
             return string.Empty;
 
         var redacted = text;
-        foreach (var secret in secrets.Where(x => !string.IsNullOrWhiteSpace(x)).OrderByDescending(x => x!.Length))
+        foreach (var secret in EffectiveSecrets(secrets).Where(x => !string.IsNullOrWhiteSpace(x)).Distinct(StringComparer.Ordinal).OrderByDescending(x => x!.Length))
         {
             redacted = redacted.Replace(secret!, "[redacted-secret]", StringComparison.Ordinal);
         }
@@ -33,7 +104,7 @@ public static partial class OrchestrationSecretRedactor
     {
         if (string.IsNullOrEmpty(text))
             return true;
-        return secrets.Where(x => !string.IsNullOrWhiteSpace(x)).All(secret => !text.Contains(secret!, StringComparison.Ordinal));
+        return EffectiveSecrets(secrets).Where(x => !string.IsNullOrWhiteSpace(x)).All(secret => !text.Contains(secret!, StringComparison.Ordinal));
     }
 
     [GeneratedRegex(@"Bearer\s+(?<value>[A-Za-z0-9._~+/=-]{8,})", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]

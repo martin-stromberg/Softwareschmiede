@@ -56,7 +56,7 @@ public sealed class DevinOrchestrationPlugin : IOrchestrationAcpPlugin
         var xdgData = request.GetConfigDirectory("XdgDataHome");
         var xdgCache = request.GetConfigDirectory("XdgCacheHome");
         var temp = request.GetConfigDirectory("Temp");
-        var isolation = OrchestrationHomeIsolation.Create(request.SessionRoot, new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        var controlledHome = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
         {
             ["HOME"] = home,
             ["USERPROFILE"] = home,
@@ -67,7 +67,15 @@ public sealed class DevinOrchestrationPlugin : IOrchestrationAcpPlugin
             ["XDG_CACHE_HOME"] = xdgCache,
             ["TEMP"] = temp,
             ["TMP"] = temp,
-        });
+        };
+        if (OperatingSystem.IsWindows())
+        {
+            var (homeDrive, homePath) = DeriveWindowsHomeParts(home);
+            controlledHome["HOMEDRIVE"] = homeDrive;
+            controlledHome["HOMEPATH"] = homePath;
+        }
+
+        var isolation = OrchestrationHomeIsolation.Create(request.SessionRoot, controlledHome);
         var environment = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
         {
             [request.TokenEnvironmentVariable] = request.BearerToken,
@@ -78,5 +86,15 @@ public sealed class DevinOrchestrationPlugin : IOrchestrationAcpPlugin
             request.WorkingDirectory,
             environment,
             isolation);
+    }
+
+    private static (string HomeDrive, string HomePath) DeriveWindowsHomeParts(string home)
+    {
+        var fullHome = Path.GetFullPath(home);
+        var root = Path.GetPathRoot(fullHome);
+        if (string.IsNullOrWhiteSpace(root) || root.Length < 3 || !char.IsAsciiLetter(root[0]) || root[1] != ':')
+            throw new InvalidOperationException("Das kontrollierte Devin-Home liegt nicht auf einem lokalen Windows-Laufwerk; HOMEDRIVE/HOMEPATH können nicht sicher abgeleitet werden.");
+        var relative = fullHome[root.Length..].TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar).Replace(Path.DirectorySeparatorChar, '\\');
+        return (root[..2], "\\" + relative);
     }
 }

@@ -8,9 +8,11 @@ namespace Softwareschmiede.Application.Services;
 /// <param name="LastUnhandledError">Letzter weiterhin offener Dauerfehler; <see langword="null"/> im fehlerfreien Lauf.</param>
 /// <param name="ConsecutiveFailureCount">Anzahl aufeinanderfolgender Fehler des aktuellen Hosts.</param>
 /// <param name="ControlledCompletionRequested">Ob der kontrollierte Abschluss eingeleitet ist.</param>
+/// <param name="UserToolingInventorySummary">Geheimnisfreies benutzerbezogenes Devin-/MCP-Inventar, sofern das aktive Plugin eine solche Inventarisierung besitzt.</param>
 public sealed record ProjectOrchestrationHostRuntimeSnapshot(
     string? CurrentSessionId,
     string CurrentActivity,
     string? LastUnhandledError,
     int ConsecutiveFailureCount,
-    bool ControlledCompletionRequested);
+    bool ControlledCompletionRequested,
+    string? UserToolingInventorySummary = null);

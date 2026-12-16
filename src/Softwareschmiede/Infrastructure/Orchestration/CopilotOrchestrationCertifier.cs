@@ -67,6 +67,8 @@ public sealed class CopilotOrchestrationCertifier
         var plugin = new CopilotOrchestrationPlugin(_options.ExecutablePath);
         var sessionRoot = _options.SessionRoot ?? Path.Combine(Path.GetTempPath(), "sws-copilot-orchestration-" + Guid.NewGuid().ToString("N"));
         var bearerToken = Convert.ToHexString(RandomNumberGenerator.GetBytes(32)).ToLowerInvariant();
+        using var secretScope = OrchestrationSecretRedactor.CreateScope();
+        secretScope.Add(bearerToken);
         var originalLeakProbe = Environment.GetEnvironmentVariable(LeakProbeEnvironmentVariable);
         Environment.SetEnvironmentVariable(LeakProbeEnvironmentVariable, "parent-only-leak-probe");
         using var server = new OrchestrationMcpTestServer(bearerToken, _options.SimulateUnsupportedDiscoverVersion);

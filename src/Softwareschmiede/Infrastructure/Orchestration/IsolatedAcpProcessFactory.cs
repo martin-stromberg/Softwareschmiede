@@ -95,6 +95,8 @@ internal static class IsolatedAcpProcessFactory
         "XDG_DATA_HOME",
         "XDG_CACHE_HOME",
         "XDG_STATE_HOME",
+        "HOMEDRIVE",
+        "HOMEPATH",
         "TEMP",
         "TMP",
     };
@@ -114,13 +116,45 @@ internal static class IsolatedAcpProcessFactory
                 throw new InvalidOperationException($"Der Systemschlüssel '{pair.Key}' ist für die kontrollierte Home-Isolation nicht freigegeben.");
             if (spec.EnvironmentVariables.ContainsKey(pair.Key))
                 throw new InvalidOperationException($"Der Systemschlüssel '{pair.Key}' kollidiert mit einer pluginseitigen Umgebungsvariable.");
-            if (string.IsNullOrWhiteSpace(pair.Value) || !Path.IsPathFullyQualified(pair.Value) || pair.Value.StartsWith(@"\\", StringComparison.Ordinal))
+            if (string.IsNullOrWhiteSpace(pair.Value) || pair.Value.StartsWith(@"\\", StringComparison.Ordinal))
+                throw new InvalidOperationException($"Der kontrollierte Zielpfad für '{pair.Key}' ist kein lokaler vollqualifizierter Pfad.");
+
+            if (string.Equals(pair.Key, "HOMEDRIVE", StringComparison.OrdinalIgnoreCase))
+            {
+                if (pair.Value.Length != 2 || !char.IsAsciiLetter(pair.Value[0]) || pair.Value[1] != ':')
+                    throw new InvalidOperationException("HOMEDRIVE der kontrollierten Home-Isolation muss die Form '<Laufwerksbuchstabe>:' besitzen.");
+                continue;
+            }
+            if (string.Equals(pair.Key, "HOMEPATH", StringComparison.OrdinalIgnoreCase))
+            {
+                if (!pair.Value.StartsWith('\\') && !pair.Value.StartsWith('/'))
+                    throw new InvalidOperationException("HOMEPATH der kontrollierten Home-Isolation muss als laufwerksrelativer Pfad mit einem Verzeichnistrennzeichen beginnen.");
+                continue;
+            }
+
+            if (!Path.IsPathFullyQualified(pair.Value))
                 throw new InvalidOperationException($"Der kontrollierte Zielpfad für '{pair.Key}' ist kein lokaler vollqualifizierter Pfad.");
             var target = Path.GetFullPath(pair.Value);
             if (!target.StartsWith(rootPrefix, StringComparison.OrdinalIgnoreCase))
                 throw new InvalidOperationException($"Der kontrollierte Zielpfad für '{pair.Key}' liegt außerhalb des Sessionroots.");
             if (ContainsReparsePoint(root) || ContainsReparsePoint(target))
                 throw new InvalidOperationException($"Der kontrollierte Zielpfad für '{pair.Key}' enthält einen Symlink/Junction-Bestandteil.");
+        }
+
+        var hasHomeDrive = isolation.Overrides.TryGetValue("HOMEDRIVE", out var homeDrive);
+        var hasHomePath = isolation.Overrides.TryGetValue("HOMEPATH", out var homePath);
+        if (hasHomeDrive != hasHomePath)
+            throw new InvalidOperationException("HOMEDRIVE und HOMEPATH der kontrollierten Home-Isolation müssen immer paarweise gesetzt sein.");
+        if (hasHomeDrive && hasHomePath)
+        {
+            var combined = homeDrive! + homePath!.Replace('/', '\\');
+            if (!Path.IsPathFullyQualified(combined))
+                throw new InvalidOperationException("HOMEDRIVE/HOMEPATH ergeben keinen vollqualifizierten lokalen Home-Pfad.");
+            var target = Path.GetFullPath(combined);
+            if (!target.StartsWith(rootPrefix, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException("HOMEDRIVE/HOMEPATH zeigen außerhalb des Sessionroots.");
+            if (ContainsReparsePoint(target))
+                throw new InvalidOperationException("HOMEDRIVE/HOMEPATH enthalten einen Symlink/Junction-Bestandteil.");
         }
     }
 

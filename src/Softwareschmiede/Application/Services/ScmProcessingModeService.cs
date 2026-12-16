@@ -2,6 +2,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using Softwareschmiede.Domain.Enums;
 using Softwareschmiede.Infrastructure.Data;
+using Softwareschmiede.Infrastructure.Orchestration;
 
 namespace Softwareschmiede.Application.Services;
 
@@ -127,7 +128,7 @@ public sealed class ScmProcessingModeService(
 
         return reasons.Count == 0
             ? SmartOrchestrationActivationGateResult.Success
-            : new SmartOrchestrationActivationGateResult(false, reasons);
+            : new SmartOrchestrationActivationGateResult(false, reasons.Select(reason => OrchestrationSecretRedactor.Redact(reason)).ToArray());
     }
 
     /// <summary>Wechselt den globalen Verarbeitungsmodus kontrolliert. Smarte Aktivierung ist

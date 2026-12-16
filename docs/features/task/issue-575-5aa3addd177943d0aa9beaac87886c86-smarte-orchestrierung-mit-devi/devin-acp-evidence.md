@@ -28,7 +28,7 @@ Lokale Devin-Version laut initialize-AgentInfo: `3000.17.20`. Secretwerte wurden
 - MCP-Injektionsmodus: `ConfigFile` wurde als wirksam beobachtet.
 - Tokenübergabe: Expansion von `${SWS_ORCHESTRATION_MCP_TOKEN}` wurde am Probe-Server exakt nachgewiesen.
 - Konfigurationskoexistenz: nachgewiesen (kein Token-Leck, keine Namenskollision; Benutzerwerkzeuge inventarisiert).
-- Benutzerwerkzeug-Inventar: vollständig/geheimnisfrei erstellt und kollisionsfrei.
+- Benutzerwerkzeug-Inventar: vollständig/geheimnisfrei erstellt und kollisionsfrei. Verbindliche produktive Inventarisierungsorte sind `%APPDATA%\devin\mcp_config*.json`, `~/.devin/mcp_config*.json`, `~/.config/devin/mcp_config*.json` bzw. `$XDG_CONFIG_HOME/devin/mcp_config*.json`; zusätzlich werden projekt-/arbeitsverzeichnisbezogene `.devin\mcp_config*.json` entlang der dokumentierten Vaterverzeichnis-Suche bis zur Benutzerhome-Grenze geheimnisfrei erfasst. Regeln/Skills werden aus denselben Devin-Konfigurationswurzeln (`rules`, `skills`, `AGENTS.md`) nur gezählt, niemals inhaltlich übernommen.
 - Sessionmodus `smart` mit nicht-interaktivem Vertragstoolaufruf: nachgewiesen.
 - Least-privilege-/Fremd-MCP-Beherrschbarkeit: nachgewiesen; Konsequenzfall siehe Matrixzeile.
 - Kontrollierter Probe-Prompt: reproduzierbar nachgewiesen.

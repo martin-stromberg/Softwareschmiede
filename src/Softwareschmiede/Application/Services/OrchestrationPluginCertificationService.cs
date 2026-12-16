@@ -63,8 +63,7 @@ public sealed class OrchestrationPluginCertificationService(
     {
         if (!string.Equals(pluginId, CopilotOption.PluginId, StringComparison.Ordinal))
         {
-            return new OrchestrationPluginCertificationResult(false,
-                "Das ausgewählte Orchestrierungs-Plugin ist nicht zertifiziert. In dieser Version ist ausschließlich die GitHub Copilot CLI zulässig.");
+            return CreateFailure("Das ausgewählte Orchestrierungs-Plugin ist nicht zertifiziert. In dieser Version ist ausschließlich die GitHub Copilot CLI zulässig.");
         }
 
         string executable;
@@ -75,28 +74,25 @@ public sealed class OrchestrationPluginCertificationService(
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             logger.LogInformation(ex, "Die native Copilot-Executable für die Orchestrierungs-Zertifizierung konnte nicht aufgelöst werden.");
-            return new OrchestrationPluginCertificationResult(false,
-                "Die native copilot.exe wurde nicht gefunden oder ein Shim wurde erkannt. Die smarte Orchestrierung ist fail-closed nur mit der nativen zertifizierten Copilot-Installation zulässig.");
+            return CreateFailure("Die native copilot.exe wurde nicht gefunden oder ein Shim wurde erkannt. Die smarte Orchestrierung ist fail-closed nur mit der nativen zertifizierten Copilot-Installation zulässig.");
         }
 
         var probe = await ProbeVersionAsync(executable, ct).ConfigureAwait(false);
         if (!probe.Success)
         {
-            return new OrchestrationPluginCertificationResult(false,
-                "Die Version der nativen copilot.exe konnte nicht eindeutig bestimmt werden: " + probe.Error,
-                executable);
+            return CreateFailure("Die Version der nativen copilot.exe konnte nicht eindeutig bestimmt werden: " + probe.Error, executable);
         }
 
         if (!string.Equals(probe.Version, CopilotOption.CertifiedVersion, StringComparison.Ordinal))
         {
-            return new OrchestrationPluginCertificationResult(false,
-                $"Die installierte Copilot-Version {probe.Version ?? "unbekannt"} ist nicht zertifiziert. Zertifiziert ist ausschließlich Version {CopilotOption.CertifiedVersion}.",
-                executable,
-                probe.Version);
+            return CreateFailure($"Die installierte Copilot-Version {probe.Version ?? "unbekannt"} ist nicht zertifiziert. Zertifiziert ist ausschließlich Version {CopilotOption.CertifiedVersion}.", executable, probe.Version);
         }
 
         return new OrchestrationPluginCertificationResult(true, null, executable, probe.Version);
     }
+
+    private static OrchestrationPluginCertificationResult CreateFailure(string? reason, string? executablePath = null, string? observedVersion = null)
+        => new(false, OrchestrationSecretRedactor.Redact(reason), executablePath, observedVersion);
 
     private static async Task<(bool Success, string? Version, string? Error)> ProbeVersionAsync(string executable, CancellationToken ct)
     {

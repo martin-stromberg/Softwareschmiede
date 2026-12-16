@@ -93,7 +93,8 @@ public sealed class ProjectOrchestrationSessionManager : IAsyncDisposable, IDisp
                 host.CurrentActivity,
                 host.LastUnhandledError,
                 host.ConsecutiveFailureCount,
-                host.IsControlledCompletionRequested);
+                host.IsControlledCompletionRequested,
+                host.UserToolingInventorySummary);
         }
     }
 

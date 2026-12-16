@@ -6,11 +6,17 @@ internal sealed record DevinNativeExecutableResolution(string NativePath, string
 internal sealed class DevinNativeExecutableResolver
 {
     internal const string ExplicitPathEnvironmentVariable = "SOFTWARESCHMIEDE_DEVIN_EXE";
-    private readonly Func<string, string?> _environment;
 
-    internal DevinNativeExecutableResolver(Func<string, string?>? environment = null)
+    /// <summary>Stabler Einstellungsschlüssel des Devin-Plugins für eine explizit konfigurierte native Executable.</summary>
+    internal const string ConfiguredExecutablePathSettingKey = "Softwareschmiede.Devin.ExecutablePath";
+
+    private readonly Func<string, string?> _environment;
+    private readonly Func<string?>? _configuredPathProvider;
+
+    internal DevinNativeExecutableResolver(Func<string, string?>? environment = null, Func<string?>? configuredPathProvider = null)
     {
         _environment = environment ?? Environment.GetEnvironmentVariable;
+        _configuredPathProvider = configuredPathProvider;
     }
 
     internal DevinNativeExecutableResolution Resolve(string? explicitPath = null)
@@ -68,6 +74,13 @@ internal sealed class DevinNativeExecutableResolver
         if (!string.IsNullOrWhiteSpace(explicitPath))
         {
             yield return (Environment.ExpandEnvironmentVariables(explicitPath), "expliziter Parameter");
+            yield break;
+        }
+
+        var configuredSetting = _configuredPathProvider?.Invoke();
+        if (!string.IsNullOrWhiteSpace(configuredSetting))
+        {
+            yield return (Environment.ExpandEnvironmentVariables(configuredSetting), ConfiguredExecutablePathSettingKey);
             yield break;
         }
 

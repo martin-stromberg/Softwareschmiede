@@ -84,8 +84,9 @@ var includeModes = string.Equals(Environment.GetEnvironmentVariable("ACP_TEST_MO
 var includeLoadModes = string.Equals(Environment.GetEnvironmentVariable("ACP_TEST_LOAD_MODES"), "1", StringComparison.Ordinal);
 var availableModeIds = (Environment.GetEnvironmentVariable("ACP_TEST_AVAILABLE_MODES") ?? "accept-edits,bypass")
     .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+var advertisedAuthMethodId = Environment.GetEnvironmentVariable("ACP_TEST_AUTH_METHOD_ID") ?? "test-auth";
 var authMethods = string.Equals(Environment.GetEnvironmentVariable("ACP_TEST_AUTH"), "1", StringComparison.Ordinal) || requiresAuthentication
-    ? new object[] { new { id = "test-auth", name = "Testanmeldung" } }
+    ? new object[] { new { id = advertisedAuthMethodId, name = "Testanmeldung" } }
     : Array.Empty<object>();
 var authenticated = false;
 var authenticationDelayMilliseconds = int.TryParse(Environment.GetEnvironmentVariable("ACP_TEST_AUTH_DELAY_MS"), out var configuredAuthenticationDelay)

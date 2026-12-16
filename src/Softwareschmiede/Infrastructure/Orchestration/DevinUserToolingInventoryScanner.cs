@@ -3,22 +3,37 @@ using System.Text.Json;
 namespace Softwareschmiede.Infrastructure.Orchestration;
 
 /// <summary>Geheimnisfreies host-seitiges Inventar benutzerbezogener Devin-/MCP-Konfiguration.
-/// Es enthält bewusst nur Dateipfade, Servernamen und aggregierte Regel-/Skill-Anzahlen — niemals
+/// Es enthält bewusst nur redigierte Dateipfade, Servernamen und aggregierte Regel-/Skill-Anzahlen — niemals
 /// URLs, Header, Tokens oder Credential-Inhalte.</summary>
 internal sealed record DevinUserToolingInventory(
     IReadOnlyList<string> InventoryFiles,
     IReadOnlyList<string> UserMcpServers,
     int RuleOrSkillFileCount,
     bool HasNameCollision,
-    IReadOnlyList<string> CollisionDescriptions)
+    IReadOnlyList<string> CollisionDescriptions,
+    int UnreadableInventoryFileCount = 0)
 {
     /// <summary>Kompakte geheimnisfreie Darstellung für Zertifizierungsreports und Diagnose.</summary>
     public string CreateSecretFreeSummary()
     {
         var servers = UserMcpServers.Count == 0 ? "keine" : string.Join(",", UserMcpServers.OrderBy(x => x, StringComparer.OrdinalIgnoreCase));
         var collision = HasNameCollision ? "; Kollision: " + string.Join(" | ", CollisionDescriptions) : string.Empty;
-        return $"inventarisierte Konfigurationsdateien={InventoryFiles.Count}; benutzerbezogene MCP-Server={servers}; Regel-/Skill-Dateien={RuleOrSkillFileCount}; Namenskollision={HasNameCollision}{collision}";
+        var unreadable = UnreadableInventoryFileCount == 0 ? string.Empty : "; nicht lesbare/parsebare Konfigurationsdateien=" + UnreadableInventoryFileCount;
+        return OrchestrationSecretRedactor.Redact(
+            $"inventarisierte Konfigurationsdateien={InventoryFiles.Count}; benutzerbezogene MCP-Server={servers}; Regel-/Skill-Dateien={RuleOrSkillFileCount}; Namenskollision={HasNameCollision}{collision}{unreadable}");
     }
+
+    /// <summary>Erzeugt den standardisierten geheimnisfreien Zertifizierungsprüfpunkt des Inventars.</summary>
+    public OrchestrationCertificationCheck CreateCertificationCheck()
+        => new("user-tooling-inventory", !HasNameCollision, CreateSecretFreeSummary());
+}
+
+/// <summary>Optionale Diagnoseschnittstelle eines Orchestrierungs-Backends mit geheimnisfreiem
+/// benutzerbezogenem Devin-/MCP-Inventar des zuletzt geprüften Prozessstarts.</summary>
+internal interface IOrchestrationUserToolingInventoryDiagnostics
+{
+    /// <summary>Geheimnisfreie Inventarübersicht oder <see langword="null"/>, wenn das Backend keine solche Inventarisierung besitzt.</summary>
+    string? UserToolingInventorySummary { get; }
 }
 
 /// <summary>Deterministischer Scanner der benutzerbezogenen Devin-Konfiguration auf dem Host.
@@ -34,71 +49,123 @@ internal sealed class DevinUserToolingInventoryScanner
         _internalServerName = internalServerName;
     }
 
-    internal DevinUserToolingInventory Scan()
+    /// <summary>Liest die effektiven Konfigurationsquellen. <paramref name="effectiveWorkingDirectory"/>
+    /// kontextualisiert projekt-/arbeitsverzeichnisbasierte `.devin`-Ablagen einschließlich ihrer
+    /// dokumentierten Vaterverzeichnis-Suche; benutzerbezogene Home-/APPDATA-Quellen werden immer geprüft.</summary>
+    internal DevinUserToolingInventory Scan(string? effectiveWorkingDirectory = null)
     {
-        var files = EnumerateMcpConfigFiles().Where(File.Exists).Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(x => x, StringComparer.OrdinalIgnoreCase).ToArray();
+        var roots = EnumerateConfigurationRoots(effectiveWorkingDirectory).ToArray();
+        var actualFiles = roots
+            .SelectMany(EnumerateMcpConfigFiles)
+            .Where(File.Exists)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .OrderBy(x => x, StringComparer.OrdinalIgnoreCase)
+            .ToArray();
         var servers = new SortedSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var file in files)
+        var unreadable = 0;
+        foreach (var file in actualFiles)
         {
-            foreach (var server in ReadServerNames(file))
+            var (success, names) = ReadServerNames(file);
+            if (!success)
+            {
+                unreadable++;
+                continue;
+            }
+            foreach (var server in names)
                 servers.Add(server);
         }
 
         var collisions = servers
             .Where(IsCollision)
-            .Select(x => "fremder MCP-Server belegt den internen Namensraum: " + x)
+            .Select(x => "fremder MCP-Server belegt den internen Namensraum: " + OrchestrationSecretRedactor.Redact(x))
             .ToArray();
         return new DevinUserToolingInventory(
-            files,
-            servers.ToArray(),
-            CountRuleAndSkillFiles(),
+            actualFiles.Select(RedactPath).ToArray(),
+            servers.Select(x => OrchestrationSecretRedactor.Redact(x)).ToArray(),
+            CountRuleAndSkillFiles(roots),
             collisions.Length != 0,
-            collisions);
+            collisions,
+            unreadable);
     }
 
-    private IEnumerable<string> EnumerateMcpConfigFiles()
+    private IEnumerable<string> EnumerateConfigurationRoots(string? effectiveWorkingDirectory)
     {
+        var roots = new List<string>();
         var appData = _environment("APPDATA");
         if (!string.IsNullOrWhiteSpace(appData))
+            roots.Add(Path.Combine(appData, "devin"));
+
+        var home = HomePath;
+        if (!string.IsNullOrWhiteSpace(home))
         {
-            yield return Path.Combine(appData, "devin", "mcp_config.json");
+            roots.Add(Path.Combine(home, ".devin"));
+            roots.Add(Path.Combine(home, ".config", "devin"));
         }
 
-        var home = _environment("USERPROFILE") ?? _environment("HOME");
-        if (string.IsNullOrWhiteSpace(home))
-            yield break;
-        var devinHome = Path.Combine(home, ".devin");
-        yield return Path.Combine(devinHome, "mcp_config.json");
-        IEnumerable<string> additional;
+        var xdgConfig = _environment("XDG_CONFIG_HOME");
+        if (!string.IsNullOrWhiteSpace(xdgConfig))
+            roots.Add(Path.Combine(xdgConfig, "devin"));
+
+        if (!string.IsNullOrWhiteSpace(effectiveWorkingDirectory) && Path.IsPathFullyQualified(effectiveWorkingDirectory))
+        {
+            try
+            {
+                var current = new DirectoryInfo(Path.GetFullPath(effectiveWorkingDirectory));
+                var homeBoundary = string.IsNullOrWhiteSpace(home) ? null : Path.GetFullPath(home).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+                while (current is not null)
+                {
+                    var candidate = Path.Combine(current.FullName, ".devin");
+                    if (Directory.Exists(candidate))
+                        roots.Add(candidate);
+                    if (homeBoundary is not null && string.Equals(current.FullName.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar), homeBoundary, StringComparison.OrdinalIgnoreCase))
+                        break;
+                    current = current.Parent;
+                }
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                // Ein nicht auswertbarer optionaler Arbeitsverzeichniskontext darf die host-seitige
+                // Inventarisierung nicht verhindern; Benutzerquellen bleiben weiterhin verbindlich.
+            }
+        }
+
+        foreach (var root in roots.Distinct(StringComparer.OrdinalIgnoreCase))
+            yield return root;
+    }
+
+    private string? HomePath => _environment("USERPROFILE") ?? _environment("HOME");
+
+    private static IEnumerable<string> EnumerateMcpConfigFiles(string root)
+    {
+        IEnumerable<string> files;
         try
         {
-            additional = Directory.Exists(devinHome)
-                ? Directory.EnumerateFiles(devinHome, "mcp_config*.json", SearchOption.TopDirectoryOnly).ToArray()
+            files = Directory.Exists(root)
+                ? Directory.EnumerateFiles(root, "mcp_config*.json", SearchOption.TopDirectoryOnly).ToArray()
                 : [];
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            additional = [];
+            files = [];
         }
 
-        foreach (var file in additional)
-            yield return file;
+        return files;
     }
 
-    private static IReadOnlyList<string> ReadServerNames(string path)
+    private static (bool Success, IReadOnlyList<string> Names) ReadServerNames(string path)
     {
         try
         {
             if (!File.Exists(path))
-                return [];
+                return (false, []);
             using var document = JsonDocument.Parse(File.ReadAllText(path));
             if (!document.RootElement.TryGetProperty("mcpServers", out var servers) || servers.ValueKind != JsonValueKind.Object)
-                return [];
-            return servers.EnumerateObject().Select(x => x.Name).ToArray();
+                return (true, []);
+            return (true, servers.EnumerateObject().Select(x => x.Name).ToArray());
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
         {
-            return [];
+            return (false, []);
         }
     }
 
@@ -106,35 +173,49 @@ internal sealed class DevinUserToolingInventoryScanner
         => string.Equals(serverName, _internalServerName, StringComparison.OrdinalIgnoreCase)
             || serverName.StartsWith("mcp__" + _internalServerName + "__", StringComparison.OrdinalIgnoreCase);
 
-    private int CountRuleAndSkillFiles()
+    private string RedactPath(string path)
     {
-        var roots = new List<string>();
-        var appData = _environment("APPDATA");
-        if (!string.IsNullOrWhiteSpace(appData))
-        {
-            roots.Add(Path.Combine(appData, "devin", "rules"));
-            roots.Add(Path.Combine(appData, "devin", "skills"));
-        }
-
-        var home = _environment("USERPROFILE") ?? _environment("HOME");
+        var fullPath = Path.GetFullPath(path);
+        var home = HomePath;
         if (!string.IsNullOrWhiteSpace(home))
         {
-            roots.Add(Path.Combine(home, ".devin", "rules"));
-            roots.Add(Path.Combine(home, ".devin", "skills"));
+            var fullHome = Path.GetFullPath(home);
+            var prefix = fullHome.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
+            if (fullPath.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+                return "~" + Path.DirectorySeparatorChar + fullPath[prefix.Length..];
         }
+        return fullPath;
+    }
 
+    private static int CountRuleAndSkillFiles(IEnumerable<string> configurationRoots)
+    {
         var count = 0;
-        foreach (var root in roots.Distinct(StringComparer.OrdinalIgnoreCase))
+        foreach (var configurationRoot in configurationRoots.Distinct(StringComparer.OrdinalIgnoreCase))
         {
+            foreach (var subdirectory in new[] { "rules", "skills" })
+            {
+                var root = Path.Combine(configurationRoot, subdirectory);
+                try
+                {
+                    if (Directory.Exists(root))
+                        count += Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories).Count();
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    // Unleserliche optionale Benutzerbereiche werden nicht geheimnisvoll gelesen; sie sind
+                    // kein Token-/Secretträger des Inventars und werden durch die Zertifizierungsprobe ergänzt.
+                }
+            }
+
             try
             {
-                if (Directory.Exists(root))
-                    count += Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories).Count();
+                if (File.Exists(Path.Combine(configurationRoot, "AGENTS.md")))
+                    count++;
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
-                // Unleserliche optionale Benutzerbereiche werden nicht geheimnisvoll gelesen; sie sind
-                // kein Token-/Secretträger des Inventars und werden durch die Zertifizierungsprobe ergänzt.
+                // Wie bei den optionalen Regel-/Skill-Verzeichnissen ist eine unleserliche AGENTS-Datei
+                // kein Secret im Inventar und wird nicht inhaltlich geöffnet.
             }
         }
         return count;

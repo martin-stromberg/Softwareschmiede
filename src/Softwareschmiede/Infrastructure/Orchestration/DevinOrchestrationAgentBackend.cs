@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Microsoft.Extensions.Logging;
 using Softwareschmiede.Application.Services;
+using Softwareschmiede.Domain.Interfaces;
 using Softwareschmiede.Infrastructure.Acp;
 using Softwareschmiede.Infrastructure.Orchestration.Mcp;
 
@@ -10,7 +11,7 @@ namespace Softwareschmiede.Infrastructure.Orchestration;
 /// sessiongebundenen internen MCP-Zugang, schreibt ausschließlich das kontrollierte isolierte
 /// Devin-Home und authentifiziert den Prozess nicht-interaktiv mit dem realen Devin-Credential.
 /// Das Secret selbst wird weder in die Prozessumgebung noch in Dateien der Session geschrieben.</summary>
-public sealed class DevinOrchestrationAgentBackend : IOrchestrationAgentBackend
+public sealed class DevinOrchestrationAgentBackend : IOrchestrationAgentBackend, IOrchestrationUserToolingInventoryDiagnostics
 {
     /// <summary>Logischer Name des internen MCP-Servers in der Devin-Konfiguration.</summary>
     public const string McpServerName = "softwareschmiede";
@@ -23,28 +24,55 @@ public sealed class DevinOrchestrationAgentBackend : IOrchestrationAgentBackend
     private readonly DevinOrchestrationPlugin _plugin;
     private readonly DevinOrchestrationLayoutFactory _layoutFactory;
     private readonly DevinCredentialProvider _credentialProvider;
+    private readonly DevinUserToolingInventoryScanner _inventoryScanner;
+    private readonly IReadOnlyDictionary<string, string> _additionalEnvironmentVariables;
+    private volatile string? _userToolingInventorySummary;
 
     /// <summary>Erstellt das Backend.</summary>
     public DevinOrchestrationAgentBackend(
         IOrchestrationMcpServer mcpServer,
         ILogger<DevinOrchestrationAgentBackend> logger,
-        string? explicitExecutablePath = null)
+        string? explicitExecutablePath = null,
+        ICredentialStore? credentialStore = null)
+        : this(mcpServer, logger, new DevinCredentialProvider(), new DevinUserToolingInventoryScanner(), null, explicitExecutablePath, credentialStore)
+    {
+    }
+
+    internal DevinOrchestrationAgentBackend(
+        IOrchestrationMcpServer mcpServer,
+        ILogger<DevinOrchestrationAgentBackend> logger,
+        DevinCredentialProvider credentialProvider,
+        DevinUserToolingInventoryScanner inventoryScanner,
+        IReadOnlyDictionary<string, string>? additionalEnvironmentVariables,
+        string? explicitExecutablePath = null,
+        ICredentialStore? credentialStore = null)
     {
         _mcpServer = mcpServer;
         _logger = logger;
-        _plugin = new DevinOrchestrationPlugin(explicitExecutablePath);
+        var resolver = new DevinNativeExecutableResolver(configuredPathProvider:
+            () => credentialStore?.GetCredential(DevinNativeExecutableResolver.ConfiguredExecutablePathSettingKey));
+        _plugin = new DevinOrchestrationPlugin(resolver, explicitExecutablePath);
         _layoutFactory = new DevinOrchestrationLayoutFactory();
-        _credentialProvider = new DevinCredentialProvider();
+        _credentialProvider = credentialProvider;
+        _inventoryScanner = inventoryScanner;
+        _additionalEnvironmentVariables = additionalEnvironmentVariables is null
+            ? new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+            : new Dictionary<string, string>(additionalEnvironmentVariables, StringComparer.OrdinalIgnoreCase);
     }
 
     /// <inheritdoc/>
     public string PluginId => _plugin.PluginId;
 
     /// <inheritdoc/>
+    string? IOrchestrationUserToolingInventoryDiagnostics.UserToolingInventorySummary => _userToolingInventorySummary;
+
+    /// <inheritdoc/>
     public async Task<IOrchestrationAgentSession> StartAsync(OrchestrationAgentProcessLaunch launch, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(launch);
         var access = await _mcpServer.StartSessionAsync(launch.ProjectId, launch.SessionKey, ct).ConfigureAwait(false);
+        var secretScope = OrchestrationSecretRedactor.CreateScope();
+        secretScope.Add(access.BearerToken);
         try
         {
             var toolNames = McpToolContract.Tools.Select(tool => tool.Name).ToArray();
@@ -55,6 +83,13 @@ public sealed class DevinOrchestrationAgentBackend : IOrchestrationAgentBackend
                 TokenEnvironmentVariable,
                 toolNames,
                 launch.SystemPromptMarkdown);
+            var inventory = _inventoryScanner.Scan(layout.WorkingDirectory);
+            _userToolingInventorySummary = inventory.CreateSecretFreeSummary();
+            if (inventory.HasNameCollision)
+            {
+                throw new InvalidOperationException("Die benutzerbezogene Devin-/MCP-Konfiguration belegt den internen Orchestrierungs-Namensraum und ist fail-closed nicht zulässig. " + inventory.CreateSecretFreeSummary());
+            }
+
             var spec = _plugin.CreateLaunchSpec(new OrchestrationLaunchRequest(
                 McpServerName,
                 access.EndpointUrl,
@@ -67,7 +102,9 @@ public sealed class DevinOrchestrationAgentBackend : IOrchestrationAgentBackend
                 AgentName: "softwareschmiede-orchestrator",
                 AllowedTools: toolNames));
             var processStart = IsolatedAcpProcessFactory.Create(spec);
+            ApplyAdditionalEnvironmentVariables(processStart);
             var apiKey = _credentialProvider.ReadApiKey();
+            secretScope.Add(apiKey);
             var mcpServerInjection = _plugin.McpInjectionMode == OrchestrationPluginMcpInjectionMode.SessionNewMcpServers
                 ? new OrchestratedAcpMcpServerInjection(McpServerName, access.EndpointUrl, TokenEnvironmentVariable)
                 : null;
@@ -75,13 +112,26 @@ public sealed class DevinOrchestrationAgentBackend : IOrchestrationAgentBackend
                 .StartAsync(processStart, _plugin.AuthSpec, apiKey, mcpServerInjection, ct)
                 .ConfigureAwait(false);
             _logger.LogInformation("Devin-Orchestrierungsprozess für Projekt {ProjektId} gestartet (Sessionkey {SessionKey}).", launch.ProjectId, launch.SessionKey);
-            return new DevinAgentSession(session, layout, _plugin.RequestedSessionModeId!, _mcpServer, launch.ProjectId, launch.SessionKey);
+            return new DevinAgentSession(session, layout, _plugin.RequestedSessionModeId!, _mcpServer, launch.ProjectId, launch.SessionKey, spec.FileName, secretScope);
         }
         catch
         {
+            secretScope.Dispose();
             try { await _mcpServer.EndSessionAsync(launch.ProjectId, launch.SessionKey, CancellationToken.None).ConfigureAwait(false); }
             catch (Exception revokeEx) { _logger.LogWarning(revokeEx, "Der MCP-Sessionzugang nach einem fehlgeschlagenen Devin-Orchestrierungsstart konnte nicht widerrufen werden."); }
             throw;
+        }
+    }
+
+    private void ApplyAdditionalEnvironmentVariables(IsolatedAcpProcessStart processStart)
+    {
+        foreach (var pair in _additionalEnvironmentVariables)
+        {
+            if (IsolatedAcpProcessFactory.IsSystemWhitelistedKey(pair.Key))
+                throw new InvalidOperationException("Die zusätzliche isolierte Test-/Infrastrukturvariable '" + pair.Key + "' darf keinen System-Whitelistschlüssel überschreiben.");
+            if (string.Equals(pair.Key, TokenEnvironmentVariable, StringComparison.OrdinalIgnoreCase) || processStart.StartInfo.Environment.ContainsKey(pair.Key))
+                throw new InvalidOperationException("Die zusätzliche isolierte Test-/Infrastrukturvariable '" + pair.Key + "' kollidiert mit einer kontrollierten Orchestrierungsvariable.");
+            processStart.StartInfo.Environment[pair.Key] = pair.Value;
         }
     }
 
@@ -91,7 +141,9 @@ public sealed class DevinOrchestrationAgentBackend : IOrchestrationAgentBackend
         string modeId,
         IOrchestrationMcpServer mcpServer,
         Guid projectId,
-        string sessionKey) : IOrchestrationAgentSession
+        string sessionKey,
+        string executablePath,
+        OrchestrationSecretRedactor.SecretRegistrationScope secretScope) : IOrchestrationAgentSession
     {
         public string? SessionId { get; private set; }
 
@@ -102,11 +154,18 @@ public sealed class DevinOrchestrationAgentBackend : IOrchestrationAgentBackend
             if (string.IsNullOrWhiteSpace(sessionId))
                 throw new InvalidOperationException("Der Devin-Agent hat bei session/new keine Session-ID geliefert.");
             SessionId = sessionId;
+            DevinAgentFingerprintStore.WriteCurrent(layout.AgentFingerprintPath, executablePath);
             return sessionId;
         }
 
         public async Task LoadSessionAsync(string sessionId, CancellationToken ct)
         {
+            var persistedFingerprint = DevinAgentFingerprintStore.TryRead(layout.AgentFingerprintPath);
+            if (!DevinAgentFingerprintStore.MatchesCurrentExecutable(persistedFingerprint, executablePath))
+            {
+                throw new OrchestrationSessionLoadException("Der gespeicherte Devin-Agent-Fingerprint passt nicht zur aktuellen nativen Executable; session/load wird wegen CLI-Update-Verdacht fail-closed übersprungen.");
+            }
+
             try
             {
                 await inner.LoadSessionAsync(sessionId, layout.WorkingDirectory, ct, modeId).ConfigureAwait(false);
@@ -137,8 +196,21 @@ public sealed class DevinOrchestrationAgentBackend : IOrchestrationAgentBackend
 
         public async ValueTask DisposeAsync()
         {
-            await inner.TerminateAsync().ConfigureAwait(false);
-            await mcpServer.EndSessionAsync(projectId, sessionKey, CancellationToken.None).ConfigureAwait(false);
+            try
+            {
+                await inner.TerminateAsync().ConfigureAwait(false);
+            }
+            finally
+            {
+                try
+                {
+                    await mcpServer.EndSessionAsync(projectId, sessionKey, CancellationToken.None).ConfigureAwait(false);
+                }
+                finally
+                {
+                    secretScope.Dispose();
+                }
+            }
         }
 
         private static string? GetString(JsonElement element, string name)

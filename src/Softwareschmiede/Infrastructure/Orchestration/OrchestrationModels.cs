@@ -65,7 +65,19 @@ public sealed record OrchestrationHomeIsolation
         ArgumentException.ThrowIfNullOrWhiteSpace(sessionRoot);
         ArgumentNullException.ThrowIfNull(overrides);
         return new OrchestrationHomeIsolation(sessionRoot,
-            overrides.ToDictionary(pair => pair.Key, pair => Path.GetFullPath(pair.Value), StringComparer.OrdinalIgnoreCase));
+            overrides.ToDictionary(pair => pair.Key, pair => CanonicalizeOverrideValue(pair.Key, pair.Value), StringComparer.OrdinalIgnoreCase));
+    }
+
+    private static string CanonicalizeOverrideValue(string key, string value)
+    {
+        // HOMEDRIVE/HOMEPATH sind Windows-spezifische Teilwerte desselben vollqualifizierten
+        // Home-Pfads. Sie dürfen nicht einzeln durch Path.GetFullPath gegen das aktuelle
+        // Host-Arbeitsverzeichnis aufgelöst werden; die IsolatedAcpProcessFactory validiert sie
+        // paarweise und kanonisch gegen das Sessionroot.
+        if (string.Equals(key, "HOMEDRIVE", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(key, "HOMEPATH", StringComparison.OrdinalIgnoreCase))
+            return value.Trim();
+        return Path.GetFullPath(value);
     }
 }
 

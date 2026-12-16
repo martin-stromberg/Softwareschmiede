@@ -121,6 +121,31 @@ public sealed class ScmProcessingModeServiceTests : IDisposable
         result.Reasons.Should().Contain("Plugin nicht zertifiziert");
     }
 
+    /// <summary>Plugin-/Zertifizierungsfehler werden an der Gate-Grenze zentral redigiert, bevor sie in UI- oder Reporttexte gelangen.</summary>
+    [Fact]
+    public async Task ValidateSmartActivation_RedactsSecretMaterialInCertificationRefusalReason()
+    {
+        using var db = CreateContext();
+        const string bearer = "gate-bearer-token-12345678901234567890";
+        var admin = new Mock<IGitHubAppAdminService>();
+        admin.Setup(x => x.GetStatusAsync(It.IsAny<CancellationToken>())).ReturnsAsync(
+            GitHubAppAdminResult<GitHubAppAdminConnectionsStatus>.Ok(CompleteStatus()));
+        admin.Setup(x => x.GetMigrationDiagnosticsAsync(It.IsAny<CancellationToken>())).ReturnsAsync(
+            GitHubAppAdminResult<GitHubAppAdminMigrationDiagnostics>.Ok(SuccessfulMigration()));
+        var certification = new Mock<IOrchestrationPluginCertificationService>();
+        certification.Setup(x => x.ValidateAsync(It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new OrchestrationPluginCertificationResult(false, "Zertifizierung fehlgeschlagen: Bearer " + bearer + " password=gate-password-secret"));
+        var sut = CreateSut(db, admin.Object, certification.Object);
+
+        var result = await sut.ValidateSmartActivationAsync("unknown", TestContext.Current.CancellationToken);
+
+        result.Allowed.Should().BeFalse();
+        result.Reasons.Should().NotBeEmpty();
+        result.Reasons.Should().NotContain(x => x.Contains(bearer, StringComparison.Ordinal));
+        result.Reasons.Should().NotContain(x => x.Contains("gate-password-secret", StringComparison.Ordinal));
+        result.Reasons.Should().Contain(x => x.Contains("[redacted-secret]", StringComparison.Ordinal));
+    }
+
     /// <summary>Ein lediglich noch nicht beobachtetes CanDeliver ist kein Verweigerungsgrund,
     /// wenn Berechtigung und Webhook vollständig registriert sind. Erst dann ist das Gating bei
     /// vollständiger App, sauberer Migration, konfliktfreien Repositories und zertifizierter CLI erfolgreich.</summary>

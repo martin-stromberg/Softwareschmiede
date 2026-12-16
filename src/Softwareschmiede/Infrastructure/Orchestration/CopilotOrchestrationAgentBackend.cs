@@ -49,6 +49,8 @@ public sealed class CopilotOrchestrationAgentBackend : IOrchestrationAgentBacken
     {
         ArgumentNullException.ThrowIfNull(launch);
         var access = await _mcpServer.StartSessionAsync(launch.ProjectId, launch.SessionKey, ct).ConfigureAwait(false);
+        var secretScope = OrchestrationSecretRedactor.CreateScope();
+        secretScope.Add(access.BearerToken);
         try
         {
             var toolNames = McpToolContract.Tools.Select(tool => tool.Name).ToArray();
@@ -83,10 +85,11 @@ public sealed class CopilotOrchestrationAgentBackend : IOrchestrationAgentBacken
                 .StartAsync(processStart, OrchestrationPluginAuthSpec.None, null, mcpServerInjection, ct)
                 .ConfigureAwait(false);
             _logger.LogInformation("Copilot-Orchestrierungsprozess für Projekt {ProjektId} gestartet (Sessionkey {SessionKey}).", launch.ProjectId, launch.SessionKey);
-            return new CopilotAgentSession(session, layout);
+            return new CopilotAgentSession(session, layout, secretScope);
         }
         catch
         {
+            secretScope.Dispose();
             // Ein nicht gestarteter Prozess darf keinen nutzlosen Token hinterlassen.
             try { await _mcpServer.EndSessionAsync(launch.ProjectId, launch.SessionKey, CancellationToken.None).ConfigureAwait(false); }
             catch (Exception ex) { _logger.LogWarning(ex, "Der MCP-Sessionzugang nach einem fehlgeschlagenen Orchestrierungsstart konnte nicht widerrufen werden."); }
@@ -94,7 +97,10 @@ public sealed class CopilotOrchestrationAgentBackend : IOrchestrationAgentBacken
         }
     }
 
-    private sealed class CopilotAgentSession(OrchestratedAcpSession inner, CopilotOrchestrationLayout layout) : IOrchestrationAgentSession
+    private sealed class CopilotAgentSession(
+        OrchestratedAcpSession inner,
+        CopilotOrchestrationLayout layout,
+        OrchestrationSecretRedactor.SecretRegistrationScope secretScope) : IOrchestrationAgentSession
     {
         public string? SessionId { get; private set; }
 
@@ -141,7 +147,14 @@ public sealed class CopilotOrchestrationAgentBackend : IOrchestrationAgentBacken
 
         public async ValueTask DisposeAsync()
         {
-            await inner.TerminateAsync().ConfigureAwait(false);
+            try
+            {
+                await inner.TerminateAsync().ConfigureAwait(false);
+            }
+            finally
+            {
+                secretScope.Dispose();
+            }
         }
 
         private static string? GetString(JsonElement element, string name)

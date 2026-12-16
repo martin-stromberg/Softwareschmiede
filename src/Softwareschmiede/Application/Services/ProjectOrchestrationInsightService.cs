@@ -2,6 +2,7 @@ using Microsoft.EntityFrameworkCore;
 using Softwareschmiede.Domain.Entities;
 using Softwareschmiede.Domain.Enums;
 using Softwareschmiede.Infrastructure.Data;
+using Softwareschmiede.Infrastructure.Orchestration;
 
 namespace Softwareschmiede.Application.Services;
 
@@ -23,7 +24,8 @@ public sealed record ProjectOrchestrationInsight(
     int PendingUserPromptCount,
     int ProcessingUserPromptCount,
     int CompletedUserPromptCount,
-    string? LastUserPromptError);
+    string? LastUserPromptError,
+    string? UserToolingInventorySummary = null);
 
 /// <summary>Liest die projektbezogene Orchestrierungs-Einsicht: Sessionfakten, chronologischen
 /// Verlauf, Zwischenprompts sowie filterbare Audit-Einträge. Es werden ausschließlich bereits
@@ -81,7 +83,8 @@ public sealed class ProjectOrchestrationInsightService(
             Count(ProjectOrchestrationUserPromptStatus.Pending),
             Count(ProjectOrchestrationUserPromptStatus.Processing),
             Count(ProjectOrchestrationUserPromptStatus.Completed),
-            lastUserPromptError);
+            OrchestrationSecretRedactor.Redact(lastUserPromptError),
+            runtime?.UserToolingInventorySummary);
     }
 
     /// <summary>Listet den kuratierten Session-Verlauf chronologisch (älteste zuerst).</summary>
