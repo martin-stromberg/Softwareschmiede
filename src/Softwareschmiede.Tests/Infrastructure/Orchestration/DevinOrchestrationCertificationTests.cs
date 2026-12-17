@@ -151,6 +151,59 @@ public sealed class DevinOrchestrationCertificationTests
         devin.DisplayName.Should().Be(OrchestrationPluginDisplayNames.Devin);
     }
 
+    /// <summary>Die Registry ist für das kompatibilitätsbasierte Devin-Plugin versionsoffen, aber nicht
+    /// weniger fail-closed: Ein erfolgreicher Report wird bei beliebiger beobachteter Version übernommen,
+    /// während fehlgeschlagene oder fremde Reports eine bestehende Freigabe entfernen bzw. gar nicht erst entstehen lassen.</summary>
+    [Fact]
+    public void CertificationRegistry_CompatibilityBasedDevin_AcceptsAnyVersionOnlyWhenSuccessful()
+    {
+        var plugin = new DevinOrchestrationPlugin();
+        var registry = new OrchestrationPluginCertificationRegistry();
+
+        registry.IsOrchestrationCapable(plugin.PluginId).Should().BeFalse("ohne Report ist das Plugin niemals freigegeben");
+
+        var successful = new OrchestrationCertificationReport(
+            plugin.PluginId, "Devin", "irgendeine-beobachtete-version",
+            DateTimeOffset.UtcNow, DateTimeOffset.UtcNow,
+            [new OrchestrationCertificationCheck("check", true, "ok")]);
+        registry.TryMarkCertified(plugin, successful).Should().BeTrue(
+            "die kompatibilitätsbasierte Zertifizierung prüft keinen Versionsgleichstand");
+        registry.IsOrchestrationCapable(plugin.PluginId).Should().BeTrue();
+
+        var otherVersion = successful with { AgentVersion = "vollstaendig-andere-version" };
+        registry.TryMarkCertified(plugin, otherVersion).Should().BeTrue(
+            "auch ein erfolgreicher Report einer abweichenden Version bleibt kompatibilitätsbasiert gültig");
+        registry.IsOrchestrationCapable(plugin.PluginId).Should().BeTrue();
+
+        var foreignPluginId = successful with { PluginId = "fremdes-plugin" };
+        registry.TryMarkCertified(plugin, foreignPluginId).Should().BeFalse(
+            "ein Report mit abweichender Plugin-ID hebt die Freigabe fail-closed auf");
+        registry.IsOrchestrationCapable(plugin.PluginId).Should().BeFalse();
+
+        registry.TryMarkCertified(plugin, successful).Should().BeTrue();
+        var failed = successful with { Checks = [new OrchestrationCertificationCheck("check", false, "abweichung")] };
+        registry.TryMarkCertified(plugin, failed).Should().BeFalse(
+            "ein fehlgeschlagener Report entfernt eine bestehende Freigabe");
+        registry.IsOrchestrationCapable(plugin.PluginId).Should().BeFalse();
+    }
+
+    /// <summary>Eine technisch scheiternde Aktivierungsprobe liefert den stabilen Gate-Grund
+    /// activation-probe-error ohne Zertifizierung; der Grundtext ist geheimnisfrei verständlich.</summary>
+    [Fact]
+    public async Task CertificationService_ValidateAsync_Devin_ProbeException_GateReasonActivationProbeError()
+    {
+        var throwingProbe = new DevinOrchestrationActivationProbe(
+            ct => throw new InvalidOperationException("simulierter technischer Probefehler"),
+            null);
+        var service = new OrchestrationPluginCertificationService(NullLogger<OrchestrationPluginCertificationService>.Instance, throwingProbe);
+
+        var result = await service.ValidateAsync("devin-acp", TestContext.Current.CancellationToken);
+
+        result.IsCertified.Should().BeFalse();
+        result.FailureCode.Should().Be("activation-probe-error");
+        result.Reason.Should().NotBeNullOrWhiteSpace();
+    }
+
     /// <summary>Unbekannte Plugin-IDs werden fail-closed mit stabilem Fehlercode abgelehnt.</summary>
     [Fact]
     public async Task CertificationService_ValidateAsync_RejectsUnknownPlugin()

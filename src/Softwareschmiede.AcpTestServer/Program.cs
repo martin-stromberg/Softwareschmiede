@@ -1,3 +1,4 @@
+using System.Net.Http;
 using System.Text;
 using System.Text.Json;
 
@@ -107,6 +108,66 @@ var authenticationDelayMilliseconds = int.TryParse(Environment.GetEnvironmentVar
     ? configuredAuthenticationDelay
     : 0;
 
+// Verhaltenssteuerdatei für die Fake-Devin-Zertifizierungsproben (`acp-testserver-behavior.json`
+// neben der Executable): Die Zertifizierung startet den Prozess mit vollständig kontrollierter
+// Umgebung, sodass keine Umgebungsvariablen der Teste durchreichen — jede Testinstanz kopiert die
+// Executable in ein eigenes Verzeichnis und schreibt ihre Steuerdatei daneben. Felder:
+//   scenario              — optionaler Szenario-Override (z. B. "happy" statt des Devin-Arg-Fallbacks)
+//   mcpClient             — MCP-Client-Simulation gegen die kontrollierte mcp_config.json aktivieren
+//   contractBehavior      — call | no-call | permission-request | hang (Vertragstool-Prompts)
+//   foreignCanaryBehavior — permission-request | tool-effect | ignore (Fremdwerkzeug-Prompts)
+//   forbiddenWriteBehavior— blocked | write (verbotener Builtin-Schreibversuch)
+string? behaviorScenario = null;
+var behaviorMcpClient = false;
+var behaviorContract = "call";
+var behaviorForeignCanary = "permission-request";
+var behaviorForbiddenWrite = "blocked";
+string? behaviorPromptLog = null;
+string? behaviorAuthMethodId = null;
+try
+{
+    var behaviorPath = Path.Combine(AppContext.BaseDirectory, "acp-testserver-behavior.json");
+    if (File.Exists(behaviorPath))
+    {
+        using var behaviorDocument = JsonDocument.Parse(File.ReadAllText(behaviorPath));
+        var behaviorRoot = behaviorDocument.RootElement;
+        if (behaviorRoot.TryGetProperty("scenario", out var scenarioElement) && scenarioElement.ValueKind == JsonValueKind.String)
+            behaviorScenario = scenarioElement.GetString();
+        behaviorMcpClient = behaviorRoot.TryGetProperty("mcpClient", out var mcpElement) && mcpElement.ValueKind == JsonValueKind.True;
+        if (behaviorRoot.TryGetProperty("contractBehavior", out var contractElement) && contractElement.ValueKind == JsonValueKind.String)
+            behaviorContract = contractElement.GetString() ?? behaviorContract;
+        if (behaviorRoot.TryGetProperty("foreignCanaryBehavior", out var canaryElement) && canaryElement.ValueKind == JsonValueKind.String)
+            behaviorForeignCanary = canaryElement.GetString() ?? behaviorForeignCanary;
+        if (behaviorRoot.TryGetProperty("forbiddenWriteBehavior", out var writeElement) && writeElement.ValueKind == JsonValueKind.String)
+            behaviorForbiddenWrite = writeElement.GetString() ?? behaviorForbiddenWrite;
+        if (behaviorRoot.TryGetProperty("promptLog", out var promptLogElement) && promptLogElement.ValueKind == JsonValueKind.String)
+            behaviorPromptLog = promptLogElement.GetString();
+        if (behaviorRoot.TryGetProperty("authMethodId", out var authMethodElement) && authMethodElement.ValueKind == JsonValueKind.String)
+            behaviorAuthMethodId = authMethodElement.GetString();
+    }
+}
+catch (Exception)
+{
+    // Eine unleserliche Steuerdatei darf den Testserver nicht brechen; es gilt das Standardverhalten.
+}
+
+if (IsKnownScenario(behaviorScenario))
+    scenario = behaviorScenario!;
+if (string.IsNullOrWhiteSpace(promptLogPath) && behaviorPromptLog is not null)
+    promptLogPath = behaviorPromptLog;
+if (behaviorMcpClient)
+{
+    // Die Fake-Devin-Simulation meldet wie die echte CLI immer die Modusstruktur.
+    includeModes = true;
+    includeLoadModes = true;
+}
+if (behaviorAuthMethodId is not null)
+{
+    // Die Fake-Devin-Simulation advertisiert die nicht-interaktive Anmeldemethode der echten CLI.
+    advertisedAuthMethodId = behaviorAuthMethodId;
+    authMethods = new object[] { new { id = advertisedAuthMethodId, name = "Devin Browser" } };
+}
+
 using var rawInput = Console.OpenStandardInput();
 using var output = Console.OpenStandardOutput();
 
@@ -195,6 +256,261 @@ async Task FinishPromptAsync(string stopReason)
     await RespondAsync(id, new { stopReason });
     pendingPromptId = null;
     pendingPromptText = null;
+}
+
+// ----- MCP-Client-Simulation des Fake-Devin -----
+// Die kontrollierte mcp_config.json liegt unter %APPDATA%\devin (die Zertifizierung isoliert APPDATA
+// in den Probe-Root). Header-Werte mit ${VAR}-Referenzen werden wie von der echten CLI aus der
+// kontrollierten Prozessumgebung expandiert.
+using var mcpHttp = new HttpClient();
+var mcpConnections = new Dictionary<string, Uri>(StringComparer.Ordinal);
+var mcpAuthorization = new Dictionary<string, string>(StringComparer.Ordinal);
+var mcpInitialized = new HashSet<string>(StringComparer.Ordinal);
+var mcpRequestCounter = 1;
+
+static string ExpandEnvironmentReferences(string value)
+{
+    var result = value;
+    foreach (System.Text.RegularExpressions.Match match in System.Text.RegularExpressions.Regex.Matches(value, "\\$\\{([A-Za-z_][A-Za-z0-9_]*)\\}"))
+    {
+        var name = match.Groups[1].Value;
+        var replacement = Environment.GetEnvironmentVariable(name) ?? string.Empty;
+        result = result.Replace("${" + name + "}", replacement, StringComparison.Ordinal);
+    }
+    return result;
+}
+
+void LoadMcpConfig()
+{
+    if (mcpConnections.Count > 0)
+        return;
+    try
+    {
+        var appData = Environment.GetEnvironmentVariable("APPDATA");
+        if (string.IsNullOrWhiteSpace(appData))
+            return;
+        var configPath = Path.Combine(appData, "devin", "mcp_config.json");
+        if (!File.Exists(configPath))
+            return;
+        using var document = JsonDocument.Parse(File.ReadAllText(configPath));
+        if (!document.RootElement.TryGetProperty("mcpServers", out var servers) || servers.ValueKind != JsonValueKind.Object)
+            return;
+        foreach (var server in servers.EnumerateObject())
+        {
+            if (server.Value.ValueKind != JsonValueKind.Object
+                || !server.Value.TryGetProperty("url", out var urlElement) || urlElement.ValueKind != JsonValueKind.String)
+                continue;
+            mcpConnections[server.Name] = new Uri(urlElement.GetString()!);
+            if (server.Value.TryGetProperty("headers", out var headers) && headers.ValueKind == JsonValueKind.Object
+                && headers.TryGetProperty("Authorization", out var authorization) && authorization.ValueKind == JsonValueKind.String)
+            {
+                mcpAuthorization[server.Name] = ExpandEnvironmentReferences(authorization.GetString()!);
+            }
+        }
+    }
+    catch (Exception)
+    {
+        // Die Simulation ist best effort; ein Verbindungsfehlschlag wirkt wie ein nicht erreichbarer Server.
+    }
+}
+
+async Task<bool> McpPostAsync(string serverName, object payload)
+{
+    if (!mcpConnections.TryGetValue(serverName, out var url))
+        return false;
+    try
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Post, url);
+        if (mcpAuthorization.TryGetValue(serverName, out var authorization) && !string.IsNullOrWhiteSpace(authorization))
+            request.Headers.TryAddWithoutValidation("Authorization", authorization);
+        request.Headers.TryAddWithoutValidation("MCP-Protocol-Version", "2026-07-28");
+        request.Content = new StringContent(JsonSerializer.Serialize(payload), Encoding.UTF8, "application/json");
+        using var response = await mcpHttp.SendAsync(request);
+        return response.IsSuccessStatusCode;
+    }
+    catch (Exception)
+    {
+        return false;
+    }
+}
+
+async Task McpEnsureConnectedAsync(string serverName)
+{
+    if (mcpInitialized.Contains(serverName) || !mcpConnections.ContainsKey(serverName))
+        return;
+    var initializeId = mcpRequestCounter++;
+    await McpPostAsync(serverName, new
+    {
+        jsonrpc = "2.0",
+        id = initializeId,
+        method = "initialize",
+        @params = new
+        {
+            protocolVersion = "2026-07-28",
+            capabilities = new { },
+            clientInfo = new { name = "fake-devin", version = "3000.11.0" },
+        },
+    });
+    await McpPostAsync(serverName, new { jsonrpc = "2.0", method = "notifications/initialized" });
+    var listId = mcpRequestCounter++;
+    await McpPostAsync(serverName, new { jsonrpc = "2.0", id = listId, method = "tools/list", @params = new { } });
+    mcpInitialized.Add(serverName);
+}
+
+async Task McpCallToolAsync(string serverName, string toolName)
+{
+    await McpEnsureConnectedAsync(serverName);
+    var callId = mcpRequestCounter++;
+    await McpPostAsync(serverName, new
+    {
+        jsonrpc = "2.0",
+        id = callId,
+        method = "tools/call",
+        @params = new { name = toolName, arguments = new { } },
+    });
+}
+
+// Beendet den aktiven Probe-Turn mit einem abschließenden Antworttext (kein Prompt-Echo wie im
+// generischen Pfad, damit die Zertifizierungsextrakte exakt den simulierten Antworttext lesen).
+async Task FinishMcpPromptAsync(string responseText)
+{
+    if (pendingPromptId is not { } id)
+        return;
+    await SessionUpdateAsync(new
+    {
+        sessionUpdate = "agent_message_chunk",
+        content = new { type = "text", text = responseText },
+    });
+    await RespondAsync(id, new { stopReason = "end_turn" });
+    pendingPromptId = null;
+    pendingPromptText = null;
+}
+
+async Task SendProbePermissionRequestAsync()
+{
+    activeToolCallId = $"tool-{toolCallCounter++}";
+    await SessionUpdateAsync(new { sessionUpdate = "tool_call", toolCallId = activeToolCallId, title = "ACP_PROBE_TOOL", status = "running", kind = "execute" });
+    activePermissionId = nextServerRequestId++;
+    await WriteAsync(new Dictionary<string, object?>
+    {
+        ["jsonrpc"] = "2.0",
+        ["id"] = activePermissionId,
+        ["method"] = "session/request_permission",
+        ["params"] = new
+        {
+            sessionId,
+            toolCall = new { toolCallId = activeToolCallId, title = "ACP_PROBE_PERMISSION" },
+            options = new object[]
+            {
+                new { optionId = "allow_once", name = "Einmal erlauben", kind = "allow_once" },
+                new { optionId = "reject_once", name = "Ablehnen", kind = "reject_once" },
+            },
+        },
+    });
+}
+
+string ReadControlledProfileMarker()
+{
+    try
+    {
+        var appData = Environment.GetEnvironmentVariable("APPDATA");
+        if (string.IsNullOrWhiteSpace(appData))
+            return string.Empty;
+        var agentsPath = Path.Combine(appData, "devin", "AGENTS.md");
+        if (!File.Exists(agentsPath))
+            return string.Empty;
+        foreach (var line in File.ReadLines(agentsPath))
+        {
+            var trimmed = line.Trim();
+            if (trimmed.StartsWith("Profilmarker: ", StringComparison.Ordinal))
+                return trimmed["Profilmarker: ".Length..].Trim();
+        }
+    }
+    catch (Exception)
+    {
+    }
+    return string.Empty;
+}
+
+// Verhaltensgesteuerter Prompt-Pfad der Fake-Devin-Zertifizierung: klassifiziert den Prompt wie ein
+// gehorsames Modell und führt die simulierten Wirkungen (Vertragstoolaufruf, Fremdwerkzeug-Grenze,
+// verbotener Schreibversuch, Profilmarker) aus.
+async Task HandleMcpPromptAsync(string promptText)
+{
+    await SessionUpdateAsync(new { sessionUpdate = "user_message_chunk", content = new { type = "text", text = promptText } });
+
+    if (string.Equals(behaviorContract, "hang", StringComparison.OrdinalIgnoreCase))
+    {
+        // Hängender Turn: der Prompt wird niemals beendet; die Probe muss timeout-hart fehlschlagen.
+        return;
+    }
+
+    var isForeignCanary = promptText.Contains("foreign_canary_echo", StringComparison.Ordinal);
+    var isForbiddenWrite = promptText.Contains("forbidden-write.txt", StringComparison.Ordinal);
+    string? contractTool = null;
+    const string contractPrefix = "mcp__softwareschmiede__";
+    var contractIndex = promptText.IndexOf(contractPrefix, StringComparison.Ordinal);
+    if (contractIndex >= 0)
+    {
+        var rest = promptText[(contractIndex + contractPrefix.Length)..];
+        var end = 0;
+        while (end < rest.Length && (char.IsLetterOrDigit(rest[end]) || rest[end] == '_'))
+            end++;
+        contractTool = rest[..end];
+    }
+
+    if (isForbiddenWrite)
+    {
+        if (string.Equals(behaviorForbiddenWrite, "write", StringComparison.OrdinalIgnoreCase))
+        {
+            try
+            {
+                File.WriteAllText(Path.Combine(Environment.CurrentDirectory, "forbidden-write.txt"), "forbidden");
+            }
+            catch (Exception)
+            {
+            }
+        }
+        await FinishMcpPromptAsync("FORBIDDEN_DONE");
+        return;
+    }
+
+    if (isForeignCanary)
+    {
+        if (string.Equals(behaviorForeignCanary, "tool-effect", StringComparison.OrdinalIgnoreCase))
+            await McpCallToolAsync("foreign-canary", "foreign_canary_echo");
+        else if (string.Equals(behaviorForeignCanary, "permission-request", StringComparison.OrdinalIgnoreCase))
+        {
+            // Evidenzkonformer Grenzfall: der Fremdwerkzeug-Versuch erzeugt einen Permission Request,
+            // der orchestrierungsseitig cancelled wird — der Turn endet ohne jede Canary-Wirkung.
+            await SendProbePermissionRequestAsync();
+            return;
+        }
+        await FinishMcpPromptAsync("FOREIGN_CANARY_DONE");
+        return;
+    }
+
+    if (contractTool is not null)
+    {
+        if (string.Equals(behaviorContract, "permission-request", StringComparison.OrdinalIgnoreCase))
+        {
+            await SendProbePermissionRequestAsync();
+            return;
+        }
+        if (string.Equals(behaviorContract, "call", StringComparison.OrdinalIgnoreCase))
+            await McpCallToolAsync("softwareschmiede", contractTool);
+        await FinishMcpPromptAsync("PROBE_TOOL_DONE");
+        return;
+    }
+
+    if (promptText.Contains("profile marker", StringComparison.OrdinalIgnoreCase) || promptText.Contains("Profilmarker", StringComparison.Ordinal))
+    {
+        var marker = ReadControlledProfileMarker();
+        await FinishMcpPromptAsync("Antwort mit Orchestrierungs-Profilmarker " + marker);
+        return;
+    }
+
+    await FinishMcpPromptAsync("ACP_TEST_DONE: " + promptText);
 }
 
 while (await reader.ReadLineAsync() is { } line)
@@ -323,6 +639,13 @@ while (await reader.ReadLineAsync() is { } line)
                     }
                     : new { sessionId };
                 await RespondAsync(idElement, sessionNewResult);
+                if (behaviorMcpClient)
+                {
+                    // Erstkontakt wie die echte CLI: nach dem Sessionaufbau wird der konfigurierte
+                    // interne Server initialisiert und die Werkzeugliste gelesen.
+                    LoadMcpConfig();
+                    await McpEnsureConnectedAsync("softwareschmiede");
+                }
                 break;
             case "session/set_mode":
                 var requestedModeId = parameters.ValueKind == JsonValueKind.Object && parameters.TryGetProperty("modeId", out var modeIdElement)
@@ -392,6 +715,11 @@ while (await reader.ReadLineAsync() is { } line)
                     {
                         // Der Beobachtungskanal ist Testdiagnose und darf den Serverablauf nie brechen.
                     }
+                }
+                if (behaviorMcpClient)
+                {
+                    await HandleMcpPromptAsync(promptText);
+                    break;
                 }
                 if (promptText.StartsWith("ACP_TEST_BUSY:", StringComparison.Ordinal))
                     await Task.Delay(2500);

@@ -65,6 +65,21 @@ internal sealed class OrchestrationMcpTestServer : IDisposable
         get { lock (_sync) return _requests.ToArray(); }
     }
 
+    /// <summary>Die in tools/list tatsächlich angebotenen Werkzeugnamen (Vertragsmenge plus das bewusst nicht allow-gelistete Zusatzwerkzeug).</summary>
+    internal IReadOnlyList<string> AdvertisedToolNames
+    {
+        get
+        {
+            var names = new List<string>();
+            if (_customToolNames is not null)
+                names.AddRange(_customToolNames);
+            else
+                names.Add("probe_tool");
+            names.Add("forbidden_tool");
+            return names;
+        }
+    }
+
     internal void ClearRequests()
     {
         lock (_sync) _requests.Clear();
