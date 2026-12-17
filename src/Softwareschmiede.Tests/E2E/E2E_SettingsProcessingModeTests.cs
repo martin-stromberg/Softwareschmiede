@@ -125,6 +125,133 @@ public partial class End2EndTest
         }
     }
 
+    /// <summary>
+    /// Abnahme der Devin-Pluginoption in einer einzigen realen App-Instanz (Schritt 92/107):
+    /// sichtbare und auswählbare Devin-Option mit pluginabhängigem Erklär-/Hinweistext,
+    /// sichtbarer Wartezustand während der manuell gehaltenen Zertifizierungsprobe, echter Klick
+    /// auf „Probe abbrechen“ mit cancellation-echtem Marker ohne Ergebnis/Cache und unveränderter
+    /// Auswahl, negatives Gate mit verständlichem Grund sowie positives Gate mit persistierter
+    /// Devin-Auswahl. Die Probe selbst läuft über den produktiven UI-Pfad; lediglich der
+    /// Zertifizierungsdienst und das Agentenbackend sind testmode-deterministisch gesteuert,
+    /// die GitHub-App-Gate-Seite wird über den produktiven HTTP-Pfad des Loopback-Stubs bedient.
+    /// </summary>
+    [Fact]
+    public async Task Settings_ProcessingMode_DevinProbeWaitCancelAndGate_E2E()
+    {
+        var recordingPath = TestDbPath + ".orchestration.log";
+        var controlPath = TestDbPath + ".orchestration-control.json";
+        var environment = new Dictionary<string, string?>
+        {
+            ["SOFTWARESCHMIEDE_TEST_ORCHESTRATION_LOG"] = recordingPath,
+            ["SOFTWARESCHMIEDE_TEST_ORCHESTRATION_CONTROL"] = controlPath,
+        };
+        var app = LaunchApp(true, environment);
+        using var adminStub = new LoopbackGitHubAppAdminApiStub();
+        try
+        {
+            var mainWindow = WaitOnRealMainwindow(app);
+            adminStub.Migrated = true;
+            ConfigureRemoteStatusStub(adminStub.BaseUrl, enabled: true);
+            var settings = new SettingsView(mainWindow).ForceShow();
+            settings.ExecuteOpenWorkItems();
+
+            // (1) Devin-Option ist im zertifizierten Katalog sichtbar und auswählbar; Erklär-,
+            // Gate- und Modushinweistext sind pluginabhängig und nennen jeweils das richtige Plugin.
+            settings.SelectProcessingMode("Smarte Orchestrierung");
+            var options = settings.GetOrchestrationPluginOptions();
+            Assert.Contains(options, x => x.Contains("Devin ACP", StringComparison.Ordinal));
+            Assert.Contains(options, x => x.Contains("GitHub Copilot CLI", StringComparison.Ordinal));
+            Assert.Contains("GitHub Copilot CLI", settings.GetOrchestrationPlugin(), StringComparison.Ordinal);
+            Assert.Contains("zertifizierte native GitHub Copilot CLI", settings.GetSmartOrchestrationGateText(), StringComparison.Ordinal);
+            Assert.Contains("Copilot", settings.GetOrchestrationPluginExplanation(), StringComparison.Ordinal);
+
+            settings.SelectOrchestrationPlugin("Devin ACP");
+            Assert.Contains("Devin ACP", settings.GetOrchestrationPlugin(), StringComparison.Ordinal);
+            Assert.Contains("Kompatibilitätsprobe der installierten Devin CLI", settings.GetSmartOrchestrationGateText(), StringComparison.Ordinal);
+            Assert.Contains("kompatibilitätsbasiert zertifiziert", settings.GetOrchestrationPluginExplanation(), StringComparison.Ordinal);
+            Assert.Contains("Devin CLI orchestriert", settings.GetProcessingModeHint(), StringComparison.Ordinal);
+            CaptureEvidence(mainWindow, "settings-devin-option.png");
+
+            // (2) Wartezustand: Die manuell gehaltene Probe zeigt den verständlichen Wartetext,
+            // deaktiviert die Plugin-Auswahl und bietet ausschließlich den kontrollierten Abbruch an.
+            WriteOrchestrationControl(controlPath, "{\"certification\":{\"devin-acp\":{\"manualHold\":true}}}");
+            settings.ClickSaveWithoutWaiting();
+            await WaitForFileTextAsync(recordingPath, "certification-start plugin=devin-acp");
+            var waitText = string.Empty;
+            var waitDeadline = DateTime.UtcNow + Medium;
+            while (DateTime.UtcNow < waitDeadline && string.IsNullOrWhiteSpace(waitText))
+            {
+                waitText = settings.GetCertificationProbeWaitText();
+                if (string.IsNullOrWhiteSpace(waitText))
+                    Thread.Sleep(150);
+            }
+
+            Assert.False(string.IsNullOrWhiteSpace(waitText), "Der Zertifizierungs-Wartezustand muss während der laufenden Probe sichtbar sein.");
+            Assert.True(settings.IsCancelCertificationProbeVisible(), "Die Schaltfläche „Probe abbrechen“ muss während der Probe sichtbar sein.");
+            Assert.False(settings.IsOrchestrationPluginComboEnabled(), "Die Plugin-Auswahl ist während der laufenden Probe deaktiviert.");
+            CaptureEvidence(mainWindow, "settings-devin-probe-wait.png");
+
+            // (3) Echter Klick auf „Probe abbrechen“: cancellation-echtes Ende ohne Ergebnis,
+            // ohne certification-end, ohne Cache und mit unveränderter wirksamer Auswahl.
+            settings.ClickCancelCertificationProbe();
+            await WaitForFileTextAsync(recordingPath, "certification-cancelled plugin=devin-acp");
+            var recording = await File.ReadAllTextAsync(recordingPath, TestContext.Current.CancellationToken);
+            Assert.DoesNotContain("certification-end plugin=devin-acp", recording, StringComparison.Ordinal);
+            var cancelError = WaitForErrorText(mainWindow);
+            Assert.Contains("Kompatibilitätsprobe wurde abgebrochen", cancelError, StringComparison.Ordinal);
+            Assert.Contains("unverändert", cancelError, StringComparison.Ordinal);
+            Assert.Equal("0", ReadSetting(AppSettingService.ScmProcessingModeKey));
+            CaptureEvidence(mainWindow, "settings-devin-probe-cancelled.png");
+
+            // (4) Kein Cache des Abbruchs: Das erneute Speichern startet eine neue Probe.
+            // Das negative Gate zeigt den verständlichen geheimnisfreien Grund und persistiert nichts.
+            WriteOrchestrationControl(controlPath, "{\"certification\":{\"devin-acp\":{\"result\":\"failure\",\"reason\":\"Testharness-Zertifizierungsgrund E2E\",\"checkId\":\"e2e-negative\"}}}");
+            settings.ClickSaveWithoutWaiting();
+            await WaitForFileTextAsync(recordingPath, "certification-end plugin=devin-acp result=failure");
+            var negativeError = WaitForErrorText(mainWindow);
+            Assert.Contains("Testharness-Zertifizierungsgrund E2E", negativeError, StringComparison.Ordinal);
+            Assert.Contains("nicht aktiviert", negativeError, StringComparison.Ordinal);
+            Assert.Equal("0", ReadSetting(AppSettingService.ScmProcessingModeKey));
+            recording = await File.ReadAllTextAsync(recordingPath, TestContext.Current.CancellationToken);
+            var startCount = recording.Split("certification-start plugin=devin-acp", StringSplitOptions.None).Length - 1;
+            Assert.True(startCount >= 2, "Der Abbruch darf nicht gecacht werden — jede neue Probe startet erneut.");
+            CaptureEvidence(mainWindow, "settings-devin-gate-negative.png");
+
+            // (5) Positives Gate: bestandene Probe + migrierte GitHub-App persistieren Modus und
+            // Plugin-Auswahl atomar über den produktiven Moduswechsel-Dienst.
+            WriteOrchestrationControl(controlPath, "{\"certification\":{\"devin-acp\":{\"result\":\"success\"}}}");
+            settings.ClickSaveWithoutWaiting();
+            await WaitForFileTextAsync(recordingPath, "certification-end plugin=devin-acp result=success");
+            var persistDeadline = DateTime.UtcNow + Medium;
+            string? persistedMode = null;
+            while (DateTime.UtcNow < persistDeadline)
+            {
+                persistedMode = ReadSetting(AppSettingService.ScmProcessingModeKey);
+                if (persistedMode == ((int)ScmProcessingMode.SmartOrchestration).ToString(System.Globalization.CultureInfo.InvariantCulture))
+                    break;
+                Thread.Sleep(150);
+            }
+
+            Assert.Equal(((int)ScmProcessingMode.SmartOrchestration).ToString(System.Globalization.CultureInfo.InvariantCulture), persistedMode);
+            Assert.Equal("devin-acp", ReadSetting(AppSettingService.ScmOrchestrationPluginKey));
+            CaptureEvidence(mainWindow, "settings-devin-gate-positive.png");
+        }
+        finally
+        {
+            ConfigureRemoteStatusStub(adminStub.BaseUrl, enabled: false);
+            FlaUiApp.Close();
+        }
+    }
+
+    /// <summary>Schreibt die Orchestrierungs-Teststeuerdatei atomar (temporäre Datei plus
+    /// Ersetzen), damit die zyklisch lesende App niemals eine halb geschriebene Datei sieht.</summary>
+    private static void WriteOrchestrationControl(string controlPath, string json)
+    {
+        var temporary = controlPath + ".tmp";
+        File.WriteAllText(temporary, json);
+        File.Move(temporary, controlPath, overwrite: true);
+    }
+
     private string WaitForProcessingMode(Window mainWindow, string expectedLabel)
     {
         var box = WaitForElement(mainWindow, cf => cf.ByName("Verarbeitungsmodus").And(cf.ByControlType(FlaUI.Core.Definitions.ControlType.ComboBox)), Short);

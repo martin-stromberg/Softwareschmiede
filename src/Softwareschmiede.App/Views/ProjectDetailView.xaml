@@ -242,7 +242,6 @@
                         </Border>
                         <TextBlock Text="{Binding OrchestrationPluginStatusText}"
                                    AutomationProperties.AutomationId="OrchestrationPluginStatusText"
-                                   AutomationProperties.Name="OrchestrationPluginStatusText"
                                    FontWeight="SemiBold"
                                    Foreground="{DynamicResource PrimaryTextBrush}"
                                    TextWrapping="Wrap"

@@ -628,6 +628,56 @@ public sealed class SettingsView : BaseWindowView
     public string GetOrchestrationPlugin()
         => WaitForElement(Window, cf => cf.ByName("OrchestrationPluginCombo"), Short).AsComboBox().SelectedItem?.Name ?? string.Empty;
 
+    /// <summary>Wählt ein Orchestrierungs-Plugin über die sichtbare ComboBox aus.</summary>
+    /// <param name="label">Der sichtbare Anzeigetext der Option (z. B. „Devin ACP“).</param>
+    /// <returns>Diese Instanz.</returns>
+    public SettingsView SelectOrchestrationPlugin(string label)
+    {
+        var box = WaitForElement(Window, cf => cf.ByName("OrchestrationPluginCombo"), Short);
+        SelectComboBoxItemByClick(box, label, Short);
+        ElementWaitHelper.WaitForSelectedComboBoxItem(box, label, Short);
+        return this;
+    }
+
+    /// <returns>Die sichtbaren Anzeigetexte aller Orchestrierungs-Plugin-Optionen.</returns>
+    public string[] GetOrchestrationPluginOptions()
+    {
+        var box = WaitForElement(Window, cf => cf.ByName("OrchestrationPluginCombo"), Short).AsComboBox();
+        box.Expand();
+        try
+        {
+            return box.Items.Select(item => item.Name).ToArray();
+        }
+        finally
+        {
+            box.Collapse();
+        }
+    }
+
+    /// <returns>Der pluginabhängige Erklärtext unter der Orchestrierungs-Plugin-Auswahl.</returns>
+    public string GetOrchestrationPluginExplanation()
+        => Window.FindFirstDescendant(cf => cf.ByName("OrchestrationPluginExplanation"))?.HelpText ?? string.Empty;
+
+    /// <returns>Der sichtbare Wartezustandstext der laufenden Zertifizierungsprobe (leer, wenn keine Probe läuft).</returns>
+    public string GetCertificationProbeWaitText()
+        => Window.FindFirstDescendant(cf => cf.ByName("CertificationProbeWaitText"))?.HelpText ?? string.Empty;
+
+    /// <returns><c>true</c>, wenn die Schaltfläche „Probe abbrechen“ sichtbar ist.</returns>
+    public bool IsCancelCertificationProbeVisible()
+        => Window.FindFirstDescendant(cf => cf.ByName("CancelCertificationProbeButton")) is not null;
+
+    /// <returns><c>true</c>, wenn die Orchestrierungs-Plugin-Auswahl aktuell aktiviert ist.</returns>
+    public bool IsOrchestrationPluginComboEnabled()
+        => WaitForElement(Window, cf => cf.ByName("OrchestrationPluginCombo"), Short).IsEnabled;
+
+    /// <summary>Klickt die Schaltfläche „Probe abbrechen“ real über die sichtbare UI.</summary>
+    /// <returns>Diese Instanz.</returns>
+    public SettingsView ClickCancelCertificationProbe()
+    {
+        WaitForElement(Window, cf => cf.ByName("CancelCertificationProbeButton"), Short).AsButton().ClickInForeground();
+        return this;
+    }
+
     /// <returns>Der sichtbare UTF-8-Zähler des globalen Orchestrierungs-Prompts.</returns>
     public string GetOrchestrationPromptByteCount()
         => WaitForElement(Window, cf => cf.ByName("OrchestrationPromptByteCount"), Short).HelpText;
