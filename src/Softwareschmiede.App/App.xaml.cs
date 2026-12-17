@@ -461,7 +461,8 @@ public sealed partial class App : System.Windows.Application
             services.AddSingleton<IOrchestrationAgentBackendFactory>(sp =>
                 new RecordingOrchestrationAgentBackendFactory(
                     sp.GetRequiredService<IServiceScopeFactory>(),
-                    orchestrationRecordingPath!));
+                    orchestrationRecordingPath!,
+                    Environment.GetEnvironmentVariable("SOFTWARESCHMIEDE_TEST_ORCHESTRATION_CONTROL")));
         }
         else
         {

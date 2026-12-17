@@ -12,9 +12,13 @@ namespace Softwareschmiede.Infrastructure.Orchestration;
 /// Orchestrierungs-Testmodus.</summary>
 public sealed class RecordingOrchestrationAgentBackendFactory(
     IServiceScopeFactory scopeFactory,
-    string recordingFilePath) : IOrchestrationAgentBackendFactory
+    string recordingFilePath,
+    string? controlFilePath = null) : IOrchestrationAgentBackendFactory
 {
     private readonly object _sharedSync = new();
+    // Geteilte Verbrauchsverfolgung der einmaligen Fault-Controls über alle je Sessionstart
+    // neu erzeugten Backend-Instanzen hinweg — ein armiertes Fault wirkt prozessweit genau einmal.
+    private readonly RecordingOrchestrationAgentBackend.RecordingOrchestrationTestControlState _controlState = new();
 
     /// <inheritdoc/>
     public async Task<IOrchestrationAgentBackend> CreateForCurrentSelectionAsync(CancellationToken ct)
@@ -29,6 +33,6 @@ public sealed class RecordingOrchestrationAgentBackendFactory(
         // Anders als die produktive Factory ist die Aufzeichnung bewusst nicht fail-closed:
         // Sie bildet die angeforderte Auswahl — auch eine unbekannte — als Kontext ab, damit
         // Tests genau diese Fälle im produktiven Pfad darüber beobachten können.
-        return new RecordingOrchestrationAgentBackend(recordingFilePath, pluginId, _sharedSync);
+        return new RecordingOrchestrationAgentBackend(recordingFilePath, pluginId, _sharedSync, controlFilePath, _controlState);
     }
 }

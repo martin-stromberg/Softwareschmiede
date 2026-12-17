@@ -82,13 +82,27 @@ var protocolVersion = int.TryParse(Environment.GetEnvironmentVariable("ACP_TEST_
 var requiresAuthentication = string.Equals(scenario, "auth-required", StringComparison.OrdinalIgnoreCase);
 var includeModes = string.Equals(Environment.GetEnvironmentVariable("ACP_TEST_MODES"), "1", StringComparison.Ordinal);
 var includeLoadModes = string.Equals(Environment.GetEnvironmentVariable("ACP_TEST_LOAD_MODES"), "1", StringComparison.Ordinal);
-var availableModeIds = (Environment.GetEnvironmentVariable("ACP_TEST_AVAILABLE_MODES") ?? "accept-edits,bypass")
+// Modi-Simulation: Die Vorgabe bildet die reale Devin-CLI nach (accept-edits, smart, ask, plan,
+// bypass) — inklusive des für die Orchestrierung verbindlichen Modus `smart`. Über
+// ACP_TEST_AVAILABLE_MODES lässt sich die Menge für Positiv-/Negativtests gezielt verändern.
+var availableModeIds = (Environment.GetEnvironmentVariable("ACP_TEST_AVAILABLE_MODES") ?? "accept-edits,smart,ask,plan,bypass")
     .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
 var advertisedAuthMethodId = Environment.GetEnvironmentVariable("ACP_TEST_AUTH_METHOD_ID") ?? "test-auth";
 var authMethods = string.Equals(Environment.GetEnvironmentVariable("ACP_TEST_AUTH"), "1", StringComparison.Ordinal) || requiresAuthentication
     ? new object[] { new { id = advertisedAuthMethodId, name = "Testanmeldung" } }
     : Array.Empty<object>();
 var authenticated = false;
+// Nicht-interaktive `_meta.api_key`-Authentifizierung (Devin-Simulation): Der konfigurierbare
+// Metafeldname (Vorgabe `api_key`, wie bei der Devin-Orchestrierung) bestimmt, welches Feld des
+// `_meta`-Objekts als Secret interpretiert wird. Drei Stufen:
+//  - Ohne weitere Steuerung verhält sich authenticate wie die interaktive Anmeldung (immer erfolgreich).
+//  - Ist ACP_TEST_EXPECTED_API_KEY gesetzt und der Client präsentiert das Metafeld, muss der Wert
+//    exakt passen — ein falsches Secret wird wie bei der echten CLI abgelehnt.
+//  - ACP_TEST_REQUIRE_META_KEY=1 macht das Metafeld verbindlich (orchestrierte Nicht-Interaktivität):
+//    Ein authenticate ohne nicht-leeres `_meta.<metaKey>` scheitert, statt still interaktiv durchzugehen.
+var authMetaKeyName = Environment.GetEnvironmentVariable("ACP_TEST_AUTH_META_KEY") ?? "api_key";
+var requireMetaKey = string.Equals(Environment.GetEnvironmentVariable("ACP_TEST_REQUIRE_META_KEY"), "1", StringComparison.Ordinal);
+var authLogPath = Environment.GetEnvironmentVariable("ACP_TEST_AUTH_LOG");
 var authenticationDelayMilliseconds = int.TryParse(Environment.GetEnvironmentVariable("ACP_TEST_AUTH_DELAY_MS"), out var configuredAuthenticationDelay)
     ? configuredAuthenticationDelay
     : 0;
@@ -245,7 +259,49 @@ while (await reader.ReadLineAsync() is { } line)
             case "authenticate":
                 if (authenticationDelayMilliseconds > 0)
                     await Task.Delay(authenticationDelayMilliseconds);
+                // `_meta.api_key`-Auswertung der nicht-interaktiven Devin-Anmeldung. Das Secret selbst
+                // wird niemals protokolliert — der Beobachtungskanal schreibt nur methodId, Präsenz
+                // und den Vergleichsausgang, nicht den Schlüsselwert.
+                string? presentedMetaKey = null;
+                var metaKeyPresent = false;
+                if (parameters.ValueKind == JsonValueKind.Object
+                    && parameters.TryGetProperty("_meta", out var metaElement)
+                    && metaElement.ValueKind == JsonValueKind.Object
+                    && metaElement.TryGetProperty(authMetaKeyName, out var metaKeyElement)
+                    && metaKeyElement.ValueKind == JsonValueKind.String)
+                {
+                    presentedMetaKey = metaKeyElement.GetString();
+                    metaKeyPresent = !string.IsNullOrEmpty(presentedMetaKey);
+                }
+                var metaKeyMatches = metaKeyPresent
+                    && !string.IsNullOrEmpty(expectedApiKey)
+                    && string.Equals(presentedMetaKey, expectedApiKey, StringComparison.Ordinal);
+                if (requireMetaKey && !metaKeyPresent)
+                {
+                    await RespondErrorAsync(idElement, -32602, "missing non-interactive api key in _meta");
+                    break;
+                }
+                if (metaKeyPresent && !string.IsNullOrEmpty(expectedApiKey) && !metaKeyMatches)
+                {
+                    await RespondErrorAsync(idElement, -32000, "invalid api key");
+                    break;
+                }
                 authenticated = true;
+                if (!string.IsNullOrWhiteSpace(authLogPath))
+                {
+                    try
+                    {
+                        var observedMethodId = parameters.ValueKind == JsonValueKind.Object && parameters.TryGetProperty("methodId", out var authMethodElement)
+                            ? authMethodElement.GetString() ?? "<none>"
+                            : "<none>";
+                        File.AppendAllText(authLogPath,
+                            $"authenticate methodId={observedMethodId} metaKeyPresent={(metaKeyPresent ? 1 : 0)} metaKeyMatches={(metaKeyMatches ? 1 : 0)}\n");
+                    }
+                    catch (Exception)
+                    {
+                        // Der Beobachtungskanal ist Testdiagnose und darf den Serverablauf nie brechen.
+                    }
+                }
                 await RespondAsync(idElement, new { });
                 break;
             case "session/new":
