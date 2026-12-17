@@ -107,6 +107,12 @@ var authLogPath = Environment.GetEnvironmentVariable("ACP_TEST_AUTH_LOG");
 var authenticationDelayMilliseconds = int.TryParse(Environment.GetEnvironmentVariable("ACP_TEST_AUTH_DELAY_MS"), out var configuredAuthenticationDelay)
     ? configuredAuthenticationDelay
     : 0;
+var setModeDelayMilliseconds = int.TryParse(Environment.GetEnvironmentVariable("ACP_TEST_SET_MODE_DELAY_MS"), out var configuredSetModeDelay)
+    ? configuredSetModeDelay
+    : 0;
+var setModeFailure = string.Equals(Environment.GetEnvironmentVariable("ACP_TEST_SET_MODE_ERROR"), "1", StringComparison.Ordinal);
+var hangPromptMarker = Environment.GetEnvironmentVariable("ACP_TEST_HANG_PROMPT_MARKER");
+var hangReleaseFile = Environment.GetEnvironmentVariable("ACP_TEST_HANG_RELEASE_FILE");
 
 // Verhaltenssteuerdatei für die Fake-Devin-Zertifizierungsproben (`acp-testserver-behavior.json`
 // neben der Executable): Die Zertifizierung startet den Prozess mit vollständig kontrollierter
@@ -648,6 +654,16 @@ while (await reader.ReadLineAsync() is { } line)
                 }
                 break;
             case "session/set_mode":
+                // Negative-Simulationen der Mode-Etablierung: ACP_TEST_SET_MODE_DELAY_MS verzögert die
+                // Antwort über ein clientseitiges Zeitlimit hinaus; ACP_TEST_SET_MODE_ERROR=1 beantwortet
+                // auch advertisierte Modi mit einem Fehler (z. B. ein defekter CLI-Stand nach Update).
+                if (setModeDelayMilliseconds > 0)
+                    await Task.Delay(setModeDelayMilliseconds);
+                if (setModeFailure)
+                {
+                    await RespondErrorAsync(idElement, -32000, "simulated set_mode failure");
+                    break;
+                }
                 var requestedModeId = parameters.ValueKind == JsonValueKind.Object && parameters.TryGetProperty("modeId", out var modeIdElement)
                     ? modeIdElement.GetString()
                     : null;
@@ -723,6 +739,18 @@ while (await reader.ReadLineAsync() is { } line)
                 }
                 if (promptText.StartsWith("ACP_TEST_BUSY:", StringComparison.Ordinal))
                     await Task.Delay(2500);
+                // Kontrolliert hängender Turn für Drain-Nachweise des kontrollierten Abschlusses:
+                // Enthält der Prompt den Marker, wartet der Server pollend auf die Freigabedatei
+                // des Tests und beendet den Turn erst danach ehrlich. So kann der Test den
+                // Moduswechsel mitten im laufenden Turn auslösen und den Turn anschließend
+                // deterministisch zu Ende bringen.
+                if (!string.IsNullOrWhiteSpace(hangPromptMarker)
+                    && !string.IsNullOrWhiteSpace(hangReleaseFile)
+                    && promptText.Contains(hangPromptMarker, StringComparison.Ordinal))
+                {
+                    while (!File.Exists(hangReleaseFile))
+                        await Task.Delay(50);
+                }
                 await SessionUpdateAsync(new { sessionUpdate = "user_message_chunk", content = new { type = "text", text = promptText } });
                 await SessionUpdateAsync(new { sessionUpdate = "agent_thought_chunk", content = new { type = "text", text = "ACP_TEST_THOUGHT" } });
                 await SessionUpdateAsync(new { sessionUpdate = "plan", entries = new object[] { new { content = "ACP_TEST_PLAN_STEP", priority = "medium", status = "in_progress" } } });

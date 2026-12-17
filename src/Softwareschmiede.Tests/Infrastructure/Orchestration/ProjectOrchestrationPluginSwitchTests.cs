@@ -140,6 +140,73 @@ public sealed class ProjectOrchestrationPluginSwitchTests
         }, "das unterdrückte durable Ereignis wird nach dem Commit abgeschlossen");
     }
 
+    /// <summary>Test 102 (Fehlschlag-Fall): Unterdrückte durable Arbeit eines Projekts ohne alten
+    /// Host wird nach dem fehlgeschlagenen Wechsel über denselben zweistufigen Wiederanstoß unter der
+    /// unveränderten alten Auswahl verarbeitet — inklusive des Rescan-Sicherheitsnetzes für ein
+    /// Ereignis, dessen Benachrichtigung den Manager nie erreicht hat.</summary>
+    [Fact]
+    public async Task SessionManager_PluginSwitch_SuppressedIngestWithoutHost_ResumedUnderOldSelectionAfterFailure()
+    {
+        await using var harness = new SwitchHarness(TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(30));
+        await harness.Harness.EnableSmartOrchestrationAsync();
+        var projectA = harness.Harness.ProjectId;
+        var projectB = await harness.Harness.AddProjectAsync("suppressed-failure-b");
+        var releaseB = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        // Nur Projekt B besitzt einen Host; sein hängender Agent verursacht den Terminierungsfehler.
+        // Projekt A bleibt absichtlich ohne Host, damit seine Arbeit ausschließlich über die
+        // Merkliste und den Rescan wieder angestoßen werden kann.
+        harness.CopilotBackend.PromptHandler = async context =>
+        {
+            if (context.Launch.ProjectId == projectB)
+                await releaseB.Task;
+        };
+        await harness.Harness.IngestEventAsync("suppressed-failure-b-seed", projectId: projectB);
+        await harness.Manager.NotifyEventIngestedAsync(projectB, TestContext.Current.CancellationToken);
+        await OrchestrationSessionHarness.WaitForAsync(
+            () => harness.CopilotBackend.Prompts.Count >= 1,
+            "Projekt B besitzt eine aktive Copilot-Session im hängenden Turn (der Initialprompt blockiert bereits)");
+
+        var beginTask = harness.Manager.BeginPluginSwitchAsync(DevinPluginId, TestContext.Current.CancellationToken);
+        await OrchestrationSessionHarness.WaitForAsync(
+            () => harness.Manager.SwitchState != OrchestrationPluginSwitchState.Stable,
+            "der Übergang hat begonnen");
+
+        // Durable Arbeit für das hostlose Projekt A während des Übergangs: ein benachrichtigtes
+        // Ereignis samt Zwischenprompt (Merklistenpfad) sowie ein Ereignis, dessen Benachrichtigung
+        // den Manager nie erreicht — nur der pending-Rescan als Sicherheitsnetz kann es finden.
+        await harness.Harness.IngestEventAsync("suppressed-failure-event");
+        await harness.Manager.NotifyEventIngestedAsync(projectA, TestContext.Current.CancellationToken);
+        await harness.Harness.IngestUserPromptAsync("suppressed-failure-zwischenprompt");
+        await harness.Harness.IngestEventAsync("suppressed-failure-unnotified");
+        harness.Manager.GetSuppressedIngestProjectIds().Should().Contain(projectA);
+        harness.Manager.GetRuntimeSnapshot(projectA).Should().BeNull("für das hostlose Projekt A entsteht während des Übergangs kein neuer Host");
+
+        var begin = await beginTask;
+        try
+        {
+            begin.Success.Should().BeFalse("Projekt B kann nicht nachweisbar beendet werden");
+            (await harness.Harness.GetPluginSelectionAsync()).Should().Be(CopilotPluginId, "die alte Auswahl bleibt unverändert wirksam");
+            harness.Manager.SwitchState.Should().Be(OrchestrationPluginSwitchState.Stable, "der aktive Rollback ist bereits abgeschlossen");
+            harness.DevinBackend.Launches.Should().BeEmpty("unter der alten Auswahl entsteht niemals ein Ziel-Plugin-Prozess");
+
+            await OrchestrationSessionHarness.WaitForAsync(
+                () => harness.CopilotBackend.Prompts.Any(x => x.Prompt.Contains("suppressed-failure-event", StringComparison.Ordinal))
+                    && harness.CopilotBackend.Prompts.Any(x => x.Prompt.Contains("suppressed-failure-zwischenprompt", StringComparison.Ordinal))
+                    && harness.CopilotBackend.Prompts.Any(x => x.Prompt.Contains("suppressed-failure-unnotified", StringComparison.Ordinal)),
+                "Merkliste und Rescan-Sicherheitsnetz stoßen die unterdrückte Arbeit unter der alten Auswahl ohne neues Ereignis an");
+            await OrchestrationSessionHarness.WaitForAsync(async () =>
+            {
+                var state = await harness.Harness.GetProcessingStateAsync();
+                return state.GetValueOrDefault(ProjectOrchestrationEventStatus.Completed) >= 2;
+            }, "die unterdrückten durable Ereignisse von Projekt A werden unter der alten Auswahl quittiert");
+        }
+        finally
+        {
+            releaseB.TrySetResult();
+        }
+    }
+
     /// <summary>Test 108: Schlägt die Beendigung eines Hosts fehl, bleibt die Auswahl unverändert
     /// und der aktive Rollback stößt das bereits kontrolliert beendete Projekt unter der alten
     /// Plugin-Auswahl ohne App-Neustart und ohne neues Ereignis wieder an — in-flight Arbeit trägt
@@ -206,6 +273,10 @@ public sealed class ProjectOrchestrationPluginSwitchTests
             harness.Manager.SwitchState.Should().Be(OrchestrationPluginSwitchState.Stable);
             harness.DevinBackend.Launches.Should().BeEmpty("unter der alten Auswahl entsteht niemals ein Ziel-Plugin-Prozess");
             (await harness.Harness.GetPluginSelectionAsync()).Should().Be(CopilotPluginId, "die Auswahl wurde nie geändert");
+            harness.Manager.GetRuntimeSnapshot(projectA).Should().NotBeNull(
+                "Projekt A besitzt nach dem Rollback wieder genau seinen einen Host unter der alten Auswahl");
+            harness.Manager.GetRuntimeSnapshot(projectB).Should().NotBeNull(
+                "keine Parallelität: die projektbezogene Host-Tabelle hält je Projekt höchstens einen Host — die wieder angestoßenen Projekte laufen unter derselben alten Auswahl, niemals plugin-übergreifend");
 
             await OrchestrationSessionHarness.WaitForAsync(
                 () => harness.CopilotBackend.Prompts.Any(x => x.Prompt.Contains("rollback-a-inflight", StringComparison.Ordinal)

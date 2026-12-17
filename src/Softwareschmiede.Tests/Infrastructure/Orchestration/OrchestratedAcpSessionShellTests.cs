@@ -185,6 +185,93 @@ public sealed class OrchestratedAcpSessionShellTests
         File.ReadAllText(requestLog).Should().NotContain("\"method\":\"session/set_mode\"");
     }
 
+    /// <summary>Prüft, dass eine abweichende Endmodus-Bestätigung nach session/load fail-closed
+    /// verworfen wird und nie ein fachlicher Prompt in eine Session ohne smart-Nachweis gelangt.</summary>
+    [Fact]
+    public async Task OrchestratedAcpSession_SetModeAfterLoad_DeviationFailsClosedBeforeAnyPrompt()
+    {
+        using var directories = new TemporaryTestDirectories();
+        var requestLog = Path.Combine(directories.Root, "frames.ndjson");
+        var environment = ModeEnvironment(requestLog, "accept-edits,smart,ask");
+        environment["ACP_TEST_LOAD_MODES"] = "1";
+        environment["ACP_TEST_MODE_UPDATE_OVERRIDE"] = "accept-edits";
+        await using var session = await new OrchestratedAcpSessionFactory().StartAsync(
+            CreateServerStart(directories.WorkingDirectory, environment),
+            CancellationToken.None);
+
+        var act = async () => await session.LoadSessionAsync("persisted-session", directories.WorkingDirectory, CancellationToken.None, requiredSessionModeId: "smart");
+
+        await act.Should().ThrowAsync<InvalidOperationException>()
+            .WithMessage("*accept-edits*smart*");
+        var frames = File.ReadAllText(requestLog);
+        frames.Should().Contain("\"method\":\"session/set_mode\"", "die Etablierung des Endmodus muss nach dem Load verbindlich versucht werden");
+        frames.Should().NotContain("\"method\":\"session/prompt\"");
+    }
+
+    /// <summary>Prüft, dass eine Fehlerantwort des Agenten auf session/set_mode nach session/load
+    /// fail-closed eskaliert, statt die Session ohne Endmodus-Nachweis fortzusetzen.</summary>
+    [Fact]
+    public async Task OrchestratedAcpSession_SetModeAfterLoad_ErrorResponseFailsClosedBeforeAnyPrompt()
+    {
+        using var directories = new TemporaryTestDirectories();
+        var requestLog = Path.Combine(directories.Root, "frames.ndjson");
+        var environment = ModeEnvironment(requestLog, "accept-edits,smart,ask");
+        environment["ACP_TEST_LOAD_MODES"] = "1";
+        environment["ACP_TEST_SET_MODE_ERROR"] = "1";
+        await using var session = await new OrchestratedAcpSessionFactory().StartAsync(
+            CreateServerStart(directories.WorkingDirectory, environment),
+            CancellationToken.None);
+
+        var act = async () => await session.LoadSessionAsync("persisted-session", directories.WorkingDirectory, CancellationToken.None, requiredSessionModeId: "smart");
+
+        await act.Should().ThrowAsync<Exception>();
+        File.ReadAllText(requestLog).Should().NotContain("\"method\":\"session/prompt\"");
+    }
+
+    /// <summary>Prüft, dass ein hängendes session/set_mode nach session/load über das
+    /// Abbrechen des Aufruf-Kontextes fail-closed endet und keine Session fortgesetzt wird.</summary>
+    [Fact]
+    public async Task OrchestratedAcpSession_SetModeAfterLoad_TimeoutFailsClosedBeforeAnyPrompt()
+    {
+        using var directories = new TemporaryTestDirectories();
+        var requestLog = Path.Combine(directories.Root, "frames.ndjson");
+        var environment = ModeEnvironment(requestLog, "accept-edits,smart,ask");
+        environment["ACP_TEST_LOAD_MODES"] = "1";
+        environment["ACP_TEST_SET_MODE_DELAY_MS"] = "5000";
+        await using var session = await new OrchestratedAcpSessionFactory().StartAsync(
+            CreateServerStart(directories.WorkingDirectory, environment),
+            CancellationToken.None);
+        using var timeout = new CancellationTokenSource(TimeSpan.FromMilliseconds(300));
+
+        var act = async () => await session.LoadSessionAsync("persisted-session", directories.WorkingDirectory, timeout.Token, requiredSessionModeId: "smart");
+
+        await act.Should().ThrowAsync<OperationCanceledException>();
+        File.ReadAllText(requestLog).Should().NotContain("\"method\":\"session/prompt\"");
+    }
+
+    /// <summary>Prüft, dass der Copilot-/pluginneutrale Pfad ohne verbindlichen Modus unverändert
+    /// kein session/set_mode sendet: Ohne angeforderten Modus ist keine Etablierung nötig.</summary>
+    [Fact]
+    public async Task OrchestratedAcpSession_SetModeAfterLoad_ModelessPluginPathSendsNoSetMode()
+    {
+        using var directories = new TemporaryTestDirectories();
+        var requestLog = Path.Combine(directories.Root, "frames.ndjson");
+        var environment = ModeEnvironment(requestLog, "accept-edits,smart,ask");
+        environment["ACP_TEST_LOAD_MODES"] = "1";
+        await using var session = await new OrchestratedAcpSessionFactory().StartAsync(
+            CreateServerStart(directories.WorkingDirectory, environment),
+            CancellationToken.None);
+
+        var newResult = await session.NewSessionAsync(directories.WorkingDirectory, CancellationToken.None);
+        var sessionId = newResult.GetProperty("sessionId").GetString()!;
+        await session.LoadSessionAsync(sessionId, directories.WorkingDirectory, CancellationToken.None);
+        await session.PromptAsync(sessionId, "fachlicher Prompt ohne verbindlichen Modus", CancellationToken.None);
+
+        var frames = File.ReadAllText(requestLog);
+        frames.Should().NotContain("\"method\":\"session/set_mode\"", "der moduslose Pfad (Copilot) bleibt unverändert ohne set_mode");
+        frames.Should().Contain("\"method\":\"session/prompt\"");
+    }
+
     /// <summary>Prüft PromptAsync PermissionRequestIsAlwaysCancelledAndCountedSecretFree.</summary>
     [Fact]
     public async Task PromptAsync_PermissionRequestIsAlwaysCancelledAndCountedSecretFree()

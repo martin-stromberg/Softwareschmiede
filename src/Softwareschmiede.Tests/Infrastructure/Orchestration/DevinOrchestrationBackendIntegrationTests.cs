@@ -129,11 +129,70 @@ public sealed class DevinOrchestrationBackendIntegrationTests
         revoked.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
     }
 
+    /// <summary>Test 104 (Backend-Kette): Eine Endmodus-Abweichung nach session/load — etwa ein
+    /// nach einem CLI-Update defekter Agentenstand — wird fail-closed als OrchestrationSessionLoadException
+    /// eskaliert, damit der Host den kontrollierten Neuaufbau wählt; niemals wird eine Session ohne
+    /// smart-Nachweis fachlich fortgesetzt.</summary>
+    [Fact]
+    public async Task DevinBackend_ModeDeviationAfterLoad_WrapsAsLoadExceptionForControlledRebuild()
+    {
+        await using var harness = new OrchestrationSessionHarness();
+        using var directories = new TemporaryTestDirectories();
+        const string apiKey = "devin-backend-integration-api-key-9f27";
+        var credentialEnvironment = CreateControlledDevinCredential(directories, apiKey);
+        var executable = CopyAcpTestServerAsDevinExecutable(directories.Root);
+        var requestLog = Path.Combine(directories.Root, "acp-requests.ndjson");
+        var launch = new OrchestrationAgentProcessLaunch(
+            harness.ProjectId,
+            "Kontrollierter Integrationstest-Systemprompt.",
+            "devin-backend-mode-load-" + Guid.NewGuid().ToString("N"),
+            harness.SessionRootPath);
+
+        // Erststand: intakter Agent — session/new etabliert smart und schreibt den Fingerprint.
+        var firstCapturingMcp = new CapturingMcpServer(harness.McpServer);
+        var firstBackend = CreateBackend(firstCapturingMcp, executable, credentialEnvironment, requestLog);
+        var firstSession = await firstBackend.StartAsync(launch, TestContext.Current.CancellationToken);
+        string sessionId;
+        try
+        {
+            sessionId = await firstSession.StartNewSessionAsync(TestContext.Current.CancellationToken);
+        }
+        finally
+        {
+            await firstSession.DisposeAsync();
+        }
+
+        // Zweitstand desselben sessionroot: Der nun defekte Agent bestätigt nach session/set_mode
+        // einen abweichenden Endmodus. Der Load muss fail-closed als LoadException eskalieren.
+        var secondCapturingMcp = new CapturingMcpServer(harness.McpServer);
+        var secondBackend = CreateBackend(secondCapturingMcp, executable, credentialEnvironment, requestLog,
+            new Dictionary<string, string>
+            {
+                ["ACP_TEST_LOAD_MODES"] = "1",
+                ["ACP_TEST_MODE_UPDATE_OVERRIDE"] = "accept-edits",
+            });
+        var secondSession = await secondBackend.StartAsync(launch, TestContext.Current.CancellationToken);
+        try
+        {
+            var load = async () => await secondSession.LoadSessionAsync(sessionId, TestContext.Current.CancellationToken);
+            var failure = await load.Should().ThrowAsync<OrchestrationSessionLoadException>();
+            failure.Which.Message.Should().Contain("nicht ladbar oder der verbindliche Modus kann nicht etabliert werden");
+            failure.Which.Message.Should().Contain("accept-edits", "die abweichende Endmodus-Meldung bleibt secretfrei in der Ursache erkennbar");
+            File.ReadAllText(requestLog).Should().NotContain("\"method\":\"session/prompt\"",
+                "niemals gelangt ein fachlicher Prompt in eine Session ohne smart-Nachweis");
+        }
+        finally
+        {
+            await secondSession.DisposeAsync();
+        }
+    }
+
     private static DevinOrchestrationAgentBackend CreateBackend(
         CapturingMcpServer mcpServer,
         string executable,
         Func<string, string?> controlledEnvironment,
-        string requestLog)
+        string requestLog,
+        IReadOnlyDictionary<string, string>? environmentOverrides = null)
     {
         var additionalEnvironment = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
         {
@@ -144,6 +203,11 @@ public sealed class DevinOrchestrationBackendIntegrationTests
             ["ACP_TEST_MODES"] = "1",
             ["ACP_TEST_AVAILABLE_MODES"] = "accept-edits,smart,ask",
         };
+        if (environmentOverrides is not null)
+        {
+            foreach (var pair in environmentOverrides)
+                additionalEnvironment[pair.Key] = pair.Value;
+        }
         return new DevinOrchestrationAgentBackend(
             mcpServer,
             NullLogger<DevinOrchestrationAgentBackend>.Instance,
