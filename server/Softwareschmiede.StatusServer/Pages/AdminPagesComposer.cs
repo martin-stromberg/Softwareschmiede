@@ -1,5 +1,6 @@
 using System.Text;
 using msTools.Updater;
+using Softwareschmiede.StatusContracts;
 using Softwareschmiede.StatusServer.Data;
 using Softwareschmiede.StatusServer.Security;
 using Softwareschmiede.StatusServer.Update;
@@ -88,13 +89,17 @@ public static class AdminPagesComposer
     /// <param name="message">Optionale Status-/Fehlermeldung.</param>
     /// <param name="isError">Ob <paramref name="message"/> ein Fehler ist.</param>
     /// <param name="createdToken">Der Klartext eines gerade erzeugten Tokens (einmalige Anzeige).</param>
+    /// <param name="formLabel">Der bei einer Validierungsfehler-Anzeige im Formular vorbelegte Label-Wert.</param>
+    /// <param name="formConsumerKind">Die bei einer Validierungsfehler-Anzeige im Formular vorbelegte Consumer-Art.</param>
     /// <returns>Das vollständige HTML-Dokument.</returns>
     public static string RenderTokenList(
         PageUserContext user,
         IReadOnlyList<RelayToken> tokens,
         string? message = null,
         bool isError = false,
-        string? createdToken = null)
+        string? createdToken = null,
+        string? formLabel = null,
+        ScmWorkOrderConsumerKind formConsumerKind = ScmWorkOrderConsumerKind.Classic)
     {
         var sb = new StringBuilder(9_000);
         PageShell.BeginPage(sb, "Relay-Tokens – Softwareschmiede-Status", user.Theme, user);
@@ -137,17 +142,21 @@ public static class AdminPagesComposer
                 .Append("aber sofort ihre Gültigkeit.</li>")
                 .Append("</ul>");
             sb.Append("</section><section>");
-            AppendTokenCreateForm(sb, user);
+            AppendTokenCreateForm(sb, user, formLabel, formConsumerKind);
             sb.Append("</section></div>");
         }
         else
         {
             sb.Append("<section><div class=\"card-head\"><h2>Tokens</h2><span class=\"chip type\">")
                 .Append(tokens.Count).Append(tokens.Count == 1 ? " Token" : " Tokens").Append("</span></div>");
-            sb.Append("<table><tr><th>Bezeichnung</th><th>Erstellt (UTC)</th><th>Status</th><th>Aktionen</th></tr>");
+            sb.Append("<table><tr><th>Bezeichnung</th><th>Consumer</th><th>Erstellt (UTC)</th><th>Status</th><th>Aktionen</th></tr>");
             foreach (var token in tokens)
             {
                 sb.Append("<tr><td><strong>").Append(PageShell.E(token.Label)).Append("</strong></td><td>")
+                    .Append(token.ConsumerKind == ScmWorkOrderConsumerKind.SmartOrchestration
+                        ? "Smarte Orchestrierung"
+                        : "Klassische Überwachung")
+                    .Append("</td><td>")
                     .Append(token.CreatedUtc.ToString("dd.MM.yyyy HH:mm")).Append("</td><td>");
                 if (token.RevokedUtc is { } revokedAt)
                 {
@@ -179,7 +188,7 @@ public static class AdminPagesComposer
                 .Append("<strong>HTTP 401</strong> abgelehnt.</p>");
             sb.Append("</section>");
             sb.Append("<section>");
-            AppendTokenCreateForm(sb, user);
+            AppendTokenCreateForm(sb, user, formLabel, formConsumerKind);
             sb.Append("</section>");
         }
 
@@ -489,7 +498,11 @@ public static class AdminPagesComposer
             .Append("<span class=\"opt-desc\">").Append(desc).Append("</span></label>");
     }
 
-    private static void AppendTokenCreateForm(StringBuilder sb, PageUserContext user)
+    private static void AppendTokenCreateForm(
+        StringBuilder sb,
+        PageUserContext user,
+        string? formLabel,
+        ScmWorkOrderConsumerKind formConsumerKind)
     {
         sb.Append("<h2>Token anlegen</h2>");
         sb.Append("<p class=\"muted\">Erstellt ein neues Secret-Token für eine App-Instanz ")
@@ -497,7 +510,15 @@ public static class AdminPagesComposer
         sb.Append("<form method=\"post\" action=\"").Append(PageShell.BasePath).Append("/admin/tokens\">");
         PageShell.AppendHiddenToken(sb, user.AntiforgeryFieldName, user.AntiforgeryToken);
         sb.Append("<label>Bezeichnung<input type=\"text\" name=\"label\" required maxlength=\"")
-            .Append(RelayTokenService.MaxLabelLength).Append("\"></label>");
+            .Append(RelayTokenService.MaxLabelLength).Append("\" value=\"")
+            .Append(PageShell.E(formLabel ?? string.Empty)).Append("\"></label>");
+        sb.Append("<label>Consumer-Art<select name=\"consumerKind\">");
+        AppendOption(sb, nameof(ScmWorkOrderConsumerKind.Classic), "Klassische Überwachung",
+            formConsumerKind == ScmWorkOrderConsumerKind.Classic);
+        AppendOption(sb, nameof(ScmWorkOrderConsumerKind.SmartOrchestration), "Smarte Orchestrierung",
+            formConsumerKind == ScmWorkOrderConsumerKind.SmartOrchestration);
+        sb.Append("</select></label>");
+        sb.Append("<p class=\"note\">Die Consumer-Art ist serverseitig authoritative: Smarte Tokens erhalten nur smarte Aufträge, klassische Tokens nur den klassischen Strom.</p>");
         sb.Append("<button type=\"submit\">Token anlegen</button>");
         sb.Append("</form>");
     }

@@ -11,8 +11,9 @@ Die Einstellungsseite ermöglicht die zentrale Konfiguration der Anwendung ohne 
 5. **Erscheinungsbild** — Dark Mode ein-/ausschalten
 6. **Promptvorlagen** — Wiederkehrende CLI-Prompts zentral verwalten
 7. **Updates** — Update-Modus (Aus / Nur prüfen / Bei Programmstart prüfen und ausführen) und Update-Pfad (exklusiver Kanal: nur stabile bzw. nur Vorabversionen)
-8. **Diagnose** — Öffnet das Konsolentestfenster zur Wiedergabe exportierter CLI-Aufzeichnungen
-9. **Automatisierung** — Die drei zyklischen Automatisierungsfunktionen: automatisches Starten von Aufgaben aus SCM-Ereignissen, automatisches Beenden von Aufgaben sowie die Backmerge-Prüfung
+8. **Datenbank** — Speicherort der Datenbank wählen: automatisch getrennt je Versionsart oder eigener Speicherort, optional mit Übernahme des bisherigen Datenbestands
+9. **Diagnose** — Öffnet das Konsolentestfenster zur Wiedergabe exportierter CLI-Aufzeichnungen
+10. **Automatisierung** — Der globale Verarbeitungsmodus eingehender SCM-Ereignisse sowie die zyklischen Automatisierungsfunktionen: automatisches Starten von Aufgaben aus SCM-Ereignissen, automatisches Beenden von Aufgaben, Backmerge-Prüfung und Issue-Aufbereitung
 
 ## Funktionsweise
 
@@ -67,7 +68,18 @@ Das Arbeitsverzeichnis bestimmt, wo die Softwareschmiede lokale Repository-Klons
 
 Die Registerkarte **„Automatisierung"** (direkt nach „Allgemein") bündelt die zyklischen Automatisierungsfunktionen der SCM-Verarbeitung in auf-/zuklappbaren Panels. Jede Panel-Titelleiste zeigt zusätzlich zum Namen an, ob die Funktion gerade **aktiviert** oder **deaktiviert** ist — auch im zugeklappten Zustand. Alle Schalter wirken nach dem Speichern ohne Neustart; die Funktionen lassen sich unabhängig voneinander ein- und ausschalten.
 
-**Panel „Aufgaben ausführen":** Die Checkbox **„Aufgaben automatisch starten"** schaltet die Ereignisüberwachung ein oder aus. Die Auswahlbox **„Überwachungsmodus"** legt den Eingangskanal fest:
+**Panel „Aufgaben ausführen":** Oberhalb der bisherigen Überwachungsdetails legt die Auswahlbox **„Verarbeitungsmodus"** fest, wie eingehende SCM-Ereignisse verarbeitet werden:
+
+- **Klassische Überwachung** — (Standard und Migrationswert bestehender Installationen) der bisherige Verarbeitungsweg bleibt wirksam: klassische Pull-/Inbox- oder klassische GitHub-App-Beobachtung, Kontomodus, Trigger-/Verzögerungs-Keywords und klassische Prompt-Anhänge.
+- **Smarte Orchestrierung** — eingehende SCM-Ereignisse werden ausschließlich über die vollständig eingerichtete und migrierte GitHub-App als smarte Arbeitsaufträge an die projektverankerte Orchestrierung zugestellt. In dieser Version ist ausschließlich die native GitHub Copilot CLI in der zertifizierten Version 1.0.125 als Orchestrierungs-Plugin zulässig. Klassischer Pull-/Inbox-Abruf, Kontomodus, Keywords und klassische Prompt-Anhänge sind im smarten Modus vollständig außer Kraft; ihre gespeicherten Werte bleiben jedoch erhalten und werden beim Rückwechsel wieder wirksam. Auch bei einem Serverausfall wird kein klassischer Fallback aktiviert — stattdessen zeigt die Einstellungsseite den offenen smarten Laufzeitfehler sichtbar an.
+
+Die smarte Aktivierung ist fail-closed: Beim Speichern müssen die GitHub-App-Anbindung vollständig sein, die Rechte-/Webhook-Migrationsdiagnose erfolgreich und ohne fehlende Voraussetzungen vorliegen, keine Repository-Mehrfachzuordnungen bestehen und die native Copilot-CLI exakt in der zertifizierten Version nachweisbar sein. Bei einer Verweigerung werden alle zutreffenden Gründe verständlich angezeigt und der bisher wirksame Modus bleibt unverändert. Der mehrzeilige **globale Orchestrierungs-Prompt** ist optional, wird als eigener persistenter Datensatz bytegenau gegen maximal 64 KiB UTF-8 geprüft und niemals trunkiert.
+
+Beim Rückwechsel von smart nach klassisch wird der Umschaltzeitpunkt als Resume-Watermark gespeichert; bereits smart verarbeitete Ereignisse werden dadurch nicht erneut klassisch eingelesen. Laufende bzw. bereits zugestellte Orchestrierungsarbeiten werden kontrolliert abgeschlossen („Abschluss findet statt"), neue Orchestrierungszustellungen werden nicht mehr begonnen. Bereits laufende klassische Aufgaben oder CLI-Ausführungen werden durch den Moduswechsel nicht beendet.
+
+Die betrieblichen Grenzen, Recovery-Zusagen, manuellen Eingriffe und die automatische 90-/30-/7-Tage-Aufbewahrung der Orchestrierungsdaten beschreibt [Betrieb, Grenzen und Aufbewahrung der Projekt-Orchestrierung](../projekte/orchestrierung-betrieb.md).
+
+Die Checkbox **„Aufgaben automatisch starten"** schaltet die klassische Ereignisüberwachung ein oder aus. Die Auswahlbox **„Überwachungsmodus"** legt im klassischen Modus den Eingangskanal fest:
 
 - **Benutzerkonto** — (Standard) die registrierten Projekt-Repositories werden repository-weit überwacht; Auslöser ist das Trigger-Keyword
 - **Separates Konto** — es wird ausschließlich die GitHub-Benachrichtigungen eines separaten Kontos überwacht; Auslöser ist eine frei stehende `@`-Erwähnung dieses Kontos oder eine Zuweisung eines Issues/Pull Requests an dieses Konto. Dafür muss unter **Einstellungen → Plugins → GitHub → Authentifizierung** ein **„Personal Access Token des separaten Kontos"** hinterlegt sein — ohne ihn bricht das Speichern mit einer Fehlermeldung ab. Im separaten Modus entfällt die repository-weite Enumeration der Ereignisüberwachung
@@ -114,6 +126,27 @@ Die Auswahlbox **„Update-Pfad"** legt den exklusiven Update-Kanal fest:
 - **Vorabversionen** — ausschließlich Release-Kandidaten (Vorabversionen) werden berücksichtigt
 
 Die Kanaltrennung ist strikt: Stabile und Vorabversionen werden niemals gemeinsam betrachtet. Darunter zeigt die schreibgeschützte Zeile **„Kanal:"** den resultierenden Kanal an. Beide Werte werden persistent gespeichert und erst mit **Speichern** wirksam. Details zum Update-Ablauf siehe [Programmupdate](../programmupdate/index.md).
+
+### Datenbank
+
+Im Abschnitt **Datenbank** der Registerkarte „Allgemein" legen Sie fest, wo diese Installation ihre Daten (Projekte, Repositories, Aufgaben usw.) speichert. Eine Auswahlbox bietet zwei Modi:
+
+- **Automatisch getrennt (Standard)** — die normale Version und die Testversion (Vorabversion) verwenden jeweils einen eigenen, voneinander getrennten Datenbestand. Dies entspricht dem bisherigen Verhalten und ist die Voreinstellung.
+- **Eigener Speicherort** — die Installation verwendet die ausgewählte Datenbankdatei, die Sie im Feld **„Datenbankdatei am eigenen Speicherort"** angeben. Das Feld ist nur in diesem Modus bedienbar. Umgebungsvariablen wie `%LocalAppData%` sind erlaubt und werden beim Speichern aufgelöst; der Pfad muss absolut sein und auf eine Datei mit der Endung `.db` zeigen (Beispiel wird unter dem Feld angezeigt).
+
+Die schreibgeschützte Zeile **„Wirksamer Pfad:"** zeigt jederzeit an, mit welcher Datenbankdatei die Anwendung tatsächlich arbeitet — auch im automatischen Modus.
+
+**Wechsel des Speicherorts:** Eine Änderung wird erst nach einem Neustart wirksam. Beim Speichern prüft die Anwendung den Zielpfad:
+
+- Liegt am Zielpfad bereits eine Datenbank vor, wird sie ohne weitere Abfrage verwendet — Ihr bisheriger Datenbestand am alten Ort bleibt unverändert erhalten.
+- Liegt am Zielpfad noch keine Datenbank vor, fragt ein Dialog **„Datenbankübernahme"** mit drei Auswahlmöglichkeiten: **„Übernehmen"** (der bisherige Datenbestand wird beim Neustart in den neuen Pfad kopiert), **„Frisch starten"** (es entsteht eine neue, leere Datenbank) oder **„Abbrechen"** (der Wechsel wird nicht durchgeführt, die bisherige Einstellung bleibt erhalten).
+- Anschließend fragt der Dialog **„Neustart erforderlich"**, ob die Anwendung jetzt neu gestartet werden soll. Bei **„Ja"** startet die Anwendung sich selbst neu und der neue Speicherort wird sofort wirksam. Bei **„Nein"** bleibt die Änderung gespeichert und wird beim nächsten regulären Start wirksam — bis dahin arbeitet das Fenster mit dem bisherigen Datenbestand.
+
+Die Übernahme ist eine reine Kopie: Die bisherige Datenbankdatei bleibt am alten Speicherort erhalten und wird nicht gelöscht oder verschoben.
+
+**Mehrinstanz-Verhalten:** Die Einstellung gilt nur für diese Installation. Andere bereits geöffnete Softwareschmiede-Fenster wechseln nicht automatisch und arbeiten bis zu ihrem eigenen Neustart mit ihrem bisherigen Datenbestand — schließen Sie sie daher am besten vor dem Wechsel.
+
+**Fehlersicherheit:** Kann die Übernahme beim Neustart nicht ausgeführt werden (z. B. weil ein Fenster nicht rechtzeitig beendet werden konnte oder am Ziel inzwischen eine Datenbank vorhanden ist), startet die Anwendung sicher mit dem bisherigen Datenbestand und zeigt den Dialog **„Datenbankübernahme fehlgeschlagen"** mit einer verständlichen Meldung und Lösungshinweisen; technische Details werden ins Protokoll geschrieben.
 
 ### Diagnose
 
@@ -168,5 +201,6 @@ Sinkt die Anzahl laufender Automatisierungen bei aktiviertem Schalter auf 0, sta
 
 - Plugin-Einstellungen werden im Windows Credential Store gespeichert — nicht plattformübergreifend portierbar.
 - Arbeitsverzeichnis-Änderungen wirken sich erst auf neue Aufgaben aus; laufende Aufgaben behalten ihren Klonpfad.
+- Datenbank-Speicherort: Ein Wechsel wird erst nach einem Neustart wirksam; die Übernahme ist eine reine Kopie — die bisherige Datenbankdatei bleibt am alten Speicherort erhalten. Es gibt keine Zusammenführung zweier bestehender Datenbestände: Liegt am Zielpfad bereits eine Datenbank, wird diese verwendet, nicht gemischt. Die Einstellung gilt installationsbezogen — andere parallel geöffnete Fenster arbeiten bis zu ihrem eigenen Neustart mit ihrem bisherigen Datenbestand.
 - Dark Mode wirkt nicht auf eingebettete CLI-Fenster (native Prozesse behalten ihr eigenes Erscheinungsbild).
 - Automatisches Herunterfahren: Die Aktivierung gilt nur pro Sitzung und wird beim nächsten Programmstart nicht wiederhergestellt (nur Wartezeit und Erzwingen sind vorausgewählt). Aufgaben im Zustand „Wartet" verhindern den Shutdown nicht — noch auf Eingabe wartende Sitzungen werden beim Herunterfahren mit beendet. Die Option „Herunterfahren erzwingen" wirkt nur unter Windows; unter Linux und macOS wird regulär heruntergefahren.

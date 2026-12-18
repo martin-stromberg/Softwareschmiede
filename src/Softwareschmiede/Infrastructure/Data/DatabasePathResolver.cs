@@ -27,18 +27,30 @@ public static class DatabasePathResolver
     /// Wert der Umgebungsvariable <c>SOFTWARESCHMIEDE_TEST_DB_PATH</c>, falls gesetzt. Hat höchste
     /// Priorität und wird unverändert zurückgegeben (bestehendes Testinfrastruktur-Verhalten).
     /// </param>
+    /// <param name="configuration">
+    /// Die geladene Bootstrap-Konfiguration, falls vorhanden. Im Modus
+    /// <see cref="Domain.Enums.DatabasePathMode.Custom"/> mit nicht-leerem <c>CustomPath</c> hat der
+    /// konfigurierte Pfad Vorrang vor der automatischen Trennung (aber nie vor dem Test-Override).
+    /// </param>
     /// <returns>
-    /// Bei gesetztem <paramref name="testDbPathOverride"/> dessen Wert. Andernfalls: Bei einer
+    /// Bei gesetztem <paramref name="testDbPathOverride"/> dessen Wert. Danach: bei Modus
+    /// <c>Custom</c> mit nicht-leerem <c>CustomPath</c> dieser Pfad. Andernfalls: Bei einer
     /// produktiven Version (vorhandene <c>version.json</c> mit einem <c>tagName</c> ohne
     /// „-rc"-Infix) der bisherige Pfad unter <c>%LocalAppData%\Softwareschmiede\softwareschmiede.db</c>.
     /// Bei einer RC-Version (<c>tagName</c> enthält „-rc") oder einer versionslosen Version (keine
     /// oder keine gültige <c>version.json</c>) der Pfad <c>{baseDirectory}\softwareschmiede.db</c>.
     /// </returns>
-    public static string ResolvePath(string baseDirectory, string? testDbPathOverride)
+    public static string ResolvePath(string baseDirectory, string? testDbPathOverride, DatabasePathConfiguration? configuration = null)
     {
         if (!string.IsNullOrEmpty(testDbPathOverride))
         {
             return testDbPathOverride;
+        }
+
+        if (configuration?.Mode == Domain.Enums.DatabasePathMode.Custom
+            && !string.IsNullOrEmpty(configuration.CustomPath))
+        {
+            return configuration.CustomPath;
         }
 
         return IsProductionVersion(baseDirectory)

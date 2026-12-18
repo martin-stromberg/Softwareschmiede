@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text;
 using Microsoft.EntityFrameworkCore;
+using Softwareschmiede.StatusContracts;
 using Softwareschmiede.StatusServer.Data;
 
 namespace Softwareschmiede.StatusServer.Security;
@@ -31,7 +32,18 @@ public sealed class RelayTokenService
     /// <param name="label">Die Bezeichnung des Tokens (1–<see cref="MaxLabelLength"/> Zeichen).</param>
     /// <param name="cancellationToken">Abbruchtoken.</param>
     /// <returns>Der persistierte Datensatz und der einmalig sichtbare Klartext.</returns>
-    public async Task<CreatedRelayToken> CreateAsync(string label, CancellationToken cancellationToken = default)
+    public Task<CreatedRelayToken> CreateAsync(string label, CancellationToken cancellationToken = default)
+        => CreateAsync(label, ScmWorkOrderConsumerKind.Classic, cancellationToken);
+
+    /// <summary>Erzeugt ein neues Relay-Token einer bestimmten Consumer-Art.</summary>
+    /// <param name="label">Die Bezeichnung des Tokens (1–<see cref="MaxLabelLength"/> Zeichen).</param>
+    /// <param name="consumerKind">Die serverseitig zugeordnete Consumer-Art.</param>
+    /// <param name="cancellationToken">Abbruchtoken.</param>
+    /// <returns>Der persistierte Datensatz und der einmalig sichtbare Klartext.</returns>
+    public async Task<CreatedRelayToken> CreateAsync(
+        string label,
+        ScmWorkOrderConsumerKind consumerKind,
+        CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(label);
         label = label.Trim();
@@ -40,12 +52,15 @@ public sealed class RelayTokenService
             throw new ArgumentException(
                 $"Das Label muss zwischen 1 und {MaxLabelLength} Zeichen lang sein.", nameof(label));
         }
+        if (!Enum.IsDefined(consumerKind))
+            throw new ArgumentOutOfRangeException(nameof(consumerKind), "Die Consumer-Art ist unbekannt.");
 
         var plaintext = Base64UrlEncode(RandomNumberGenerator.GetBytes(32));
         var entity = new RelayToken
         {
             Label = label,
             TokenHash = HashToken(plaintext),
+            ConsumerKind = consumerKind,
             CreatedUtc = _timeProvider.GetUtcNow(),
         };
         _db.RelayTokens.Add(entity);
@@ -101,7 +116,7 @@ public sealed class RelayTokenService
         => Convert.ToBase64String(bytes).Replace('+', '-').Replace('/', '_').TrimEnd('=');
 }
 
-/// <summary>Ergebnis von <see cref="RelayTokenService.CreateAsync"/>:
+/// <summary>Ergebnis der Token-Erzeugung:
 /// der persistierte Datensatz plus der einmalig sichtbare Klartext.</summary>
 /// <param name="Token">Der persistierte Token-Datensatz.</param>
 /// <param name="Plaintext">Der Klartext (wird nur hier einmalig zurückgegeben).</param>

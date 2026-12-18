@@ -76,6 +76,13 @@ public sealed class WorkItem
     /// <summary>Optional: Zeitstempel des letzten echten CLI-Prozessstarts.</summary>
     public DateTimeOffset? LastCliStartUtc { get; set; }
 
+    /// <summary>Optional: UTC-Zeitpunkt der letzten bestätigten Übergabe eines fachlichen
+    /// Chat-Prompts an die Agentensitzung dieser Aufgabe. Der Wert ist historisch persistent,
+    /// wird beim Ende eines CLI-Prozesses nicht zurückgesetzt und darf niemals rückwärtslaufen.
+    /// Direkte Tastatur-/Paste-Eingaben in Konsolen-Terminals sowie technische Proben,
+    /// Antworten, Streaming, Heartbeats und Protokollinteraktionen zählen nicht als Aktivität.</summary>
+    public DateTimeOffset? LastActivityUtc { get; set; }
+
     /// <summary>
     /// Optional: Laufzeit-Substatus der aktiven CLI-Ausführung (nur relevant, solange
     /// <see cref="ActiveRunId"/> gesetzt ist). Wird von <c>CliProcessManager</c> anhand des
@@ -113,6 +120,11 @@ public sealed class WorkItem
     /// <summary>Anzeigetext der für den Abschluss beobachteten SCM-Referenz (z. B. „Pull Request #7"
     /// oder „Issue #3") — Diagnose-/Protokollwert zu <see cref="ScmCompletionDetectedUtc"/>.</summary>
     public string? ScmCompletionReference { get; set; }
+
+    /// <summary>Zuletzt bekannte ACP-Session-ID dieser Aufgabe. Ermöglicht die Fortsetzung der
+    /// Agentensitzung per <c>session/load</c> auch über einen Neustart dieser Anwendung hinweg;
+    /// <see langword="null"/>, solange die Aufgabe noch keine ACP-Sitzung hatte.</summary>
+    public string? AcpSessionId { get; set; }
 
     /// <summary>Zweck-Markierung der Aufgabe; <see langword="null"/> kennzeichnet eine reguläre
     /// Arbeitsaufgabe. Als Zweck markierte Aufgaben (z. B. <c>"IssueAufbereitung"</c>) werden von der

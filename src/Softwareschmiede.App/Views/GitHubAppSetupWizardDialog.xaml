@@ -1,0 +1,277 @@
+<Window x:Class="Softwareschmiede.App.Views.GitHubAppSetupWizardDialog"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="GitHub-App einrichten"
+        Background="{DynamicResource SurfaceBrush}"
+        Width="700"
+        Height="640"
+        WindowStartupLocation="CenterOwner"
+        ResizeMode="CanResizeWithGrip"
+        Loaded="OnLoaded">
+    <Grid Margin="24">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <StackPanel Grid.Row="0" Margin="0,0,0,16">
+            <TextBlock Text="GitHub-App einrichten"
+                       FontSize="20"
+                       FontWeight="SemiBold"
+                       Foreground="{DynamicResource PrimaryTextBrush}" />
+            <TextBlock Text="Der Wizard überträgt die Anbindungsdaten sicher an den Status-Server. Private Key und Webhook Secret werden nicht in dieser App gespeichert."
+                       Foreground="{DynamicResource SecondaryTextBrush}"
+                       TextWrapping="Wrap"
+                       Margin="0,4,0,0" />
+        </StackPanel>
+
+        <Grid Grid.Row="1">
+            <!-- Schritt 1: Voraussetzung und aktueller Stand -->
+            <ScrollViewer Visibility="{Binding IsIntroductionStep, Converter={StaticResource BoolToVisibilityConverter}}"
+                          VerticalScrollBarVisibility="Auto">
+                <StackPanel>
+                    <TextBlock Text="Schritt 1 von 3: Verbindung prüfen"
+                               FontSize="16"
+                               FontWeight="SemiBold"
+                               Foreground="{DynamicResource PrimaryTextBrush}"
+                               Margin="0,0,0,10" />
+                    <TextBlock Text="Damit die Einrichtung funktioniert, muss die Remote-Übersicht mit Server-URL und Relay-Token eingerichtet und gespeichert sein. Der Wizard verwendet genau diese Verbindung; eine separate Verwaltungsseite auf dem Server ist nicht erforderlich."
+                               Foreground="{DynamicResource PrimaryTextBrush}"
+                               TextWrapping="Wrap"
+                               Margin="0,0,0,12" />
+                    <Border Background="{DynamicResource BackgroundBrush}"
+                            BorderBrush="{DynamicResource BorderBrush}"
+                            BorderThickness="1"
+                            CornerRadius="4"
+                            Padding="12">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock Text="ℹ"
+                                       FontSize="18"
+                                       Margin="0,0,8,0"
+                                       Foreground="{DynamicResource AccentBrush}" />
+                            <TextBlock Text="{Binding ConnectionStatusText}"
+                                       AutomationProperties.Name="GitHubAppWizardConnectionStatus"
+                                       AutomationProperties.HelpText="{Binding ConnectionStatusText}"
+                                       Foreground="{DynamicResource PrimaryTextBrush}"
+                                       TextWrapping="Wrap" />
+                        </StackPanel>
+                    </Border>
+                    <TextBlock Text="Falls die Verbindung noch fehlt: Schließen Sie den Wizard, tragen Sie Server-URL und Relay-Token in den Einstellungen der Remote-Übersicht ein, speichern Sie und starten Sie den Wizard erneut."
+                               Foreground="{DynamicResource SecondaryTextBrush}"
+                               TextWrapping="Wrap"
+                               Margin="0,12,0,0" />
+                    <TextBlock Text="Sie benötigen im nächsten Schritt den Namen und die App-ID aus den GitHub-App-Einstellungen, den vollständigen Inhalt der PEM-Datei sowie das Webhook Secret."
+                               Foreground="{DynamicResource SecondaryTextBrush}"
+                               TextWrapping="Wrap"
+                               Margin="0,8,0,0" />
+                    <TextBlock Text="Wichtig zur Reihenfolge: Die endgültige Webhook-Adresse enthält eine serverseitige Kennung und existiert deshalb erst nach der Übertragung am Ende des Wizards. Bei GitHub können Sie den Webhook deshalb zunächst deaktiviert lassen oder einen Platzhalter eintragen."
+                               Foreground="{DynamicResource SecondaryTextBrush}"
+                               TextWrapping="Wrap"
+                               Margin="0,8,0,0" />
+                </StackPanel>
+            </ScrollViewer>
+
+            <!-- Schritt 2: Eingabe der Anbindungsdaten -->
+            <ScrollViewer Visibility="{Binding IsInputStep, Converter={StaticResource BoolToVisibilityConverter}}"
+                          VerticalScrollBarVisibility="Auto">
+                <StackPanel IsEnabled="{Binding IsInputEnabled}">
+                    <TextBlock Text="Schritt 2 von 3: Daten eingeben"
+                               FontSize="16"
+                               FontWeight="SemiBold"
+                               Foreground="{DynamicResource PrimaryTextBrush}"
+                               Margin="0,0,0,10" />
+                    <TextBlock Text="Nach dem Speichern zeigt der Wizard die fertige Webhook-Adresse zum Kopieren. Erst wenn diese Adresse und dasselbe Secret bei GitHub eingetragen sind, meldet GitHub neue Ereignisse an den Server."
+                               Foreground="{DynamicResource SecondaryTextBrush}"
+                               TextWrapping="Wrap"
+                               Margin="0,0,0,12" />
+
+                    <TextBlock Text="Name der GitHub App"
+                               FontWeight="SemiBold"
+                               Foreground="{DynamicResource PrimaryTextBrush}"
+                               Margin="0,0,0,4" />
+                    <TextBox Text="{Binding AppName, UpdateSourceTrigger=PropertyChanged}"
+                             AutomationProperties.Name="GitHubAppName"
+                             Padding="8,6"
+                             BorderBrush="{DynamicResource BorderBrush}" />
+                    <TextBlock Text="Ein verständlicher Name, damit Sie die Anbindung später wiedererkennen."
+                               Foreground="{DynamicResource SecondaryTextBrush}"
+                               FontSize="11"
+                               Margin="0,2,0,10" />
+
+                    <TextBlock Text="App-ID"
+                               FontWeight="SemiBold"
+                               Foreground="{DynamicResource PrimaryTextBrush}"
+                               Margin="0,0,0,4" />
+                    <TextBox Text="{Binding AppIdText, UpdateSourceTrigger=PropertyChanged}"
+                             AutomationProperties.Name="GitHubAppId"
+                             Width="180"
+                             HorizontalAlignment="Left"
+                             Padding="8,6"
+                             BorderBrush="{DynamicResource BorderBrush}" />
+                    <TextBlock Text="Die numerische App-ID aus den Einstellungen der GitHub App."
+                               Foreground="{DynamicResource SecondaryTextBrush}"
+                               FontSize="11"
+                               Margin="0,2,0,10" />
+
+                    <TextBlock Text="Private Key (PEM)"
+                               FontWeight="SemiBold"
+                               Foreground="{DynamicResource PrimaryTextBrush}"
+                               Margin="0,0,0,4" />
+                    <TextBox Text="{Binding PrivateKey, UpdateSourceTrigger=PropertyChanged}"
+                             AutomationProperties.Name="GitHubAppPrivateKey"
+                             AcceptsReturn="True"
+                             TextWrapping="NoWrap"
+                             VerticalScrollBarVisibility="Auto"
+                             HorizontalScrollBarVisibility="Auto"
+                             MinHeight="150"
+                             FontFamily="Consolas"
+                             Padding="8,6"
+                             BorderBrush="{DynamicResource BorderBrush}" />
+                    <TextBlock Text="Kopieren Sie den vollständigen Inhalt der von GitHub erzeugten PEM-Datei einschließlich der BEGIN- und END-Zeilen. Er wird nur zum Server übertragen."
+                               Foreground="{DynamicResource SecondaryTextBrush}"
+                               FontSize="11"
+                               TextWrapping="Wrap"
+                               Margin="0,2,0,10" />
+
+                    <TextBlock Text="Webhook Secret"
+                               FontWeight="SemiBold"
+                               Foreground="{DynamicResource PrimaryTextBrush}"
+                               Margin="0,0,0,4" />
+                    <PasswordBox AutomationProperties.Name="GitHubAppWebhookSecret"
+                                 PasswordChanged="OnWebhookSecretPasswordChanged"
+                                 Padding="8,6"
+                                 BorderBrush="{DynamicResource BorderBrush}" />
+                    <TextBlock Text="Das in der GitHub App hinterlegte geheime Wort für Webhooks. Es wird nur zum Server übertragen."
+                               Foreground="{DynamicResource SecondaryTextBrush}"
+                               FontSize="11"
+                               TextWrapping="Wrap"
+                               Margin="0,2,0,0" />
+                </StackPanel>
+            </ScrollViewer>
+
+            <!-- Schritt 3: Ergebnis und Webhook-URL -->
+            <ScrollViewer Visibility="{Binding IsResultStep, Converter={StaticResource BoolToVisibilityConverter}}"
+                          VerticalScrollBarVisibility="Auto">
+                <StackPanel>
+                    <TextBlock Text="Schritt 3 von 3: Webhook bei GitHub eintragen"
+                               FontSize="16"
+                               FontWeight="SemiBold"
+                               Foreground="{DynamicResource PrimaryTextBrush}"
+                               Margin="0,0,0,10" />
+                    <Border Background="{DynamicResource BackgroundBrush}"
+                            BorderBrush="{DynamicResource BorderBrush}"
+                            BorderThickness="1"
+                            CornerRadius="4"
+                            Padding="12"
+                            Margin="0,0,0,12">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock Text="✓"
+                                       FontSize="18"
+                                       Margin="0,0,8,0"
+                                       Foreground="{DynamicResource AccentBrush}" />
+                            <TextBlock Text="Die Daten wurden erfolgreich auf dem Status-Server gespeichert. Private Key und Webhook Secret wurden in dieser App wieder verworfen."
+                                       Foreground="{DynamicResource PrimaryTextBrush}"
+                                       TextWrapping="Wrap" />
+                        </StackPanel>
+                    </Border>
+
+                    <TextBlock Text="Ihre Webhook-Adresse"
+                               FontWeight="SemiBold"
+                               Foreground="{DynamicResource PrimaryTextBrush}"
+                               Margin="0,0,0,4" />
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <TextBox Text="{Binding WebhookUrl, Mode=OneWay}"
+                                 AutomationProperties.Name="GitHubAppWizardWebhookUrl"
+                                 IsReadOnly="True"
+                                 Focusable="True"
+                                 FontFamily="Consolas"
+                                 Padding="8,6"
+                                 BorderBrush="{DynamicResource BorderBrush}" />
+                        <Button Grid.Column="1"
+                                Content="Kopieren"
+                                AutomationProperties.Name="GitHubAppWizardCopyWebhookUrl"
+                                Click="OnCopyWebhookUrlClick"
+                                Padding="12,6"
+                                Margin="8,0,0,0" />
+                    </Grid>
+                    <TextBlock Text="Kopieren Sie diese Adresse und tragen Sie sie jetzt in den Einstellungen Ihrer GitHub App als Webhook-URL ein. Achten Sie darauf, dass bei GitHub dasselbe Webhook Secret eingetragen ist und der Webhook aktiviert ist. Erst danach meldet GitHub neue Ereignisse an den Server."
+                               Foreground="{DynamicResource PrimaryTextBrush}"
+                               TextWrapping="Wrap"
+                               Margin="0,10,0,0" />
+                    <TextBlock Text="Wenn Sie eine bereits eingerichtete Anbindung nur aktualisiert haben, bleibt diese Adresse unverändert gültig. Ist sie bei GitHub schon eingetragen, müssen Sie sie dort nicht erneut eintragen."
+                               Foreground="{DynamicResource SecondaryTextBrush}"
+                               TextWrapping="Wrap"
+                               Margin="0,8,0,0" />
+                    <TextBlock Text="Danach installieren Sie die GitHub App auf den gewünschten Repositories und stellen in den Einstellungen der Softwareschmiede den Beobachtungsmodus auf „GitHub-App“. Bis alles vollständig eingerichtet ist, bleibt zur Sicherheit der bisherige regelmäßige Abruf aktiv."
+                               Foreground="{DynamicResource SecondaryTextBrush}"
+                               TextWrapping="Wrap"
+                               Margin="0,8,0,0" />
+                </StackPanel>
+            </ScrollViewer>
+        </Grid>
+
+        <Grid Grid.Row="2" Margin="0,16,0,0">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+            </Grid.RowDefinitions>
+            <Border Grid.Row="0"
+                    Background="{DynamicResource ErrorBrush}"
+                    CornerRadius="4"
+                    Padding="10,7"
+                    Margin="0,0,0,10"
+                    Visibility="{Binding ErrorMessage, Converter={StaticResource NullOrEmptyToVisibilityConverter}}">
+                <TextBlock Text="{Binding ErrorMessage}"
+                           AutomationProperties.Name="GitHubAppWizardError"
+                           AutomationProperties.HelpText="{Binding ErrorMessage}"
+                           Foreground="White"
+                           TextWrapping="Wrap" />
+            </Border>
+            <StackPanel Grid.Row="1" Orientation="Horizontal" HorizontalAlignment="Right">
+                <Button Content="Abbrechen"
+                        AutomationProperties.Name="GitHubAppWizardCancel"
+                        Command="{Binding CancelCommand}"
+                        Visibility="{Binding IsEditingStep, Converter={StaticResource BoolToVisibilityConverter}}"
+                        Padding="12,6"
+                        Margin="0,0,8,0" />
+                <Button Content="Zurück"
+                        AutomationProperties.Name="GitHubAppWizardBack"
+                        Command="{Binding BackCommand}"
+                        Visibility="{Binding IsInputStep, Converter={StaticResource BoolToVisibilityConverter}}"
+                        Padding="12,6"
+                        Margin="0,0,8,0" />
+                <Button Content="Weiter"
+                        AutomationProperties.Name="GitHubAppWizardNext"
+                        Command="{Binding NextCommand}"
+                        IsEnabled="{Binding CanContinueToInput}"
+                        Visibility="{Binding IsIntroductionStep, Converter={StaticResource BoolToVisibilityConverter}}"
+                        Padding="12,6"
+                        Background="{DynamicResource AccentBrush}"
+                        Foreground="White"
+                        BorderThickness="0" />
+                <Button Content="Auf dem Server speichern"
+                        AutomationProperties.Name="GitHubAppWizardSave"
+                        Command="{Binding SaveCommand}"
+                        IsEnabled="{Binding IsInputEnabled}"
+                        Visibility="{Binding IsInputStep, Converter={StaticResource BoolToVisibilityConverter}}"
+                        Padding="12,6"
+                        Background="{DynamicResource AccentBrush}"
+                        Foreground="White"
+                        BorderThickness="0" />
+                <Button Content="Fertig"
+                        AutomationProperties.Name="GitHubAppWizardFinish"
+                        Command="{Binding FinishCommand}"
+                        Visibility="{Binding IsResultStep, Converter={StaticResource BoolToVisibilityConverter}}"
+                        Padding="12,6"
+                        Background="{DynamicResource AccentBrush}"
+                        Foreground="White"
+                        BorderThickness="0" />
+            </StackPanel>
+        </Grid>
+    </Grid>
+</Window>

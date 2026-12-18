@@ -44,7 +44,7 @@ public sealed class ScmAcpPromptSessionAdapter : IScmPromptSessionAdapter, IDisp
         _isCurrent = isCurrent;
         _time = timeProvider ?? TimeProvider.System;
         _readySinceUtc = _time.GetUtcNow();
-        _access = ScmCliAccessEvaluator.Evaluate(pluginPrefix, ToTerminalSpec(spec), runId, files);
+        _access = ScmCliAccessEvaluator.EvaluateAcp(pluginPrefix, spec, runId, files);
         _cliRecognition = Recognize(pluginPrefix, session.AgentName, session.AgentVersion);
         if (_cliRecognition.State != ScmCliRecognitionState.Supported)
         {
@@ -224,7 +224,7 @@ public sealed class ScmAcpPromptSessionAdapter : IScmPromptSessionAdapter, IDisp
     private async Task SendAccessProbeAsync(CancellationToken ct)
     {
         SetReady(ScmPromptReadyStatus.Busy);
-        await _session.WritePromptAsync(ScmEventExchangeProtocol.BuildAccessProbePrompt(_accessProbe!, _sessionName), ct).ConfigureAwait(false);
+        await _session.WritePromptAsync(ScmEventExchangeProtocol.BuildAccessProbePrompt(_accessProbe!, _sessionName), ct).Handover.WaitAsync(ct).ConfigureAwait(false);
         _accessProbeSends++;
         _accessProbeSentUtc = _time.GetUtcNow();
     }
@@ -262,7 +262,12 @@ public sealed class ScmAcpPromptSessionAdapter : IScmPromptSessionAdapter, IDisp
             if (!IsAlive || EvaluateReadyStatus() != ScmPromptReadyStatus.Ready)
                 throw new InvalidOperationException("CLI ist nicht mehr am bestätigten Eingabeprompt.");
             SetReady(ScmPromptReadyStatus.Busy);
-            await _session.WritePromptAsync(prompt, ct).ConfigureAwait(false);
+            // SCM-Zustellungen sind bewusst an die bestätigte technische Übergabe gekoppelt, nicht
+            // an das protokollseitige Turn-Ende: Langlaufende Agenten-Turns dürfen das sequenzielle
+            // SCM-Polling nicht blockieren. Die vertragsseitige Busy-Ablehnung propagiert als nicht
+            // bestätigte Übergabe; die weitere fachliche Zustellstatus-Differenzierung erfolgt im
+            // Aktivitätsschritt.
+            await _session.WritePromptAsync(prompt, ct).Handover.WaitAsync(ct).ConfigureAwait(false);
         }, ct).ConfigureAwait(false);
     }
 
@@ -324,7 +329,10 @@ public sealed class ScmAcpPromptSessionAdapter : IScmPromptSessionAdapter, IDisp
     {
         if (!ScmCliPromptProfile.TryGet(pluginPrefix, out var profile))
             return new ScmCliRecognition(ScmCliRecognitionState.Unknown, null, null, null);
-        if (string.IsNullOrWhiteSpace(agentName) || !agentName.Contains(profile.BannerAnchor, StringComparison.OrdinalIgnoreCase))
+        var matchesAgent = !string.IsNullOrWhiteSpace(agentName)
+            && (agentName.Contains(profile.BannerAnchor, StringComparison.OrdinalIgnoreCase)
+                || profile.AcpAgentNames.Any(acpAgentName => string.Equals(agentName, acpAgentName, StringComparison.OrdinalIgnoreCase)));
+        if (!matchesAgent)
             return new ScmCliRecognition(ScmCliRecognitionState.Unknown, profile.DisplayName, null, profile.SupportedVersionsText);
         if (!Version.TryParse(agentVersion, out var version))
             return new ScmCliRecognition(ScmCliRecognitionState.Unsupported, profile.DisplayName, null, profile.SupportedVersionsText);
@@ -332,16 +340,6 @@ public sealed class ScmAcpPromptSessionAdapter : IScmPromptSessionAdapter, IDisp
         return new ScmCliRecognition(supported ? ScmCliRecognitionState.Supported : ScmCliRecognitionState.Unsupported,
             profile.DisplayName, version, profile.SupportedVersionsText);
     }
-
-    private static TerminalSessionStartSpec ToTerminalSpec(AcpSessionSpec spec) => new()
-    {
-        FileName = spec.FileName,
-        Arguments = spec.Arguments,
-        WorkingDirectory = spec.WorkingDirectory,
-        EnvironmentVariables = spec.EnvironmentVariables,
-        PluginName = spec.PluginName,
-        OptionalParameters = spec.OptionalParameters,
-    };
 
     /// <inheritdoc/>
     public void Dispose()

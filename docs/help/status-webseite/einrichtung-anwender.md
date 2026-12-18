@@ -59,3 +59,11 @@ beschreibt [Installation & Konfiguration](installation.md) sowie
 - Das Farbschema (hell/dunkel) ist keine Verwaltungseinstellung: Jeder
   Benutzer wählt es selbst auf der Seite **Profil** in der Karte
   **Farbschema**; voreingestellt ist „Automatisch".
+- Die Repository-Issue-Statistiken erfordern keine Einrichtung in der
+  Weboberfläche: Bekannte Repositories erscheinen automatisch im Abschnitt
+  **Repository-Statistiken** der Status-Übersicht; die erste Befüllung
+  startet beim ersten Aufruf der jeweiligen Statistikseite. Die technischen
+  Voraussetzungen auf Seiten des Betreibers (GitHub-Zugang für private
+  Repositories, `RepositoryStatistics`-Optionen) beschreiben
+  [Installation & Konfiguration](installation.md) und
+  [Fehlerbehebung für Betreiber](troubleshooting.md).

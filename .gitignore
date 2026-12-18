@@ -368,6 +368,7 @@ FodyWeavers.xsd
 *.db
 *.db-shm
 *.db-wal
+**/master.key
 
 
 /src/Softwareschmiede/agent-packages/*

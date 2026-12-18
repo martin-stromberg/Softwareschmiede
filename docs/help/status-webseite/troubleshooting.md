@@ -73,6 +73,29 @@ bewusst ohne Migrationspfad oder Fallback.
 **Lösung:** Einträge entfernen; Zugriff über die Cookie-Anmeldung und
 datenbankgestützte Tokens einrichten.
 
+## GitHub-App-Status meldet unvollständige Anbindungen
+
+**Symptom:** `GET /api/admin/github-apps/status` meldet `isComplete=false` bzw.
+einzelne Anbindungen zeigen `hasPrivateKey=false` oder `hasWebhookSecret=false`.
+
+**Ursache:** Die Anbindung wurde noch nicht vollständig erfasst, der SecretStorage
+(`secrets.db`) fehlt/wurde nicht mitgesichert oder der aktuelle Master-Schlüssel
+(`SecretStorage:MasterKey`; im Entwicklungsmodus alternativ `master.key`) passt
+nicht mehr zu den verschlüsselten
+Einträgen. Der Status prüft bewusst die integritätsgesicherte Lesbarkeit statt nur
+die Existenz eines Datenbank-Eintrags.
+
+**Lösung:**
+
+1. Prüfen, ob das konfigurierte `Data:SecretsDirectory` und `secrets.db` vorhanden sind.
+2. Sicherstellen, dass derselbe Master-Schlüssel wie beim Erfassen verwendet wird;
+   bei Betrieb mit Konfigurationsschlüssel auch Umgebungsvariablen wie
+   `SecretStorage__MasterKey` prüfen.
+3. Ist der Master-Schlüssel verloren oder wurden die Geheimnisse nicht mitgesichert,
+   sind sie nicht wiederherstellbar: Die betroffenen Anbindungen über `PUT` mit den
+   originalen Private Keys/Webhook Secrets erneut vollständig erfassen oder über
+   `DELETE` entfernen. Metadaten wie Name und App-ID bleiben davon unberührt.
+
 ## „Formular abgelaufen" häufig bei lang geöffneten Seiten
 
 **Symptom:** POST-Formulare schlagen mit der 400-Seite „Formular abgelaufen"
@@ -193,3 +216,184 @@ dauerhaft gesperrte Dateien). Der Fehlversuch hinterlässt den Marker
 3. Bei Windows-Dienstbetrieb `Update:ServiceName` bzw. bei direktem Start
    `Update:ExecutablePath` korrekt setzen; unter IIS die automatische
    Erkennung wirken lassen.
+
+## „Die Konfiguration 'GitHub:AutoDiscover…' ist ungültig"
+
+**Symptom:** Der Abschnitt „GitHub Repository-Erkennung" auf der Status-Seite
+zeigt eine Fehlerkarte mit einem Konfigurationsfehler; in `status.json`
+steht der Text unter `gitHubDiscovery.error`. Es findet kein GitHub-Aufruf
+der Erkennung statt.
+
+**Ursache:** Mindestens ein `AutoDiscover*`-Wert verletzt die
+Validierungsregeln: unbekannte Affiliation (erlaubt: `owner`,
+`collaborator`, `organization_member` — kommagetrennt), unbekannte
+Sichtbarkeit (erlaubt: `public`, `all`, `private`), unbekanntes Sortierfeld
+(erlaubt: `created`, `updated`, `pushed`, `full_name`), ungültige
+Sortierrichtung (erlaubt: leer, `asc`, `desc`) oder eine negative
+Obergrenze.
+
+**Lösung:**
+
+1. Den im Fehlertext benannten Schlüssel in `appsettings.json` bzw. der
+   Umgebungsvariable (`GitHub__AutoDiscover…`) korrigieren — die erlaubten
+   Werte stehen im Fehlertext.
+2. Server neu starten; die Erkennung läuft beim nächsten Seitenaufruf erneut.
+
+## „Das konfigurierte GitHub-Token ist kein benutzerbezogenes Token"
+
+**Symptom:** Die Erkennung meldet ohne jeglichen GitHub-Aufruf, das Token
+sei nicht benutzerbezogen.
+
+**Ursache:** Das Token trägt das Präfix `ghs_` (GitHub-App-Installations-Token)
+oder `ghr_` (Refresh-Token). Diese Tokenformen unterstützen den Endpunkt
+`/user/repos` nicht — das ist eine GitHub-Plattformgrenze, keine
+Server-Einschränkung.
+
+**Lösung:**
+
+1. Ein benutzerbezogenes PAT hinterlegen (klassisch mit `public_repo` bzw.
+   `repo` für private Repositories, oder fine-grained mit den in
+   [Installation und Konfiguration](installation.md) genannten
+   Berechtigungen).
+2. Alternativ den tokenlosen Betrieb nutzen: `GitHub:Token` entfernen und
+   `GitHub:AutoDiscoverPublicOwner` auf den öffentlichen Owner setzen —
+   dann sind allerdings nur öffentliche Repositories erkennbar.
+
+## „Die automatische Repository-Erkennung benötigt ohne Token einen gültigen … Owner"
+
+**Symptom:** Die Erkennung meldet einen Konfigurationsfehler zum fehlenden
+oder ungültigen öffentlichen Owner.
+
+**Ursache:** `GitHub:AutoDiscover=true` ist gesetzt, aber es existiert kein
+`GitHub:Token`, und `GitHub:AutoDiscoverPublicOwner` ist leer oder verletzt
+die GitHub-Login-Form (nur Buchstaben, Ziffern, Bindestrich; kein führender
+oder finaler Bindestrich; maximal 39 Zeichen). Ebenso scheitert der
+tokenlose Fallback, wenn `AutoDiscoverVisibility` nicht `public` ist —
+der anonyme Endpunkt kann keine privaten Repositories liefern.
+
+**Lösung:**
+
+1. Entweder ein benutzerbezogenes `GitHub:Token` hinterlegen (empfohlen)
+   oder
+2. `GitHub:AutoDiscoverPublicOwner` auf den gewünschten GitHub-Owner setzen
+   und `GitHub:AutoDiscoverVisibility` auf `public` belassen.
+
+## Erkennung schlägt mit 403/429 fehl oder Daten sind dauerhaft veraltet
+
+**Symptom:** Die Fehlerkarte nennt eine Anfragengrenze (Rate-Limit) bzw.
+„Die Erkennungsdaten sind veraltet" mit altem Datenstand; in `status.json`
+sind `usesStaleData` und `error` gesetzt.
+
+**Ursache:** Bei großen Konten erzeugt die Erkennung viele API-Abrufe:
+die paginierten Erkennungsaufrufe plus drei Abrufe (Pull Requests,
+Releases, Issues) je effektiv angezeigtem Repository. Der TTL-/ETag-Cache
+(`GitHub:CacheTtlSeconds`) begrenzt Folgeaufrufe, der erste Lauf kann das
+Kontingent trotzdem aufbrauchen — im tokenlosen Fallback gilt das deutlich
+niedrigere anonyme GitHub-Rate-Limit. Auch ein Token ohne ausreichende
+Berechtigung (z. B. fehlender `repo`-Scope für private Repositories) führt
+zu 403.
+
+**Lösung:**
+
+1. Ein benutzerbezogenes Token mit den passenden Scopes hinterlegen bzw.
+   die Berechtigungen erweitern.
+2. `GitHub:AutoDiscoverMaxRepositories` als Betriebsbegrenzung setzen —
+   die Kappung wird in HTML und `status.json` (`isTruncated`) sichtbar.
+3. Die Affiliation auf `owner` belassen statt
+   `owner,collaborator,organization_member`, wenn Fremd- und
+   Organisations-Repositories nicht benötigt werden.
+
+## Statistik-Synchronisation pausiert dauerhaft wegen Rate-Limits
+
+**Symptom:** Statistikseiten zeigen wiederholt „GitHub hat die Abfrage
+vorübergehend gedrosselt" mit weit in der Zukunft liegendem
+Wiederanlaufzeitpunkt; die `GitHubRepositoryStatisticsSyncStates`-Zeile des
+Repositories steht auf `WaitingForRetry`.
+
+**Ursache:** Anonyme GitHub-Aufrufe haben ein enges Rate-Limit. Große
+Erstscans vieler Repositories (100 Issues je Seite plus Probe- und
+Metadatenaufrufe) erschöpfen es schnell. Der Server hält sich strikt an den
+persistierten Wiederanlaufzeitpunkt (`Retry-After`/`X-RateLimit-Reset` plus
+Sicherheitsabstand) — das ist gewollt und kein Fehler.
+
+**Lösung:**
+
+1. Ein benutzerbezogenes `GitHub:Token` mit passenden Scopes hinterlegen
+   (siehe Abschnitt zur Repository-Erkennung) oder eine GitHub-App-
+   Installation mit `Issues:read` für die betroffenen Repositories — die
+   Credential-Auswahl bevorzugt Installationen vor dem PAT vor anonym.
+2. Keine manuellen Eingriffe in die Sync-Tabelle nötig: Nach Ablauf von
+   `NextRetryUtc` setzt der Worker den Lauf automatisch fort; bereits
+   synchronisierte Seiten bleiben erhalten.
+3. Viele große Repositories gleichzeitig erstbefüllen vermeiden — die
+   Verarbeitung ist bewusst sequenziell und budgetiert, die Erstbefüllung
+   holt Catch-up-Runden automatisch nach.
+
+## Statistik endet mit Authentifizierungs- oder Nicht-gefunden-Fehler
+
+**Symptom:** Die Statistikseite eines Repositories meldet eine endgültig
+fehlgeschlagene Aktualisierung; `LastError` kategorisiert den Fehler als
+Authentifizierung bzw. „nicht gefunden".
+
+**Ursache:** Terminal-Fehler dieser Art werden bewusst nicht automatisch
+wiederholt. Typische Gründe: privates Repository ohne ausreichende
+Credential; Installationstoken ohne `Issues:read` (die implizite
+`Metadata:read`-Berechtigung reicht nur für die Metadaten — der Server
+erkennt das an der Issues-Probe und wählt dann den nächsten Kandidaten,
+findet aber keinen besseren); entzogene Berechtigungen; auf GitHub gelöschtes
+oder transferiertes Repository.
+
+**Lösung:**
+
+1. Zugang bereitstellen: GitHub-App-Installation mit `Issues:read` auf dem
+   Repository oder PAT mit `repo` (klassisch) bzw. read-only `Issues`
+   (fine-grained) in `GitHub:Token`.
+2. Danach auf der Statistikseite **Jetzt aktualisieren** auslösen — der
+   manuelle Auslöser startet einen neuen Scan mit erneuter Credential-Wahl.
+3. Ist das Repository bei GitHub endgültig entfernt, ist der Fehlerzustand
+   die korrekte kontrollierte Darstellung; der letzte Datenstand bleibt
+   historisch einsehbar („einmal bekannt, immer bekannt").
+
+## Statistik wird trotz Seitenaufruf nie synchronisiert
+
+**Symptom:** Die Statistikseite zeigt dauerhaft „wartet auf Start" bzw. den
+eingereihten Zustand, ohne dass je ein Scan beginnt.
+
+**Ursache:** Der Hintergrund-Worker ist deaktiviert
+(`RepositoryStatistics:SyncWorkerEnabled=false` — eine primär für Tests
+gedachte Abschaltung) oder der Serverprozess wurde zwischen Einreihung und
+Aufnahme beendet; nach einem Neustart nimmt das Worker-Polling wartende
+Läufe automatisch wieder auf.
+
+**Lösung:**
+
+1. `RepositoryStatistics:SyncWorkerEnabled` in der `appsettings.json` prüfen
+   und auf `true` belassen (Default).
+2. Server-Protokoll auf Fehler des
+   `RepositoryStatisticsSyncBackgroundService` prüfen.
+3. Server neu starten — eingereihte Läufe (`Queued`) werden über das Polling
+   wieder aufgenommen, keine Daten gehen verloren.
+
+## Neue Repositories erscheinen nicht im Abschnitt „Repository-Statistiken"
+
+**Symptom:** Ein per Konfiguration, Installation oder Webhook erkennbares
+Repository fehlt im Katalogabschnitt der Status-Übersicht und besitzt keinen
+Statistik-Link.
+
+**Ursache:** Der Katalog wird aus sechs Erkennungsquellen kumulativ befüllt.
+Konfigurationseinträge werden einmalig numerisch aufgelöst — schlägt diese
+Auflösung fehl (unbekanntes Repository, fehlende Berechtigung, Rate-Limit),
+entsteht vorerst kein Katalogeintrag; negative Ergebnisse werden 15 Minuten
+gecacht. Der Backfill-/Scan-Dienst
+(`RepositoryCatalogBackgroundService`) kann per
+`RepositoryStatistics:CatalogHostedServiceEnabled=false` abgeschaltet sein.
+
+**Lösung:**
+
+1. Schreibweise und Erreichbarkeit des Repositories prüfen; bei privaten
+   Repositories Zugang wie oben bereitstellen.
+2. `RepositoryStatistics:CatalogHostedServiceEnabled` auf `true` belassen.
+3. Bis zu 15 Minuten abwarten (Cache negativer Auflösungen bzw. Scan-Intervall)
+   und die Übersicht neu laden; alternativ die numerische Statistik-Route
+   direkt aufrufen — vor der 404-Entscheidung frischt der Endpunkt den
+   Katalog gezielt auf.

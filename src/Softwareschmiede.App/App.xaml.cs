@@ -17,10 +17,13 @@ using Softwareschmiede.Domain.Interfaces;
 using Softwareschmiede.Domain.Options;
 using Softwareschmiede.Infrastructure.Acp;
 using Softwareschmiede.Infrastructure.Data;
+using Softwareschmiede.Infrastructure.Orchestration;
+using Softwareschmiede.Infrastructure.Orchestration.Mcp;
 using Softwareschmiede.Infrastructure.Plugins;
 using Softwareschmiede.Infrastructure.Services;
 using Softwareschmiede.Infrastructure.Services.Updates;
 using Softwareschmiede.Infrastructure.Terminal;
+using Softwareschmiede.Infrastructure.Testing;
 
 namespace Softwareschmiede.App;
 
@@ -43,14 +46,7 @@ public sealed partial class App : System.Windows.Application
         var logDirectory = Path.Combine(AppContext.BaseDirectory, "logs");
         Directory.CreateDirectory(logDirectory);
 
-        Log.Logger = new LoggerConfiguration()
-            .MinimumLevel.Information()
-            .WriteTo.Console()
-            .WriteTo.File(
-                Path.Combine(logDirectory, "softwareschmiede-.log"),
-                rollingInterval: RollingInterval.Day,
-                retainedFileCountLimit: 14)
-            .CreateLogger();
+        Log.Logger = AppLoggingConfiguration.CreateLoggerConfiguration(logDirectory).CreateLogger();
 
         DispatcherUnhandledException += OnDispatcherUnhandledException;
         AppDomain.CurrentDomain.UnhandledException += OnAppDomainUnhandledException;
@@ -74,6 +70,17 @@ public sealed partial class App : System.Windows.Application
 
     private async System.Threading.Tasks.Task StartupAsync(StartupEventArgs e)
     {
+        // Ausstehende Datenbankkopie als allererster Schritt — zwingend vor dem Host-Aufbau,
+        // also bevor irgendein DbContext oder eine SQLite-Verbindung dieses Prozesses existieren
+        // kann. Das Ergebnis wird lokal vorgehalten und nach der MainWindow-Anzeige ausgewertet.
+        var bootstrapConfigurationFilePath = DatabasePathConfigurationStore.ResolveFilePath();
+        var bootstrapConfiguration = DatabasePathConfigurationStore.Load(bootstrapConfigurationFilePath);
+        var pendingCopyResult = await PendingDatabaseCopyProcessor.ProcessPendingCopyAsync(
+            bootstrapConfiguration,
+            bootstrapConfigurationFilePath,
+            (message, exception) => Log.Logger.Error(exception, "{Detail}", message),
+            message => Log.Logger.Information("{Detail}", message));
+
         _host = Host.CreateDefaultBuilder()
             .UseSerilog()
             .ConfigureServices(ConfigureServices)
@@ -99,6 +106,13 @@ public sealed partial class App : System.Windows.Application
 
             var promptTemplatesService = scope.ServiceProvider.GetRequiredService<PromptTemplateService>();
             await promptTemplatesService.EnsureInitialPromptTemplatesAsync();
+
+            // Idempotenter Backfill der kanonischen Repository-Schlüssel samt Konfliktmarkierung
+            // bewusst NACH MigrateAsync: Die Spalten existieren erst nach der Schema-Migration.
+            // Der Backfill ist nie zerstörerisch — Altbestände mit Mehrfachzuordnungen werden
+            // sichtbar markiert statt die Migration scheitern zu lassen.
+            var uniquenessService = scope.ServiceProvider.GetRequiredService<RepositoryUniquenessService>();
+            await uniquenessService.EnsureCanonicalAddressesAsync();
         }
 
         // Re-Arm persistierter zeitgesteuerter Prompts bewusst NACH MigrateAsync: Bei einem Update,
@@ -115,6 +129,20 @@ public sealed partial class App : System.Windows.Application
 
         _host.Services.GetRequiredService<ScmEventStartupGate>().Ready();
 
+        // Wiederherstellung zuvor aktiver Orchestrierungs-Sessions nach dem Anwendungsneustart
+        // (nur wirksam bei intern aktivierter smarter Orchestrierung): vorherige Sessions werden
+        // geladen und erhalten den Neustart als Initialprompt; unverarbeitete Ereignisse gehen
+        // nicht verloren, weil der durable projektbezogene Speicher führend ist.
+        try
+        {
+            var orchestrationSessions = _host.Services.GetRequiredService<ProjectOrchestrationSessionManager>();
+            await orchestrationSessions.RestoreSessionsAsync();
+        }
+        catch (Exception ex)
+        {
+            Log.Logger.Error(ex, "Orchestrierungs-Sessions konnten nicht wiederhergestellt werden. Die Anwendung läuft ohne deren Wiederherstellung weiter.");
+        }
+
         // Auto-Shutdown-Orchestrator frühzeitig aktivieren, damit die Event-Abonnements
         // (RunningCountChanged, LaufdatenChanged) bereits vor dem ersten UI-Schalter stehen.
         _host.Services.GetRequiredService<IAutoShutdownOrchestrator>();
@@ -129,11 +157,45 @@ public sealed partial class App : System.Windows.Application
             // schon bei einer sofortigen Start-Updateprüfung einen Owner haben.
             System.Windows.Application.Current.MainWindow = mainWindow;
             mainWindow.Show();
+
+            if (pendingCopyResult.Outcome == PendingDatabaseCopyOutcome.Rollback)
+            {
+                MessageBox.Show(
+                    mainWindow,
+                    BuildDatabaseCopyFailureUserMessage(pendingCopyResult),
+                    "Datenbankübernahme fehlgeschlagen",
+                    MessageBoxButton.OK,
+                    MessageBoxImage.Error);
+            }
         }
         catch (Exception ex)
         {
             Log.Logger.Error(ex, "MainWindow konnte nicht angezeigt werden.");
         }
+    }
+
+    /// <summary>
+    /// Erzeugt die Benutzermeldung für eine fehlgeschlagene Datenbankübernahme. Die technische
+    /// Fehlerursache (PID, temporäre Kopierpfade, SQLite-/IO-Ausnahmen) ist bereits im Protokoll
+    /// enthalten und wird bewusst nicht ungefiltert in der Oberfläche angezeigt.
+    /// </summary>
+    private static string BuildDatabaseCopyFailureUserMessage(PendingDatabaseCopyResult result)
+    {
+        var reason = result.Reason ?? string.Empty;
+        var actionText = reason.Contains("vorherige Instanz", StringComparison.OrdinalIgnoreCase)
+            ? "Das vorherige Programmfenster konnte nicht rechtzeitig beendet werden. Bitte schließen Sie alle Softwareschmiede-Fenster und starten Sie die Anwendung erneut."
+            : reason.Contains("Zieldatei", StringComparison.OrdinalIgnoreCase)
+                ? "Am gewählten Speicherort ist inzwischen bereits eine Datenbank vorhanden. Bitte prüfen Sie den Speicherort und wiederholen Sie den Wechsel in den Einstellungen, falls er gewünscht ist."
+                : "Die Datenbank konnte nicht vollständig übertragen werden. Bitte schließen Sie alle Softwareschmiede-Fenster und starten Sie die Anwendung erneut. Bleibt der Fehler bestehen, wählen Sie in den Einstellungen einen anderen Speicherort.";
+
+        var rollbackSaveHint = result.RollbackSaveFailed
+            ? "\n\nZusätzlich konnte die Wiederherstellung nicht gespeichert werden. Die Anwendung versucht den Ausgleich beim nächsten Start erneut."
+            : string.Empty;
+
+        return "Die Übernahme der bisherigen Datenbank in den neuen Speicherort ist fehlgeschlagen. Die bisherige Konfiguration wurde beibehalten; die Anwendung arbeitet mit dem bisherigen Datenbestand.\n\n"
+            + actionText
+            + "\n\nTechnische Details wurden in das Protokoll geschrieben."
+            + rollbackSaveHint;
     }
 
     private static void OnDispatcherUnhandledException(object sender, System.Windows.Threading.DispatcherUnhandledExceptionEventArgs e)
@@ -154,13 +216,36 @@ public sealed partial class App : System.Windows.Application
     }
 
     /// <inheritdoc/>
-    protected override async void OnExit(ExitEventArgs e)
+    protected override void OnExit(ExitEventArgs e)
     {
         if (_host is not null)
         {
             try
             {
-                await _host.StopAsync(TimeSpan.FromSeconds(10));
+                // Eine laufende Devin-Aktivierungsprobe wird kontrolliert abgebrochen, bevor der
+                // Host endet: Ihr nativer Probe-Agentenprozess darf die Anwendung nicht als
+                // unkontrollierte Waise überleben. Die Ausführung erfolgt synchron und hart begrenzt
+                // über den Threadpool statt als async-void-Fortsetzung, die beim Herunterfahren des
+                // Dispatchers verloren gehen könnte; im Orchestrierungs-Testmodus ist die produktive
+                // Probe nicht registriert und der Schritt entfällt.
+                var activationProbe = _host.Services.GetService<DevinOrchestrationActivationProbe>();
+                if (activationProbe is not null)
+                {
+                    ApplicationShutdownCoordinator.RunStepSynchronously(
+                        () => activationProbe.CancelActiveProbeAndWaitAsync(TimeSpan.FromSeconds(10)),
+                        TimeSpan.FromSeconds(12));
+                }
+            }
+            catch (Exception ex)
+            {
+                Log.Logger.Error(ex, "Die Devin-Aktivierungsprobe konnte beim Anwendungsende nicht kontrolliert abgebrochen werden.");
+            }
+
+            try
+            {
+                ApplicationShutdownCoordinator.RunStepSynchronously(
+                    () => _host.StopAsync(TimeSpan.FromSeconds(10)),
+                    TimeSpan.FromSeconds(12));
             }
             catch (Exception ex)
             {
@@ -179,9 +264,22 @@ public sealed partial class App : System.Windows.Application
     private static void ConfigureServices(HostBuilderContext context, IServiceCollection services)
     {
         var testDatabasePath = Environment.GetEnvironmentVariable(UpdateE2ETestConfiguration.TestDatabaseEnvironmentVariable);
+        // Die Bootstrap-Konfiguration ist an dieser Stelle garantiert final: Die Abarbeitung einer
+        // ausstehenden Kopie (inkl. etwaigem Rollback) ist vor dem Host-Aufbau bereits abgeschlossen.
+        var bootstrapConfiguration = DatabasePathConfigurationStore.Load();
         var dbPath = DatabasePathResolver.ResolvePath(
             AppContext.BaseDirectory,
-            testDatabasePath);
+            testDatabasePath,
+            bootstrapConfiguration);
+        Log.Logger.Information(
+            "Datenbankpfad aufgelöst (Modus: {Modus}): {Datenbankpfad}",
+            bootstrapConfiguration.Mode,
+            dbPath);
+
+        // Prozessrealität festhalten: Dieser Pfad ist für die gesamte Prozesslaufzeit an den
+        // DbContext gebunden — auch dann, wenn die persistierte Konfiguration bereits einen
+        // noch nicht wirksamen neuen Zielpfad enthält (Wechsel gespeichert, Neustart abgelehnt).
+        ActiveDatabasePath.Set(dbPath);
 
         // Die kontrollierte Update-E2E-Umgebung aktiviert sich ausschließlich, wenn beide
         // Test-Umgebungsvariablen gesetzt sind und die referenzierte Konfiguration valide ist.
@@ -215,7 +313,20 @@ public sealed partial class App : System.Windows.Application
         services.AddScoped<TodoService>();
         services.AddScoped<WorkItemService>();
         services.AddScoped<IActiveWorkItemsService>(sp => sp.GetRequiredService<WorkItemService>());
+        services.AddSingleton<IWorkItemActivityRecorder, WorkItemActivityRecorder>();
+        services.AddScoped<RepositoryCanonicalizer>();
+        services.AddScoped<RepositoryUniquenessService>();
         services.AddScoped<ProjectService>();
+        services.AddScoped<OrchestrationPromptService>();
+        services.AddScoped<ProjectOrchestrationService>();
+        services.AddScoped<ProjectOrchestrationEventStore>();
+        services.AddScoped<ProjectOrchestrationAuditService>();
+        services.AddScoped<ProjectOrchestrationInsightService>();
+        services.AddScoped<ProjectOrchestrationUserPromptService>();
+        services.AddScoped<OrchestrationMcpToolService>();
+        services.AddScoped<IOrchestrationExecutionGateway, OrchestrationExecutionGateway>();
+        services.AddSingleton<OrchestrationMcpServer>();
+        services.AddSingleton<IOrchestrationMcpServer>(sp => sp.GetRequiredService<OrchestrationMcpServer>());
         services.AddScoped<LogService>();
         services.AddScoped<RepositoryStartScriptService>();
         services.AddScoped<RepositoryInitializationService>();
@@ -239,6 +350,7 @@ public sealed partial class App : System.Windows.Application
         services.AddSingleton<ScmStartSlotReservationPool>();
         services.AddScoped<ScmEventExecutionLimitService>();
         services.AddScoped<ScmEventTaskResolver>();
+        services.AddScoped<ScmWorkOrderEventIngestionService>();
         services.AddScoped<ScmIssuePreparationService>();
         services.AddScoped<ScmBackmergeService>();
         services.AddSingleton<ScmEventMonitoringService>();
@@ -286,7 +398,7 @@ public sealed partial class App : System.Windows.Application
         services.AddSingleton<IUpdateService, UpdateService>();
 
         // Infrastructure Services
-        if (!string.IsNullOrEmpty(Environment.GetEnvironmentVariable(TerminalSessionService.TestDatabasePathVariable)))
+        if (TestModeDetector.IsTestMode())
         {
             services.AddSingleton<IProcessStarter>(sp => new RecordingProcessStarter(
                 sp.GetRequiredService<ILogger<RecordingProcessStarter>>(),
@@ -333,6 +445,70 @@ public sealed partial class App : System.Windows.Application
         services.AddSingleton<IRemoteStatusRelayClient>(sp => sp.GetRequiredService<RemoteStatusRelayClient>());
         services.AddSingleton<RemoteStatusRelayService>();
         services.AddHostedService(sp => sp.GetRequiredService<RemoteStatusRelayService>());
+        // GitHub-App-Einrichtung: dünner Admin-API-Client plus Fachdienst, der die
+        // gespeicherte Remote-Status-Verbindung inklusive Relay-Token auflöst.
+        services.AddSingleton<GitHubAppAdminClient>();
+        services.AddScoped<IGitHubAppAdminService, GitHubAppAdminService>();
+        // Beobachtungsmodus: entscheidend pro Überwachungszyklus, ob der Inbox-/Pull-Abruf
+        // für GitHub durch den bestätigt eingerichteten GitHub-App-Weg ersetzt ist.
+        services.AddScoped<ScmObservationModeService>();
+        // SCM-Arbeitsaufträge: relay-token-authentifizierter Pull-Client und ergänzender
+        // Hintergrunddienst in denselben generischen Ereigniskern (keine Parallelpipeline).
+        services.AddSingleton<ScmWorkOrderPullClient>();
+        services.AddSingleton<ScmWorkOrderPullService>();
+        services.AddHostedService(sp => sp.GetRequiredService<ScmWorkOrderPullService>());
+        // Smarte Orchestrierung und globaler Verarbeitungsmodus: projektverankerte langlebige
+        // Orchestrierungs-Sessions, smarte Ingestion, zentrale Modussteuerung, Zertifizierungsgate
+        // und sichtbarer offener Laufzeitfehler ohne klassischen Fallback.
+        services.AddScoped<SmartOrchestrationIngestionService>();
+        services.AddScoped<ScmProcessingModeService>();
+        // Prozessweite Serialisierung aller smarten Modus-/Pluginwechsel: Der scoped Modusdienst
+        // teilt sich dieselbe Singleton-Sperre, damit auch Saves aus verschiedenen Scopes die
+        // mehrstufige Pluginwechsel-Zustandsmaschine niemals gleichzeitig steuern.
+        services.AddSingleton<ScmProcessingModeTransitionLock>();
+        services.AddSingleton<SmartOrchestrationRuntimeStatus>();
+        // Backend-Auswahl zur Laufzeit: produktiv sind Copilot und Devin als benannte
+        // Singleton-Backends registriert; die auswahlauflösende Factory liest die persistierte
+        // Plugin-ID je Sessionstart erneut und lehnt unbekannte IDs fail-closed ab. Ausschließlich
+        // im explizit instrumentierten E2E-Testmodus ersetzt die Aufzeichnungs-Factory die
+        // externen Agentenprozesse (mit angefordertem Plugin-Kontext) und der steuerbare
+        // Aufzeichnungs-Zertifizierungsdienst die reale Probe — niemals produktiv.
+        var orchestrationRecordingPath = Environment.GetEnvironmentVariable("SOFTWARESCHMIEDE_TEST_ORCHESTRATION_LOG");
+        var orchestrationTestMode = TestModeDetector.IsTestMode() && !string.IsNullOrWhiteSpace(orchestrationRecordingPath);
+        if (orchestrationTestMode)
+        {
+            services.AddSingleton<IOrchestrationPluginCertificationService>(
+                new RecordingOrchestrationPluginCertificationService(
+                    orchestrationRecordingPath!,
+                    Environment.GetEnvironmentVariable("SOFTWARESCHMIEDE_TEST_ORCHESTRATION_CONTROL")));
+            services.AddSingleton<IOrchestrationAgentBackendFactory>(sp =>
+                new RecordingOrchestrationAgentBackendFactory(
+                    sp.GetRequiredService<IServiceScopeFactory>(),
+                    orchestrationRecordingPath!,
+                    Environment.GetEnvironmentVariable("SOFTWARESCHMIEDE_TEST_ORCHESTRATION_CONTROL")));
+        }
+        else
+        {
+            // Dieselbe produktive CredentialStore-gestützte Executable-Auflösung wie das Devin-Backend:
+            // erst danach darf der Zertifizierungsdienst die deduplizierte Probe verwenden.
+            services.AddSingleton(sp => new DevinOrchestrationActivationProbe(sp.GetService<ICredentialStore>()));
+            services.AddSingleton<IOrchestrationPluginCertificationService, OrchestrationPluginCertificationService>();
+            services.AddSingleton<IOrchestrationAgentBackend>(sp =>
+                new CopilotOrchestrationAgentBackend(
+                    sp.GetRequiredService<IOrchestrationMcpServer>(),
+                    sp.GetRequiredService<ILogger<CopilotOrchestrationAgentBackend>>()));
+            services.AddSingleton<IOrchestrationAgentBackend>(sp =>
+                new DevinOrchestrationAgentBackend(
+                    sp.GetRequiredService<IOrchestrationMcpServer>(),
+                    sp.GetRequiredService<ILogger<DevinOrchestrationAgentBackend>>(),
+                    credentialStore: sp.GetService<ICredentialStore>()));
+            services.AddSingleton<IOrchestrationAgentBackendFactory, OrchestrationAgentBackendFactory>();
+        }
+        services.AddSingleton<ProjectOrchestrationSessionManager>();
+        services.AddSingleton<OrchestrationRetentionService>();
+        services.AddHostedService(sp => sp.GetRequiredService<OrchestrationRetentionService>());
+        services.AddSingleton<ScmSmartWorkOrderPullService>();
+        services.AddHostedService(sp => sp.GetRequiredService<ScmSmartWorkOrderPullService>());
         // Ereignisgesteuerter Auslöser der SCM-Startprüfung (freiwerdende Plätze, Pausen).
         services.AddSingleton<ScmStartCheckTrigger>();
         services.AddSingleton<ScmStartCheckService>();
@@ -365,6 +541,9 @@ public sealed partial class App : System.Windows.Application
         services.AddSingleton<ICliAcpTranscriptExportService, CliAcpTranscriptExportService>();
         services.AddSingleton<IUpdateProgressDialogService, WpfUpdateProgressDialogService>();
         services.AddSingleton<IApplicationShutdownService, WpfApplicationShutdownService>();
+        services.AddSingleton<IDatabasePathConfigurationService, DatabasePathConfigurationService>();
+        services.AddSingleton<IDatabasePathSwitchService, DatabasePathSwitchService>();
+        services.AddSingleton<IApplicationRestartService, WpfApplicationRestartService>();
         services.AddSingleton<PluginSelectionDialogService>();
         services.AddSingleton(sp =>
             new HttpClient());
@@ -419,6 +598,7 @@ public sealed partial class App : System.Windows.Application
         services.AddTransient<OpenTodosDialogViewModel>();
         services.AddTransient<PauseWorkItemDialogViewModel>();
         services.AddTransient<ConsoleTestViewModel>();
+        services.AddTransient<GitHubAppSetupWizardViewModel>();
 
         var scmTestConfiguration = ScmE2ETestConfiguration.LoadFromEnvironment(testDatabasePath);
         if (scmTestConfiguration is not null)

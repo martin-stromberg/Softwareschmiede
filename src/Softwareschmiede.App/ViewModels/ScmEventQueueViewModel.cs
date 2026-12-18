@@ -48,9 +48,10 @@ public sealed class ScmEventQueueViewModel : ViewModelBase, IDisposable
         {
             using var scope = _scopes.CreateScope();
             var monitoringEnabled = await scope.ServiceProvider.GetRequiredService<AppSettingService>().GetScmMonitoringEnabledAsync(ct);
-            // Die Backoff-Rücksetzung gilt für Ereignis- wie Backmerge-Checkpoints gleichermaßen.
-            await scope.ServiceProvider.GetRequiredService<SoftwareschmiedeDbContext>().ScmObservationCheckpoints
-                .ExecuteUpdateAsync(x => x.SetProperty(p => p.NextAttemptUtc, (long?)null), ct);
+            // Die Backoff-Rücksetzung gilt für Ereignis- wie wiederholbare Backmerge-Checkpoints,
+            // aber nicht für terminale Backmerge-Bewertungsentscheidungen.
+            await ScmObservationCheckpointRetryReset.ResetAsync(
+                scope.ServiceProvider.GetRequiredService<SoftwareschmiedeDbContext>(), ct);
             if (!monitoringEnabled)
             {
                 Message = "Die SCM-Ereignisüberwachung ist deaktiviert. Aktivierung unter Einstellungen → Automatisierung → Aufgaben ausführen.";

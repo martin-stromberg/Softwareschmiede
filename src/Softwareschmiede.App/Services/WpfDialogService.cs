@@ -2,6 +2,7 @@ using System.Windows;
 using Microsoft.Win32;
 using Softwareschmiede.App.ViewModels;
 using Softwareschmiede.App.Views;
+using Softwareschmiede.Domain.Enums;
 using Softwareschmiede.Domain.ValueObjects;
 
 namespace Softwareschmiede.App.Services;
@@ -24,6 +25,21 @@ public sealed class WpfDialogService : IDialogService
             title,
             MessageBoxButton.YesNo,
             MessageBoxImage.Warning) == MessageBoxResult.Yes;
+
+    /// <inheritdoc/>
+    public DatabaseCopyDecision ShowDatabaseCopyDecisionDialog(string message, string title)
+        => System.Windows.Application.Current.Dispatcher.Invoke(() =>
+        {
+            var viewModel = new DatabaseCopyDecisionDialogViewModel(message);
+            var dialog = new DatabaseCopyDecisionDialog(viewModel)
+            {
+                Title = title,
+                Owner = System.Windows.Application.Current.MainWindow
+            };
+            dialog.ShowDialog();
+            // Fenster-Schließen ohne Schaltfläche entspricht Abbrechen (Initialwert des ViewModels).
+            return viewModel.Decision;
+        });
 
     /// <inheritdoc/>
     public bool RepositoryAssignDialog(RepositoryAssignViewModel viewModel)
@@ -209,6 +225,23 @@ public sealed class WpfDialogService : IDialogService
                 Owner = System.Windows.Application.Current.MainWindow
             };
             dialog.Show();
+        }).Task;
+    }
+
+    /// <inheritdoc/>
+    public Task<bool> ShowGitHubAppSetupWizardAsync(
+        GitHubAppSetupWizardViewModel viewModel,
+        CancellationToken ct = default)
+    {
+        ct.ThrowIfCancellationRequested();
+        return System.Windows.Application.Current.Dispatcher.InvokeAsync(() =>
+        {
+            ct.ThrowIfCancellationRequested();
+            var dialog = new GitHubAppSetupWizardDialog(viewModel)
+            {
+                Owner = System.Windows.Application.Current.MainWindow
+            };
+            return dialog.ShowDialog() == true;
         }).Task;
     }
 

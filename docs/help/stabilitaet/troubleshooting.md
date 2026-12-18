@@ -8,10 +8,33 @@
 
 **Lösung:**
 1. Öffne das Verzeichnis `logs` im Installationsverzeichnis der Anwendung (`AppContext.BaseDirectory\logs`).
-2. Öffne die aktuelle Datei `softwareschmiede-YYYYMMDD.log` (täglich rollierend, 14 Tage Aufbewahrung).
+2. Öffne die aktuelle Datei `softwareschmiede-YYYYMMDD.log`. Die Dateien rollieren täglich; erreicht eine einzelne Datei das Größenlimit von 100 MiB, wird zusätzlich innerhalb desselben Tages in eine sequenznummerierte Folgedatei rolliert (`softwareschmiede-YYYYMMDD_001.log`, `_002` usw.) — das Logging läuft dabei ohne Unterbrechung weiter. Suche daher immer nach dem Muster `softwareschmiede-*.log` und beginne mit der zuletzt geänderten Datei.
 3. Suche nach `[ERR]`- oder `[WRN]`-Einträgen nahe dem Zeitpunkt des beobachteten Problems.
 
+> **Hinweis zur Aufbewahrung:** Es werden höchstens 14 Logdateien aufbewahrt — die Zählung umfasst die aktuelle Datei und alle sequenznummerierten Folgedateien einzeln. Damit ist die Belegung hart auf ungefähr 1,4 GiB (14 × 100 MiB) zuzüglich geringfügiger Überlänge des jeweils letzten vollständig geschriebenen Eintrags begrenzt. Es gibt **keine feste Kalendertage-Garantie**: Bei hoher Loglast mit mehreren Größenrollierungen pro Tag können alle 14 Dateien an ein bis zwei Tagen entstehen — der kalenderzeitliche Rückblick kann dann deutlich kürzer als 14 Tage ausfallen.
+
 > **Hinweis:** Da viele Fehler nur geloggt, aber nicht dem Anwender angezeigt werden, ist die Logdatei die primäre Diagnosequelle für „stille" Fehler.
+
+---
+
+## Im Log fehlen die detaillierten EF-Core-SQL-Meldungen (`Executed DbCommand`)
+
+**Symptom:** Für die Diagnose eines Datenbankproblems werden die detaillierten SQL-Command-Texte von EF Core benötigt, im Log erscheinen aber keine `Executed DbCommand`-Einträge auf Informationsebene.
+
+**Ursache:** Das ist das standardmäßige, beabsichtigte Verhalten: Die Kategorie `Microsoft.EntityFrameworkCore.Database.Command` ist wegen ihres sehr hohen Meldungsaufkommens auf `Warning` begrenzt. Warnungen und Fehler dieser Kategorie sowie alle übrigen Anwendungsmeldungen erscheinen weiterhin vollständig im Log.
+
+**Lösung (temporäre Aktivierung für einen Diagnoselauf):**
+1. Anwendung beenden.
+2. Die Umgebungsvariable `SOFTWARESCHMIEDE_EF_CORE_COMMAND_LOGGING` auf exakt den Wert `1` setzen — im selben Prozesskontext, aus dem die Anwendung gestartet wird, z. B. in einer Eingabeaufforderung:
+   ```
+   set SOFTWARESCHMIEDE_EF_CORE_COMMAND_LOGGING=1
+   "<Pfad>\Softwareschmiede.App.exe"
+   ```
+   (PowerShell: `$env:SOFTWARESCHMIEDE_EF_CORE_COMMAND_LOGGING = '1'`)
+3. Die detaillierten `Executed DbCommand`-Meldungen erscheinen nun bis zum Prozessende in der rollierenden Logdatei.
+4. Zum Deaktivieren die Variable wieder entfernen (`set SOFTWARESCHMIEDE_EF_CORE_COMMAND_LOGGING=` bzw. `Remove-Item Env:SOFTWARESCHMIEDE_EF_CORE_COMMAND_LOGGING`) und die Anwendung erneut starten.
+
+> **Hinweis:** Nur exakt der Wert `1` aktiviert die Diagnose — nicht gesetzt, leer oder jeder andere Wert (z. B. `0`, `true`) bedeutet deaktiviert. Es gibt keine dauerhafte Konfigurationsdatei und keine UI-Einstellung; die Variable wird bei jedem Anwendungsstart erneut ausgewertet. Beachte, dass die aktivierte Command-Protokollierung das Logvolumen deutlich erhöht und damit Größenrollierung und Retention schneller durchlaufen werden.
 
 ---
 

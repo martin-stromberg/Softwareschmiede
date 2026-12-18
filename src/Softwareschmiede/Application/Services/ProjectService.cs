@@ -22,13 +22,18 @@ public sealed class ProjectService
     private readonly SoftwareschmiedeDbContext _db;
     private readonly ILogger<ProjectService> _logger;
     private readonly IPluginManager _pluginManager;
+    private readonly RepositoryUniquenessService _uniqueness;
 
     /// <inheritdoc cref="ProjectService"/>
-    public ProjectService(SoftwareschmiedeDbContext db, ILogger<ProjectService> logger, IPluginManager? pluginManager = null)
+    public ProjectService(SoftwareschmiedeDbContext db, ILogger<ProjectService> logger, IPluginManager? pluginManager = null, RepositoryUniquenessService? uniqueness = null)
     {
         _db = db;
         _logger = logger;
         _pluginManager = pluginManager ?? NullPluginManager.Instance;
+        _uniqueness = uniqueness ?? new RepositoryUniquenessService(
+            db,
+            new RepositoryCanonicalizer(_pluginManager, null),
+            Microsoft.Extensions.Logging.Abstractions.NullLogger<RepositoryUniquenessService>.Instance);
     }
 
     /// <summary>Gibt alle Projekte zurück.</summary>
@@ -179,6 +184,10 @@ public sealed class ProjectService
         var project = await _db.Projects.FindAsync([projectId], ct)
             ?? throw new InvalidOperationException($"Projekt {projectId} nicht gefunden.");
 
+        // Eindeutigkeit über die kanonisierte Adresse: auch archivierte Projekte und
+        // konfliktmarkierte Altbestände sperren die Adresse; die Ablehnung ist verständlich.
+        var canonicalAddress = await _uniqueness.EnsureAssignableAsync(normalizedPluginType, repositoryUrl, repositoryName, ct);
+
         var repository = new GitRepository
         {
             Id = Guid.NewGuid(),
@@ -186,7 +195,8 @@ public sealed class ProjectService
             PluginType = normalizedPluginType,
             RepositoryUrl = repositoryUrl,
             RepositoryName = repositoryName,
-            Active = true
+            Active = true,
+            CanonicalAddress = canonicalAddress
         };
 
         _db.GitRepositories.Add(repository);
@@ -225,18 +235,24 @@ public sealed class ProjectService
     {
         _logger.LogInformation("Unzugeordnete Repositories aus allen SCM-Plugins laden.");
 
-        var assignedUrls = await _db.GitRepositories
-            .AsNoTracking()
-            .Select(r => r.RepositoryUrl)
-            .ToHashSetAsync(StringComparer.OrdinalIgnoreCase, ct);
+        // Der Importfilter vergleicht kanonisch statt roh: Bereits zugeordnete Adressen werden
+        // auch in abweichender Schreibweise (HTTPS/SSH/owner-name/.git/Großbuchstaben) nicht
+        // erneut zur Zuordnung angeboten.
+        var assignedKeys = (await _db.GitRepositories
+                .AsNoTracking()
+                .Select(r => new { r.PluginType, r.RepositoryUrl, r.CanonicalAddress })
+                .ToListAsync(ct))
+            .Select(r => r.CanonicalAddress ?? SafeCanonicalize(r.PluginType, r.RepositoryUrl))
+            .Where(k => k is not null)
+            .ToHashSet(StringComparer.Ordinal)!;
 
-        var allRepositories = new List<AvailableRepository>();
+        var allRepositories = new List<(AvailableRepository Repository, string PluginPrefix)>();
         foreach (var plugin in _pluginManager.GetSourceCodeManagementPlugins())
         {
             try
             {
                 var repos = await plugin.GetAvailableRepositoriesAsync(ct);
-                allRepositories.AddRange(repos);
+                allRepositories.AddRange(repos.Select(r => (r, plugin.PluginPrefix)));
             }
             catch (OperationCanceledException)
             {
@@ -249,7 +265,9 @@ public sealed class ProjectService
         }
 
         return allRepositories
-            .Where(r => !string.IsNullOrEmpty(r.Url) && !assignedUrls.Contains(r.Url))
+            .Where(r => !string.IsNullOrEmpty(r.Repository.Url)
+                        && !assignedKeys.Contains(SafeCanonicalize(r.PluginPrefix, r.Repository.Url) ?? ""))
+            .Select(r => r.Repository)
             .OrderByDescending(r => r.UpdatedAt)
             .ThenBy(r => r.Name, StringComparer.OrdinalIgnoreCase);
     }
@@ -264,6 +282,19 @@ public sealed class ProjectService
 
         _db.GitRepositories.Remove(repository);
         await _db.SaveChangesAsync(ct);
+
+        // Konfliktauflösung: Nach dem Entfernen kann eine Mehrfachzuordnung desselben kanonischen
+        // Schlüssels auf höchstens eine Zeile zusammenschrumpfen — die Markierungen werden
+        // transparenzpflichtig neu bewertet.
+        var canonical = repository.CanonicalAddress;
+        if (canonical is not null)
+        {
+            var reevaluated = await _uniqueness.ReevaluateConflictFlagsAsync(ct: ct);
+            if (reevaluated > 0)
+            {
+                await _db.SaveChangesAsync(ct);
+            }
+        }
 
         _logger.LogInformation("Repository {RepositoryId} entfernt.", repositoryId);
     }
@@ -428,6 +459,24 @@ public sealed class ProjectService
 
         _logger.LogInformation("Basis-Branch für Repository {RepositoryId} aktualisiert: {DefaultSourceBranchName}", repositoryId, repository.DefaultSourceBranchName ?? "(Standard)");
         return repository;
+    }
+
+    private string? SafeCanonicalize(string pluginType, string repositoryUrl)
+    {
+        if (string.IsNullOrWhiteSpace(repositoryUrl))
+        {
+            return null;
+        }
+
+        try
+        {
+            return _uniqueness.Canonicalize(pluginType, repositoryUrl);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogDebug(ex, "Repository-Adresse konnte für den kanonischen Importfilter nicht kanonisiert werden.");
+            return null;
+        }
     }
 
     private static Dictionary<string, string> NormalizeFieldValues(IReadOnlyDictionary<string, string> fieldValues)

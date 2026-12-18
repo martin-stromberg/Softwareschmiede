@@ -15,18 +15,21 @@ partial class SoftwareschmiedeDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261201043847_AddScmEventResponseCorrection";
+    public override string LastMigrationId => "20261216202100_AddOrchestrationSessionPluginId";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
 #pragma warning disable 612, 618
-        modelBuilder.HasAnnotation("ProductVersion", "11.0.0");
+        modelBuilder.HasAnnotation("ProductVersion", "11.0.1");
 
         modelBuilder.Entity("Softwareschmiede.Domain.Entities.AlertReference", b =>
             {
                 b.Property<Guid>("Id")
                     .ValueGeneratedOnAdd()
                     .HasColumnType("TEXT");
+
+                b.Property<int?>("AlertNumber")
+                    .HasColumnType("INTEGER");
 
                 b.Property<string>("AlertType")
                     .IsRequired()
@@ -327,6 +330,10 @@ partial class SoftwareschmiedeDbContextModelSnapshot : ModelSnapshot
                     .HasColumnType("INTEGER")
                     .HasColumnName("Aktiv");
 
+                b.Property<string>("CanonicalAddress")
+                    .HasMaxLength(1024)
+                    .HasColumnType("TEXT");
+
                 b.Property<string>("DefaultSourceBranchName")
                     .HasMaxLength(255)
                     .HasColumnType("TEXT");
@@ -354,7 +361,17 @@ partial class SoftwareschmiedeDbContextModelSnapshot : ModelSnapshot
                     .IsRequired()
                     .HasColumnType("TEXT");
 
+                b.Property<bool>("UniquenessConflict")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("INTEGER")
+                    .HasDefaultValue(false);
+
                 b.HasKey("Id");
+
+                b.HasIndex("CanonicalAddress")
+                    .IsUnique()
+                    .HasDatabaseName("UX_GitRepositories_CanonicalAddress")
+                    .HasFilter("[CanonicalAddress] IS NOT NULL AND [UniquenessConflict] = 0");
 
                 b.HasIndex("ProjectId");
 
@@ -579,6 +596,157 @@ partial class SoftwareschmiedeDbContextModelSnapshot : ModelSnapshot
                 b.ToTable("BenachrichtigungsEinstellungen");
             });
 
+        modelBuilder.Entity("Softwareschmiede.Domain.Entities.OrchestrationMcpConfirmation", b =>
+            {
+                b.Property<Guid>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("ActionPayloadHash")
+                    .IsRequired()
+                    .HasMaxLength(64)
+                    .HasColumnType("TEXT");
+
+                b.Property<long?>("ConsumedUtc")
+                    .HasColumnType("INTEGER");
+
+                b.Property<long>("CreatedUtc")
+                    .HasColumnType("INTEGER");
+
+                b.Property<long>("ExpiresUtc")
+                    .HasColumnType("INTEGER");
+
+                b.Property<Guid>("ProjectId")
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("SessionId")
+                    .IsRequired()
+                    .HasMaxLength(128)
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("ToolName")
+                    .IsRequired()
+                    .HasMaxLength(200)
+                    .HasColumnType("TEXT");
+
+                b.Property<Guid>("WorkItemId")
+                    .HasColumnType("TEXT");
+
+                b.HasKey("Id");
+
+                b.HasIndex("ProjectId", "SessionId", "WorkItemId", "ExpiresUtc");
+
+                b.ToTable("OrchestrationMcpConfirmations");
+            });
+
+        modelBuilder.Entity("Softwareschmiede.Domain.Entities.OrchestrationMcpIdempotentRequest", b =>
+            {
+                b.Property<Guid>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("CanonicalPayload")
+                    .IsRequired()
+                    .HasColumnType("TEXT");
+
+                b.Property<long>("CreatedUtc")
+                    .HasColumnType("INTEGER");
+
+                b.Property<Guid>("ProjectId")
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("RequestId")
+                    .IsRequired()
+                    .HasMaxLength(128)
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("ResponseJson")
+                    .IsRequired()
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("SessionId")
+                    .IsRequired()
+                    .HasMaxLength(128)
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("ToolName")
+                    .IsRequired()
+                    .HasMaxLength(200)
+                    .HasColumnType("TEXT");
+
+                b.HasKey("Id");
+
+                b.HasIndex("ProjectId", "SessionId", "ToolName", "RequestId")
+                    .IsUnique();
+
+                b.ToTable("OrchestrationMcpIdempotentRequests");
+            });
+
+        modelBuilder.Entity("Softwareschmiede.Domain.Entities.OrchestrationMcpToken", b =>
+            {
+                b.Property<Guid>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("TEXT");
+
+                b.Property<long>("CreatedUtc")
+                    .HasColumnType("INTEGER");
+
+                b.Property<Guid>("ProjectId")
+                    .HasColumnType("TEXT");
+
+                b.Property<long?>("RevokedUtc")
+                    .HasColumnType("INTEGER");
+
+                b.Property<string>("SessionId")
+                    .IsRequired()
+                    .HasMaxLength(128)
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("TokenHash")
+                    .IsRequired()
+                    .HasMaxLength(64)
+                    .HasColumnType("TEXT");
+
+                b.HasKey("Id");
+
+                b.HasIndex("TokenHash")
+                    .IsUnique();
+
+                b.HasIndex("ProjectId", "SessionId", "RevokedUtc");
+
+                b.ToTable("OrchestrationMcpTokens");
+            });
+
+        modelBuilder.Entity("Softwareschmiede.Domain.Entities.OrchestrationPrompt", b =>
+            {
+                b.Property<Guid>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("Key")
+                    .IsRequired()
+                    .HasMaxLength(200)
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("PromptText")
+                    .IsRequired()
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("TextSha256")
+                    .HasMaxLength(64)
+                    .HasColumnType("TEXT");
+
+                b.Property<long>("UpdatedUtc")
+                    .HasColumnType("INTEGER");
+
+                b.HasKey("Id");
+
+                b.HasIndex("Key")
+                    .IsUnique();
+
+                b.ToTable("OrchestrationPrompts");
+            });
+
         modelBuilder.Entity("Softwareschmiede.Domain.Entities.PluginConfiguration", b =>
             {
                 b.Property<Guid>("Id")
@@ -634,6 +802,32 @@ partial class SoftwareschmiedeDbContextModelSnapshot : ModelSnapshot
                     .IsRequired()
                     .HasColumnType("TEXT");
 
+                b.Property<bool>("OrchestrationPaused")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("INTEGER")
+                    .HasDefaultValue(false);
+
+                b.Property<long?>("OrchestrationPausedUntilUtc")
+                    .HasColumnType("INTEGER");
+
+                b.Property<string>("OrchestrationPrompt")
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("OrchestrationSessionId")
+                    .HasMaxLength(128)
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("OrchestrationSessionPluginId")
+                    .HasMaxLength(64)
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("OrchestrationTransitionState")
+                    .IsRequired()
+                    .ValueGeneratedOnAdd()
+                    .HasMaxLength(32)
+                    .HasColumnType("TEXT")
+                    .HasDefaultValue("None");
+
                 b.Property<string>("Status")
                     .IsRequired()
                     .HasColumnType("TEXT");
@@ -641,6 +835,329 @@ partial class SoftwareschmiedeDbContextModelSnapshot : ModelSnapshot
                 b.HasKey("Id");
 
                 b.ToTable("Projekte");
+            });
+
+        modelBuilder.Entity("Softwareschmiede.Domain.Entities.ProjectOrchestrationAuditEntry", b =>
+            {
+                b.Property<Guid>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("TEXT");
+
+                b.Property<Guid?>("BatchId")
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("CanonicalRepositoryAddress")
+                    .IsRequired()
+                    .HasMaxLength(1024)
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("CliRunId")
+                    .HasMaxLength(128)
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("ConfirmationId")
+                    .HasMaxLength(128)
+                    .HasColumnType("TEXT");
+
+                b.Property<bool>("ConfirmationUsed")
+                    .HasColumnType("INTEGER");
+
+                b.Property<string>("CorrelationId")
+                    .IsRequired()
+                    .HasMaxLength(128)
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("ErrorCode")
+                    .HasMaxLength(100)
+                    .HasColumnType("TEXT");
+
+                b.Property<Guid?>("EventId")
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("Outcome")
+                    .IsRequired()
+                    .HasMaxLength(100)
+                    .HasColumnType("TEXT");
+
+                b.Property<Guid>("ProjectId")
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("RedactedParameters")
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("RepositoryNodeId")
+                    .HasMaxLength(200)
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("RequestId")
+                    .HasMaxLength(128)
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("SessionId")
+                    .HasMaxLength(128)
+                    .HasColumnType("TEXT");
+
+                b.Property<long>("TimestampUtc")
+                    .HasColumnType("INTEGER");
+
+                b.Property<string>("ToolName")
+                    .IsRequired()
+                    .HasMaxLength(200)
+                    .HasColumnType("TEXT");
+
+                b.HasKey("Id");
+
+                b.HasIndex("BatchId");
+
+                b.HasIndex("CanonicalRepositoryAddress");
+
+                b.HasIndex("ProjectId");
+
+                b.HasIndex("TimestampUtc");
+
+                b.ToTable("ProjectOrchestrationAuditEntries");
+            });
+
+        modelBuilder.Entity("Softwareschmiede.Domain.Entities.ProjectOrchestrationEvent", b =>
+            {
+                b.Property<Guid>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("TEXT");
+
+                b.Property<Guid?>("BatchId")
+                    .HasColumnType("TEXT");
+
+                b.Property<long?>("CompletedUtc")
+                    .HasColumnType("INTEGER");
+
+                b.Property<long?>("DeliveredUtc")
+                    .HasColumnType("INTEGER");
+
+                b.Property<string>("DeliveryId")
+                    .HasMaxLength(128)
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("EventKey")
+                    .IsRequired()
+                    .HasMaxLength(700)
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("EventType")
+                    .IsRequired()
+                    .HasMaxLength(200)
+                    .HasColumnType("TEXT");
+
+                b.Property<long>("IngestedUtc")
+                    .HasColumnType("INTEGER");
+
+                b.Property<string>("Kind")
+                    .IsRequired()
+                    .HasMaxLength(100)
+                    .HasColumnType("TEXT");
+
+                b.Property<long>("LocalSequence")
+                    .HasColumnType("INTEGER");
+
+                b.Property<string>("NormalizedPayload")
+                    .IsRequired()
+                    .HasColumnType("TEXT");
+
+                b.Property<long>("OccurredUtc")
+                    .HasColumnType("INTEGER");
+
+                b.Property<string>("ProcessingError")
+                    .HasColumnType("TEXT");
+
+                b.Property<Guid>("ProjectId")
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("RawPayload")
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("RawPayloadSha256")
+                    .HasMaxLength(64)
+                    .HasColumnType("TEXT");
+
+                b.Property<bool>("RawPayloadTruncated")
+                    .HasColumnType("INTEGER");
+
+                b.Property<long?>("ServerSequence")
+                    .HasColumnType("INTEGER");
+
+                b.Property<string>("Status")
+                    .IsRequired()
+                    .HasColumnType("TEXT");
+
+                b.HasKey("Id");
+
+                b.HasIndex("BatchId");
+
+                b.HasIndex("ProjectId", "EventKey")
+                    .IsUnique();
+
+                b.HasIndex("ProjectId", "LocalSequence")
+                    .IsUnique();
+
+                b.HasIndex("ProjectId", "Status");
+
+                b.ToTable("ProjectOrchestrationEvents");
+            });
+
+        modelBuilder.Entity("Softwareschmiede.Domain.Entities.ProjectOrchestrationProcessedEventMarker", b =>
+            {
+                b.Property<Guid>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("DeliveryId")
+                    .HasMaxLength(128)
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("EventKey")
+                    .IsRequired()
+                    .HasMaxLength(700)
+                    .HasColumnType("TEXT");
+
+                b.Property<long>("IngestedUtc")
+                    .HasColumnType("INTEGER");
+
+                b.Property<Guid>("ProjectId")
+                    .HasColumnType("TEXT");
+
+                b.Property<long?>("ServerSequence")
+                    .HasColumnType("INTEGER");
+
+                b.HasKey("Id");
+
+                b.HasIndex("DeliveryId");
+
+                b.HasIndex("EventKey");
+
+                b.HasIndex("ProjectId", "EventKey")
+                    .IsUnique();
+
+                b.ToTable("ProjectOrchestrationProcessedEventMarkers");
+            });
+
+        modelBuilder.Entity("Softwareschmiede.Domain.Entities.ProjectOrchestrationStreamWatermark", b =>
+            {
+                b.Property<Guid>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("LastEventKey")
+                    .IsRequired()
+                    .HasMaxLength(700)
+                    .HasColumnType("TEXT");
+
+                b.Property<long>("LastServerSequence")
+                    .HasColumnType("INTEGER");
+
+                b.Property<Guid>("ProjectId")
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("StreamKey")
+                    .IsRequired()
+                    .HasMaxLength(1024)
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("StreamKeySha256")
+                    .IsRequired()
+                    .HasMaxLength(64)
+                    .HasColumnType("TEXT");
+
+                b.Property<long>("UpdatedUtc")
+                    .HasColumnType("INTEGER");
+
+                b.HasKey("Id");
+
+                b.HasIndex("ProjectId");
+
+                b.HasIndex("StreamKeySha256")
+                    .IsUnique();
+
+                b.ToTable("ProjectOrchestrationStreamWatermarks");
+            });
+
+        modelBuilder.Entity("Softwareschmiede.Domain.Entities.ProjectOrchestrationTranscriptEntry", b =>
+            {
+                b.Property<Guid>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("TEXT");
+
+                b.Property<Guid?>("BatchId")
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("EntryType")
+                    .IsRequired()
+                    .HasMaxLength(50)
+                    .HasColumnType("TEXT");
+
+                b.Property<Guid>("ProjectId")
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("SessionId")
+                    .HasMaxLength(128)
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("Text")
+                    .IsRequired()
+                    .HasColumnType("TEXT");
+
+                b.Property<long>("TimestampUtc")
+                    .HasColumnType("INTEGER");
+
+                b.HasKey("Id");
+
+                b.HasIndex("BatchId");
+
+                b.HasIndex("ProjectId", "TimestampUtc");
+
+                b.ToTable("ProjectOrchestrationTranscriptEntries");
+            });
+
+        modelBuilder.Entity("Softwareschmiede.Domain.Entities.ProjectOrchestrationUserPrompt", b =>
+            {
+                b.Property<Guid>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("TEXT");
+
+                b.Property<int>("AttemptCount")
+                    .HasColumnType("INTEGER");
+
+                b.Property<long?>("CompletedUtc")
+                    .HasColumnType("INTEGER");
+
+                b.Property<long>("CreatedUtc")
+                    .HasColumnType("INTEGER");
+
+                b.Property<string>("DeliveryError")
+                    .HasColumnType("TEXT");
+
+                b.Property<Guid>("ProjectId")
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("PromptText")
+                    .IsRequired()
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("SessionId")
+                    .HasMaxLength(128)
+                    .HasColumnType("TEXT");
+
+                b.Property<long?>("StartedUtc")
+                    .HasColumnType("INTEGER");
+
+                b.Property<string>("Status")
+                    .IsRequired()
+                    .HasMaxLength(32)
+                    .HasColumnType("TEXT");
+
+                b.HasKey("Id");
+
+                b.HasIndex("ProjectId", "Status", "CreatedUtc");
+
+                b.ToTable("ProjectOrchestrationUserPrompts");
             });
 
         modelBuilder.Entity("Softwareschmiede.Domain.Entities.PromptTemplate", b =>
@@ -1226,6 +1743,9 @@ partial class SoftwareschmiedeDbContextModelSnapshot : ModelSnapshot
                     .ValueGeneratedOnAdd()
                     .HasColumnType("TEXT");
 
+                b.Property<string>("AcpSessionId")
+                    .HasColumnType("TEXT");
+
                 b.Property<string>("ActiveRunId")
                     .HasColumnType("TEXT")
                     .HasColumnName("AktiveRunId");
@@ -1274,6 +1794,9 @@ partial class SoftwareschmiedeDbContextModelSnapshot : ModelSnapshot
                     .HasColumnType("TEXT")
                     .HasDefaultValue("Unspecified")
                     .HasColumnName("Auftragsart");
+
+                b.Property<long?>("LastActivityUtc")
+                    .HasColumnType("INTEGER");
 
                 b.Property<long?>("LastCliStartUtc")
                     .HasColumnType("INTEGER")
@@ -1449,6 +1972,105 @@ partial class SoftwareschmiedeDbContextModelSnapshot : ModelSnapshot
                     .IsRequired();
 
                 b.Navigation("WorkItem");
+            });
+
+        modelBuilder.Entity("Softwareschmiede.Domain.Entities.OrchestrationMcpConfirmation", b =>
+            {
+                b.HasOne("Softwareschmiede.Domain.Entities.Project", "Project")
+                    .WithMany()
+                    .HasForeignKey("ProjectId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+
+                b.Navigation("Project");
+            });
+
+        modelBuilder.Entity("Softwareschmiede.Domain.Entities.OrchestrationMcpIdempotentRequest", b =>
+            {
+                b.HasOne("Softwareschmiede.Domain.Entities.Project", "Project")
+                    .WithMany()
+                    .HasForeignKey("ProjectId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+
+                b.Navigation("Project");
+            });
+
+        modelBuilder.Entity("Softwareschmiede.Domain.Entities.OrchestrationMcpToken", b =>
+            {
+                b.HasOne("Softwareschmiede.Domain.Entities.Project", "Project")
+                    .WithMany()
+                    .HasForeignKey("ProjectId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+
+                b.Navigation("Project");
+            });
+
+        modelBuilder.Entity("Softwareschmiede.Domain.Entities.ProjectOrchestrationAuditEntry", b =>
+            {
+                b.HasOne("Softwareschmiede.Domain.Entities.Project", "Project")
+                    .WithMany()
+                    .HasForeignKey("ProjectId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+
+                b.Navigation("Project");
+            });
+
+        modelBuilder.Entity("Softwareschmiede.Domain.Entities.ProjectOrchestrationEvent", b =>
+            {
+                b.HasOne("Softwareschmiede.Domain.Entities.Project", "Project")
+                    .WithMany()
+                    .HasForeignKey("ProjectId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+
+                b.Navigation("Project");
+            });
+
+        modelBuilder.Entity("Softwareschmiede.Domain.Entities.ProjectOrchestrationProcessedEventMarker", b =>
+            {
+                b.HasOne("Softwareschmiede.Domain.Entities.Project", "Project")
+                    .WithMany()
+                    .HasForeignKey("ProjectId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+
+                b.Navigation("Project");
+            });
+
+        modelBuilder.Entity("Softwareschmiede.Domain.Entities.ProjectOrchestrationStreamWatermark", b =>
+            {
+                b.HasOne("Softwareschmiede.Domain.Entities.Project", "Project")
+                    .WithMany()
+                    .HasForeignKey("ProjectId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+
+                b.Navigation("Project");
+            });
+
+        modelBuilder.Entity("Softwareschmiede.Domain.Entities.ProjectOrchestrationTranscriptEntry", b =>
+            {
+                b.HasOne("Softwareschmiede.Domain.Entities.Project", "Project")
+                    .WithMany()
+                    .HasForeignKey("ProjectId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+
+                b.Navigation("Project");
+            });
+
+        modelBuilder.Entity("Softwareschmiede.Domain.Entities.ProjectOrchestrationUserPrompt", b =>
+            {
+                b.HasOne("Softwareschmiede.Domain.Entities.Project", "Project")
+                    .WithMany()
+                    .HasForeignKey("ProjectId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+
+                b.Navigation("Project");
             });
 
         modelBuilder.Entity("Softwareschmiede.Domain.Entities.PullRequestReference", b =>

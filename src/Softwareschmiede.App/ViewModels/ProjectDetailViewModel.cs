@@ -2,8 +2,10 @@ using System.Collections.ObjectModel;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Text;
 using System.Windows.Data;
 using System.Windows.Input;
+using System.Windows.Threading;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Softwareschmiede.App.Services;
@@ -12,6 +14,7 @@ using Softwareschmiede.Domain.Entities;
 using Softwareschmiede.Domain.Enums;
 using Softwareschmiede.Domain.Interfaces;
 using Softwareschmiede.Domain.ValueObjects;
+using Softwareschmiede.Infrastructure.Orchestration;
 
 namespace Softwareschmiede.App.ViewModels;
 
@@ -66,6 +69,25 @@ public sealed class ProjectDetailViewModel : ViewModelBase, IDisposable
     private string? _initializationScriptBeforeEdit;
     private bool _isBackmergeAutoMergeEnabled;
     private bool _isBackmergeModeProjektbezogen;
+    private bool _isOrchestrationSectionVisible;
+    private string _orchestrationPluginStatusText = string.Empty;
+    private string? _orchestrationUserToolingInventoryText;
+    private string _orchestrationStatusText = "Keine aktive Session";
+    private string _orchestrationSessionText = "—";
+    private string _orchestrationActivityText = "—";
+    private string? _orchestrationErrorText;
+    private string _orchestrationPromptText = string.Empty;
+    private string _orchestrationPromptOriginalText = string.Empty;
+    private bool _intermediatePromptDeliverable;
+    private string? _intermediatePromptAvailabilityText;
+    private string _intermediatePromptText = string.Empty;
+    private bool _isOrchestrationPaused;
+    private readonly DispatcherTimer _orchestrationRefreshTimer;
+    private readonly CancellationTokenSource _orchestrationRefreshCts = new();
+    private bool _orchestrationRefreshInProgress;
+    private string _orchestrationPauseText = "Keine Pause";
+    private string? _orchestrationAuditFilterText;
+    private string? _orchestrationOperationMessage;
 
     /// <summary>Die Projekt-ID, deren Details angezeigt werden.</summary>
     public Guid ProjectId
@@ -103,6 +125,16 @@ public sealed class ProjectDetailViewModel : ViewModelBase, IDisposable
     {
         get => _errorMessage;
         private set => SetProperty(ref _errorMessage, value);
+    }
+
+    private string? _repositoryConflictWarning;
+
+    /// <summary>Sichtbarer Warnhinweis auf unaufgelöste Mehrfachzuordnungen von Repositories
+    /// dieses Projekts aus Altbeständen; <see langword="null"/>, wenn kein Konflikt besteht.</summary>
+    public string? RepositoryConflictWarning
+    {
+        get => _repositoryConflictWarning;
+        private set => SetProperty(ref _repositoryConflictWarning, value);
     }
 
     /// <summary>Liste der Aufgaben des Projekts.</summary>
@@ -233,6 +265,156 @@ public sealed class ProjectDetailViewModel : ViewModelBase, IDisposable
            && _selectedRepository != null
            && !string.IsNullOrWhiteSpace(SelectedRepositorySourceBranchName);
 
+    /// <summary>Ob der Orchestrierungsbereich sichtbar ist. Er ist bewusst ausschließlich im
+    /// globalen smarten Orchestrierungsmodus und bei einem bereits persistierten Projekt vorhanden.</summary>
+    public bool IsOrchestrationSectionVisible
+    {
+        get => _isOrchestrationSectionVisible;
+        private set => SetProperty(ref _isOrchestrationSectionVisible, value);
+    }
+
+    /// <summary>Endanwender-verständlicher zusammengefasster Sessionzustand.</summary>
+    public string OrchestrationStatusText
+    {
+        get => _orchestrationStatusText;
+        private set => SetProperty(ref _orchestrationStatusText, value);
+    }
+
+    /// <summary>Geheimnisfreie Plugin-Laufzeitdiagnose der Orchestrierung mit verständlichen
+    /// bereit/aktiv/fehlerhaft-Texten; leer, solange kein Plugin-Kontext besteht.</summary>
+    public string OrchestrationPluginStatusText
+    {
+        get => _orchestrationPluginStatusText;
+        private set => SetProperty(ref _orchestrationPluginStatusText, value);
+    }
+
+    /// <summary>Verständlich beschriftete, geheimnisfreie Inventarübersicht zusätzlicher
+    /// benutzerbezogener Devin-Werkzeuge; <see langword="null"/>, wenn das aktive Plugin keine
+    /// solche Inventarisierung bereitstellt.</summary>
+    public string? OrchestrationUserToolingInventoryText
+    {
+        get => _orchestrationUserToolingInventoryText;
+        private set => SetProperty(ref _orchestrationUserToolingInventoryText, value);
+    }
+
+    /// <summary>Anzeige der durable bzw. aktuell laufenden Sessionkennung.</summary>
+    public string OrchestrationSessionText
+    {
+        get => _orchestrationSessionText;
+        private set => SetProperty(ref _orchestrationSessionText, value);
+    }
+
+    /// <summary>Aktuelle Aktivität und Warteschlangenlage des Orchestrierungs-Hosts.</summary>
+    public string OrchestrationActivityText
+    {
+        get => _orchestrationActivityText;
+        private set => SetProperty(ref _orchestrationActivityText, value);
+    }
+
+    /// <summary>Konkreter offener Fehler der Orchestrierung; <see langword="null"/>, wenn keiner offen ist.</summary>
+    public string? OrchestrationErrorText
+    {
+        get => _orchestrationErrorText;
+        private set => SetProperty(ref _orchestrationErrorText, value);
+    }
+
+    /// <summary>Bearbeitbarer projektbezogener Orchestrierungs-Prompt. Leer bedeutet „kein zusätzlicher Prompt“.</summary>
+    public string OrchestrationPromptText
+    {
+        get => _orchestrationPromptText;
+        set
+        {
+            if (SetProperty(ref _orchestrationPromptText, value))
+                OnPropertyChanged(nameof(OrchestrationPromptSizeText));
+        }
+    }
+
+    /// <summary>Aktuelle UTF-8-Größe des projektbezogenen Prompts gegenüber der verbindlichen 64-KiB-Grenze.</summary>
+    public string OrchestrationPromptSizeText
+        => $"{Encoding.UTF8.GetByteCount(OrchestrationPromptText ?? string.Empty)} / {OrchestrationPromptValidator.MaximumUtf8Bytes} Bytes";
+
+    /// <summary>Eingabe eines asynchron zuzustellenden Zwischenprompts.</summary>
+    public string IntermediatePromptText
+    {
+        get => _intermediatePromptText;
+        set
+        {
+            if (SetProperty(ref _intermediatePromptText, value))
+                OnPropertyChanged(nameof(IntermediatePromptSizeText));
+        }
+    }
+
+    /// <summary>Aktuelle UTF-8-Größe des Zwischenprompts gegenüber der verbindlichen 64-KiB-Grenze.</summary>
+    public string IntermediatePromptSizeText
+        => $"{Encoding.UTF8.GetByteCount(IntermediatePromptText ?? string.Empty)} / {OrchestrationPromptValidator.MaximumUtf8Bytes} Bytes";
+
+    /// <summary>Verständlicher Grund, warum ein Zwischenprompt derzeit nicht angenommen werden
+    /// kann; <see langword="null"/>, solange die Zustellung verfügbar ist.</summary>
+    public string? IntermediatePromptAvailabilityText
+    {
+        get => _intermediatePromptAvailabilityText;
+        private set => SetProperty(ref _intermediatePromptAvailabilityText, value);
+    }
+
+    /// <summary>Ob die projektbezogene Orchestrierungspause aktuell aktiv ist.</summary>
+    public bool IsOrchestrationPaused
+    {
+        get => _isOrchestrationPaused;
+        private set
+        {
+            if (SetProperty(ref _isOrchestrationPaused, value))
+                OnPropertyChanged(nameof(OrchestrationPauseButtonText));
+        }
+    }
+
+    /// <summary>Anzeigetext des aktuellen Pausenzustands.</summary>
+    public string OrchestrationPauseText
+    {
+        get => _orchestrationPauseText;
+        private set => SetProperty(ref _orchestrationPauseText, value);
+    }
+
+    /// <summary>Beschriftung der manuellen Pausensteuerung.</summary>
+    public string OrchestrationPauseButtonText => IsOrchestrationPaused ? "Pause beenden" : "Pause starten";
+
+    /// <summary>Freitextfilter für Repository-, Werkzeug-, Batch- und Korrelationsbezüge im Audit.</summary>
+    public string? OrchestrationAuditFilterText
+    {
+        get => _orchestrationAuditFilterText;
+        set => SetProperty(ref _orchestrationAuditFilterText, value);
+    }
+
+    /// <summary>Unmittelbare Rückmeldung zu Prompt-, Zwischenprompt- und Pausenaktionen.</summary>
+    public string? OrchestrationOperationMessage
+    {
+        get => _orchestrationOperationMessage;
+        private set => SetProperty(ref _orchestrationOperationMessage, value);
+    }
+
+    /// <summary>Chronologisch aufbereitete Zeilen des kuratierten Session-Verlaufs.</summary>
+    public ObservableCollection<string> OrchestrationTranscriptLines { get; } = new();
+
+    /// <summary>Chronologisch aufbereitete Zeilen der durable Zwischenprompt-Warteschlange.</summary>
+    public ObservableCollection<string> OrchestrationUserPromptLines { get; } = new();
+
+    /// <summary>Chronologisch aufbereitete, gefilterte Audit-Zeilen ohne Zugangsdaten.</summary>
+    public ObservableCollection<string> OrchestrationAuditLines { get; } = new();
+
+    /// <summary>Speichert den projektbezogenen Orchestrierungs-Prompt validiert.</summary>
+    public ICommand SaveOrchestrationPromptCommand { get; private set; } = null!;
+
+    /// <summary>Setzt den projektbezogenen Orchestrierungs-Prompt auf leer („kein Prompt“) zurück.</summary>
+    public ICommand ResetOrchestrationPromptCommand { get; private set; } = null!;
+
+    /// <summary>Reiht den eingegebenen Zwischenprompt durable zur asynchronen Zustellung ein.</summary>
+    public ICommand SendIntermediatePromptCommand { get; private set; } = null!;
+
+    /// <summary>Startet oder beendet die projektbezogene unbefristete Orchestrierungspause.</summary>
+    public ICommand ToggleOrchestrationPauseCommand { get; private set; } = null!;
+
+    /// <summary>Aktualisiert den Orchestrierungsbereich vollständig.</summary>
+    public ICommand RefreshOrchestrationCommand { get; private set; } = null!;
+
     /// <summary>Gibt an, ob der Basis-Branch des ausgewählten Repositories gerade bearbeitet wird.</summary>
     public bool IsEditingSourceBranch
     {
@@ -328,6 +510,9 @@ public sealed class ProjectDetailViewModel : ViewModelBase, IDisposable
     /// <summary>Öffnet das Repository im Browser.</summary>
     public ICommand OpenRepositoryCommand { get; }
 
+    /// <summary>Entfernt die Zuordnung des ausgewählten Repositories zu diesem Projekt (Konfliktauflösung).</summary>
+    public ICommand RemoveRepositoryAssignmentCommand { get; }
+
     /// <summary>Öffnet den Dialog zur nachträglichen Bearbeitung des Arbeitsverzeichnisses des zugewiesenen Repositories.</summary>
     public ICommand WorkingDirectoryEditCommand { get; }
 
@@ -381,6 +566,7 @@ public sealed class ProjectDetailViewModel : ViewModelBase, IDisposable
         FilterCommand = new RelayCommand(() => IsFilterOverlayVisible = !IsFilterOverlayVisible);
         AssignRepositoryCommand = new AsyncRelayCommand(AssignRepositoryAsync, () => _projectId != Guid.Empty);
         OpenRepositoryCommand = new RelayCommand(OpenRepository, () => _selectedRepository != null);
+        RemoveRepositoryAssignmentCommand = new AsyncRelayCommand(RemoveRepositoryAssignmentAsync, () => _selectedRepository != null);
         WorkingDirectoryEditCommand = new AsyncRelayCommand(WorkingDirectoryEditAsync, () => _selectedRepository != null);
         EditSourceBranchCommand = new AsyncRelayCommand(EditSourceBranchAsync, () => _selectedRepository != null);
         SaveSourceBranchCommand = new AsyncRelayCommand(SaveSourceBranchAsync, () => _isEditingSourceBranch);
@@ -392,6 +578,47 @@ public sealed class ProjectDetailViewModel : ViewModelBase, IDisposable
         CancelInitializationScriptEditCommand = new RelayCommand(CancelInitializationScriptEdit, () => _isEditingInitializationScript);
         CreateWorkItemFromRequirementCommand = new AsyncRelayCommand<ScmRequirement>(CreateWorkItemFromRequirementAsync);
         CreateWorkItemFromIssueCommand = new AsyncRelayCommand<Issue>(CreateWorkItemFromIssueAsync);
+        SaveOrchestrationPromptCommand = new AsyncRelayCommand(SaveOrchestrationPromptAsync, () => IsOrchestrationSectionVisible);
+        ResetOrchestrationPromptCommand = new AsyncRelayCommand(ResetOrchestrationPromptAsync, () => IsOrchestrationSectionVisible);
+        SendIntermediatePromptCommand = new AsyncRelayCommand(SendIntermediatePromptAsync,
+            () => IsOrchestrationSectionVisible && !string.IsNullOrWhiteSpace(IntermediatePromptText) && _intermediatePromptDeliverable);
+        ToggleOrchestrationPauseCommand = new AsyncRelayCommand(ToggleOrchestrationPauseAsync, () => IsOrchestrationSectionVisible);
+        RefreshOrchestrationCommand = new AsyncRelayCommand(RefreshOrchestrationAsync, () => IsOrchestrationSectionVisible);
+
+        // Der Orchestrierungszustand ändert sich durch den Hintergrund-Host ohne eine
+        // Benutzeraktion in dieser Ansicht. Die kurze, überlappungsgeschützte Aktualisierung
+        // hält Status, Fehler, Warteschlangen und Verlauf daher nahezu live aktuell; die
+        // manuelle Schaltfläche bleibt zusätzlich als sofortige Aktualisierung bestehen.
+        _orchestrationRefreshTimer = new DispatcherTimer
+        {
+            Interval = TimeSpan.FromSeconds(2),
+        };
+        _orchestrationRefreshTimer.Tick += OnOrchestrationRefreshTimerTick;
+        _orchestrationRefreshTimer.Start();
+    }
+
+    private async void OnOrchestrationRefreshTimerTick(object? sender, EventArgs e)
+    {
+        if (_disposed || !IsOrchestrationSectionVisible || _orchestrationRefreshInProgress)
+            return;
+
+        _orchestrationRefreshInProgress = true;
+        try
+        {
+            await LoadOrchestrationDataAsync(_orchestrationRefreshCts.Token).ConfigureAwait(true);
+        }
+        catch (OperationCanceledException) when (_orchestrationRefreshCts.IsCancellationRequested || _disposed)
+        {
+            // Beenden der Ansicht: kein Fehler.
+        }
+        catch (Exception ex)
+        {
+            _logger.LogDebug(ex, "Die automatische Orchestrierungsaktualisierung für Projekt {ProjektId} wurde übersprungen.", _projectId);
+        }
+        finally
+        {
+            _orchestrationRefreshInProgress = false;
+        }
     }
 
     private async Task LoadAsync(CancellationToken ct)
@@ -416,6 +643,7 @@ public sealed class ProjectDetailViewModel : ViewModelBase, IDisposable
                 ProjectName = Project.Name;
                 ProjectDescription = Project.Description;
                 SelectedRepository = Project.Repositories.FirstOrDefault();
+                RepositoryConflictWarning = BuildRepositoryConflictWarning(Project);
             }
 
             // Die Backmerge-Option ist nicht kritisch: Steht der Einstellungsdienst nicht zur
@@ -426,6 +654,7 @@ public sealed class ProjectDetailViewModel : ViewModelBase, IDisposable
                 var settings = settingsScope.ServiceProvider.GetRequiredService<AppSettingService>();
                 _isBackmergeModeProjektbezogen = await settings.GetScmBackmergeModeAsync(ct) == ScmBackmergeMode.ProjectScoped;
                 _isBackmergeAutoMergeEnabled = await settings.GetBackmergeProjectEnabledAsync(_projectId, ct);
+                IsOrchestrationSectionVisible = await settings.GetScmProcessingModeAsync(ct) == ScmProcessingMode.SmartOrchestration;
             }
             catch (OperationCanceledException)
             {
@@ -438,6 +667,7 @@ public sealed class ProjectDetailViewModel : ViewModelBase, IDisposable
             OnPropertyChanged(nameof(IsBackmergeAutoMergeEnabled));
             OnPropertyChanged(nameof(IsBackmergeOptionVisible));
 
+            await LoadOrchestrationDataAsync(ct);
             await LoadOpenRequirementAsync(ct);
         }
         catch (OperationCanceledException)
@@ -454,6 +684,384 @@ public sealed class ProjectDetailViewModel : ViewModelBase, IDisposable
             IsLoading = false;
         }
     }
+
+    /// <summary>Baut den verständlichen Konflikthinweis für Repositories des Projekts mit
+    /// unaufgelöster Mehrfachzuordnung. Der Hinweis benennt die betroffenen Repositories und den
+    /// Auflösungsweg; bis zur Auflösung gelten sie als nicht eindeutig zugeordnet.</summary>
+    private static string? BuildRepositoryConflictWarning(Project project)
+    {
+        var conflicted = project.Repositories.Where(r => r.UniquenessConflict).ToList();
+        if (conflicted.Count == 0)
+        {
+            return null;
+        }
+
+        var names = string.Join(", ", conflicted.Select(r => $"'{r.RepositoryName}'"));
+        return $"Mehrfachzuordnung aus einem älteren Datenbestand: {(conflicted.Count == 1 ? "Das Repository" : "Die Repositories")} {names} "
+               + $"{(conflicted.Count == 1 ? "ist" : "sind")} zusätzlich mindestens einem anderen Projekt zugeordnet und "
+               + "bis zur Auflösung nicht eindeutig zugeordnet — SCM-Ereignisse dieser Repositories werden nicht verarbeitet. "
+               + "Lösen Sie den Konflikt, indem Sie die Zuordnung in allen bis auf ein Projekt entfernen.";
+    }
+
+    /// <summary>Lädt die kombinierte Orchestrierungs-Einsicht. Fehler dieses Zusatzbereichs
+    /// werden inline gemeldet und verhindern nicht die Nutzung der übrigen Projektdaten.</summary>
+    private async Task LoadOrchestrationDataAsync(CancellationToken ct)
+    {
+        if (!IsOrchestrationSectionVisible || _projectId == Guid.Empty)
+        {
+            OrchestrationTranscriptLines.Clear();
+            OrchestrationUserPromptLines.Clear();
+            OrchestrationAuditLines.Clear();
+            return;
+        }
+
+        try
+        {
+            using var scope = _serviceProvider.CreateScope();
+            var insightService = scope.ServiceProvider.GetRequiredService<ProjectOrchestrationInsightService>();
+            var userPromptService = scope.ServiceProvider.GetRequiredService<ProjectOrchestrationUserPromptService>();
+            var insight = await insightService.GetAsync(_projectId, ct);
+            var transcript = await insightService.ListTranscriptAsync(_projectId, ct: ct);
+            var userPrompts = await userPromptService.ListAsync(_projectId, ct: ct);
+            var audit = await insightService.ListAuditAsync(_projectId, OrchestrationAuditFilterText, ct: ct);
+
+            ApplyOrchestrationInsight(insight);
+            SyncLines(OrchestrationTranscriptLines, transcript.Select(FormatTranscriptEntry).ToList());
+            SyncLines(OrchestrationUserPromptLines, userPrompts.Select(FormatUserPrompt).ToList());
+            SyncLines(OrchestrationAuditLines, audit.Select(FormatAuditEntry).ToList());
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Orchestrierungs-Einsicht für Projekt {ProjektId} konnte nicht geladen werden.", _projectId);
+            OrchestrationOperationMessage = $"Der Orchestrierungsbereich konnte nicht geladen werden: {ex.Message}";
+        }
+    }
+
+    /// <summary>Stellt die geheimnisfreie Plugin-Laufzeitzeile zusammen: fehlerhaft ohne
+    /// Fehlerauszug — die Details stehen im Fehlerbereich darunter und werden hier nicht
+    /// redundant wiederholt —, aktiv bei laufender Agentensession, bereit bei bestehendem
+    /// Plugin-Kontext ohne aktive Session. Ohne jeden Plugin-Kontext bleibt die Zeile leer,
+    /// statt eine falsche Plugin-Zuordnung vorzutäuschen.</summary>
+    internal static string BuildPluginStatusText(ProjectOrchestrationInsight insight)
+    {
+        var displayName = insight.ActivePluginDisplayName
+            ?? (insight.BoundSessionPluginId is not null || insight.PersistedSessionId is not null
+                ? OrchestrationPluginDisplayNames.Resolve(insight.BoundSessionPluginId)
+                : null);
+        if (displayName is null)
+            return string.Empty;
+
+        var faulted = insight.PluginRuntimeState == OrchestrationPluginRuntimeState.Faulted
+            || !string.IsNullOrWhiteSpace(insight.LastUnhandledError);
+        if (faulted)
+            return $"Plugin: {displayName} — fehlerhaft";
+
+        return insight.PluginRuntimeState == OrchestrationPluginRuntimeState.Active
+            ? $"Plugin: {displayName} — aktiv"
+            : $"Plugin: {displayName} — bereit";
+    }
+
+    private void ApplyOrchestrationInsight(ProjectOrchestrationInsight insight)
+    {
+        var quarantined = insight.Quarantine is not null;
+        var hasSession = !string.IsNullOrWhiteSpace(insight.RuntimeSessionId) || !string.IsNullOrWhiteSpace(insight.PersistedSessionId);
+        var hasOpenError = !string.IsNullOrWhiteSpace(insight.LastUnhandledError) || !string.IsNullOrWhiteSpace(insight.LastUserPromptError);
+        // Die Quarantäne hat in der Statushierarchie Vorrang vor jeder aus der persistierten
+        // Session-Bindung errechenbaren Aktiv-/Bereit-Anzeige: Das Projekt ist von der
+        // Orchestrierung ausgeschlossen, auch wenn die durable Bindung bewusst erhalten bleibt.
+        OrchestrationStatusText = quarantined
+            ? BuildQuarantineStatusText(insight.Quarantine!)
+            : insight.ControlledCompletionRequested
+            ? "Orchestrierungs-Sessions werden kontrolliert abgeschlossen — Sie müssen nichts tun."
+            : hasOpenError
+                ? "Fehlerhaft"
+                : insight.IsPaused
+                    ? "Pausiert"
+                    : hasSession
+                        ? "Aktiv"
+                        : "Keine aktive Session";
+        OrchestrationPluginStatusText = quarantined ? string.Empty : BuildPluginStatusText(insight);
+        // Die Zwischenprompt-Annahme folgt exakt der Fachlogik des Dienstes: zustellfähig ist ein
+        // Prompt nur mit bestehender Session oder laufendem Host, außerhalb des kontrollierten
+        // Abschlusses und außerhalb der Quarantäne. Nur dann wird die Schaltfläche überhaupt
+        // angeboten — sie verspricht eine Zustellung an die laufende Session.
+        var promptDeliverable = !quarantined
+            && !insight.ControlledCompletionRequested
+            && hasSession;
+        if (_intermediatePromptDeliverable != promptDeliverable)
+        {
+            _intermediatePromptDeliverable = promptDeliverable;
+            RelayCommand.Refresh();
+        }
+        IntermediatePromptAvailabilityText = BuildIntermediatePromptAvailabilityText(
+            promptDeliverable,
+            quarantined,
+            insight.ControlledCompletionRequested);
+        OrchestrationUserToolingInventoryText = string.IsNullOrWhiteSpace(insight.UserToolingInventorySummary)
+            ? null
+            : "Ihre benutzerbezogene Devin-Konfiguration: " + insight.UserToolingInventorySummary;
+        OrchestrationSessionText = insight.RuntimeSessionId ?? insight.PersistedSessionId ?? "—";
+        OrchestrationActivityText = $"{insight.RuntimeActivity} — vorgehaltene Ereignisse: {insight.PendingEventCount}, wartende Zwischenprompts: {insight.PendingUserPromptCount}, in Verarbeitung: {insight.ProcessingUserPromptCount}";
+        OrchestrationErrorText = BuildOpenOrchestrationErrorText(insight);
+        IsOrchestrationPaused = insight.IsPaused;
+        OrchestrationPauseText = insight.IsPaused
+            ? insight.PausedUntilUtc.HasValue
+                ? $"Pausiert bis {insight.PausedUntilUtc.Value.ToLocalTime():dd.MM.yyyy HH:mm:ss}"
+                : "Unbefristet pausiert — neue Orchestrierungsschritte werden vorgehalten"
+            : "Keine Pause";
+
+        // Ein ungespeicherter Entwurf darf durch eine Statusaktualisierung nicht verworfen werden.
+        if (OrchestrationPromptText == _orchestrationPromptOriginalText)
+        {
+            OrchestrationPromptText = insight.OrchestrationPrompt;
+            _orchestrationPromptOriginalText = insight.OrchestrationPrompt;
+        }
+    }
+
+    internal static string? BuildIntermediatePromptAvailabilityText(bool deliverable, bool quarantined, bool controlledCompletionRequested)
+    {
+        if (deliverable)
+            return null;
+        if (quarantined)
+            return "Zwischenprompts sind derzeit nicht verfügbar: Die Beendigung der vorherigen Session ist noch nicht vollständig nachgewiesen. Die Prüfung läuft automatisch weiter.";
+        if (controlledCompletionRequested)
+            return "Zwischenprompts sind derzeit nicht verfügbar: Die vorhandene Session wird kontrolliert abgeschlossen. Nach dem nächsten Sessionstart können Sie wieder Zwischenprompts senden.";
+        return "Zwischenprompts sind derzeit nicht verfügbar, weil für dieses Projekt keine Orchestrierungs-Session besteht. Sobald eine Session aktiv ist, können Sie hier zusätzliche Anweisungen senden.";
+    }
+
+    internal static string BuildQuarantineStatusText(ProjectOrchestrationQuarantineSnapshot quarantine)
+    {
+        var reason = quarantine.Outcome switch
+        {
+            "timeout-unresolved" => "die kontrollierte Beendigung konnte nicht rechtzeitig vollständig nachgewiesen werden",
+            "failsafe-unproven" => "nach einem unerwarteten Laufzeitende konnte nicht vollständig nachgewiesen werden, dass keine Prozessreste verblieben sind",
+            _ => "die vollständige Beendigung der früheren Session ist noch nicht nachgewiesen",
+        };
+        return $"Quarantäne seit {quarantine.SinceUtc.ToLocalTime():dd.MM.yyyy HH:mm:ss}: {reason}. "
+            + "Zum Schutz vor doppelt laufenden Sessions ist dieses Projekt vorübergehend von der Orchestrierung ausgeschlossen. "
+            + "Der Nachweis wird im Hintergrund automatisch wiederholt; Sie müssen nichts tun. "
+            // Ehrlicher Ausweg statt falschem Dauerversprechen: Auf Systemen ohne nutzbare
+            // OS-Prozessgruppen-Überwachung (kein Job Object) kann der degradierte Nachweis in
+            // dieser Anwendungsinstanz grundsätzlich nie verlässlich werden — die Wiederholung
+            // wäre dort aussichtslos. Die Sperre ist flüchtig und nicht evidence-gated gegenüber
+            // dem kontrollierten Moduswechsel, daher benennt der Text beide realen Auswege.
+            + "Sollte der Nachweis dauerhaft ausbleiben, können Sie die Sperre durch einen Wechsel des Verarbeitungsmodus in den Einstellungen oder einen Neustart der Anwendung aufheben.";
+    }
+
+    internal static string? BuildOpenOrchestrationErrorText(ProjectOrchestrationInsight insight)
+    {
+        var lines = new List<string>();
+        if (!string.IsNullOrWhiteSpace(insight.LastUnhandledError))
+        {
+            lines.Add(
+                "Sessionfehler: Ein Orchestrierungsschritt ist fehlgeschlagen. Die Session wird automatisch kontrolliert neu aufgebaut; durable vorgehaltene Ereignisse und Zwischenprompts gehen nicht verloren. "
+                + "Sie müssen nichts manuell wiederholen. Tritt der Fehler wiederholt auf, prüfen Sie das ausgewählte Orchestrierungs-Plugin und dessen Verbindung. "
+                + $"Technische Ursache: {insight.LastUnhandledError}");
+        }
+        if (!string.IsNullOrWhiteSpace(insight.LastUserPromptError))
+        {
+            lines.Add(
+                "Zwischenprompt: Der letzte Zustellversuch wurde nicht eindeutig quittiert. Der Prompt bleibt vorgehalten und wird automatisch erneut zugestellt — bitte nicht erneut senden, solange er in der Warteschlange steht; sonst kann die Eingabe doppelt verarbeitet werden. "
+                + $"Technische Ursache: {insight.LastUserPromptError}");
+        }
+        return lines.Count == 0 ? null : string.Join(Environment.NewLine, lines);
+    }
+
+    private async Task SaveOrchestrationPromptAsync(CancellationToken ct)
+    {
+        try
+        {
+            using var scope = _serviceProvider.CreateScope();
+            var service = scope.ServiceProvider.GetRequiredService<ProjectOrchestrationService>();
+            await service.SetOrchestrationPromptAsync(_projectId, OrchestrationPromptText, ct);
+            _orchestrationPromptOriginalText = OrchestrationPromptText;
+            OrchestrationOperationMessage = "Der projektbezogene Orchestrierungs-Prompt wurde gespeichert. Er wird beim nächsten Sessionstart wirksam.";
+            await LoadOrchestrationDataAsync(ct);
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Projektbezogener Orchestrierungs-Prompt für Projekt {ProjektId} konnte nicht gespeichert werden.", _projectId);
+            OrchestrationOperationMessage = ex.Message;
+        }
+    }
+
+    private async Task ResetOrchestrationPromptAsync(CancellationToken ct)
+    {
+        OrchestrationPromptText = string.Empty;
+        await SaveOrchestrationPromptAsync(ct);
+        if (OrchestrationOperationMessage?.Contains("gespeichert", StringComparison.Ordinal) == true)
+            OrchestrationOperationMessage = "Der projektbezogene Orchestrierungs-Prompt wurde zurückgesetzt; künftige Sessions starten ohne Zusatzprompt.";
+    }
+
+    private async Task SendIntermediatePromptAsync(CancellationToken ct)
+    {
+        try
+        {
+            using var scope = _serviceProvider.CreateScope();
+            var service = scope.ServiceProvider.GetRequiredService<ProjectOrchestrationUserPromptService>();
+            await service.EnqueueAsync(_projectId, IntermediatePromptText, ct);
+            IntermediatePromptText = string.Empty;
+            OrchestrationOperationMessage = "Der Zwischenprompt wurde durable vorgehalten und wird asynchron nach dem laufenden Turn zugestellt.";
+            await LoadOrchestrationDataAsync(ct);
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Zwischenprompt für Projekt {ProjektId} konnte nicht vorgehalten werden.", _projectId);
+            OrchestrationOperationMessage = ex.Message;
+        }
+    }
+
+    private async Task ToggleOrchestrationPauseAsync(CancellationToken ct)
+    {
+        try
+        {
+            using var scope = _serviceProvider.CreateScope();
+            var service = scope.ServiceProvider.GetRequiredService<ProjectOrchestrationService>();
+            var targetPaused = !IsOrchestrationPaused;
+            await service.SetPausedAsync(_projectId, targetPaused, ct);
+            _serviceProvider.GetRequiredService<ProjectOrchestrationSessionManager>().NotifyExistingHost(_projectId);
+            OrchestrationOperationMessage = targetPaused
+                ? "Die Orchestrierung wurde pausiert. Laufende Aufgaben bleiben unberührt; neue Schritte werden vorgehalten."
+                : "Die Orchestrierungspause wurde beendet. Vorgehaltene Schritte werden nun sequenziert zugestellt.";
+            await LoadOrchestrationDataAsync(ct);
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Orchestrierungspause für Projekt {ProjektId} konnte nicht geändert werden.", _projectId);
+            OrchestrationOperationMessage = ex.Message;
+        }
+    }
+
+    private async Task RefreshOrchestrationAsync(CancellationToken ct)
+    {
+        OrchestrationOperationMessage = null;
+        await LoadOrchestrationDataAsync(ct);
+    }
+
+    /// <summary>Aktualisiert eine chronologische Zeilenliste inkrementell statt blind zu ersetzen:
+    /// Ein unveränderter Stand erzeugt keinerlei Collection-Änderung (Scrollposition und Markierung
+    /// bleiben erhalten); neu angehängte Einträge werden gezielt angehängt; bei gleicher Länge werden
+    /// nur tatsächlich geänderte Zeilen einzeln ersetzt (z. B. Statusfortschreibung eines
+    /// Zwischenprompts). Nur wenn die Menge strukturell nicht mehr append-only ist — etwa nach einer
+    /// Filteränderung oder einer Kürzung am Anfang — wird vollständig neu befüllt.</summary>
+    internal static void SyncLines(ObservableCollection<string> target, IReadOnlyList<string> lines)
+    {
+        // Append-only-Fall: Die bestehenden Zeilen sind ein exaktes Präfix des neuen Stands.
+        // Gleiche Länge bedeutet hier „kein neuer Eintrag" — es ändert sich gar nichts.
+        if (target.Count <= lines.Count)
+        {
+            var isPrefix = true;
+            for (var i = 0; i < target.Count; i++)
+            {
+                if (!string.Equals(target[i], lines[i], StringComparison.Ordinal))
+                {
+                    isPrefix = false;
+                    break;
+                }
+            }
+            if (isPrefix)
+            {
+                for (var i = target.Count; i < lines.Count; i++)
+                    target.Add(lines[i]);
+                return;
+            }
+        }
+
+        // Gleiche Länge ohne Präfix: einzelne inhaltliche Fortschreibungen werden gezielt
+        // ersetzt, statt die gesamte Ansicht zurückzusetzen.
+        if (target.Count == lines.Count)
+        {
+            for (var i = 0; i < lines.Count; i++)
+            {
+                if (!string.Equals(target[i], lines[i], StringComparison.Ordinal))
+                    target[i] = lines[i];
+            }
+            return;
+        }
+
+        // Strukturell veränderte Menge (Filterwechsel, Kürzung am Anfang): erst hier ist der
+        // vollständige Austausch die ehrliche Abbildung des neuen Stands.
+        target.Clear();
+        foreach (var line in lines)
+            target.Add(line);
+    }
+
+    internal static string FormatTranscriptEntry(ProjectOrchestrationTranscriptEntry entry)
+    {
+        var type = entry.EntryType switch
+        {
+            "agent" => "Agent",
+            "thought" => "Überlegung",
+            "tool" => "Werkzeug",
+            "plan" => "Plan",
+            "system" => "System",
+            "user" => "Anwender",
+            "event-batch" => "Ereignisbatch",
+            "error" => "Fehler",
+            _ => entry.EntryType,
+        };
+        // Die Batch-Kennung steht wie in der Audit-Einsicht abgesetzt und gekürzt in einer
+        // eigenen Detailzeile statt in der Primärzeile: Die visuelle Korrelation beider
+        // Ansichten über das gemeinsame Präfix bleibt erhalten, ohne die Kopfzeile mit
+        // technischen Kennungen zu überladen.
+        var batch = entry.BatchId.HasValue ? $"\nTechnische Kennung: Batch {ShortenTechnicalId(entry.BatchId.Value.ToString())}" : string.Empty;
+        return $"[{entry.TimestampUtc.ToLocalTime():dd.MM.yyyy HH:mm:ss}] {type}\n{entry.Text}{batch}";
+    }
+
+    private static string FormatUserPrompt(ProjectOrchestrationUserPrompt prompt)
+    {
+        var status = prompt.Status switch
+        {
+            ProjectOrchestrationUserPromptStatus.Pending => "vorgehalten",
+            ProjectOrchestrationUserPromptStatus.Processing => "in Zustellung",
+            ProjectOrchestrationUserPromptStatus.Completed => "zugestellt",
+            _ => prompt.Status.ToString(),
+        };
+        var error = string.IsNullOrWhiteSpace(prompt.DeliveryError) ? string.Empty : $" — {prompt.DeliveryError}";
+        return $"[{prompt.CreatedUtc.ToLocalTime():dd.MM.yyyy HH:mm:ss}] {status} (Versuche: {prompt.AttemptCount}){error}\n{prompt.PromptText}";
+    }
+
+    internal static string FormatAuditEntry(ProjectOrchestrationAuditEntry entry)
+    {
+        var error = string.IsNullOrWhiteSpace(entry.ErrorCode) ? string.Empty : $" — Fehlercode {entry.ErrorCode}";
+        var tool = FormatAuditToolName(entry.ToolName);
+        var outcome = FormatAuditOutcome(entry.Outcome);
+        // Die technischen Kennungen sind für die sachliche Einordnung der Primärzeile bedeutungslos
+        // und stehen daher abgesetzt und gekürzt in einer eigenen Detailzeile; die vollständige
+        // Filterbarkeit über Batch-/Korrelationsbezüge bleibt serverseitig unverändert erhalten.
+        var technicalDetail = entry.BatchId.HasValue
+            ? $"Technische Kennungen: Batch {ShortenTechnicalId(entry.BatchId.Value.ToString())} — Vorgang {ShortenTechnicalId(entry.CorrelationId)}"
+            : $"Technische Kennung: Vorgang {ShortenTechnicalId(entry.CorrelationId)}";
+        return $"[{entry.TimestampUtc.ToLocalTime():dd.MM.yyyy HH:mm:ss}] {tool}: {outcome}{error}\nRepository: {entry.CanonicalRepositoryAddress}\n{technicalDetail}";
+    }
+
+    private static string ShortenTechnicalId(string id)
+        => id.Length <= 8 ? id : id[..8] + "…";
+
+    // Die deutschen Anzeigenamen kommen aus der einzigen verbindlichen Quelle
+    // (ProjectOrchestrationAuditDisplayNames): Nur so findet der Auditfilter dieselben
+    // übersetzten Begriffe, die hier angezeigt werden.
+    private static string FormatAuditToolName(string toolName)
+        => ProjectOrchestrationAuditDisplayNames.FormatToolName(toolName);
+
+    private static string FormatAuditOutcome(string outcome)
+        => ProjectOrchestrationAuditDisplayNames.FormatOutcome(outcome);
 
     private async Task CreateWorkItemAsync(CancellationToken ct)
     {
@@ -620,6 +1228,37 @@ public sealed class ProjectDetailViewModel : ViewModelBase, IDisposable
         catch (Exception ex)
         {
             _logger.LogError(ex, "Fehler beim Öffnen der Repository-URL.");
+            SetError(ex);
+        }
+    }
+
+    /// <summary>Entfernt die Zuordnung des ausgewählten Repositories zu diesem Projekt nach
+    /// Rückbestätigung. Dies ist der Auflösungsweg für Mehrfachzuordnungs-Konflikte: Nach dem
+    /// Entfernen wird die Konfliktmarkierung service-seitig neu bewertet.</summary>
+    private async Task RemoveRepositoryAssignmentAsync(CancellationToken ct)
+    {
+        if (_selectedRepository == null)
+            return;
+
+        var repository = _selectedRepository;
+        if (!_dialogService.ConfirmDialog(
+                $"Soll die Zuordnung des Repositorys '{repository.RepositoryName}' zu diesem Projekt wirklich entfernt werden? Das Repository selbst bleibt bestehen.",
+                "Zuordnung entfernen"))
+            return;
+
+        try
+        {
+            await _projectService.RemoveRepositoryAsync(repository.Id, ct);
+            if (!_disposed && !ct.IsCancellationRequested)
+                await LoadAsync(ct);
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Fehler beim Entfernen der Repository-Zuordnung {RepositoryId}.", repository.Id);
             SetError(ex);
         }
     }
@@ -1148,7 +1787,7 @@ public sealed class ProjectDetailViewModel : ViewModelBase, IDisposable
                 return;
             }
 
-            var request = BuildIssueCreateRequest(alert);
+            var request = AlertIssueCreateMapping.BuildIssueCreateRequest(alert);
             var createdIssueResult = await issueCreateProvider.CreateIssueAsync(_selectedRepository.RepositoryUrl, request, ct);
             if (!createdIssueResult.IsSuccess || createdIssueResult.Issue == null)
             {
@@ -1193,30 +1832,6 @@ public sealed class ProjectDetailViewModel : ViewModelBase, IDisposable
             OpenRequirement.Remove(toRemove);
     }
 
-    private static IssueCreateRequest BuildIssueCreateRequest(ScmAlert alert)
-    {
-        var title = $"Code scanning alert: {alert.Title}";
-        var location = alert.FilePath is null
-            ? "-"
-            : alert.StartLine is null ? alert.FilePath : $"{alert.FilePath}:{alert.StartLine}";
-        var body = string.Join(Environment.NewLine, new[]
-        {
-            "Automatisch aus einem GitHub-Code-Scanning-Alert erstellt.",
-            string.Empty,
-            $"Alert-Typ: {alert.AlertType}",
-            $"Severity: {alert.Severity ?? "-"}",
-            $"Status: {alert.State ?? "-"}",
-            $"Tool: {alert.ToolName ?? "-"}",
-            $"Rule: {alert.RuleName ?? alert.RuleId ?? "-"}",
-            $"Betroffener Ort: {location}",
-            $"Alert-URL: {alert.AlertUrl ?? "-"}",
-            string.Empty,
-            alert.Description ?? "-"
-        });
-
-        return new IssueCreateRequest(title, body);
-    }
-
     private void UpdateCanLoadIssues()
     {
         LoadCanRequirement = _selectedRepository != null
@@ -1233,6 +1848,10 @@ public sealed class ProjectDetailViewModel : ViewModelBase, IDisposable
             return;
         _disposed = true;
 
+        _orchestrationRefreshTimer.Stop();
+        _orchestrationRefreshTimer.Tick -= OnOrchestrationRefreshTimerTick;
+        _orchestrationRefreshCts.Cancel();
+        _orchestrationRefreshCts.Dispose();
         _loadCts?.Cancel();
         _loadCts?.Dispose();
         _loadCts = null;

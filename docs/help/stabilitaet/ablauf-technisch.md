@@ -17,7 +17,7 @@ Beteiligte Komponenten:
 - `TaskScheduler.UnobservedTaskException` — Ereignis für Task-Exceptions, die nie abgefragt wurden
 
 Ablauf:
-1. `App.OnStartup` initialisiert zuerst den Serilog-Logger (`Log.Logger`).
+1. `App.OnStartup` initialisiert zuerst den Serilog-Logger (`Log.Logger`) über die zentrale Fabrik `AppLoggingConfiguration` (täglich rollierender File-Sink mit Größenlimit 100 MiB, sequenznummerierter Rollierung am Limit und höchstens 14 aufbewahrten Dateien; enger `MinimumLevel`-Override der EF-Core-Kategorie `Microsoft.EntityFrameworkCore.Database.Command` auf `Warning`, temporär auf `Information` schaltbar per Umgebungsvariable `SOFTWARESCHMIEDE_EF_CORE_COMMAND_LOGGING=1`).
 2. Direkt danach werden die drei Handler registriert:
    - `DispatcherUnhandledException += OnDispatcherUnhandledException;`
    - `AppDomain.CurrentDomain.UnhandledException += OnAppDomainUnhandledException;`

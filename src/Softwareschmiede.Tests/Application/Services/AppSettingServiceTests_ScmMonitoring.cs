@@ -1,6 +1,7 @@
 using FluentAssertions;
 using Microsoft.Extensions.Logging.Abstractions;
 using Softwareschmiede.Application.Services;
+using Softwareschmiede.Domain.Enums;
 using Softwareschmiede.Infrastructure.Data;
 using Softwareschmiede.Tests.Helpers;
 
@@ -89,6 +90,40 @@ public sealed class AppSettingServiceTests_ScmMonitoring : IDisposable
     [Fact]
     public async Task GetScmPromptAppendicesAsync_WithoutEntries_ReturnsEmpty()
         => (await _sut.GetScmPromptAppendicesAsync(TestContext.Current.CancellationToken)).Should().BeEmpty();
+
+    /// <summary>Ohne gespeicherten Eintrag gilt der bisherige Inbox-/Pull-Abruf als Standard-Beobachtungsmodus.</summary>
+    [Fact]
+    public async Task GetScmObservationModeAsync_WithoutEntry_DefaultsToInboxPull()
+        => (await _sut.GetScmObservationModeAsync(TestContext.Current.CancellationToken)).Should().Be(ScmObservationMode.InboxPull);
+
+    /// <summary>Ein ungültiger gespeicherter Wert fällt konservativ auf den bisherigen Abruf zurück.</summary>
+    [Fact]
+    public async Task GetScmObservationModeAsync_InvalidStoredValue_FallsBackToInboxPull()
+    {
+        await _sut.SetSettingAsync(AppSettingService.ScmObservationModeKey, "99", TestContext.Current.CancellationToken);
+
+        (await _sut.GetScmObservationModeAsync(TestContext.Current.CancellationToken)).Should().Be(ScmObservationMode.InboxPull);
+    }
+
+    /// <summary>Der persistierte Beobachtungsmodus gilt zur Laufzeit in beide Richtungen.</summary>
+    [Fact]
+    public async Task GetScmObservationModeAsync_PersistedValue_IsHonored()
+    {
+        await _sut.SetScmObservationModeAsync(ScmObservationMode.GitHubApp, TestContext.Current.CancellationToken);
+        (await _sut.GetScmObservationModeAsync(TestContext.Current.CancellationToken)).Should().Be(ScmObservationMode.GitHubApp);
+
+        await _sut.SetScmObservationModeAsync(ScmObservationMode.InboxPull, TestContext.Current.CancellationToken);
+        (await _sut.GetScmObservationModeAsync(TestContext.Current.CancellationToken)).Should().Be(ScmObservationMode.InboxPull);
+    }
+
+    /// <summary>Nicht definierte Enum-Werte werden beim Speichern abgelehnt.</summary>
+    [Fact]
+    public async Task SetScmObservationModeAsync_UndefinedValue_Throws()
+    {
+        var act = () => _sut.SetScmObservationModeAsync((ScmObservationMode)99, TestContext.Current.CancellationToken);
+
+        await act.Should().ThrowAsync<ArgumentOutOfRangeException>();
+    }
 
     /// <summary>Nur tatsächlich gespeicherte Anhang-Schlüssel erscheinen in der gebündelten Abfrage.</summary>
     [Fact]

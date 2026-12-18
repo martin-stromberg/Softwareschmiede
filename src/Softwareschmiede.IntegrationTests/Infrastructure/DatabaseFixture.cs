@@ -16,6 +16,9 @@ public sealed class DatabaseFixture : IAsyncDisposable
     private readonly SqliteConnection _connection;
     private bool _disposed;
 
+    /// <summary>Pfad der temporären SQLite-Datenbankdatei (für zusätzliche unabhängige Test-Provider).</summary>
+    public string DbFilePath => _dbFilePath;
+
     /// <summary>Der DbContext, der auf die temporäre SQLite-Datenbankdatei zeigt.</summary>
     public SoftwareschmiedeDbContext Context { get; }
 

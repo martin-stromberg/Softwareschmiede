@@ -188,7 +188,12 @@ public sealed partial class TaskDetailView : UserControl
     private void SetAcpSession(IAcpSession? session)
     {
         _acpSessionViewModel?.Dispose();
-        _acpSessionViewModel = session is null ? null : new AcpSessionViewModel(session);
+        _acpSessionViewModel = session is null
+            ? null
+            : new AcpSessionViewModel(
+                session,
+                activityRecorder: _subscribedViewModel?.ActivityRecorder,
+                workItemId: _subscribedViewModel?.WorkItemId ?? Guid.Empty);
         AcpSessionPanel.DataContext = _acpSessionViewModel;
         AutomationProperties.SetHelpText(AcpSessionPanel, session is null || _subscribedViewModel?.WorkItemId is not { } workItemId ? string.Empty : workItemId.ToString("D"));
     }

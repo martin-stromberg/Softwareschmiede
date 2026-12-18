@@ -23,10 +23,13 @@ internal sealed record AcpAgentInfo(string? Name, string? Title, string? Version
 internal sealed record AcpAgentCapabilities(bool LoadSession);
 
 /// <summary>Authentifizierungsmethode aus der initialize-Antwort.</summary>
-internal sealed record AcpAuthMethod(string? Id, string? MethodId, string? AuthMethodId)
+internal sealed record AcpAuthMethod(string? Id, string? MethodId, string? AuthMethodId, string? Type = null)
 {
     /// <summary>Erste nicht-leere bekannte Methoden-ID.</summary>
     public string? EffectiveId => Id ?? MethodId ?? AuthMethodId;
+
+    /// <summary>Gibt an, ob die Methode den protokollgesteuerten authenticate-Flow verwendet.</summary>
+    public bool IsProtocolDriven => string.IsNullOrWhiteSpace(Type) || string.Equals(Type, "agent", StringComparison.Ordinal);
 }
 
 /// <summary>Antwort des initialize-Handshakes.</summary>
@@ -49,11 +52,20 @@ internal sealed record AcpSessionNewRequest(string Cwd, object[] McpServers);
 internal sealed record AcpSessionLoadRequest(string SessionId, string Cwd, object[] McpServers);
 
 /// <summary>Ergebnis von session/new oder session/load.</summary>
-internal sealed record AcpSessionCreateResult(string? SessionId, string? Id)
+internal sealed record AcpSessionCreateResult(string? SessionId, string? Id, AcpSessionModeState? Modes)
 {
     /// <summary>Session-ID unabhängig vom vom Agenten verwendeten Feldnamen.</summary>
     public string? EffectiveSessionId => SessionId ?? Id;
 }
+
+/// <summary>Mode-Zustand einer ACP-Session.</summary>
+internal sealed record AcpSessionModeState(string? CurrentModeId, AcpSessionMode[]? AvailableModes);
+
+/// <summary>Ein vom Agenten angebotener Session-Modus.</summary>
+internal sealed record AcpSessionMode(string? Id, string? Name, string? Description);
+
+/// <summary>session/set_mode-Request.</summary>
+internal sealed record AcpSessionSetModeRequest(string SessionId, string ModeId);
 
 /// <summary>Text-Content-Block eines session/prompt-Requests.</summary>
 internal sealed record AcpPromptContentBlock(string Type, string Text);

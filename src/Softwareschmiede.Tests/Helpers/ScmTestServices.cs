@@ -54,6 +54,7 @@ internal static class ScmTestServices
         services.AddScoped<PullRequestReferenceService>();
         services.AddScoped<TodoService>();
         services.AddScoped<WorkItemService>();
+        services.AddSingleton<IWorkItemActivityRecorder, WorkItemActivityRecorder>();
         services.AddScoped<LogService>();
         services.AddScoped<AppSettingService>();
         services.AddScoped<PluginDefaultSettingsService>();
@@ -68,6 +69,9 @@ internal static class ScmTestServices
         services.AddSingleton<ScmStartSlotReservationPool>();
         services.AddScoped<ScmEventExecutionLimitService>();
         services.AddScoped<ScmEventTaskResolver>();
+        services.AddScoped<IGitHubAppAdminService, FakeGitHubAppAdminService>();
+        services.AddScoped<ScmObservationModeService>();
+        services.AddScoped<ScmWorkOrderEventIngestionService>();
         services.AddScoped<ScmIssuePreparationService>();
         services.AddScoped<ScmBackmergeService>();
         services.AddScoped(sp => new DevelopmentProcessService(sp.GetRequiredService<WorkItemService>(), sp.GetRequiredService<LogService>(),

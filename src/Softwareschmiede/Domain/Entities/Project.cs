@@ -20,6 +20,35 @@ public sealed class Project
     /// <summary>Aktueller Status des Projekts.</summary>
     public ProjectStatus Status { get; set; }
 
+    /// <summary>Persistierte SessionId der projektbezogenen Orchestrierungs-Session;
+    /// <see langword="null"/>, solange keine Session besteht. Grundlage der kontrollierten
+    /// <c>session/load</c>-Fortsetzung am eigenen Projekt.</summary>
+    public string? OrchestrationSessionId { get; set; }
+
+    /// <summary>Plugin-ID, mit der die persistierte Orchestrierungs-Session erzeugt wurde;
+    /// <see langword="null"/>, solange keine Session besteht. Der Wert bindet spätere
+    /// Fortsetzungen an das ursprüngliche Plugin und macht Pluginwechsel als kontrollierten
+    /// Neuaufbau statt als stillen Session-Mix erkennbar.</summary>
+    public string? OrchestrationSessionPluginId { get; set; }
+
+    /// <summary>Projektbezogener Orchestrierungs-Prompt (unbegrenztes Textfeld);
+    /// <see langword="null"/> oder leer bedeutet „kein zusätzlicher Prompt".</summary>
+    public string? OrchestrationPrompt { get; set; }
+
+    /// <summary>Projektbezogene Pause der Orchestrierung: unterbindet neue Orchestrierungsschritte,
+    /// ohne laufende Verarbeitung zu zerstören.</summary>
+    public bool OrchestrationPaused { get; set; }
+
+    /// <summary>Optionaler UTC-Endzeitpunkt einer befristeten projektbezogenen Orchestrierungspause;
+    /// <see langword="null"/> bedeutet bei gesetztem <see cref="OrchestrationPaused"/> eine unbefristete Pause.</summary>
+    public DateTimeOffset? OrchestrationPausedUntilUtc { get; set; }
+
+    /// <summary>Persistierter Übergangszustand der Orchestrierung beim Moduswechsel. Der Wert
+    /// <see cref="ProjectOrchestrationTransitionState.Completing"/> bedeutet fachlich
+    /// „Abschluss findet statt“: bereits zugestellte Verarbeitung wird abgeschlossen, neue
+    /// Ereignisse werden nicht mehr zugestellt.</summary>
+    public ProjectOrchestrationTransitionState OrchestrationTransitionState { get; set; }
+
     /// <summary>Zugeordnete Git-Repositories.</summary>
     public List<GitRepository> Repositories { get; set; } = [];
 

@@ -1,0 +1,1383 @@
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using Softwareschmiede.Domain.Entities;
+using Softwareschmiede.Domain.Enums;
+using Softwareschmiede.Infrastructure.Data;
+using Softwareschmiede.Infrastructure.Orchestration;
+
+namespace Softwareschmiede.Application.Services;
+
+/// <summary>Geheimnisfreier Nachweisstand eines Session-Teardowns für sicherheitskritische
+/// Übergänge. Er ist nur dann belastbar, wenn sowohl das Prozessbaumende nachgewiesen als auch
+/// der MCP-Sessionzugang widerrufen wurde.</summary>
+/// <param name="ProcessTreeEnded">Ob der Agentenprozessbaum nachweisbar nicht mehr existiert.</param>
+/// <param name="TokenRevoked">Ob der interne MCP-Sessionzugang widerrufen wurde.</param>
+/// <param name="Failure">Geheimnisfreie Fehlerbeschreibung bei fehlendem Nachweis.</param>
+public sealed record OrchestrationSessionTeardownEvidence(bool ProcessTreeEnded, bool TokenRevoked, string? Failure)
+{
+    /// <summary>Ob der Teardown als sicher nachgewiesen gilt.</summary>
+    public bool IsReliable => ProcessTreeEnded && TokenRevoked;
+}
+
+/// <summary>Die langlebige Orchestrierungs-Session genau eines Projekts. Der Host startet den
+/// isolierten Agentenprozess auf dem Copilot-ACP-Fundament, etabliert den Systemprompt primär
+/// über das Agent-Profil und zusätzlich als Verstärkungsabschnitt im Initialprompt, stellt
+/// vorgehaltene Ereignisse sequenziert und batchweise als je einen gemeinsamen Prompt zu
+/// (höchstens 32 Ereignisse und 1 MiB normalisiertes JSON je Batch) und kehrt dabei erst mit
+/// dem quittierten Prompt-Frame am Turn-Ende zurück — laufende Turns werden niemals unbestimmt
+/// unterbrochen. Bei Kommunikationsfehlern wird die Session kontrolliert neu gestartet (neues
+/// Token, <c>session/load</c> mit der persistierten Id); nicht ladbare Sessions führen zum
+/// kontrollierten Neuaufbau mit Wiederherstellung des Verarbeitungsstands über die Schnittstelle.
+/// Ereignisse gehen dabei niemals verloren: der durable projektbezogene Speicher ist führend;
+/// nicht quittierte oder ungeklärte Zustellungen werden wieder vorgehalten und mit
+/// Recovery-Hinweis erneut zugestellt. Die projektbezogene Pause unterbindet neue Zustellungen,
+/// ohne laufende Verarbeitung zu zerstören. Nicht behandelbare Fehler werden als sichtbar
+/// offene Dauerfehler protokolliert und im Audit festgehalten — es gibt keinen automatischen
+/// Fallback in den klassischen Modus.</summary>
+public sealed class ProjectOrchestrationSessionHost : IAsyncDisposable
+{
+    private static readonly TimeSpan IdleWaitInterval = TimeSpan.FromSeconds(15);
+    private static readonly TimeSpan MinimumBackoff = TimeSpan.FromSeconds(5);
+    private static readonly TimeSpan MaximumBackoff = TimeSpan.FromMinutes(5);
+
+    private readonly Guid _projectId;
+    private readonly IServiceScopeFactory _scopeFactory;
+    private readonly IOrchestrationAgentBackendFactory _backendFactory;
+    private readonly IOrchestrationMcpServer _mcpServer;
+    private readonly string _sessionRootPath;
+    private readonly ILogger _logger;
+    private readonly SemaphoreSlim _wake = new(0, int.MaxValue);
+
+    private readonly TimeSpan _idleWaitInterval;
+    private readonly TimeSpan _tokenRevocationTimeout;
+    private IOrchestrationAgentSession? _session;
+    private string? _sessionKey;
+    private int _consecutiveFailures;
+    private long _recoveryHintUpToSequence;
+    private volatile bool _controlledCompletionRequested;
+    private volatile bool _pluginSwitchTerminationRequested;
+    private int _pluginSwitchResetDone;
+    private int _pluginSwitchDurableResetDone;
+    private volatile CancellationTokenSource? _loopCancellation;
+    private readonly TaskCompletionSource _loopEnded = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private volatile string _currentActivity = "Wird initialisiert";
+    private volatile string? _lastUnhandledError;
+    private volatile string? _userToolingInventorySummary;
+    private volatile string? _activePluginId;
+    private volatile string? _boundSessionPluginId;
+    private volatile bool _hasActiveAgentSession;
+    private volatile OrchestrationSessionTeardownEvidence? _pluginSwitchTeardownEvidence;
+    private readonly object _pendingTeardownReferencesSync = new();
+    private readonly List<PendingTeardownReference> _pendingTeardownReferences = [];
+    private readonly SemaphoreSlim _teardownRetryGate = new(1, 1);
+    private readonly SemaphoreSlim _teardownOperationGate = new(1, 1);
+    private bool _disposed;
+
+    /// <summary>Nicht-geheime Referenz eines aus der aktiven Session überführten Teardowns.
+    /// Mehrere solcher Referenzen können gleichzeitig offen sein (z. B. nach einem unbewiesenen
+    /// Fehler-Teardown und einem späteren erneuten Sessionaufbau); keine darf durch eine jüngere
+    /// Referenz überschrieben werden, bevor Prozessende und Tokenwiderruf nachgewiesen sind.</summary>
+    private sealed class PendingTeardownReference(IOrchestrationAgentSession? session, string? sessionKey)
+    {
+        internal IOrchestrationAgentSession? Session { get; } = session;
+        internal string? SessionKey { get; } = sessionKey;
+        internal volatile bool ProcessTreeEnded = session is null;
+        internal volatile bool TokenRevoked = sessionKey is null;
+        internal volatile string? ProcessError;
+        internal volatile string? TokenError;
+        internal bool IsReliable => ProcessTreeEnded && TokenRevoked;
+    }
+
+    /// <summary>Erstellt den Host eines Projekts.</summary>
+    public ProjectOrchestrationSessionHost(
+        Guid projectId,
+        IServiceScopeFactory scopeFactory,
+        IOrchestrationAgentBackendFactory backendFactory,
+        IOrchestrationMcpServer mcpServer,
+        string sessionRootPath,
+        ILogger logger,
+        TimeSpan? idleWaitInterval = null,
+        TimeSpan? sessionDisposeTimeout = null,
+        TimeSpan? tokenRevocationTimeout = null)
+    {
+        _projectId = projectId;
+        _scopeFactory = scopeFactory;
+        _backendFactory = backendFactory;
+        _mcpServer = mcpServer;
+        _sessionRootPath = sessionRootPath;
+        _logger = logger;
+        _idleWaitInterval = idleWaitInterval ?? IdleWaitInterval;
+        _sessionDisposeTimeout = sessionDisposeTimeout ?? SessionDisposeTimeout;
+        _tokenRevocationTimeout = tokenRevocationTimeout ?? TokenRevocationTimeout;
+    }
+
+    /// <summary>Die aktuelle ACP-SessionId des laufenden Agenten (diagnostisch).</summary>
+    public string? CurrentSessionId => _session?.SessionId;
+
+    /// <summary>Endanwender-verständliche aktuelle Aktivität des Hosts (thread-sicher gelesen).</summary>
+    public string CurrentActivity => _currentActivity;
+
+    /// <summary>Letzter nicht behandelter, weiterhin offener Dauerfehler des Hosts; <see langword="null"/> im fehlerfreien Lauf.</summary>
+    public string? LastUnhandledError => _lastUnhandledError;
+
+    /// <summary>Anzahl aufeinanderfolgender Session-/Zustellfehler des aktuellen Hosts.</summary>
+    public int ConsecutiveFailureCount => _consecutiveFailures;
+
+    /// <summary>Geheimnisfreies benutzerbezogenes Devin-/MCP-Inventar des aktuellen Backend-Starts, sofern das Plugin eine solche Inventarisierung besitzt.</summary>
+    public string? UserToolingInventorySummary => _userToolingInventorySummary;
+
+    /// <summary>Plugin-ID des zuletzt von diesem Host gestarteten Backends; <see langword="null"/> vor dem ersten Sessionstart.</summary>
+    public string? ActivePluginId => _activePluginId;
+
+    /// <summary>Geheimnisfreier Anzeigename des aktiven Plugins; <see langword="null"/> vor dem ersten Sessionstart.</summary>
+    public string? ActivePluginDisplayName => _activePluginId is null ? null : OrchestrationPluginDisplayNames.Resolve(_activePluginId);
+
+    /// <summary>Die beim letzten Sessionstart gelesene persistierte Plugin-Bindung (unnormalisiert; leer = Legacy/Copilot).</summary>
+    public string? BoundSessionPluginId => _boundSessionPluginId;
+
+    /// <summary>Flüchtiger Laufzeitzustand des aktiven Plugins dieses Hosts.</summary>
+    public OrchestrationPluginRuntimeState PluginRuntimeState
+    {
+        get
+        {
+            if (!string.IsNullOrWhiteSpace(_lastUnhandledError))
+                return OrchestrationPluginRuntimeState.Faulted;
+            if (_hasActiveAgentSession)
+                return OrchestrationPluginRuntimeState.Active;
+            return _activePluginId is not null ? OrchestrationPluginRuntimeState.Ready : OrchestrationPluginRuntimeState.Inactive;
+        }
+    }
+
+    /// <summary>Weckt die Zustellschleife nicht blockierend (z. B. nach einer Ereignisaufnahme).</summary>
+    public void NotifyEventsAvailable()
+    {
+        try
+        {
+            _wake.Release();
+        }
+        catch (SemaphoreFullException)
+        {
+            // Ein bereits geweckter Host muss nicht erneut geweckt werden.
+        }
+        catch (ObjectDisposedException)
+        {
+        }
+    }
+
+    /// <summary>Leitet den kontrollierten Abschluss ein. Ein bereits laufender Turn wird nicht
+    /// abgebrochen; nach seiner Rückkehr werden keine neuen, niemals zugestellten Ereignisse mehr
+    /// gebündelt. Die Methode ist idempotent und nicht blockierend.</summary>
+    public void BeginControlledCompletion()
+    {
+        _controlledCompletionRequested = true;
+        _currentActivity = "Kontrollierter Abschluss der Sessions läuft";
+        NotifyEventsAvailable();
+    }
+
+    /// <summary>Ob dieser Host im kontrollierten Abschluss ist (diagnostisch/testbar).</summary>
+    public bool IsControlledCompletionRequested => _controlledCompletionRequested;
+
+    /// <summary>Ob dieser Host für den Pluginwechsel beendet wird/wurde (diagnostisch/testbar).</summary>
+    public bool IsPluginSwitchTerminationRequested => _pluginSwitchTerminationRequested;
+
+    /// <summary>Nachweisstand des für den Pluginwechsel ausgeführten Teardowns; <see langword="null"/>, solange er nicht abgeschlossen ist.</summary>
+    public OrchestrationSessionTeardownEvidence? PluginSwitchTeardownEvidence => _pluginSwitchTeardownEvidence;
+
+    /// <summary>Nachträgliche begrenzte Nachprüfung und Wiederholung des Pluginwechsel-Teardown-Nachweises
+    /// für den Quarantäne-Reaper. Prozessende und Tokenwiderruf sind getrennte Nachweise: Das
+    /// Prozessende wird dynamisch über die beim Teardown behaltene nicht-geheime Session-Referenz
+    /// erneut gelesen (das Produktivbackend prüft dabei die gespeicherten Root-/Kind-PIDs, sodass ein
+    /// transienter Nachweisfehler nicht terminal ist); der MCP-Tokenwiderruf wird idempotent erneut
+    /// ausgeführt, solange er nicht nachgewiesen ist. Ein bereits zuverlässiger Nachweis wird niemals
+    /// verändert oder zurückgenommen. Rückgabe: der aktualisierte Nachweisstand;
+    /// <see langword="null"/>, solange noch kein Pluginwechsel-Teardown ausgeführt wurde.</summary>
+    public async Task<OrchestrationSessionTeardownEvidence?> RetryTeardownEvidenceAsync(CancellationToken ct = default)
+    {
+        var evidence = await RetryTeardownEvidenceCoreAsync(ct).ConfigureAwait(false);
+        if (evidence?.IsReliable == true)
+        {
+            // Der nachträglich vollständige Nachweis ist der verbindliche Punkt, an dem die beim
+            // ersten Teardown bewusst verschobene durable Rückstellung nachgeholt wird: Erst jetzt
+            // ist ausgeschlossen, dass der Alt-Agent noch läuft oder sein MCP-Zugang noch wirkt.
+            // Der Aufruf erfolgt außerhalb des Retry-Gates — die Rückstellung besitzt ihren eigenen
+            // Einmal-Schutz und berührt weder Teardown- noch Retry-Serialisierung (keine Rekursion).
+            await PerformDurablePluginSwitchResetAsync().ConfigureAwait(false);
+        }
+        return evidence;
+    }
+
+    private async Task<OrchestrationSessionTeardownEvidence?> RetryTeardownEvidenceCoreAsync(CancellationToken ct)
+    {
+        await _teardownRetryGate.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            PendingTeardownReference[] references;
+            lock (_pendingTeardownReferencesSync)
+            {
+                references = _pendingTeardownReferences.Where(x => !x.IsReliable).ToArray();
+            }
+
+            // Solange der erste Teardown noch keine Referenz hinterlegt und keinen Nachweisstand
+            // veröffentlicht hat, gibt es nichts Belastbares nachzuprüfen. Sobald eine Referenz
+            // existiert, darf der Reaper dagegen auch dann eingreifen, wenn der Erstpfad vor
+            // seiner eigenen Evidence-Veröffentlichung überlaufen ist.
+            if (references.Length == 0)
+            {
+                var existing = _pluginSwitchTeardownEvidence;
+                if (existing is null || existing.IsReliable)
+                    return existing;
+            }
+
+            await ProcessTeardownReferencesUnderGateAsync(references, ct, "Der nachträgliche MCP-Tokenwiderruf für Projekt {ProjektId} ist erneut fehlgeschlagen. Fehler: {Fehler}").ConfigureAwait(false);
+
+            var refreshed = PruneAndAggregatePendingTeardownEvidence();
+            _pluginSwitchTeardownEvidence = refreshed;
+            if (refreshed.IsReliable)
+            {
+                _logger.LogInformation("Der Teardown-Nachweis der Orchestrierungs-Session für Projekt {ProjektId} wurde nachträglich vollständig erbracht (Prozessende und Tokenwiderruf).", _projectId);
+            }
+            return refreshed;
+        }
+        finally
+        {
+            _teardownRetryGate.Release();
+        }
+    }
+
+    /// <summary>Beendet die Session dieses Hosts kontrolliert für den Pluginwechsel (Variante B):
+    /// kein fachlicher Drain — ein laufender Turn wird über das schleifeneigene Abbruchtoken
+    /// abgebrochen, der Agentenprozess endet kontrolliert, der MCP-Sessionzugang wird widerrufen
+    /// und nicht quittierte durable Arbeit (Ereignisbatches wie Benutzer-Zwischenprompts) wird
+    /// mit Recovery-/Unsicherheitsmarker auf pending zurückgesetzt. Bereits quittierte oder
+    /// abgeschlossene Einträge bleiben unverändert. Die persistierte Session-Bindung bleibt
+    /// bewusst erhalten: beim Fehlschlag-Rollback unter der alten Auswahl darf die Alt-Session
+    /// über <c>session/load</c> fortgesetzt werden, beim erfolgreichen Wechsel erzwingt die
+    /// Plugin-Bindung ohnehin den kontrollierten Neuaufbau. Die Methode kehrt erst zurück,
+    /// wenn die Zustellschleife beendet und der Reset durable abgeschlossen ist; sie ist
+    /// mehrfachaufruf- und nebenläufigkeitssicher.</summary>
+    public async Task TerminateForPluginSwitchAsync(CancellationToken ct = default)
+    {
+        _pluginSwitchTerminationRequested = true;
+        _currentActivity = "Kontrollierte Beendigung für Pluginwechsel";
+        try { _loopCancellation?.Cancel(); }
+        catch (ObjectDisposedException) { }
+        if (_loopEnded.Task.IsCompleted)
+        {
+            // Die Schleife endete, bevor der Abbruch wirken konnte (z. B. bereits beendeter
+            // Host ohne laufenden Turn). Der Reset ist idempotent und wird hier direkt
+            // nachgeholt, damit kein in-flight Stand ungeklärt zurückbleibt.
+            await PerformPluginSwitchTerminationResetAsync().ConfigureAwait(false);
+            return;
+        }
+
+        await _loopEnded.Task.WaitAsync(ct).ConfigureAwait(false);
+    }
+
+    /// <summary>Führt den Pluginwechsel-Reset genau einmal aus: Prozessende/Tokenwiderruf über
+    /// den Session-Teardown sowie durable Rückstellung aller nicht quittierten Ereignisse und
+    /// unterbrochenen Benutzer-Zwischenprompts mit Recovery-/Unsicherheitsvermerk. Die durable
+    /// Rückstellung erfolgt ausschließlich nach vollständig reliablem Teardown-Nachweis
+    /// (Reihenfolgeinvariante „erst Prozessende/Tokenwiderruf, dann durable Rückstellung"):
+    /// Ist der Nachweis unvollständig, bleibt der durable Verarbeitungsstand zunächst unverändert
+    /// und die Rückstellung wird nachgeholt, sobald der Quarantäne-Reaper über
+    /// <see cref="RetryTeardownEvidenceAsync"/> den vollständigen Nachweis nachträglich erbringt.</summary>
+    private async Task PerformPluginSwitchTerminationResetAsync()
+    {
+        if (Interlocked.Exchange(ref _pluginSwitchResetDone, 1) != 0)
+            return;
+
+        var evidence = await TeardownSessionAsync().ConfigureAwait(false);
+        if (!evidence.IsReliable)
+        {
+            // Kein durable Reset vor dem vollständigen Nachweis: Ein möglicherweise noch laufender
+            // Alt-Agent oder noch wirksamer MCP-Zugang darf niemals auf einen bereits als
+            // unverarbeitet markierten durable Stand treffen. Das Projekt wird über den
+            // Beendigungsausgang quarantäniert; der Reaper holt den Reset nach dem nachträglich
+            // vollständigen Nachweis kontrolliert nach.
+            _logger.LogWarning("Der Pluginwechsel-Teardown für Projekt {ProjektId} ist nicht vollständig nachgewiesen ({Fehler}); die durable Rückstellung von Ereignissen und Zwischenprompts wird bis zum nachträglich vollständigen Nachweis verschoben.",
+                _projectId, evidence.Failure ?? "unbekannt");
+            return;
+        }
+
+        await PerformDurablePluginSwitchResetAsync().ConfigureAwait(false);
+    }
+
+    /// <summary>Führt die durable Rückstellung des Pluginwechsels (Ereignisse und unterbrochene
+    /// Benutzer-Zwischenprompts mit Recovery-/Unsicherheitsvermerk) genau einmal aus. Sie darf
+    /// erst aufgerufen werden, nachdem der Teardown-Nachweis vollständig reliable ist — entweder
+    /// unmittelbar im ersten Teardown oder nachträglich nach dem vollständigen Reaper-Nachweis.
+    /// Die Methode ist idempotent und nebenläufigkeitssicher; schlägt sie fehl, wird der
+    /// Einmal-Schutz wieder freigegeben, damit ein späterer Nachweis-Retry sie erneut versuchen
+    /// kann (die Teiloperationen selbst sind ohnehin idempotent).</summary>
+    private async Task PerformDurablePluginSwitchResetAsync()
+    {
+        if (!_pluginSwitchTerminationRequested)
+            return;
+        if (Interlocked.Exchange(ref _pluginSwitchDurableResetDone, 1) != 0)
+            return;
+
+        try
+        {
+            using var scope = _scopeFactory.CreateScope();
+            var store = scope.ServiceProvider.GetRequiredService<ProjectOrchestrationEventStore>();
+            var resetEvents = await store.ResetUnfinishedToPendingAsync(_projectId, CancellationToken.None).ConfigureAwait(false);
+            var db = scope.ServiceProvider.GetRequiredService<SoftwareschmiedeDbContext>();
+            var interruptedPrompts = await db.ProjectOrchestrationUserPrompts
+                .Where(x => x.ProjectId == _projectId && x.Status == ProjectOrchestrationUserPromptStatus.Processing)
+                .ToListAsync(CancellationToken.None).ConfigureAwait(false);
+            foreach (var prompt in interruptedPrompts)
+            {
+                prompt.Status = ProjectOrchestrationUserPromptStatus.Pending;
+                prompt.CompletedUtc = null;
+                prompt.DeliveryError = "Der vorherige Zustellversuch wurde durch den Pluginwechsel unterbrochen; der Verarbeitungsstand ist ungeklärt.";
+            }
+
+            if (interruptedPrompts.Count > 0)
+                await db.SaveChangesAsync(CancellationToken.None).ConfigureAwait(false);
+            await RecordLifecycleAuditAsync("session-terminated-plugin-switch", null, null).ConfigureAwait(false);
+            _logger.LogInformation("Orchestrierungs-Session für Projekt {ProjektId} wurde für den Pluginwechsel beendet ({Ereignisse} Ereignisse und {Prompts} Zwischenprompts mit Unsicherheitsvermerk wieder vorgehalten).",
+                _projectId, resetEvents, interruptedPrompts.Count);
+        }
+        catch (Exception ex)
+        {
+            // Der Reset darf die Beendigung nicht verklemmen: Der durable Stand bleibt durch
+            // die Neustart-Recovery (ResetUnfinishedToPending beim Sessionstart) zusätzlich
+            // abgesichert; der Fehler ist im Log sichtbar. Der Einmal-Schutz wird wieder
+            // freigegeben, damit ein späterer Nachweis-Retry die Rückstellung erneut versuchen
+            // kann — die Teiloperationen sind idempotent, ein erneuter Versuch ist ungefährlich.
+            Interlocked.Exchange(ref _pluginSwitchDurableResetDone, 0);
+            _logger.LogError("Der Pluginwechsel-Reset für Projekt {ProjektId} konnte nicht vollständig ausgeführt werden; die Neustart-Recovery bleibt als Sicherheitsnetz wirksam und der nachträgliche Nachweis-Retry versucht die Rückstellung erneut. Fehler: {Fehler}", _projectId, DescribeExceptionSecretFree(ex));
+        }
+    }
+
+    /// <summary>Die langlaufende Zustellschleife des Hosts. Sie endet mit dem Abbruchtoken
+    /// (Anwendungsende), nach kontrolliertem Abschluss des Moduswechsels oder nach der
+    /// angeforderten Beendigung für einen Pluginwechsel.</summary>
+    public async Task RunAsync(CancellationToken ct)
+    {
+        // Das schleifeneigene Abbruchtoken erlaubt die Beendigung genau dieses Hosts für den
+        // Pluginwechsel, ohne das managerweite Anwendungstoken auszulösen. Alle inneren
+        // Zustell-/Wartepfade laufen ausschließlich über dieses verlinkte Token.
+        using var linkedCancellation = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        _loopCancellation = linkedCancellation;
+        if (_pluginSwitchTerminationRequested)
+        {
+            // Die Beendigung wurde angefordert, bevor diese Schleife ihr Abbruchtoken angelegt
+            // hatte (Startlücke der Task-Ausführung); der Abbruch wird unmittelbar nachgeholt.
+            linkedCancellation.Cancel();
+        }
+
+        ct = linkedCancellation.Token;
+        try
+        {
+            while (!ct.IsCancellationRequested)
+            {
+                try
+                {
+                    await DeliverPendingEventsAsync(ct).ConfigureAwait(false);
+                    _consecutiveFailures = 0;
+                    _lastUnhandledError = null;
+                    if (!_controlledCompletionRequested)
+                        _currentActivity = "Wartet auf Ereignisse";
+                }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested)
+                {
+                    break;
+                }
+                catch (Exception ex)
+                {
+                    // Jeder Fehler des Session-/Zustellpfads führt zum kontrollierten Neustart:
+                    // Die Session wird entsorgt und beim nächsten Durchlauf mit neuem Token und
+                    // session/load der persistierten Id wieder aufgebaut. Auch im kontrollierten
+                    // Abschluss gilt das für bereits zugestellte Recovery-Ereignisse; neue Pending-
+                    // Ereignisse bleiben dabei ausgeschlossen. Nicht behandelbare Dauerfehler bleiben
+                    // sichtbar offen (Log + Audit), ein Fallback in den klassischen Modus existiert nicht.
+                    _consecutiveFailures++;
+                    var redactedError = OrchestrationSecretRedactor.Redact(ex.Message);
+                    _lastUnhandledError = redactedError;
+                    _currentActivity = "Fehlerhaft — kontrollierter Neustart wird vorbereitet";
+                    _logger.LogError("Orchestrierungs-Session für Projekt {ProjektId} fehlgeschlagen (Versuch {Versuch}); kontrollierter Neustart folgt. Fehler: {Fehler}", _projectId, _consecutiveFailures, DescribeExceptionSecretFree(ex));
+                    await TeardownSessionAsync().ConfigureAwait(false);
+                    await RecordLifecycleAuditAsync("session-error", ex.GetType().Name, null).ConfigureAwait(false);
+                    await RecordTranscriptAsync("error", $"Die Orchestrierungs-Session ist fehlgeschlagen und wird kontrolliert neu gestartet: {redactedError}", null, null).ConfigureAwait(false);
+                    var backoff = TimeSpan.FromTicks(Math.Min(MinimumBackoff.Ticks * (1L << Math.Min(_consecutiveFailures - 1, 6)), MaximumBackoff.Ticks));
+                    try
+                    {
+                        await Task.Delay(backoff, ct).ConfigureAwait(false);
+                    }
+                    catch (OperationCanceledException) when (ct.IsCancellationRequested)
+                    {
+                        break;
+                    }
+                    continue;
+                }
+
+                if (_controlledCompletionRequested)
+                {
+                    break;
+                }
+
+                try
+                {
+                    // Neben der ereignisgetriebenen Weckung prüft die Schleife periodisch Pausenende
+                    // und neu vorgehaltene Ereignisse (z. B. nach App-Neustart ohne Notify).
+                    await _wake.WaitAsync(_idleWaitInterval, ct).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested)
+                {
+                    break;
+                }
+            }
+        }
+        finally
+        {
+            try
+            {
+                if (_pluginSwitchTerminationRequested)
+                {
+                    // Variante B: kein Drain, keine Sessionroot-Löschung und keine Bindungslöschung —
+                    // die durable Arbeit wird mit Unsicherheitsvermerk wieder vorgehalten; die
+                    // Fortsetzung entscheidet sich erst bei der Wiederaufnahme unter der dann
+                    // wirksamen Plugin-Auswahl.
+                    await PerformPluginSwitchTerminationResetAsync().ConfigureAwait(false);
+                }
+
+                if (_controlledCompletionRequested)
+                {
+                    await TeardownSessionAsync().ConfigureAwait(false);
+                    var completionPersisted = await CompleteControlledCompletionAsync().ConfigureAwait(false);
+                    await RecordLifecycleAuditAsync("session-controlled-completion", null, null).ConfigureAwait(false);
+                    if (completionPersisted)
+                    {
+                        DeleteSessionRootAfterControlledCompletion();
+                    }
+                }
+            }
+            finally
+            {
+                _loopEnded.TrySetResult();
+            }
+        }
+    }
+
+    private async Task DeliverPendingEventsAsync(CancellationToken ct)
+    {
+        if (await ShouldSkipSessionStartForControlledCompletionAsync(ct).ConfigureAwait(false))
+            return;
+
+        await EnsureSessionAsync(ct).ConfigureAwait(false);
+        while (!ct.IsCancellationRequested)
+        {
+            var preparation = await PrepareNextDeliveryAsync(ct).ConfigureAwait(false);
+            if (preparation.UserPromptDelivered)
+                continue;
+            if (preparation.BatchId is null)
+                break;
+
+            await DeliverBatchAsync(preparation.BatchId.Value, preparation.Events!, ct).ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>Phase 1 der Zustellung: persistenten Abschlusszustand prüfen. Wenn der
+    /// kontrollierte Abschluss bereits eingeleitet ist und keine früher zugestellte Verarbeitung
+    /// mehr offen ist, darf keine neue Agentensession nur zum sofortigen Beenden gestartet werden.</summary>
+    private async Task<bool> ShouldSkipSessionStartForControlledCompletionAsync(CancellationToken ct)
+    {
+        using var scope = _scopeFactory.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<SoftwareschmiedeDbContext>();
+        var completing = await db.Projects.AsNoTracking()
+            .Where(x => x.Id == _projectId)
+            .Select(x => x.OrchestrationTransitionState == ProjectOrchestrationTransitionState.Completing)
+            .FirstOrDefaultAsync(ct).ConfigureAwait(false);
+        if (!completing)
+            return false;
+
+        _controlledCompletionRequested = true;
+        var hasInflightWork = await db.ProjectOrchestrationEvents.AsNoTracking()
+            .AnyAsync(x => x.ProjectId == _projectId
+                && (x.Status == ProjectOrchestrationEventStatus.Delivered
+                    || x.Status == ProjectOrchestrationEventStatus.Processing
+                    || (x.Status == ProjectOrchestrationEventStatus.Pending
+                        && x.ProcessingError == ProjectOrchestrationEventStore.RedeliveryUncertaintyMarker)), ct).ConfigureAwait(false);
+        return _session is null && !hasInflightWork;
+    }
+
+    /// <summary>Phase 2 der Zustellung: Pause/FIFO-Reihenfolge prüfen und höchstens einen
+    /// Ereignis-Batch durable vorbereiten. Benutzer-Zwischenprompts haben vor einem neuen Batch
+    /// Vorrang; ihre Zustellung ist dann bereits abgeschlossen und die äußere Schleife beginnt
+    /// erneut, damit die Reihenfolge nach jedem quittierten Turn erneut bewertet wird.</summary>
+    private async Task<(bool UserPromptDelivered, Guid? BatchId, IReadOnlyList<ProjectOrchestrationEvent>? Events)> PrepareNextDeliveryAsync(CancellationToken ct)
+    {
+        using var scope = _scopeFactory.CreateScope();
+        var projectService = scope.ServiceProvider.GetRequiredService<ProjectOrchestrationService>();
+        var completing = await projectService.GetTransitionStateAsync(_projectId, ct).ConfigureAwait(false) == ProjectOrchestrationTransitionState.Completing;
+        if (completing)
+            _controlledCompletionRequested = true;
+        var paused = await projectService.IsPausedAsync(_projectId, ct).ConfigureAwait(false);
+        if (paused && !completing)
+        {
+            // Die Pause unterbindet neue Orchestrierungsschritte — ausdrücklich auch die
+            // Zustellung neuer Benutzer-Zwischenprompts. Vorgehaltene und neue Ereignisse/Prompts
+            // bleiben durable gespeichert und werden nach dem Pausenende verarbeitet.
+            _currentActivity = "Pausiert";
+            return (false, null, null);
+        }
+
+        if (!completing && await TryDeliverNextUserPromptAsync(ct).ConfigureAwait(false))
+        {
+            // FIFO der Benutzerprompts hat Vorrang vor einem weiteren neuen Ereignis-Batch.
+            // Ein während eines Turns eingehender Prompt erreicht diesen Punkt erst nach dessen
+            // quittiertem Ende; dadurch bleibt die Zustellung streng turn-sequenziert.
+            return (true, null, null);
+        }
+
+        var store = scope.ServiceProvider.GetRequiredService<ProjectOrchestrationEventStore>();
+        var (batchId, events) = await store.CreateDeliveryBatchAsync(
+            _projectId,
+            ProjectOrchestrationEventStore.MaximumBatchEvents,
+            ProjectOrchestrationEventStore.MaximumBatchNormalizedPayloadUtf8Bytes,
+            ct,
+            recoveryOnly: completing).ConfigureAwait(false);
+        return (false, batchId, events);
+    }
+
+    /// <summary>Stellt den ältesten durable vorgehaltenen Benutzer-Zwischenprompt zu, sofern
+    /// vorhanden. Die Methode kehrt erst nach dem quittierten Turn-Ende zurück; dadurch kann ein
+    /// während eines Ereignis-Turns eingetroffener Prompt diesen Turn niemals unterbrechen.</summary>
+    private async Task<bool> TryDeliverNextUserPromptAsync(CancellationToken ct)
+    {
+        var session = _session ?? throw new InvalidOperationException("Die Orchestrierungs-Session ist nicht gestartet.");
+        var sessionKey = _sessionKey ?? throw new InvalidOperationException("Die Orchestrierungs-Session hat keinen Sessionkey.");
+        Guid promptId;
+        string promptText;
+        int attemptCount;
+
+        using (var scope = _scopeFactory.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<SoftwareschmiedeDbContext>();
+            var queued = await db.ProjectOrchestrationUserPrompts
+                .Where(x => x.ProjectId == _projectId && x.Status == ProjectOrchestrationUserPromptStatus.Pending)
+                .OrderBy(x => x.CreatedUtc)
+                .ThenBy(x => x.Id)
+                .FirstOrDefaultAsync(ct).ConfigureAwait(false);
+            if (queued is null)
+                return false;
+
+            queued.Status = ProjectOrchestrationUserPromptStatus.Processing;
+            queued.AttemptCount++;
+            queued.StartedUtc = DateTimeOffset.UtcNow;
+            queued.CompletedUtc = null;
+            queued.DeliveryError = null;
+            queued.SessionId = sessionKey;
+            await db.SaveChangesAsync(ct).ConfigureAwait(false);
+            promptId = queued.Id;
+            promptText = queued.PromptText;
+            attemptCount = queued.AttemptCount;
+        }
+
+        try
+        {
+            _currentActivity = "Verarbeitet Zwischenprompt des Anwenders";
+            var redelivery = attemptCount > 1;
+            var prompt = OrchestrationPromptComposer.BuildUserPrompt(promptText, redelivery);
+            if (redelivery)
+            {
+                // Anwenderlesbarer Recovery-Vermerk getrennt vom maschinellen Zustellprompt: Der
+                // eigentliche Prompt enthält dieselbe Warnung für den Agenten, wäre für die
+                // Anwenderin aber ohne diese kuratierte Einordnung nicht verständlich.
+                await RecordTranscriptAsync(
+                    "system",
+                    "Wiederherstellung: Dieser Zwischenprompt wird erneut zugestellt, weil der vorherige Versuch nicht eindeutig quittiert wurde. Der Agent wurde angewiesen, vor verändernden Aktionen den bereits erreichten Stand zu prüfen. Sie müssen den Prompt nicht erneut senden.",
+                    null,
+                    sessionKey).ConfigureAwait(false);
+            }
+            await RecordTranscriptAsync("user", promptText, null, sessionKey).ConfigureAwait(false);
+            await session.SendPromptAndWaitTurnEndAsync(prompt, ct).ConfigureAwait(false);
+            await PersistAgentUpdatesAsync(session).ConfigureAwait(false);
+
+            using var completionScope = _scopeFactory.CreateScope();
+            var completionDb = completionScope.ServiceProvider.GetRequiredService<SoftwareschmiedeDbContext>();
+            var completed = await completionDb.ProjectOrchestrationUserPrompts.FindAsync([promptId], CancellationToken.None).ConfigureAwait(false);
+            if (completed is not null)
+            {
+                completed.Status = ProjectOrchestrationUserPromptStatus.Completed;
+                completed.CompletedUtc = DateTimeOffset.UtcNow;
+                completed.DeliveryError = null;
+                await completionDb.SaveChangesAsync(CancellationToken.None).ConfigureAwait(false);
+            }
+
+            _currentActivity = "Wartet auf Ereignisse";
+            return true;
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            // Die Quittierung ist ungeklärt: Der Prompt wird wie ein Orchestrierungsereignis
+            // wieder vorgehalten statt still verworfen oder als sicher zugestellt behandelt zu
+            // werden. Die Wiederzustellung trägt über den AttemptCount einen Recovery-Hinweis.
+            await PersistAgentUpdatesAsync(session).ConfigureAwait(false);
+            using var failureScope = _scopeFactory.CreateScope();
+            var failureDb = failureScope.ServiceProvider.GetRequiredService<SoftwareschmiedeDbContext>();
+            var failed = await failureDb.ProjectOrchestrationUserPrompts.FindAsync([promptId], CancellationToken.None).ConfigureAwait(false);
+            if (failed is not null)
+            {
+                failed.Status = ProjectOrchestrationUserPromptStatus.Pending;
+                failed.CompletedUtc = null;
+                failed.DeliveryError = OrchestrationSecretRedactor.Redact(ex.Message);
+                await failureDb.SaveChangesAsync(CancellationToken.None).ConfigureAwait(false);
+            }
+
+            throw;
+        }
+    }
+
+    private async Task DeliverBatchAsync(Guid batchId, IReadOnlyList<ProjectOrchestrationEvent> events, CancellationToken ct)
+    {
+        var session = _session ?? throw new InvalidOperationException("Die Orchestrierungs-Session ist nicht gestartet.");
+        var sessionKey = _sessionKey ?? throw new InvalidOperationException("Die Orchestrierungs-Session hat keinen Sessionkey.");
+        // Recovery-Hinweis: durable Markierung am Ereignis (überlebt App-Neustarts) oder die
+        // sitzungsinterne Sequenzmarke desselben Hosts. Damit trägt jede Wiederzustellung mit
+        // ungeklärtem Verarbeitungsstand den verbindlichen Hinweis auf mögliche Teilbarbeitung.
+        var recoveryHint = events.Any(x => x.ProcessingError is not null || x.LocalSequence <= _recoveryHintUpToSequence);
+        var prompt = OrchestrationPromptComposer.BuildBatchPrompt(events, recoveryHint);
+        _mcpServer.OpenDeliveryBatch(sessionKey, batchId);
+        try
+        {
+            // Die Batchbildung hat die Ereignisse bereits als zugestellt markiert. Erst der
+            // quittierte Prompt-Frame (Antwort am Turn-Ende) lässt diesen Zustand bestehen:
+            // schlägt die Zustellung fehl oder bleibt die Quittierung aus, werden die Ereignisse
+            // wieder vorgehalten — „zugestellt" ist damit eindeutig der quittierte Frame.
+            _currentActivity = $"Verarbeitet Orchestrierungsbatch ({events.Count} Ereignis{(events.Count == 1 ? string.Empty : "se")})";
+            if (recoveryHint)
+            {
+                // Anwenderlesbarer Unsicherheitsvermerk: Er benennt ehrlich, dass ein früherer
+                // Verarbeitungsstand nicht eindeutig quittiert war, und erklärt zugleich die
+                // automatische Schutzmaßnahme (Bestandsprüfung vor mutierenden Aktionen).
+                await RecordTranscriptAsync(
+                    "system",
+                    "Wiederherstellung: Dieser Ereignisbatch wird erneut zugestellt, weil ein früherer Zustell- oder Verarbeitungsversuch nicht eindeutig quittiert wurde. Möglicherweise wurden bereits Teile verarbeitet; der Agent wurde deshalb angewiesen, vor verändernden Aktionen den aktuellen Stand zu prüfen. Sie müssen nichts manuell wiederholen.",
+                    batchId,
+                    sessionKey).ConfigureAwait(false);
+            }
+            await RecordTranscriptAsync("event-batch", prompt, batchId, sessionKey).ConfigureAwait(false);
+            await session.SendPromptAndWaitTurnEndAsync(prompt, ct).ConfigureAwait(false);
+            await PersistAgentUpdatesAsync(session).ConfigureAwait(false);
+            using (var scope = _scopeFactory.CreateScope())
+            {
+                var store = scope.ServiceProvider.GetRequiredService<ProjectOrchestrationEventStore>();
+                await store.MarkBatchProcessingAsync(batchId, CancellationToken.None).ConfigureAwait(false);
+                await store.CompleteBatchAsync(batchId, processingError: null, CancellationToken.None).ConfigureAwait(false);
+            }
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception)
+        {
+            // Nicht quittierte Zustellung: Der Batch wird wieder vorgehalten (der Agent hat die
+            // Ereignisse möglicherweise nie gesehen) und der Fehler dem kontrollierten Neustart
+            // der äußeren Schleife übergeben. Bereits eingetroffene Teilantworten bleiben im
+            // durable Verlauf sichtbar; die Wiederzustellung erhält den Recovery-Hinweis, weil
+            // der Verarbeitungsstand ungeklärt ist.
+            await PersistAgentUpdatesAsync(session).ConfigureAwait(false);
+            using (var scope = _scopeFactory.CreateScope())
+            {
+                var store = scope.ServiceProvider.GetRequiredService<ProjectOrchestrationEventStore>();
+                await store.ResetBatchToPendingAsync(batchId, CancellationToken.None).ConfigureAwait(false);
+            }
+
+            _recoveryHintUpToSequence = Math.Max(_recoveryHintUpToSequence, events[^1].LocalSequence);
+            throw;
+        }
+        finally
+        {
+            _mcpServer.CloseDeliveryBatch(sessionKey, batchId);
+        }
+    }
+
+    /// <summary>Persistiert die seit dem letzten Turn eingetroffenen ACP-Updates durable in
+    /// kuratierter Form. Die Updates werden bewusst erst nach dem quittierten Turn-Ende gelesen;
+    /// dadurch ist ihre zeitliche Anzeige an denselben abgeschlossenen Orchestrierungsschritt
+    /// gebunden wie die fachliche Wirkung des Turns.</summary>
+    private async Task PersistAgentUpdatesAsync(IOrchestrationAgentSession session)
+    {
+        var updates = session.DrainUpdates();
+        if (updates.Count == 0)
+            return;
+
+        using var scope = _scopeFactory.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<SoftwareschmiedeDbContext>();
+        foreach (var update in updates)
+        {
+            var mapped = ProjectOrchestrationTranscriptMapper.Map(update);
+            if (mapped is null)
+                continue;
+
+            db.ProjectOrchestrationTranscriptEntries.Add(new ProjectOrchestrationTranscriptEntry
+            {
+                ProjectId = _projectId,
+                EntryType = mapped.Value.EntryType,
+                Text = mapped.Value.Text,
+                SessionId = update.SessionId ?? _sessionKey,
+                TimestampUtc = update.TimestampUtc,
+            });
+        }
+
+        await db.SaveChangesAsync(CancellationToken.None).ConfigureAwait(false);
+    }
+
+    /// <summary>Schreibt einen orchestrierungsseitigen Verlaufseintrag (Initial-, Batch- oder
+    /// Fehlerabschnitt) durable. Der Text wurde zuvor durch die Composer/Mapper-Verantwortlichen
+    /// kuratiert; Tokenmaterial wird hier niemals ergänzt.</summary>
+    private async Task RecordTranscriptAsync(string entryType, string text, Guid? batchId, string? sessionId)
+    {
+        using var scope = _scopeFactory.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<SoftwareschmiedeDbContext>();
+        db.ProjectOrchestrationTranscriptEntries.Add(new ProjectOrchestrationTranscriptEntry
+        {
+            ProjectId = _projectId,
+            EntryType = entryType,
+            Text = text,
+            SessionId = sessionId ?? _sessionKey,
+            BatchId = batchId,
+            TimestampUtc = DateTimeOffset.UtcNow,
+        });
+        await db.SaveChangesAsync(CancellationToken.None).ConfigureAwait(false);
+    }
+
+    private async Task EnsureSessionAsync(CancellationToken ct)
+    {
+        if (_session is not null)
+        {
+            return;
+        }
+
+        // Das Backend wird je Sessionstart über die Factory zur aktuell persistierten
+        // Plugin-Auswahl aufgelöst — eine geänderte Auswahl wirkt damit ohne Anwendungsneustart.
+        // Unbekannte Auswahlen lehnt die Factory fail-closed ab; der Fehler wird wie jeder
+        // Sessionfehler als offener Dauerfehler sichtbar statt still auf ein anderes Plugin
+        // oder den klassischen Modus zu fallen.
+        var backend = await _backendFactory.CreateForCurrentSelectionAsync(ct).ConfigureAwait(false);
+
+        string? persistedSessionId;
+        string? persistedPluginId;
+        string globalPrompt;
+        string projectPrompt;
+        using (var scope = _scopeFactory.CreateScope())
+        {
+            var projectService = scope.ServiceProvider.GetRequiredService<ProjectOrchestrationService>();
+            var promptService = scope.ServiceProvider.GetRequiredService<OrchestrationPromptService>();
+            (persistedSessionId, persistedPluginId) = await projectService.GetSessionBindingAsync(_projectId, ct).ConfigureAwait(false);
+            globalPrompt = await promptService.GetAsync(ct).ConfigureAwait(false);
+            projectPrompt = await projectService.GetOrchestrationPromptAsync(_projectId, ct).ConfigureAwait(false);
+        }
+
+        _activePluginId = backend.PluginId;
+        _boundSessionPluginId = persistedPluginId;
+
+        var sessionKey = Guid.NewGuid().ToString("N");
+        // Das übergebene Projektroot ist bewusst nur der gemeinsame Container. Erst nach der
+        // fail-closed Backend-Auflösung wird der plugin-eigene Teilbaum bestimmt; dadurch kann
+        // ein beim Pluginwechsel erhaltener Alt-Bestand niemals als fremdes nicht-leeres
+        // Ziel-Layout scheitern oder gar übernommen werden.
+        var pluginSessionRoot = OrchestrationSessionRootLayout.GetPluginSessionRoot(_sessionRootPath, backend.PluginId);
+        if (string.Equals(backend.PluginId, AppSettingService.DefaultOrchestrationPluginId, StringComparison.Ordinal))
+        {
+            // Altbestände entstanden vor der plugin-spezifischen Isolation flach im Projektcontainer.
+            // Sie werden genau einmal und nur vollständig in den Copilot-Teilbaum übernommen; ein
+            // bestehender Zielbestand ist führend und wird niemals überschrieben. Mehrdeutige oder
+            // nicht vollständig kopierbare Bestände bleiben liegen — der anschließende, nicht
+            // ladbare Sessionstart geht dann den bereits vorhandenen kontrollierten Neuaufbauweg.
+            var migration = OrchestrationLegacyCopilotSessionRootMigration.MigrateIfNeeded(_sessionRootPath, pluginSessionRoot);
+            if (migration.Migrated)
+            {
+                _logger.LogInformation("Das flache Legacy-Copilot-Sessionroot für Projekt {ProjektId} wurde in den plugin-eigenen Teilbaum migriert.", _projectId);
+                await RecordLifecycleAuditAsync("sessionroot-legacy-copilot-migrated", null, null).ConfigureAwait(false);
+            }
+            else if (!string.IsNullOrWhiteSpace(migration.Warning))
+            {
+                _logger.LogWarning("Legacy-Copilot-Sessionroot für Projekt {ProjektId}: {Warnung} (Status: {Status})", _projectId, migration.Warning, migration.Status);
+                await RecordLifecycleAuditAsync("sessionroot-legacy-copilot-warning", migration.Status.ToString(), null).ConfigureAwait(false);
+            }
+        }
+
+        var launch = new OrchestrationAgentProcessLaunch(
+            _projectId,
+            OrchestrationPromptComposer.BuildSystemPrompt(),
+            sessionKey,
+            pluginSessionRoot);
+        var session = await backend.StartAsync(launch, ct).ConfigureAwait(false);
+        _userToolingInventorySummary = backend is IOrchestrationUserToolingInventoryDiagnostics inventoryDiagnostics
+            ? inventoryDiagnostics.UserToolingInventorySummary
+            : null;
+
+        var restarted = false;
+        var rebuilt = false;
+        try
+        {
+            // Plugin-Bindung: session/load ist nur zulässig, wenn die persistierte Bindung exakt
+            // dem aktuell ausgewählten Plugin entspricht und nicht leer ist. Nach der Migration
+            // bezeichnet eine leere Bindung den unbelegten Zustand ohne Session; eine nichtleere
+            // Session mit leerer Bindung ist daher eine postmigratorische Datenintegritätsabweichung.
+            // Jede Abweichung führt ohne Ladeversuch zum kontrollierten Neuaufbau unter dem
+            // aktuellen Plugin — migrierte Altbestände sind durch den Backfill weiterhin ladbar.
+            var effectiveBoundPluginId = string.IsNullOrWhiteSpace(persistedPluginId) ? null : persistedPluginId.Trim();
+            var pluginBindingMatches = effectiveBoundPluginId is not null
+                && string.Equals(effectiveBoundPluginId, backend.PluginId, StringComparison.Ordinal);
+            var loadable = !string.IsNullOrWhiteSpace(persistedSessionId) && pluginBindingMatches;
+            if (!string.IsNullOrWhiteSpace(persistedSessionId) && !pluginBindingMatches)
+            {
+                _logger.LogWarning("Die persistierte Orchestrierungs-Session {SessionId} für Projekt {ProjektId} ist an Plugin '{Gebunden}' gebunden, die aktuelle Auswahl ist '{Aktiv}'; kontrollierter Neuaufbau ohne session/load.", persistedSessionId, _projectId, effectiveBoundPluginId, backend.PluginId);
+                await RecordLifecycleAuditAsync("session-plugin-mismatch", null, persistedSessionId).ConfigureAwait(false);
+                rebuilt = true;
+            }
+
+            if (loadable)
+            {
+                try
+                {
+                    await session.LoadSessionAsync(persistedSessionId!, ct).ConfigureAwait(false);
+                    restarted = true;
+                    await RecordLifecycleAuditAsync("session-loaded", null, persistedSessionId).ConfigureAwait(false);
+                    _logger.LogInformation("Orchestrierungs-Session {SessionId} für Projekt {ProjektId} geladen.", persistedSessionId, _projectId);
+                }
+                catch (OrchestrationSessionLoadException ex)
+                {
+                    // Kontrollierter Neuaufbau: kein blindes Vertrauen in session/load — der
+                    // Verarbeitungsstand wird über den durable projektbezogenen Speicher und
+                    // die Schnittstelle wiederhergestellt. Derselbe Mechanismus gilt für
+                    // CLI-Update (Fingerprint-Mismatch), geändertes COPILOT_HOME/Devin-Home,
+                    // Absturz und unzustellbare Sessions.
+                    _logger.LogWarning("Die persistierte Orchestrierungs-Session {SessionId} für Projekt {ProjektId} ist nicht ladbar; kontrollierter Neuaufbau. Fehler: {Fehler}", persistedSessionId, _projectId, DescribeExceptionSecretFree(ex));
+                    rebuilt = true;
+                }
+            }
+
+            if (rebuilt || string.IsNullOrWhiteSpace(persistedSessionId))
+            {
+                var newSessionId = await session.StartNewSessionAsync(ct).ConfigureAwait(false);
+                using (var scope = _scopeFactory.CreateScope())
+                {
+                    var projectService = scope.ServiceProvider.GetRequiredService<ProjectOrchestrationService>();
+                    await projectService.SetSessionIdAsync(_projectId, newSessionId, CancellationToken.None, pluginId: backend.PluginId).ConfigureAwait(false);
+                }
+
+                _boundSessionPluginId = backend.PluginId;
+                await RecordLifecycleAuditAsync(rebuilt ? "session-rebuilt" : "session-started", null, newSessionId).ConfigureAwait(false);
+                _logger.LogInformation("Neue Orchestrierungs-Session {SessionId} für Projekt {ProjektId} gestartet (Neuaufbau: {Neuaufbau}).", newSessionId, _projectId, rebuilt);
+            }
+
+            if (restarted || rebuilt)
+            {
+                // Nach jedem Neustart werden nicht abgeschlossene Ereignisse wieder vorgehalten.
+                // Bereits abgeschlossene bleiben unberührt und werden niemals erneut zugestellt;
+                // die Wiederzustellung erfolgt mit Recovery-Hinweis bis zur Sequenzmarke.
+                using var scope = _scopeFactory.CreateScope();
+                var store = scope.ServiceProvider.GetRequiredService<ProjectOrchestrationEventStore>();
+                var watermark = await store.GetCurrentSequenceAsync(_projectId, ct).ConfigureAwait(false);
+                var reset = await store.ResetUnfinishedToPendingAsync(_projectId, ct).ConfigureAwait(false);
+                if (reset > 0)
+                {
+                    _recoveryHintUpToSequence = Math.Max(_recoveryHintUpToSequence, watermark);
+                    _logger.LogInformation("{Anzahl} nicht abgeschlossene Orchestrierungsereignisse für Projekt {ProjektId} wurden nach dem Neustart wieder vorgehalten.", reset, _projectId);
+                }
+
+            }
+
+            // Ein Prozessabsturz mitten in einem Benutzer-Zwischenprompt hinterlässt dessen
+            // durable Zustand als „in Verarbeitung". Weil die Quittierung ungeklärt ist, wird
+            // er beim kontrollierten Neustart wieder vorgehalten und mit AttemptCount als
+            // mögliche Wiederzustellung markiert — analog zum Ereignis-Recovery-Vertrag. Dies
+            // gilt unabhängig davon, ob die Agentensession geladen oder neu aufgebaut wurde.
+            using (var resetScope = _scopeFactory.CreateScope())
+            {
+                var db = resetScope.ServiceProvider.GetRequiredService<SoftwareschmiedeDbContext>();
+                var stalePrompts = await db.ProjectOrchestrationUserPrompts
+                    .Where(x => x.ProjectId == _projectId && x.Status == ProjectOrchestrationUserPromptStatus.Processing)
+                    .ToListAsync(ct).ConfigureAwait(false);
+                foreach (var stalePrompt in stalePrompts)
+                {
+                    stalePrompt.Status = ProjectOrchestrationUserPromptStatus.Pending;
+                    stalePrompt.CompletedUtc = null;
+                    stalePrompt.DeliveryError = "Der vorherige Zustellversuch wurde durch einen Neustart unterbrochen.";
+                }
+
+                if (stalePrompts.Count > 0)
+                    await db.SaveChangesAsync(ct).ConfigureAwait(false);
+            }
+
+            // Der Initialprompt trägt den Steuerungskern als klar markierten Verstärkungsabschnitt
+            // sowie die Neustart-Meldung mit der Aufforderung, vorherige Arbeiten fortzusetzen.
+            var initialPrompt = OrchestrationPromptComposer.BuildInitialPrompt(restart: restarted && !rebuilt, rebuilt, globalPrompt, projectPrompt);
+            await RecordTranscriptAsync("system", initialPrompt, null, sessionKey).ConfigureAwait(false);
+            await session.SendPromptAndWaitTurnEndAsync(initialPrompt, ct).ConfigureAwait(false);
+            await PersistAgentUpdatesAsync(session).ConfigureAwait(false);
+        }
+        catch
+        {
+            // Der Startfehler-Cleanup besitzt ein endliches Timeout: Eine hängende
+            // Session-Entsorgung (z. B. ein Agentenprozess, der das Abbruchtoken nicht
+            // kooperativ beachtet) darf den Hoststart niemals unbegrenzt blockieren — der
+            // Startfehler muss verbindlich als offener Dauerfehler sichtbar werden. Die
+            // überzogene Entsorgung läuft im Hintergrund zu Ende und wird zuverlässig
+            // beobachtet (kein unobserved exception).
+            try
+            {
+                var disposeTask = session.DisposeAsync().AsTask();
+                var completed = await Task.WhenAny(disposeTask, Task.Delay(_sessionDisposeTimeout)).ConfigureAwait(false);
+                if (completed == disposeTask)
+                {
+                    await disposeTask.ConfigureAwait(false);
+                }
+                else
+                {
+                    _ = disposeTask.ContinueWith(
+                        static (faulted, _) => { _ = faulted.Exception; },
+                        null,
+                        CancellationToken.None,
+                        TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
+                        TaskScheduler.Default);
+                    _logger.LogWarning("Der Startfehler-Cleanup der Orchestrierungs-Session für Projekt {ProjektId} überschritt das interne Zeitlimit von {Sekunden} s; die Entsorgung läuft im Hintergrund zu Ende.", _projectId, _sessionDisposeTimeout.TotalSeconds);
+                }
+            }
+            catch (Exception) { }
+            // Auch der Startfehler-Cleanup verwendet denselben hart gekappten Widerrufspfad:
+            // Ein nicht kooperativ hängender Datenbankaufruf darf den Hoststart nicht dauerhaft
+            // blockieren; der Nachweis bleibt im Fehlerfall schlicht offen und der Start schlägt
+            // ohnehin fail-closed fehl.
+            try { _ = await RevokeTokenWithTimeoutAsync(sessionKey, CancellationToken.None).ConfigureAwait(false); }
+            catch (Exception) { }
+            throw;
+        }
+
+        _session = session;
+        _sessionKey = sessionKey;
+        _hasActiveAgentSession = true;
+    }
+
+    /// <summary>Schließt den persistenten Übergang nach dem kontrollierten Beenden ab. Die alte
+    /// Session-Id wird verworfen, weil die Agentensession beendet ist; nicht zugestellte durable
+    /// Ereignisse bleiben unangetastet vorgehalten.</summary>
+    /// <returns><see langword="true"/>, wenn kein durabler Session-Verweis mehr besteht und die
+    /// lokalen Sessiondaten freigegeben werden dürfen; sonst <see langword="false"/>.</returns>
+    private async Task<bool> CompleteControlledCompletionAsync()
+    {
+        try
+        {
+            using var scope = _scopeFactory.CreateScope();
+            var db = scope.ServiceProvider.GetRequiredService<SoftwareschmiedeDbContext>();
+            var project = await db.Projects.FindAsync([_projectId], CancellationToken.None).ConfigureAwait(false);
+            if (project is null)
+                return true;
+            if (project.OrchestrationTransitionState == ProjectOrchestrationTransitionState.Completing)
+                project.OrchestrationTransitionState = ProjectOrchestrationTransitionState.None;
+            project.OrchestrationSessionId = null;
+            project.OrchestrationSessionPluginId = null;
+            await db.SaveChangesAsync(CancellationToken.None).ConfigureAwait(false);
+            _logger.LogInformation("Kontrollierter Orchestrierungsabschluss für Projekt {ProjektId} abgeschlossen.", _projectId);
+            return true;
+        }
+        catch (Exception ex)
+        {
+            // Der Übergang darf nicht unklar enden: Der offene Zustand bleibt persistent erhalten
+            // und wird beim nächsten Start erneut behandelt; der Fehler ist im Log sichtbar.
+            // Erst nach diesem durable abgeschlossenen Übergang darf das COPILOT_HOME-Verzeichnis
+            // entfernt werden, damit ein Wiederherstellungslauf nicht auf eine bereits gelöschte,
+            // aber weiterhin referenzierte Session zeigt.
+            _logger.LogError("Der kontrollierte Orchestrierungsabschluss für Projekt {ProjektId} konnte nicht persistent abgeschlossen werden. Fehler: {Fehler}", _projectId, DescribeExceptionSecretFree(ex));
+            return false;
+        }
+    }
+
+    /// <summary>Entfernt die sessionbezogenen Daten nach dem durable abgeschlossenen kontrollierten
+    /// Session-Ende — ausschließlich den plugin-eigenen Teilbaum der tatsächlich beendeten Session.
+    /// Pluginfremde Teilbäume desselben Projektcontainers (z. B. ein beim Pluginwechsel bewusst
+    /// erhaltener Devin-Bestand unterhalb von <c>plugins/devin-acp</c>) gehören nicht zum
+    /// Lebenszyklus der beendeten Session und bleiben unangetastet; bei unklarer Plugin-Zuordnung
+    /// wird sicherheitshalber gar nichts gelöscht. Der durable projektbezogene Ereignis- und
+    /// Verarbeitungsstand in der Anwendungsdatenbank ist davon bewusst unabhängig; er bleibt für
+    /// einen späteren Neustart oder Moduswechsel erhalten. Das Löschen ist best effort, weil die
+    /// periodische Retention ein verwaist gebliebenes Verzeichnis spätestens nach sieben Tagen erzwingt.</summary>
+    private void DeleteSessionRootAfterControlledCompletion()
+    {
+        var endedPluginId = _boundSessionPluginId;
+        if (string.IsNullOrWhiteSpace(endedPluginId))
+        {
+            _logger.LogWarning("Die Plugin-Zuordnung der kontrolliert beendeten Orchestrierungs-Session für Projekt {ProjektId} ist unklar; es werden sicherheitshalber keine Sessiondaten gelöscht — die periodische Retention bleibt das Sicherheitsnetz.", _projectId);
+            return;
+        }
+
+        string pluginSessionRoot;
+        try
+        {
+            pluginSessionRoot = OrchestrationSessionRootLayout.GetPluginSessionRoot(_sessionRootPath, endedPluginId);
+        }
+        catch (InvalidOperationException ex)
+        {
+            _logger.LogWarning("Die Plugin-Bindung '{PluginId}' der kontrolliert beendeten Orchestrierungs-Session für Projekt {ProjektId} ist nicht pfadsicher; es werden keine Sessiondaten gelöscht. Fehler: {Fehler}", endedPluginId, _projectId, DescribeExceptionSecretFree(ex));
+            return;
+        }
+
+        try
+        {
+            if (Directory.Exists(pluginSessionRoot))
+            {
+                Directory.Delete(pluginSessionRoot, recursive: true);
+                _logger.LogInformation("Die Sessiondaten der kontrolliert beendeten Orchestrierung für Projekt {ProjektId} wurden entfernt (Plugin-Teilbaum '{PluginId}').", _projectId, endedPluginId);
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            _logger.LogWarning("Die Sessiondaten der kontrolliert beendeten Orchestrierung für Projekt {ProjektId} konnten nicht sofort entfernt werden; die periodische Retention versucht es erneut. Fehler: {Fehler}", _projectId, DescribeExceptionSecretFree(ex));
+        }
+    }
+
+    /// <summary>Endliches internes Timeout der Session-Entsorgung innerhalb des Teardowns. Der
+    /// Teardown ist eine sicherheitskritische Teilstrecke von Pluginwechsel und erzwungener
+    /// Beendigung und darf deshalb niemals unbegrenzt in einer einzelnen Dispose- oder
+    /// Datenbankoperation hängen; bei Überschreitung gilt der Nachweis als nicht erbracht
+    /// (fail-closed), der nachträgliche Retry-/Reaper-Nachweis bleibt möglich.</summary>
+    private static readonly TimeSpan SessionDisposeTimeout = TimeSpan.FromSeconds(12);
+
+    /// <summary>Die wirksame harte Zeitkappe der Session-Entsorgung dieses Hosts (produktiv
+    /// <see cref="SessionDisposeTimeout"/>; in Tests kürzer injizierbar).</summary>
+    private readonly TimeSpan _sessionDisposeTimeout;
+
+    /// <summary>Endliches internes Timeout des MCP-Tokenwiderrufs (Datenbankarbeit).</summary>
+    private static readonly TimeSpan TokenRevocationTimeout = TimeSpan.FromSeconds(10);
+
+    /// <summary>Harte Zeitkappe beim Warten auf das Retry-Gate. Alle kritischen Abschnitte sind
+    /// selbst zeitlich gekappt; diese zusätzliche Grenze verhindert fail-closed jedes denkbare
+    /// irreversible Verklemmen beim Zusammenführen des Nachweisstands.</summary>
+    private static readonly TimeSpan TeardownRetryGateWaitTimeout = TimeSpan.FromSeconds(30);
+
+    private static void RefreshProcessProof(PendingTeardownReference reference)
+    {
+        if (reference.ProcessTreeEnded)
+            return;
+        if (reference.Session is null)
+        {
+            reference.ProcessTreeEnded = true;
+            reference.ProcessError = null;
+            return;
+        }
+        if (reference.Session is not IOrchestrationAgentSessionTerminationEvidence evidence)
+        {
+            reference.ProcessError = "Das Backend liefert keine Beendigungsnachweise für den Agentenprozessbaum.";
+            return;
+        }
+        if (!evidence.IsAgentProcessTreeTerminated)
+        {
+            reference.ProcessError = evidence.AgentProcessTerminationError ?? reference.ProcessError ?? "Das Prozessbaumende wurde weiterhin nicht nachgewiesen.";
+            return;
+        }
+        if (evidence.IsAgentProcessTerminationProofDegraded)
+        {
+            // Der degradierte PID-/Startzeit-Fallback kann positive Enden der beobachteten
+            // Prozesse erkennen, aber niemals ausschließen, dass ein toter Zwischenprozess nach
+            // dem letzten Snapshot noch einen Nachkommen erzeugt hat. Für irreversible
+            // Lebenszyklusübergänge ist das fail-closed kein verlässlicher Prozessendenachweis.
+            // Betriebskonsequenz, die der Text ehrlich benennen muss: Die Degradation wird beim
+            // Dispose einmalig aus „kein Job Object" bestimmt und innerhalb derselben
+            // Anwendungsinstanz niemals revidiert — der wiederholte Nachweis ist auf einem
+            // System ohne nutzbare Job Objects grundsätzlich aussichtslos. Reale Auswege sind
+            // ein Moduswechsel (der kontrollierte Abschluss ist nicht evidence-gated) oder ein
+            // Anwendungsneustart, weil die Quarantäne flüchtig ist. Das Reaper-Polling bleibt
+            // dennoch begrenzt und unschädlich: exponentieller Backoff, gedeckelt auf einen
+            // Versuch je Minute und Projekt, jeweils nur wenige Prozess-Existenzprüfungen.
+            reference.ProcessError = "Der Prozessendenachweis ist degradiert (kein OS-Job-Object); spät erzeugte Nachkommen sind nicht zuverlässig ausgeschlossen. Ein degradiert erzeugter Nachweis kann grundsätzlich nicht als verlässlich gelten — die wiederholte Prüfung bleibt in diesem Fall ohne Aussicht auf Erfolg; ein Wechsel des Verarbeitungsmodus oder ein Neustart der Anwendung gibt den Übergang frei.";
+            return;
+        }
+        reference.ProcessTreeEnded = true;
+        reference.ProcessError = null;
+    }
+
+    /// <summary>Gesamtbudget der seriellen Referenzbearbeitung unter dem Teardown-Retry-Gate.
+    /// Die Widerrufs-I/O läuft seriell im Gate, je Referenz bis zu
+    /// <see cref="TokenRevocationTimeout"/> — ohne Obergrenze der Summe wüchse die Gate-Haltedauer
+    /// linear mit der Zahl unbewiesener Referenzen und ließe nebenläufige Teardowns artefaktisch
+    /// in die 30-Sekunden-Wartekappe des Merge-Pfads laufen (falsche unreliable Evidence, obwohl
+    /// sachlich alles in Ordnung sein kann). Das Budget liegt bewusst unter dieser Kappe;
+    /// unbearbeitete Referenzen bleiben durable im Speicher und werden im nächsten Retry-Zyklus
+    /// fortgesetzt — die Richtung bleibt fail-closed, der Reaper heilt den Zustand selbst.
+    /// Bemessung: Das Budget liegt mit 15 s um mehr als das einzelne Widerrufs-Timeout (10 s)
+    /// unter der 30-s-Mergekappe des Gates — selbst ein genau an der Budgetgrenze begonnener
+    /// hängender Widerruf hält das Gate damit nie länger als die Kappe.</summary>
+    private static readonly TimeSpan TeardownGateWorkBudget = TimeSpan.FromSeconds(15);
+
+    /// <summary>Bearbeitet die offenen Teardown-Referenzen seriell unter dem Retry-Gate:
+    /// Nachweisaktualisierung je Referenz und idempotenter Tokenwiderruf, solange das Gesamtbudget
+    /// reicht. Referenzen ohne Sessionkennung gelten ohnehin als widerrufen. Wird das Budget
+    /// erreicht, bleiben die restlichen Widerrufe unangetastet offen und werden im nächsten
+    /// Retry-Zyklus fortgesetzt, statt das Gate unbegrenzt zu halten.</summary>
+    private async Task ProcessTeardownReferencesUnderGateAsync(PendingTeardownReference[] references, CancellationToken revocationCt, string revocationFailureLogMessage)
+    {
+        var budget = System.Diagnostics.Stopwatch.StartNew();
+        var budgetExhausted = false;
+        foreach (var reference in references)
+        {
+            RefreshProcessProof(reference);
+            if (reference.TokenRevoked)
+                continue;
+            if (reference.SessionKey is null)
+            {
+                reference.TokenRevoked = true;
+                reference.TokenError = null;
+                continue;
+            }
+            if (budget.Elapsed >= TeardownGateWorkBudget)
+            {
+                if (!budgetExhausted)
+                {
+                    budgetExhausted = true;
+                    _logger.LogWarning("Das Gesamtbudget der Teardown-Referenzbearbeitung für Projekt {ProjektId} ist erreicht; die verbleibenden Tokenwiderrufe werden dem nächsten Retry-Zyklus überlassen, statt das Nachweis-Gate unbegrenzt zu halten.", _projectId);
+                }
+                continue;
+            }
+
+            var revocation = await RevokeTokenWithTimeoutAsync(reference.SessionKey, revocationCt).ConfigureAwait(false);
+            reference.TokenRevoked = revocation.Revoked;
+            reference.TokenError = revocation.Error;
+            if (!revocation.Revoked)
+            {
+                _logger.LogDebug(revocationFailureLogMessage, _projectId, revocation.Error ?? "unbekannt");
+            }
+        }
+    }
+
+    private async Task<(bool Revoked, string? Error)> RevokeTokenWithTimeoutAsync(string sessionKey, CancellationToken ct)
+    {
+        using var revocationTimeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        revocationTimeout.CancelAfter(_tokenRevocationTimeout);
+        var revocationTask = _mcpServer.EndSessionAsync(_projectId, sessionKey, revocationTimeout.Token);
+        var completed = await Task.WhenAny(revocationTask, Task.Delay(_tokenRevocationTimeout, CancellationToken.None)).ConfigureAwait(false);
+        if (completed != revocationTask)
+        {
+            // Ein nicht kooperativ hängender Widerruf darf weder den Erst-Teardown noch den
+            // Reaper-Retry über das interne Zeitlimit hinaus festhalten. Der Hintergrundaufruf
+            // wird abgebrochen und fehlerbeobachtet; der Nachweis bleibt fail-closed offen.
+            try { revocationTimeout.Cancel(); }
+            catch (ObjectDisposedException) { }
+            _ = revocationTask.ContinueWith(
+                static (faulted, _) => { _ = faulted.Exception; },
+                null,
+                CancellationToken.None,
+                TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
+                TaskScheduler.Default);
+            return (false, "Der Widerruf überschritt das interne Zeitlimit.");
+        }
+
+        try
+        {
+            await revocationTask.ConfigureAwait(false);
+            return (true, null);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            return (false, ex is OperationCanceledException
+                ? "Der Widerruf überschritt das interne Zeitlimit."
+                : OrchestrationSecretRedactor.Redact(ex.Message));
+        }
+    }
+
+    private OrchestrationSessionTeardownEvidence PruneAndAggregatePendingTeardownEvidence()
+    {
+        PendingTeardownReference[] unresolved;
+        lock (_pendingTeardownReferencesSync)
+        {
+            _pendingTeardownReferences.RemoveAll(x => x.IsReliable);
+            unresolved = _pendingTeardownReferences.ToArray();
+        }
+        if (unresolved.Length == 0)
+            return new OrchestrationSessionTeardownEvidence(true, true, null);
+
+        var processTreeEnded = unresolved.All(x => x.ProcessTreeEnded);
+        var tokenRevoked = unresolved.All(x => x.TokenRevoked);
+        var failureParts = new List<string>(2);
+        if (!processTreeEnded)
+        {
+            var detail = unresolved.Where(x => !x.ProcessTreeEnded).Select(x => x.ProcessError).FirstOrDefault(x => !string.IsNullOrWhiteSpace(x));
+            failureParts.Add("Prozessbaumende nicht nachgewiesen für " + unresolved.Count(x => !x.ProcessTreeEnded).ToString(System.Globalization.CultureInfo.InvariantCulture) + " Teardown-Referenz(en)" + (detail is null ? string.Empty : ": " + detail));
+        }
+        if (!tokenRevoked)
+        {
+            var detail = unresolved.Where(x => !x.TokenRevoked).Select(x => x.TokenError).FirstOrDefault(x => !string.IsNullOrWhiteSpace(x));
+            failureParts.Add("MCP-Sessionzugang nicht widerrufen für " + unresolved.Count(x => !x.TokenRevoked).ToString(System.Globalization.CultureInfo.InvariantCulture) + " Teardown-Referenz(en)" + (detail is null ? string.Empty : ": " + detail));
+        }
+        return new OrchestrationSessionTeardownEvidence(
+            processTreeEnded,
+            tokenRevoked,
+            failureParts.Count == 0 ? "Teardown-Nachweis unvollständig." : string.Join(" | ", failureParts));
+    }
+
+    private async Task<OrchestrationSessionTeardownEvidence> TeardownSessionAsync()
+    {
+        // Teardowns sind hostweit serialisiert. Das ist sicherheitskritisch: Der erste Teardown
+        // entfernt die aktiven Referenzen bewusst sofort aus dem laufenden Zustand und legt sie
+        // als nicht-geheime Teardown-Referenzen beiseite. Ein reentranter zweiter Teardown (z. B.
+        // erzwungene Host-Entsorgung während der kontrollierten Pluginwechsel-Beendigung) darf
+        // diesen Zwischenstand nicht als „es gab nie eine Session/einen Token" missdeuten und
+        // dadurch eine falsche vollständige Evidence schreiben. Er wartet deshalb auf denselben
+        // serialisierten Teardown statt eine eigene leere Beobachtung zu veröffentlichen.
+        await _teardownOperationGate.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            return await TeardownSessionCoreAsync().ConfigureAwait(false);
+        }
+        finally
+        {
+            _teardownOperationGate.Release();
+        }
+    }
+
+    private async Task<OrchestrationSessionTeardownEvidence> TeardownSessionCoreAsync()
+    {
+        var session = _session;
+        var sessionKey = _sessionKey;
+        _session = null;
+        _sessionKey = null;
+        _hasActiveAgentSession = false;
+
+        // Jeder verworfene aktive Agent ist eine eigenständige offene Teardown-Referenz.
+        // Frühere unbewiesene Referenzen bleiben ausdrücklich erhalten: Sie dürfen weder durch
+        // diese jüngere Referenz überschrieben noch allein deshalb als beendet gewertet werden,
+        // weil ihre aktive Feldreferenz bereits leer ist.
+        PendingTeardownReference? currentReference = null;
+        if (session is not null || sessionKey is not null)
+        {
+            currentReference = new PendingTeardownReference(session, sessionKey);
+            lock (_pendingTeardownReferencesSync)
+            {
+                _pendingTeardownReferences.Add(currentReference);
+            }
+        }
+
+        if (session is not null)
+        {
+            try
+            {
+                var disposeTask = session.DisposeAsync().AsTask();
+                var completed = await Task.WhenAny(disposeTask, Task.Delay(_sessionDisposeTimeout)).ConfigureAwait(false);
+                if (completed == disposeTask)
+                {
+                    await disposeTask.ConfigureAwait(false);
+                }
+                else
+                {
+                    // Die überzogene Entsorgung läuft im Hintergrund weiter und wird zuverlässig
+                    // beobachtet (kein unobserved exception); die Referenz bleibt für den
+                    // dynamischen Nachweis erhalten.
+                    _ = disposeTask.ContinueWith(
+                        static (faulted, _) => { _ = faulted.Exception; },
+                        null,
+                        CancellationToken.None,
+                        TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
+                        TaskScheduler.Default);
+                    if (currentReference is not null)
+                        currentReference.ProcessError = "Die Entsorgung des Agentenprozesses überschritt das interne Zeitlimit.";
+                    _logger.LogWarning("Die Entsorgung der Orchestrierungs-Session für Projekt {ProjektId} überschritt das interne Zeitlimit von {Sekunden} s; das Prozessbaumende gilt zunächst als nicht nachgewiesen.", _projectId, _sessionDisposeTimeout.TotalSeconds);
+                }
+            }
+            catch (Exception ex)
+            {
+                if (currentReference is not null)
+                    currentReference.ProcessError = OrchestrationSecretRedactor.Redact(ex.Message);
+                _logger.LogDebug("Fehler beim Entsorgen der Orchestrierungs-Session für Projekt {ProjektId}. Fehler: {Fehler}", _projectId, DescribeExceptionSecretFree(ex));
+            }
+        }
+
+        // Nachweisaktualisierung, Tokenwiderrufe und das Entfernen vollständig nachgewiesener
+        // Referenzen laufen unter dem Retry-Gate. Dadurch können Erst-Teardown und Reaper weder
+        // Teilmachweise zurücknehmen noch sich beim letzten Veröffentlichungsschritt verlieren.
+        using var gateWaitTimeout = new CancellationTokenSource(TeardownRetryGateWaitTimeout);
+        try
+        {
+            await _teardownRetryGate.WaitAsync(gateWaitTimeout.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (gateWaitTimeout.IsCancellationRequested)
+        {
+            // Der Gate-Inhaber ist zwar intern gekappt, kann aber bei mehreren offenen Referenzen
+            // endlich länger brauchen als diese Wartezeit. Der Teardown bleibt fail-closed offen;
+            // die Referenzen sind bereits durable im Speicher des Hosts und der Reaper kann den
+            // Nachweis später erneut zusammenführen, statt irreversibel zu verklemmen.
+            const string gateError = "Die Zusammenführung des Teardown-Nachweises überschritt das interne Zeitlimit.";
+            _logger.LogWarning("{Fehler} Projekt: {ProjektId}", gateError, _projectId);
+            return new OrchestrationSessionTeardownEvidence(false, false, gateError);
+        }
+
+        try
+        {
+            PendingTeardownReference[] references;
+            lock (_pendingTeardownReferencesSync)
+            {
+                references = _pendingTeardownReferences.Where(x => !x.IsReliable).ToArray();
+            }
+
+            await ProcessTeardownReferencesUnderGateAsync(references, CancellationToken.None, "Der MCP-Sessionzugang für Projekt {ProjektId} konnte nicht widerrufen werden. Fehler: {Fehler}").ConfigureAwait(false);
+
+            var evidence = PruneAndAggregatePendingTeardownEvidence();
+            if (_pluginSwitchTerminationRequested)
+                _pluginSwitchTeardownEvidence = evidence;
+            return evidence;
+        }
+        finally
+        {
+            _teardownRetryGate.Release();
+        }
+    }
+
+
+    private static string DescribeExceptionSecretFree(Exception ex)
+        => ex.GetType().Name + ": " + OrchestrationSecretRedactor.Redact(ex.Message);
+
+    private async Task RecordLifecycleAuditAsync(string outcome, string? error, string? acpSessionId)
+    {
+        try
+        {
+            using var scope = _scopeFactory.CreateScope();
+            var db = scope.ServiceProvider.GetRequiredService<SoftwareschmiedeDbContext>();
+            var canonical = await db.GitRepositories.AsNoTracking()
+                .Where(x => x.ProjectId == _projectId && x.Active)
+                .Select(x => x.CanonicalAddress ?? x.RepositoryUrl)
+                .FirstOrDefaultAsync() ?? "unbekannt";
+            var audit = scope.ServiceProvider.GetRequiredService<ProjectOrchestrationAuditService>();
+            await audit.RecordAsync(new ProjectOrchestrationAuditEntry
+            {
+                ProjectId = _projectId,
+                CanonicalRepositoryAddress = canonical,
+                SessionId = acpSessionId ?? _sessionKey,
+                ToolName = "orchestration_session",
+                Outcome = error is null ? outcome : outcome + ":" + error,
+                CorrelationId = Guid.NewGuid().ToString("N"),
+            }, CancellationToken.None).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            // Das Audit ist nachvollziehbare Pflicht, darf aber die Recovery nicht verklemmen.
+            _logger.LogWarning("Der Session-Lebenszyklus-Auditeintrag für Projekt {ProjektId} konnte nicht geschrieben werden. Fehler: {Fehler}", _projectId, DescribeExceptionSecretFree(ex));
+        }
+    }
+
+    /// <inheritdoc/>
+    public async ValueTask DisposeAsync()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _disposed = true;
+        await TeardownSessionAsync().ConfigureAwait(false);
+        try { _wake.Dispose(); }
+        catch (Exception) { }
+    }
+}

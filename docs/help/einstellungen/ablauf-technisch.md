@@ -8,6 +8,67 @@ Die Einstellungsansicht (`SettingsView`) lädt beim Öffnen alle verfügbaren SC
 
 ## Ablauf
 
+### 0. Verarbeitungsmodus laden, umschalten und absichern
+
+Der globale Verarbeitungsmodus wird beim Laden über `AppSettingService.GetScmProcessingModeAsync` gelesen. Fehlende oder ungültige Werte liefern `ClassicMonitoring`; nur für interne Alt-/Teststände ohne expliziten produktiven Moduswert wird der frühere interne Schalter einmalig als smart kompatibel interpretiert. Sobald `scm.processing.mode` geschrieben ist, ist ausschließlich dieser produktive Schlüssel führend.
+
+Beim Speichern ruft `SettingsViewModel.SaveAsync` vor den übrigen Settings-Schreibvorgängen `ScmProcessingModeService.ChangeModeAsync` auf:
+
+1. **Smarte Aktivierung:** `ValidateSmartActivationAsync` sammelt alle Verweigerungsgründe: nicht vollständige oder nicht abfragbare GitHub-App, fehlgeschlagene/unvollständige Rechte-/Webhook-Migrationsdiagnose (`MetadataError`, `RequiresMigration`, benannte `MissingRequirements`), mindestens eine Repository-Mehrfachzuordnung oder eine nicht exakt zertifizierte native Copilot CLI 1.0.125. Erst bei erfolgreichem Gate werden `scm.processing.mode` und `scm.processing.orchestration.plugin` gemeinsam geschrieben.
+2. **Smart→klassisch:** Der Dienst schreibt zuerst im Settings-Speicher den klassischen Modus, den Pluginstand und `scm.processing.classic.resume-watermark-utc` mit dem aktuellen UTC-Zeitpunkt; erst danach startet `ProjectOrchestrationSessionManager.BeginControlledCompletionAsync` nicht blockierend den Drain.
+3. **Drain:** Betroffene Projekte werden persistent auf `ProjectOrchestrationTransitionState.Completing` gesetzt. Der vorhandene oder neu erstellte Host erhält zusätzlich eine idempotente in-memory Drain-Markierung. Ein laufender Prompt-Turn wird nicht abgebrochen. Vor jeder neuen Batchbildung prüft der Host Pause, persistenten Zustand und Drain-Markierung; im Drain werden nur Pending-Ereignisse mit durable `RedeliveryUncertaintyMarker` erneut gebündelt. Nach Abschluss dieser Recovery-/laufenden Zustellungen endet der Host, entsorgt Agentensession und MCP-Zugang, setzt den Projektstatus auf `None` und schreibt einen Audit-Lifecycle-Eintrag. `RestoreSessionsAsync` stellt `Completing`-Projekte auch im klassischen Modus nach einem Neustart wieder her.
+4. **Watermark:** `ScmEventMonitoringService` wendet `ApplyClassicResumeWatermarkFloor` auf Content-Checkpoints und Notifications-Inbox an; `ScmCheckpointSupport.EnumerateRepositoryAsync` erhält den Floor als optionalen Parameter. Effektiv gilt `max(einzelner Checkpoint-Lookback, Umschaltzeitpunkt)`. Backmerge und Issue-Aufbereitung übergeben bewusst keinen Floor, weil sie keine klassischen Ereignisverarbeitungspfade sind.
+5. **Harte Modusgrenzen:** Im smarten Modus kehren `ScmEventMonitoringService.RunOnceAsync` und `ScmWorkOrderPullService.RunOnceAsync` vor Plugin-/Inbox-/Enumerationsarbeit zurück; `ScmSmartWorkOrderPullService` und `ProjectOrchestrationSessionManager` sind umgekehrt nur im smarten Modus aktiv und deklarieren ausschließlich `ConsumerKind.SmartOrchestration`.
+6. **Nachweise:** `SmartOrchestrationIngestionService.UpdateStreamWatermarkAsync` schreibt nach erfolgreicher durabler Aufnahme (auch idempotentem Duplikat) monoton die höchste serverseitige Sequenz je normiertem StreamKey (`StreamKeySha256` als Eindeutigkeitsindex). `SmartOrchestrationRuntimeStatus` hält offene smarte Laufzeitfehler thread-sicher in der laufenden Anwendung; die Settings zeigen ihn an, ohne den Modus zu ändern oder einen Pull-Fallback zu aktivieren.
+
+Die klassischen Ausführungsoptionen werden in der View über `IsClassicExecutionOptionsVisible` ausgeblendet, ohne ihre Persistenz zu löschen. Der Panelstatus „aktiviert (smart)" basiert auf `_persistedProcessingMode`, nicht auf einer noch ungespeicherten Auswahl.
+
+### 0a. Orchestrierungs-Plugin-Katalog und kompatibilitätsbasierte Devin-Zertifizierung
+
+`OrchestrationPluginCertificationService.GetCertifiedPlugins` liefert einen zweielementigen Katalog:
+
+- `github-copilot-cli` — versionsfest (`IsVersionPinned = true`, zertifizierte Version 1.0.125); `ValidateAsync` prüft die native Executable und die exakte Versionsgleichheit.
+- `devin-acp` — kompatibilitätsbasiert (`IsVersionPinned = false`, leere Versionszeichenfolge, kein Versionslabel in der Anzeige). `ValidateAsync("devin-acp")` delegiert an `DevinOrchestrationActivationProbe.GetOrRunAsync`; der einzige verbindliche Maßstab ist der fail-closed Report der Probe selbst — es gibt keinerlei Versions-Pinning. Ein Fehlschlag liefert `CheckId` und `FailureCode` des leitenden Prüfpunkts (`activation-probe-failed`, `activation-probe-error`, `unknown-plugin`).
+
+Die Aktivierungsprobe (`DevinOrchestrationActivationProbe`) kapselt `DevinOrchestrationCertifier.CertifyActivationAsync` mit drei produktiven Verhaltensmerkmalen:
+
+1. **In-flight-Deduplizierung:** Parallele Aufrufer teilen sich denselben laufenden Probelauf — es entsteht niemals mehr als ein gleichzeitiger Probe-Modellturn.
+2. **Kurzzeit-Cache:** Ein Erfolg wird 15 Minuten, ein Fehlschlag 30 Sekunden wiederverwendet. Abbrüche erzeugen niemals ein Cache-Ergebnis.
+3. **Probe-eigener Abbruch:** `CancelActiveProbe()` löst den probe-eigenen CancellationToken der geteilten Probe aus. Die Probe endet kontrolliert ohne Ergebnis — ein Abbruch wird weder in ein positives noch in ein negatives Zertifizierungsergebnis umgewidmet. `IOrchestrationPluginCertificationService.CancelActiveProbe` ist Teil des produktiven Vertrags; das `SettingsViewModel` ruft ihn über die Schaltfläche „Probe abbrechen" auf und verwirft den gesamten Speichervorgang (`OperationCanceledException` → verständlicher Reset-Hinweis, keinerlei Persistenzänderung).
+
+Der UI-Wartezustand (`IsCertificationProbeRunning`, `CertificationProbeWaitText`) umschließt in `SaveAsync` genau den `ChangeModeAsync`-Aufruf bei smart + Devin-Auswahl: Speichern und Pluginwechsel sind über `CanExecute` gesperrt, der Wartetext benennt die Dauer von bis zu ca. 3 Minuten (harte 180-s-Grenze der Probe inkl. genau einem Probe-Modellturn).
+
+### 0b. Devin-Aktivierungsprobe: Prüfpunkte, Auth und Koexistenz
+
+`DevinOrchestrationCertifier.CertifyActivationAsync` führt deterministische Prüfpunkte gegen die tatsächliche Installation aus (hartes Gesamtbudget 180 s, Schritt-Timeouts, Prozessbaum-Verifikation, vollständiges Probe-Root-Cleanup):
+
+- **Native Executable:** Shim-freie Auflösung der nativen `devin.exe` mit MZ-Nachweis und Eindeutigkeitsprüfung (`DevinNativeExecutableResolver`; Präzedenz expliziter Parameter → `Softwareschmiede.Devin.ExecutablePath` → `SOFTWARESCHMIEDE_DEVIN_EXE` → `PATH`).
+- **Credential (`devin-browser` + `_meta.api_key`):** `DevinCredentialProvider` liest `windsurf_api_key` ausschließlich lesend aus der realen `%APPDATA%\devin\credentials.toml` der Benutzeranmeldung (`devin auth login`). Der Schlüssel wird im Speicher als `_meta.api_key` beim ACP-`initialize`-Handshake übergeben (Auth-Methode `devin-browser`); er landet nachweislich weder in Prozessargumenten noch in der Kindprozess-Umgebung noch in Dateien des kontrollierten Profils und ist für die Sessionlebensdauer redaktionsregistriert.
+- **`config-coexistence`:** Die kontrollierte Konfiguration greift, der interne MCP-Server ist autorisiert erreichbar, und die host-seitige Inventarisierung wird geheimnisfrei dem Report beigefügt. Die reine Präsenz benutzerbezogener MCP-Server/Skills ist **kein** Fehler — fail-closed ist nur eine **Namenskollision** mit dem internen Servernamen `softwareschmiede` oder `mcp__softwareschmiede__*`-Präfixen.
+- **`user-tooling-inventory`:** `DevinUserToolingInventoryScanner` inventarisiert geheimnisfrei die effektiven benutzerbezogenen Konfigurationsorte (`%APPDATA%\devin`, `~/.devin`, `~/.config/devin` bzw. XDG-Devinorte sowie `.devin` im Arbeitsverzeichnis und übergeordneten Projektverzeichnissen bis zur Home-Grenze); unleserliche Dateien werden gezählt. Das Inventar dient Report und Laufzeitdiagnose — es werden niemals Inhalte oder Secrets übernommen.
+- **`permission-mode-smart`:** Die kontrollierte `config.json` schreibt `permission_mode = smart` mit least-privilege-Deny-Regeln (`read`, `edit`, `grep`, `glob`, `exec`) und ausschließlich exakten `mcp__softwareschmiede__<tool>`-Allow-Einträgen. Nach dem Handshake wird der Modus zusätzlich verbindlich per `session/set_mode` auf `smart` gesetzt.
+- **`mcp-contract-tool-call-noninteractive` (hartes Gate):** Genau ein fester, evidenzverifizierter Probe-Prompt („Call the MCP tool mcp__softwareschmiede__list_project_events exactly once …", Turn-Budget 90 s) muss serverseitig beobachtbar genau einen Vertragswerkzeug-Aufruf **ohne** Permission Request auslösen. Kein Aufruf, ein Permission Request, ein Timeout oder eine abweichende serverseitige `tools/list`-Vertragsmenge lassen die Probe hart fehlschlagen.
+
+**Dokumentierter Permissionspielraum von `smart` (Evidenzbefund):** Der Modus `smart` wurde evidenzbasiert vermessen. Verbotene Built-in-Aktionen erzeugen keine Dateiwirkung; erlaubte interne Vertragsaufrufe laufen ohne Rückfrage. Für die Klasse **fremder/benutzerbezogener MCP-Werkzeuge** gilt der verbindliche **Konsequenzfall (a)**: Ein Aufrufversuch erzeugt einen Permission Request, den die Orchestrierungshülle grundsätzlich mit `cancelled` beantwortet — es entsteht in keinem Fall ein Tool-Effect am fremden Server. Weil Permission Requests in der Orchestrierung niemals interaktiv freigegeben werden, ist die Fremdwerkzeugklasse damit wirksam ausgeschlossen; eine zusätzliche Deny-Regel für Fremdwerkzeuge (Konsequenzfall b) ist nicht erforderlich. Interaktive Freigaben jeder Art sind ausgeschlossen — die Orchestrierungssession ist nicht-interaktiv.
+
+### 0c. Pluginwechsel-Zustandsmaschine
+
+Alle Modus- und Pluginwechsel werden über das prozessweite Singleton `ScmProcessingModeTransitionLock` serialisiert. `ScmProcessingModeService.ChangeModeAsync` folgt der verbindlichen Reihenfolge **Gate → Terminierung → atomares Schreiben → Wiederaufnahme**:
+
+1. **Gate:** Zuerst wird die Zielkonfiguration vollständig geprüft (inkl. Devin-Aktivierungsprobe). Erst bei erfolgreichem Gate beginnt der Wechsel.
+2. **Terminierung:** `ProjectOrchestrationSessionManager.BeginPluginSwitchAsync` setzt den Zustand `PluginSwitchInProgress` mit `TargetPluginId` und sperrt zentral alle neuen Starts. Jeder betroffene Host erhält `TerminateForPluginSwitchAsync`: Abbruch des laufenden Prompt-Turns, kontrolliertes Prozessende, MCP-Tokenwiderruf sowie idempotenter Reset nicht quittierter Arbeit mit Unsicherheitsvermerk. Das Budget beträgt 20 s je Host und 90 s insgesamt; eine Überschreitung erzwingt den Prozessbaum-Kill.
+3. **Atomares Schreiben:** Erst nach vollständiger Terminierung werden `scm.processing.mode` und `scm.processing.orchestration.plugin` gemeinsam geschrieben (`CommitPluginSwitchAsync`).
+4. **Wiederaufnahme:** Betroffene Projekte werden zweistufig wieder angestoßen — über die Merkliste `SuppressedIngestProjectIds` (während des Wechsels unterdrückte Ingest-/Zwischenprompt-Benachrichtigungen) und einen vollständigen idempotenten pending-Rescan aller Projekte. Die Abschlussliste `TerminatedSwitchProjectIds` protokolliert je Projekt den Beendigungsausgang geheimnisfrei im Diagnoseprotokoll.
+5. **Rollback:** Schlägt die Terminierung fehl, wird die Auswahl **nicht** geändert. Der Übergang `TerminatingOldSessions → Stable` unter der alten Auswahl stößt denselben zweistufigen Wiederaufnahmeweg an, sodass alle bereits beendeten Projekte ohne App-Neustart und ohne neues Ereignis weiterarbeiten; die Sperrung wird erst nach Abschluss des Wiederanstoßes gelöst.
+
+### 0d. Devin-Recovery und Session-Bindung
+
+Der verbindliche Recovery-Pfad der Devin-Orchestrierung ist der **kontrollierte Neuaufbau**: `session/load` ist nur eine optionale Optimierung vor dem Neuaufbau. Jeder Load-Fehlschlag (inkl. `Session not found`) führt ohne Sperrung zum kontrollierten Neuaufbau mit Wiederherstellungs-Prompt, neuen Session-IDs und Reset/Requeue mit Recovery-/Unsicherheitsvermerk; durable pending Ereignisse werden erneut zugestellt. Zusätzlich schreibt das Backend nach erfolgreichem `session/new` einen atomaren Executable-Fingerprint (`agent-fingerprint.json`: Pfad, SHA-256, Länge, UTC-mtime); ein Fingerprint-Mismatch (z. B. nach einem CLI-Update) unterdrückt den Load fail-closed zugunsten des Neuaufbaus. Session-ID und Plugin-ID werden ausschließlich gemeinsam persistiert bzw. gelöscht; `session/load` bindet nur bei exakt übereinstimmender persistierter Plugin-ID.
+
+### 0e. Plugin-Laufzeitdiagnose
+
+Der Plugin-Kontext ist geheimnisfrei diagnostizierbar: `ProjectOrchestrationHostRuntimeSnapshot` und `ProjectOrchestrationInsight` melden `ActivePluginId`, `ActivePluginDisplayName`, `BoundSessionPluginId` und `PluginRuntimeState` (bereit/aktiv/fehlerhaft). Die Projektdetailansicht zeigt den Status über `OrchestrationPluginStatusText`; die Settings-Laufzeitstatuszeile ergänzt den Plugin-Kontext — bevorzugt den gemeldeten aktiven Kontext, sonst die zuletzt persistierte Auswahl. Zertifizierungsreports, Gate-Gründe und Diagnosetexte laufen durch die zentrale Secret-Redaction (`OrchestrationSecretRedactor` mit prozessweit referenzgezählter Secret-Registrierung an den Session- und Zertifizierungslebenszyklen).
+
 ### 1. Laden der Einstellungen beim Öffnen
 
 Auslöser: Anwender öffnet die Einstellungsansicht.
@@ -253,3 +314,89 @@ Beteiligte Komponenten:
 - **Zählfehler im Final-Recheck:** `CountdownEndUtc` wird zurückgesetzt und neu ausgewertet — der Orchestrator bleibt nicht mit totem One-Shot-Timer hängen.
 - **Fehler beim `RequestShutdownAsync`:** Error-Log, `_shutdownTriggered` wird zurückgesetzt und neu ausgewertet — bei einem transienten Fehler kann die nächste Auswertung erneut armieren.
 - **Ungültige Wartezeit-Eingabe:** `AutoShutdownToleranceError` sichtbar; weder persistiert noch an den Orchestrator weitergereicht (letzter gültiger Wert bleibt wirksam). `SetOptions` normalisiert negative Werte defensiv auf 0; `GetAutoShutdownToleranceMinutesAsync` clampt gespeicherte Werte auf 0–1440.
+
+## Datenbankpfad-Wechsel
+
+### Übersicht
+
+Die Konfiguration des Datenbankpfads kann nicht in der SQLite-Datenbank selbst liegen (Henne-Ei-Problem: Die Pfadauflösung läuft synchron in `App.xaml.cs`/`ConfigureServices` vor dem Host- und DI-Aufbau). Sie liegt daher als installationsbezogene JSON-Bootstrap-Datei unter `%LocalAppData%\Softwareschmiede\database-path-<installationshash>.json` (Update-überlebend; der Hash bindet sie an das Installationsverzeichnis). Der Wechselvorgang besteht aus der Vorbereitung in der UI-Schicht (Validierung, Drei-Wege-Abfrage, atomares Speichern inkl. ausstehendem Kopiereintrag), einem optionalen Selbst-Neustart und der eigentlichen Kopie beim Start der neuen Instanz — zwingend vor jedem DbContext.
+
+### Ablauf
+
+#### 1. Pfadauflösung beim Start (vor dem Host-Aufbau)
+
+1. `App.StartupAsync` lädt über `DatabasePathConfigurationStore.Load` die Bootstrap-Konfiguration; fehlende, kaputte oder unleserliche Dateien liefern die Default-Konfiguration (`DatabasePathMode.Automatic`, keine ausstehende Kopie) — niemals eine Ausnahme.
+2. `DatabasePathResolver.ResolvePath(baseDirectory, testDbPathOverride, configuration)` ermittelt synchron den wirksamen Pfad mit fester Priorität: `SOFTWARESCHMIEDE_TEST_DB_PATH` (Test-Override, höchste Priorität) → `CustomPath` bei Modus `Custom` → automatische Trennung nach Release-Art (produktiver Tag: `%LocalAppData%\Softwareschmiede\softwareschmiede.db`; RC/versionslos: `{baseDirectory}\softwareschmiede.db`, Klassifikation via `UpdatePathChannelResolver.ResolveChannelForTagName` auf `version.json`).
+
+Beteiligte Komponenten:
+- `DatabasePathConfigurationStore.Load` / `.ResolveFilePath` — installationsbezogene Bootstrap-Datei, atomare Schreibweise (temporäre Schwesterdatei + Ersetzungs-Move)
+- `DatabasePathResolver.ResolvePath` — DI-freie, synchrone Pfadauflösung
+- `DatabasePathConfiguration` (`mode`, `customPath`, `pendingCopy`) — Persistenzmodell der Bootstrap-Datei
+
+#### 2. Abarbeitung einer ausstehenden Kopie beim Start
+
+1. `PendingDatabaseCopyProcessor.ProcessPendingCopyAsync` läuft als allererster Schritt in `StartupAsync`, bevor irgendein DbContext des neuen Prozesses existieren kann.
+2. Schritte: (a) Prozessende der Altinstanz abwarten (PID aus `SOFTWARESCHMIEDE_RESTART_WAIT_PID`, bounded 60 s), (b) Validierung und Zielkonflikt-Prüfung — eine inzwischen existierende Zieldatei wird niemals überschrieben, (c) Fragment-Bereinigung der temporären Artefakt-Familie, (d) konsistente Kopie über die SQLite-Backup-API in eine GUID-eindeutige Schwesterdatei (beide Verbindungen mit `Pooling=False`), danach atomarer Move auf den Zielpfad (Commit-Point), (e) Entfernen des Kopiereintrags und einmaliges atomares Speichern.
+3. Jeder Fehlschlag der Schritte a–e führt einheitlich zum Rollback auf die im Eintrag gespeicherte vorherige Konfiguration (`PreviousMode`/`PreviousCustomPath`) — die Anwendung startet sicher mit dem bisherigen Datenbestand. Keine Ausnahme verlässt den Processor.
+4. Nach der MainWindow-Anzeige wertet `App` das Ergebnis aus: Bei `PendingDatabaseCopyOutcome.Rollback` erscheint die MessageBox „Datenbankübernahme fehlgeschlagen" (`BuildDatabaseCopyFailureUserMessage`) mit laienverständlicher, an der Fehlerursache orientierter Handlungsanweisung; technische Details bleiben im Protokoll.
+
+#### 3. Wechselvorbereitung in den Einstellungen
+
+Auslöser: Anwender klickt **Speichern**; der Datenbankpfad-Wechsel wird bewusst als letzter Teilschritt von `SaveAsync` ausgeführt (`ApplyDatabasePathSwitchAsync`), weil ein etwaiger Neustart die Anwendung beendet.
+
+1. `SettingsViewModel.ValidateCustomDatabasePath` — syntaktische Validierung (Pflichtfeld bei Modus `Custom`, auflösbare Umgebungsvariablen via `Environment.ExpandEnvironmentVariables`, absoluter Pfad, keine ungültigen Zeichen, Endung `.db`).
+2. `DatabasePathSwitchService.PrepareSwitchAsync(mode, customPath, copyDecisionCallback, ct)`:
+   - Ermittelt aktuellen und neuen wirksamen Pfad über `DatabasePathResolver.ResolvePath`. Normalisierter Gleichheitsvergleich (`Path.GetFullPath`, OrdinalIgnoreCase) = „bereits am Ziel" → `NoChange`, keine Kopie.
+   - Semantische Zielvalidierung: Das Zielverzeichnis muss erzeug- und beschreibbar sein (Probe mit temporärer Datei `.write-probe-<guid>`, anschließend Bereinigung) — andernfalls `InvalidTarget` mit verständlicher `ErrorMessage`; die Konfiguration bleibt garantiert unverändert.
+   - Zieldatei vorhanden → Wiederverwendung ohne Abfrage und ohne Kopie. Quelldatei fehlt → Wechsel wie „Frisch starten" ohne Abfrage.
+   - Nur bei „Ziel leer + Quelle vorhanden" entscheidet die Drei-Wege-Abfrage: `WpfDialogService.ShowDatabaseCopyDecisionDialog` zeigt den `DatabaseCopyDecisionDialog` („Übernehmen" / „Frisch starten" / „Abbrechen"; Fenster-Schließen = Abbrechen). Bei `CopyDatabase` wird ein `PendingDatabaseCopy`-Eintrag (Quelle, Ziel, GUID-eindeutiger temporärer Kopierpfad, vorherige Konfiguration für den Rollback) in die Kandidaten-Konfiguration geschrieben.
+   - Atomares Speichern der Kandidaten-Konfiguration; Ergebnis `RestartRequired` bzw. `SaveFailed`.
+3. Bei `RestartRequired` fragt `IDialogService.ConfirmDialog` („Neustart erforderlich", Ja/Nein). „Nein" ist fachlich korrekt: Die Konfiguration ist bereits atomar gespeichert und wird — samt ausstehender Kopie — beim nächsten regulären Start wirksam. „Ja" ruft `IApplicationRestartService.Restart` (`WpfApplicationRestartService`): Start einer neuen Instanz der eigenen exe (mit `SOFTWARESCHMIEDE_RESTART_WAIT_PID` = eigene PID) und geordnetes Shutdown der laufenden Instanz; scheitert der Prozessstart, wird nicht beendet und eine Fehlermeldung weist auf den manuellen Neustart hin.
+4. Bei `Cancelled` werden die Einstellungsfelder auf den gespeicherten Stand zurückgesetzt; Erfolgsmeldung „… Der Datenbankpfad wurde nicht geändert."
+
+Beteiligte Komponenten:
+- `SettingsViewModel.ApplyDatabasePathSwitchAsync` / `.ValidateCustomDatabasePath` — UI-Orchestrierung und Validierung
+- `DatabasePathSwitchService.PrepareSwitchAsync` — Wechsel-Orchestrierung (Service-Layer, `IDatabasePathSwitchService`)
+- `DatabasePathConfigurationService` (`IDatabasePathConfigurationService`) — injizierbarer UI-Zugriff auf den statischen Store, `GetEffectiveDatabasePath` für die Anzeige „Wirksamer Pfad:"
+- `DatabasePathModeOption` — feste Auswahlliste mit den sichtbaren Labels „Automatisch getrennt (Standard)" / „Eigener Speicherort"
+- `WpfDialogService.ShowDatabaseCopyDecisionDialog` / `DatabaseCopyDecisionDialog` — Drei-Wege-Abfrage (`DatabaseCopyDecision.CopyDatabase` / `.FreshStart` / `.Cancel`)
+- `WpfApplicationRestartService` (`IApplicationRestartService`) — Selbst-Neustart
+
+## Diagramm (Datenbankpfad-Wechsel)
+
+```mermaid
+flowchart TD
+    A[Speichern in den Einstellungen] --> B[ValidateCustomDatabasePath]
+    B -->|ungültig| C[ErrorMessage, Abbruch]
+    B -->|gültig| D[PrepareSwitchAsync]
+    D --> E{Neuer Pfad = bisheriger?}
+    E -->|Ja| F[NoChange: nur Konfiguration speichern]
+    E -->|Nein| G{Zielverzeichnis beschreibbar?}
+    G -->|Nein| H[InvalidTarget: Konfiguration unverändert]
+    G -->|Ja| I{Zieldatei vorhanden?}
+    I -->|Ja| J[Wiederverwendung ohne Abfrage]
+    I -->|Nein| K{Quelldatei vorhanden?}
+    K -->|Nein| L[Wie Frisch starten, ohne Abfrage]
+    K -->|Ja| M{Drei-Wege-Dialog}
+    M -->|Abbrechen| N[Cancelled: Felder zurücksetzen]
+    M -->|Frisch starten| L
+    M -->|Übernehmen| O[PendingCopy-Eintrag vormerken]
+    J --> P[Konfiguration atomar speichern]
+    L --> P
+    O --> P
+    P --> Q{Jetzt neu starten?}
+    Q -->|Nein| R[Wirksam beim nächsten Start]
+    Q -->|Ja| S[Neue Instanz + Shutdown]
+    S --> T[Start: PendingDatabaseCopyProcessor vor Host-Aufbau]
+    T --> U{Kopie erfolgreich?}
+    U -->|Ja| V[Neuer Pfad aktiv]
+    U -->|Nein| W[Rollback auf bisherige Konfiguration + Meldung]
+```
+
+### Fehlerbehandlung
+
+- **Kaputte/fehlende Bootstrap-Datei:** `DatabasePathConfigurationStore.Load` fällt konservativ auf `Automatic` zurück — nie eine Ausnahme, nie ein Startverlust.
+- **Ungültiges/nicht beschreibbares Ziel:** `InvalidTarget` vor jeder Konfigurationsänderung; die Probedatei wird bereinigt, das ggf. erzeugte leere Verzeichnis bleibt als akzeptierter kosmetischer Nebeneffekt zurück.
+- **Abbrechen im Dialog:** `Cancelled` — keine Konfigurationsänderung, kein Neustart, Einstellungsfelder werden auf den gespeicherten Stand zurückgesetzt.
+- **Fehlschlag der Kopie beim Start:** einheitlicher Rollback auf die vorherige Konfiguration (`PreviousMode`/`PreviousCustomPath`); die Anwendung startet mit dem bisherigen Datenbestand, die MessageBox „Datenbankübernahme fehlgeschlagen" differenziert die Handlungsanweisung nach Ursache (Altinstanz nicht beendet / Zieldatei inzwischen vorhanden / sonstiger Übertragungsfehler). Scheitert zusätzlich das Rollback-Speichern, weist ein Hinweis in der Meldung darauf hin und der Ausgleich wird beim nächsten Start erneut versucht.
+- **Fehlschlag des automatischen Neustarts:** Die Anwendung wird nicht beendet; die Fehlermeldung weist auf den manuellen Neustart hin — die gespeicherte Konfiguration bleibt wirksam.

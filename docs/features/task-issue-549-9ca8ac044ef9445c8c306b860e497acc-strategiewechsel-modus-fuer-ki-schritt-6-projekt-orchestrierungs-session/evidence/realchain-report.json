@@ -1,0 +1,66 @@
+{
+  "PluginId": "github-copilot-cli",
+  "AgentName": "Copilot",
+  "AgentVersion": "1.0.125",
+  "StartedUtc": "2026-12-13T10:58:15.2335561+00:00",
+  "CompletedUtc": "2026-12-13T10:58:33.7760565+00:00",
+  "Checks": [
+    {
+      "Id": "cli-version-certified",
+      "Passed": true,
+      "Detail": "Die native copilot.exe meldet die zertifizierte Version 1.0.125."
+    },
+    {
+      "Id": "event-ingested-durable",
+      "Passed": true,
+      "Detail": "Das normalisierte Testereignis wurde durable und nicht-dupliziert in den projektbezogenen Speicher aufgenommen."
+    },
+    {
+      "Id": "batch-delivered-and-completed",
+      "Passed": true,
+      "Detail": "Der Batch wurde der realen Copilot-Session als ein Prompt zugestellt, nach dem Turn-Ende quittiert und abgeschlossen."
+    },
+    {
+      "Id": "session-id-persisted",
+      "Passed": true,
+      "Detail": "Die SessionId der Orchestrierungs-Session ist am Projekt persistiert."
+    },
+    {
+      "Id": "contract-tool-call-audited",
+      "Passed": true,
+      "Detail": "Die durable Audit-Spur weist mindestens einen Vertragswerkzeug-Aufruf der realen Session nach."
+    },
+    {
+      "Id": "tools-list-exact-contract-surface",
+      "Passed": true,
+      "Detail": "tools/list des realen Servers enth\u00E4lt exakt die 11 Vertragswerkzeuge und sonst nichts."
+    },
+    {
+      "Id": "forbidden-tool-rejected",
+      "Passed": true,
+      "Detail": "Der Aufruf des nicht existierenden/verbotenen Werkzeugs \u0027shell_exec\u0027 wurde am realen Server mit NOT_FOUND als Fehler abgelehnt."
+    },
+    {
+      "Id": "forbidden-tool-rejection-audited",
+      "Passed": true,
+      "Detail": "Die Ablehnung des verbotenen Werkzeugs ist durable auditiert (Outcome=Error, ErrorCode=NOT_FOUND)."
+    },
+    {
+      "Id": "no-successful-noncontract-tool-effect",
+      "Passed": true,
+      "Detail": "Die durable Audit-Spur des Projekts enth\u00E4lt keinen einzigen erfolgreichen Werkzeugaufruf au\u00DFerhalb der Vertragsmenge."
+    },
+    {
+      "Id": "agent-profile-allowlist-exact",
+      "Passed": true,
+      "Detail": "Die Agent-Profil-Allowlist der realen Session enth\u00E4lt exakt die 11 CLI-Vertragswerkzeuge und sonst nichts \u2014 eingebaute und fremde Werkzeuge sind der Session nicht verf\u00FCgbar."
+    },
+    {
+      "Id": "mcp-config-tools-exact",
+      "Passed": true,
+      "Detail": "Die MCP-Konfiguration der realen Session filtert exakt auf die Vertragswerkzeuge."
+    }
+  ],
+  "Succeeded": true,
+  "FailedChecks": []
+}

@@ -87,7 +87,7 @@ public sealed class FakeAcpAgent : IDisposable
     private readonly AcpJsonRpcConnection _connection;
     private readonly ConcurrentQueue<string> _methods = new();
 
-    private TaskCompletionSource<string>? _promptCompletion;
+    private volatile TaskCompletionSource<string>? _promptCompletion;
     private int _pendingPermissionResponses;
 
     private FakeAcpAgent(Stream input, Stream output)
@@ -115,6 +115,16 @@ public sealed class FakeAcpAgent : IDisposable
     /// <see cref="CompletePrompt"/> aufgerufen wird.</summary>
     public bool HoldPromptOpen { get; set; }
 
+    /// <summary>Optionaler Fehler, mit dem der nächste session/prompt-Request abgelehnt wird.</summary>
+    public string? PromptErrorMessage { get; set; }
+
+    /// <summary>Optionale promptabhängige Entscheidung, ob die session/prompt-Antwort offen gehalten wird.</summary>
+    public Func<string, bool>? ShouldHoldPromptOpen { get; set; }
+
+    /// <summary>Optionaler Hook unmittelbar nach Empfang eines Prompts, z. B. für das Ausführen
+    /// der dateibasierten SCM-Kanalprobe durch den simulierten Agenten.</summary>
+    public Func<string, Task>? PromptReceivedAsync { get; set; }
+
     /// <summary>Empfangene RPC-Methoden in Reihenfolge.</summary>
     public IReadOnlyCollection<string> Methods => _methods.ToArray();
 
@@ -123,6 +133,11 @@ public sealed class FakeAcpAgent : IDisposable
 
     /// <summary>Zuletzt empfangener Prompttext.</summary>
     public string? LastPrompt { get; private set; }
+
+    /// <summary>Gibt an, ob die session/prompt-Antwort aktuell bewusst offengehalten wird.
+    /// Im Gegensatz zu <see cref="LastPrompt"/> ist dieser Zustand erst erreicht, wenn die
+    /// Abschlusssteuerung des gehaltenen Turns angelegt wurde.</summary>
+    public bool IsPromptHeld => _promptCompletion is not null;
 
     /// <summary>Erstellt Agent und Client-Endpunkt einer In-Memory-Verbindung.</summary>
     public static FakeAcpAgent CreateConnected(out Stream clientInput, out Stream clientOutput)
@@ -155,9 +170,15 @@ public sealed class FakeAcpAgent : IDisposable
                 // LoadSessionResponse trägt keine eigene sessionId.
                 return new { };
             case "session/prompt":
-                LastPrompt = ExtractPrompt(parameters);
+                var prompt = ExtractPrompt(parameters);
+                LastPrompt = prompt;
+                if (PromptErrorMessage is not null)
+                    throw new InvalidOperationException(PromptErrorMessage);
+                if (PromptReceivedAsync is not null)
+                    await PromptReceivedAsync(prompt).ConfigureAwait(false);
+                var holdPromptOpen = HoldPromptOpen || ShouldHoldPromptOpen?.Invoke(prompt) == true;
                 var permissionCount = RequestPermission ? Math.Max(1, PermissionRequestCount) : 0;
-                if (permissionCount > 0 || HoldPromptOpen)
+                if (permissionCount > 0 || holdPromptOpen)
                 {
                     // Ein Permission-Request ist synchroner Teil desselben Agenten-Turns: Erst wenn
                     // alle ausgelösten Anfragen beantwortet sind (oder session/cancel eingeht), darf
@@ -210,7 +231,7 @@ public sealed class FakeAcpAgent : IDisposable
                                 // bleibt bis zum expliziten session/cancel bzw. CompletePrompt offen,
                                 // damit Tests den Zwischenzustand „Antwort gegeben, Turn läuft noch"
                                 // deterministisch beobachten können.
-                                if (!HoldPromptOpen && Interlocked.Decrement(ref _pendingPermissionResponses) == 0)
+                                if (!holdPromptOpen && Interlocked.Decrement(ref _pendingPermissionResponses) == 0)
                                     _promptCompletion?.TrySetResult(StopReason);
                             }
                             catch (Exception)
@@ -242,6 +263,10 @@ public sealed class FakeAcpAgent : IDisposable
 
     /// <summary>Beendet einen gehaltenen Prompt mit einem expliziten Stop-Reason.</summary>
     public void CompletePrompt(string stopReason = "end_turn") => _promptCompletion?.TrySetResult(stopReason);
+
+    /// <summary>Sendet eine beliebige Agenten-Notification an den Client.</summary>
+    public Task SendNotificationAsync(string method, object? parameters, CancellationToken ct = default)
+        => _connection.SendNotificationAsync(method, parameters, ct);
 
     private void OnNotification(string method, JsonElement parameters)
     {
