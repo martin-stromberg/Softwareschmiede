@@ -99,6 +99,9 @@ public sealed class AcpSessionServiceTests
         var spec = CreateSpec(extraEnvironment: new Dictionary<string, string?>
         {
             ["ACP_TEST_MODES"] = "1",
+            // Der Testserver advertisiert produktiv inzwischen auch 'plan'; die Negativbedingung
+            // dieses Tests muss daher explizit eine Menge ohne den angeforderten Modus steuern.
+            ["ACP_TEST_AVAILABLE_MODES"] = "accept-edits,smart,ask,bypass",
         })
         with
         { RequestedSessionModeId = "plan" };

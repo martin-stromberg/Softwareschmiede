@@ -28,7 +28,7 @@ public sealed class RecordingOrchestrationTestControl
     public Dictionary<string, BackendControl> Backend { get; set; } = new(StringComparer.Ordinal);
 
     /// <summary>Bekannte einmalige Fault-Control-Namen des Aufzeichnungs-Backends.</summary>
-    public static readonly IReadOnlyList<string> KnownFaults = ["communication-error", "process-exit", "load-failure"];
+    public static readonly IReadOnlyList<string> KnownFaults = ["communication-error", "process-exit", "load-failure", "teardown-unverified"];
 
     /// <summary>Bekannte Ack-Modi des Aufzeichnungs-Backends.</summary>
     public static readonly IReadOnlyList<string> KnownAckModes = ["immediate", "delayed", "manual"];
@@ -80,7 +80,7 @@ public sealed class RecordingOrchestrationTestControl
         public bool Release { get; set; }
 
         /// <summary>Armierte einmalige Fault-Controls (<c>communication-error</c>,
-        /// <c>process-exit</c>, <c>load-failure</c>). Jeder Eintrag wirkt genau einmal am
+        /// <c>process-exit</c>, <c>load-failure</c>, <c>teardown-unverified</c>). Jeder Eintrag wirkt genau einmal am
         /// jeweiligen Auslösepunkt und wird danach prozessintern verbraucht.</summary>
         [JsonPropertyName("faults")]
         public List<string> Faults { get; set; } = [];

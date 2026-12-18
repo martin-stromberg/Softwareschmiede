@@ -1,6 +1,18 @@
+using Softwareschmiede.Domain.Interfaces;
+
 namespace Softwareschmiede.Infrastructure.Orchestration;
 
 internal sealed record DevinNativeExecutableResolution(string NativePath, string Source, IReadOnlyList<string> RejectedCandidates);
+
+/// <summary>Öffentliche, stabile Einstellungsschlüssel der Devin-Orchestrierung. Der Schlüssel der
+/// konfigurierten Executable wird von Persistenz, Fachdienst und Einstellungsdialog gemeinsam
+/// referenziert — eine Umbenennung darf niemals nur eine der Stellen treffen, weil sonst die
+/// Änderungserkennung der reinen Pfadänderung still entwertet würde.</summary>
+public static class DevinOrchestrationSettingKeys
+{
+    /// <summary>Stabler Einstellungsschlüssel des Devin-Plugins für eine explizit konfigurierte native Executable.</summary>
+    public const string ConfiguredExecutablePathSettingKey = "Softwareschmiede.Devin.ExecutablePath";
+}
 
 /// <summary>Auflösung der nativen devin.exe. npm-/cmd-/PowerShell-Shims werden fail-closed abgelehnt.</summary>
 internal sealed class DevinNativeExecutableResolver
@@ -8,7 +20,22 @@ internal sealed class DevinNativeExecutableResolver
     internal const string ExplicitPathEnvironmentVariable = "SOFTWARESCHMIEDE_DEVIN_EXE";
 
     /// <summary>Stabler Einstellungsschlüssel des Devin-Plugins für eine explizit konfigurierte native Executable.</summary>
-    internal const string ConfiguredExecutablePathSettingKey = "Softwareschmiede.Devin.ExecutablePath";
+    internal const string ConfiguredExecutablePathSettingKey = DevinOrchestrationSettingKeys.ConfiguredExecutablePathSettingKey;
+
+    /// <summary>Erstellt den produktiven Resolver genau so, wie ihn auch das Laufzeit-Backend verwendet:
+    /// persistierte Plugin-Einstellung aus dem CredentialStore, danach Prozessumgebung und PATH.</summary>
+    internal static DevinNativeExecutableResolver CreateProduction(ICredentialStore? credentialStore)
+    {
+        if (credentialStore is null)
+        {
+            throw new InvalidOperationException(
+                "Die Devin-Executable-Auflösung benötigt den CredentialStore für die persistierte Plugin-Einstellung; ohne ihn ist nicht nachweisbar, ob eine verbindliche Konfiguration existiert. Die Orchestrierung bleibt fail-closed gesperrt.");
+        }
+        // Lesefehler des Stores werden bewusst nicht als „keine Konfiguration" interpretiert:
+        // Sie laufen als Ausnahme aus der Auflösung und sperren fail-closed, statt still auf
+        // Umgebung/PATH zurückzufallen und möglicherweise die falsche Executable zu verwenden.
+        return new DevinNativeExecutableResolver(configuredPathProvider: () => credentialStore.GetCredential(ConfiguredExecutablePathSettingKey));
+    }
 
     private readonly Func<string, string?> _environment;
     private readonly Func<string?>? _configuredPathProvider;

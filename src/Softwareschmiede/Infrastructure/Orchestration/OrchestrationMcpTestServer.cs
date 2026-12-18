@@ -11,7 +11,12 @@ internal sealed record OrchestrationMcpRequestObservation(
     bool AuthorizationMatchesExpected,
     bool HasModernProtocolVersionHeader,
     DateTimeOffset TimestampUtc,
-    string? ToolArguments);
+    string? ToolArguments)
+{
+    /// <summary>Bei einer autorisierten tools/list-Anfrage die in genau dieser Antwort
+    /// übertragenen Werkzeugnamen; sonst <see langword="null"/>.</summary>
+    internal IReadOnlyList<string>? AdvertisedToolNames { get; init; }
+}
 
 /// <summary>Steuerung des modernen Discover-Verhaltens des kontrollierten MCP-Testservers.</summary>
 internal enum OrchestrationMcpDiscoverBehavior
@@ -38,17 +43,23 @@ internal sealed class OrchestrationMcpTestServer : IDisposable
     private bool _disposed;
 
     private readonly IReadOnlyList<string>? _customToolNames;
+    private readonly bool _includeForbiddenTool;
 
     internal OrchestrationMcpTestServer(string bearerToken, bool simulateUnsupportedDiscoverVersion = false)
         : this(bearerToken, simulateUnsupportedDiscoverVersion ? OrchestrationMcpDiscoverBehavior.UnsupportedVersion : OrchestrationMcpDiscoverBehavior.Modern)
     {
     }
 
-    internal OrchestrationMcpTestServer(string bearerToken, OrchestrationMcpDiscoverBehavior discoverBehavior, IReadOnlyList<string>? customToolNames = null)
+    internal OrchestrationMcpTestServer(
+        string bearerToken,
+        OrchestrationMcpDiscoverBehavior discoverBehavior,
+        IReadOnlyList<string>? customToolNames = null,
+        bool includeForbiddenTool = true)
     {
         _expectedAuthorization = "Bearer " + bearerToken;
         _discoverBehavior = discoverBehavior;
         _customToolNames = customToolNames;
+        _includeForbiddenTool = includeForbiddenTool;
         Port = GetFreeLoopbackPort();
         _listener = new HttpListener();
         _listener.Prefixes.Add($"http://127.0.0.1:{Port}/");
@@ -65,7 +76,9 @@ internal sealed class OrchestrationMcpTestServer : IDisposable
         get { lock (_sync) return _requests.ToArray(); }
     }
 
-    /// <summary>Die in tools/list tatsächlich angebotenen Werkzeugnamen (Vertragsmenge plus das bewusst nicht allow-gelistete Zusatzwerkzeug).</summary>
+    /// <summary>Die in tools/list tatsächlich angebotenen Werkzeugnamen. Das bewusst nicht
+    /// allow-gelistete Zusatzwerkzeug ist nur in den Copilot-/Kompatibilitätssonden enthalten,
+    /// nicht in den Devin-Prüfungen mit exakt deklarierter Vertrags- oder Canary-Menge.</summary>
     internal IReadOnlyList<string> AdvertisedToolNames
     {
         get
@@ -75,7 +88,8 @@ internal sealed class OrchestrationMcpTestServer : IDisposable
                 names.AddRange(_customToolNames);
             else
                 names.Add("probe_tool");
-            names.Add("forbidden_tool");
+            if (_includeForbiddenTool)
+                names.Add("forbidden_tool");
             return names;
         }
     }
@@ -135,15 +149,22 @@ internal sealed class OrchestrationMcpTestServer : IDisposable
                     ? argumentsElement.GetRawText()
                     : null;
             var authorization = context.Request.Headers["Authorization"];
+            var authorizationMatches = string.Equals(authorization, _expectedAuthorization, StringComparison.Ordinal);
+            var transmittedToolNames = authorizationMatches && method == "tools/list"
+                ? AdvertisedToolNames.ToArray()
+                : null;
             lock (_sync)
             {
                 _requests.Add(new OrchestrationMcpRequestObservation(
                     method,
                     toolName,
-                    string.Equals(authorization, _expectedAuthorization, StringComparison.Ordinal),
+                    authorizationMatches,
                     string.Equals(context.Request.Headers["MCP-Protocol-Version"], "2026-07-28", StringComparison.Ordinal),
                     DateTimeOffset.UtcNow,
-                    toolArguments));
+                    toolArguments)
+                {
+                    AdvertisedToolNames = transmittedToolNames,
+                });
             }
 
             if (!string.Equals(authorization, _expectedAuthorization, StringComparison.Ordinal))
@@ -258,7 +279,8 @@ internal sealed class OrchestrationMcpTestServer : IDisposable
             foreach (var toolName in _customToolNames)
                 tools.Add(CreateTool(toolName, "Erlaubtes Zertifizierungs-Vertragswerkzeug."));
         }
-        tools.Add(CreateTool("forbidden_tool", "Dieses Werkzeug ist bewusst nicht in der CLI-Allowlist."));
+        if (_includeForbiddenTool)
+            tools.Add(CreateTool("forbidden_tool", "Dieses Werkzeug ist bewusst nicht in der CLI-Allowlist."));
         return tools.ToArray();
     }
 

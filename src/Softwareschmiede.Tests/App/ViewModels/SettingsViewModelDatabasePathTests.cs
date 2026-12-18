@@ -268,7 +268,7 @@ public sealed class SettingsViewModelDatabasePathTests : IDisposable
 
         restartServiceMock.Verify(r => r.Restart(), Times.Never);
         sut.ErrorMessage.Should().BeNull();
-        sut.SuccessMessage.Should().Be("Settings gespeichert. Der neue Datenbankpfad wird beim nächsten Start der Anwendung wirksam.");
+        sut.SuccessMessage.Should().Be("Einstellungen gespeichert. Der neue Datenbankpfad wird beim nächsten Start der Anwendung wirksam.");
     }
 
     /// <summary>InvalidTarget/SaveFailed zeigen die benutzerfreundliche Service-Meldung ohne Neustart.</summary>
@@ -320,7 +320,7 @@ public sealed class SettingsViewModelDatabasePathTests : IDisposable
         sut.SelectedDatabasePathMode?.Mode.Should().Be(DatabasePathMode.Custom);
         sut.CustomDatabasePath.Should().Be(savedConfiguration.CustomPath);
         sut.ErrorMessage.Should().BeNull();
-        sut.SuccessMessage.Should().Be("Settings gespeichert. Der Datenbankpfad wurde nicht geändert.");
+        sut.SuccessMessage.Should().Be("Einstellungen gespeichert. Der Datenbankpfad wurde nicht geändert.");
         restartServiceMock.Verify(r => r.Restart(), Times.Never);
     }
 

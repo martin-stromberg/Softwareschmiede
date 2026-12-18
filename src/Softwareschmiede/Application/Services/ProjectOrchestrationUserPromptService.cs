@@ -29,6 +29,13 @@ public sealed class ProjectOrchestrationUserPromptService(
             ?? throw new InvalidOperationException($"Projekt {projectId} nicht gefunden.");
         if (project.OrchestrationTransitionState == ProjectOrchestrationTransitionState.Completing)
             throw new InvalidOperationException("Die Orchestrierungs-Session befindet sich im kontrollierten Abschluss. Neue Zwischenprompts werden nicht mehr angenommen.");
+        if (sessionManager.GetQuarantine(projectId) is not null)
+        {
+            // In Quarantäne wird jeder Hoststart fail-closed verweigert: Es gibt keinen laufenden
+            // Turn und niemanden, der den Prompt zustellen könnte. Die durable Annahme mit einer
+            // falschen Zustellzusage wäre ein unzustellbarer Warteschlangenrest.
+            throw new InvalidOperationException("Dieses Projekt ist vorübergehend von der Orchestrierung ausgeschlossen (Quarantäne), weil der Nachweis der vollständigen Beendigung einer früheren Session noch aussteht. Zwischenprompts können erst nach der automatischen Aufhebung der Quarantäne wieder angenommen werden. Der Zwischenprompt wurde nicht gespeichert.");
+        }
         if (string.IsNullOrWhiteSpace(project.OrchestrationSessionId) && sessionManager.GetRuntimeSnapshot(projectId) is null)
             throw new InvalidOperationException("Für dieses Projekt besteht aktuell keine aktive Orchestrierungs-Session. Der Zwischenprompt wurde nicht gespeichert.");
 

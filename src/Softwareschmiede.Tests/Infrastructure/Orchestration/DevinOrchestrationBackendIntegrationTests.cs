@@ -36,7 +36,7 @@ public sealed class DevinOrchestrationBackendIntegrationTests
         capturingMcp.LastAccess.Should().NotBeNull();
         var inventorySummary = ((IOrchestrationUserToolingInventoryDiagnostics)backend).UserToolingInventorySummary;
         inventorySummary.Should().NotBeNullOrWhiteSpace();
-        inventorySummary.Should().Contain("inventarisierte Konfigurationsdateien=");
+        inventorySummary.Should().Contain("Devin-Konfigurationsdateien");
         var access = capturingMcp.LastAccess!;
         inventorySummary.Should().NotContain(access.BearerToken);
         inventorySummary.Should().NotContain(apiKey);
@@ -124,6 +124,42 @@ public sealed class DevinOrchestrationBackendIntegrationTests
 
         await act.Should().ThrowAsync<InvalidOperationException>().WithMessage("*Namensraum*fail-closed*");
         capturingMcp.LastAccess.Should().NotBeNull("das Token wird vor der Inventarisierung erzeugt und muss im Fehlerpfad zurückgerufen werden");
+        using var http = new HttpClient();
+        var revoked = await PostDiscoverAsync(http, capturingMcp.LastAccess!.EndpointUrl, capturingMcp.LastAccess.BearerToken, TestContext.Current.CancellationToken);
+        revoked.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+    }
+
+    /// <summary>Eine nicht parsebare host-benutzerbezogene MCP-Konfiguration ist keine nachweisbar
+    /// leere Inventarmenge — sie könnte gerade die Namenskollision enthalten: Der Start wird
+    /// fail-closed verweigert, die Inventardiagnose bleibt geheimnisfrei und das Startup-Token wird widerrufen.</summary>
+    [Fact]
+    public async Task DevinBackend_UnparseableUserToolingConfig_FailsClosedWithSecretFreeDiagnostics()
+    {
+        await using var harness = new OrchestrationSessionHarness();
+        using var directories = new TemporaryTestDirectories();
+        const string apiKey = "devin-backend-integration-api-key-9f27";
+        var credentialEnvironment = CreateControlledDevinCredential(directories, apiKey);
+        var hostDevinConfig = Path.Combine(directories.Root, "host-appdata", "devin");
+        File.WriteAllText(Path.Combine(hostDevinConfig, "mcp_config.json"), "{ nicht parsebarer json-inhalt secret-in-file");
+        var executable = CopyAcpTestServerAsDevinExecutable(directories.Root);
+        var capturingMcp = new CapturingMcpServer(harness.McpServer);
+        var backend = CreateBackend(capturingMcp, executable, credentialEnvironment, Path.Combine(directories.Root, "unused-acp-requests.ndjson"));
+        var launch = new OrchestrationAgentProcessLaunch(
+            harness.ProjectId,
+            "Kontrollierter Integrationstest-Systemprompt.",
+            "devin-backend-unreadable-" + Guid.NewGuid().ToString("N"),
+            harness.SessionRootPath);
+
+        var act = async () => await backend.StartAsync(launch, TestContext.Current.CancellationToken);
+
+        var failure = await act.Should().ThrowAsync<InvalidOperationException>();
+        failure.Which.Message.Should().Contain("nicht lesbare oder fehlerhafte Konfigurationsdateien");
+        failure.Which.Message.Should().NotContain(apiKey, "die Fehlermeldung ist geheimnisfrei");
+        failure.Which.Message.Should().NotContain("secret-in-file", "Dateiinhalte gehören nicht in die Fehlermeldung");
+        var inventorySummary = ((IOrchestrationUserToolingInventoryDiagnostics)backend).UserToolingInventorySummary;
+        inventorySummary.Should().NotBeNullOrWhiteSpace("die sichtbare Inventarzeile berichtet den Lesefehler verständlich");
+        inventorySummary.Should().Contain("konnten nicht gelesen werden");
+        inventorySummary.Should().NotContain(apiKey);
         using var http = new HttpClient();
         var revoked = await PostDiscoverAsync(http, capturingMcp.LastAccess!.EndpointUrl, capturingMcp.LastAccess.BearerToken, TestContext.Current.CancellationToken);
         revoked.StatusCode.Should().Be(HttpStatusCode.Unauthorized);

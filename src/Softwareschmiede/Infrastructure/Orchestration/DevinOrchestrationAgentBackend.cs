@@ -26,6 +26,7 @@ public sealed class DevinOrchestrationAgentBackend : IOrchestrationAgentBackend,
     private readonly DevinCredentialProvider _credentialProvider;
     private readonly DevinUserToolingInventoryScanner _inventoryScanner;
     private readonly IReadOnlyDictionary<string, string> _additionalEnvironmentVariables;
+    private readonly Action<string>? _mcpConfigMutationBeforeStart;
     private volatile string? _userToolingInventorySummary;
 
     /// <summary>Erstellt das Backend.</summary>
@@ -45,12 +46,20 @@ public sealed class DevinOrchestrationAgentBackend : IOrchestrationAgentBackend,
         DevinUserToolingInventoryScanner inventoryScanner,
         IReadOnlyDictionary<string, string>? additionalEnvironmentVariables,
         string? explicitExecutablePath = null,
-        ICredentialStore? credentialStore = null)
+        ICredentialStore? credentialStore = null,
+        Action<string>? mcpConfigMutationBeforeStart = null)
     {
         _mcpServer = mcpServer;
         _logger = logger;
-        var resolver = new DevinNativeExecutableResolver(configuredPathProvider:
-            () => credentialStore?.GetCredential(DevinNativeExecutableResolver.ConfiguredExecutablePathSettingKey));
+        // Ein verbindlich übergebener expliziter Pfad hat höhere Priorität als die persistierte
+        // Plugin-Einstellung und benötigt den CredentialStore daher nicht. Nur ohne solchen Pfad
+        // bleibt die Auflösung fail-closed, wenn der Store fehlt: Dann wäre nicht nachweisbar, ob
+        // eine persistierte verbindliche Konfiguration existiert.
+        var resolver = credentialStore is not null
+            ? DevinNativeExecutableResolver.CreateProduction(credentialStore)
+            : !string.IsNullOrWhiteSpace(explicitExecutablePath)
+                ? new DevinNativeExecutableResolver()
+                : DevinNativeExecutableResolver.CreateProduction(null);
         _plugin = new DevinOrchestrationPlugin(resolver, explicitExecutablePath);
         _layoutFactory = new DevinOrchestrationLayoutFactory();
         _credentialProvider = credentialProvider;
@@ -58,6 +67,7 @@ public sealed class DevinOrchestrationAgentBackend : IOrchestrationAgentBackend,
         _additionalEnvironmentVariables = additionalEnvironmentVariables is null
             ? new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
             : new Dictionary<string, string>(additionalEnvironmentVariables, StringComparer.OrdinalIgnoreCase);
+        _mcpConfigMutationBeforeStart = mcpConfigMutationBeforeStart;
     }
 
     /// <inheritdoc/>
@@ -83,11 +93,20 @@ public sealed class DevinOrchestrationAgentBackend : IOrchestrationAgentBackend,
                 TokenEnvironmentVariable,
                 toolNames,
                 launch.SystemPromptMarkdown);
+            _mcpConfigMutationBeforeStart?.Invoke(layout.McpConfigPath);
             var inventory = _inventoryScanner.Scan(layout.WorkingDirectory);
-            _userToolingInventorySummary = inventory.CreateSecretFreeSummary();
+            _userToolingInventorySummary = inventory.CreateUserFacingSummary();
             if (inventory.HasNameCollision)
             {
                 throw new InvalidOperationException("Die benutzerbezogene Devin-/MCP-Konfiguration belegt den internen Orchestrierungs-Namensraum und ist fail-closed nicht zulässig. " + inventory.CreateSecretFreeSummary());
+            }
+
+            if (inventory.UnreadableInventoryFileCount > 0)
+            {
+                // Eine unleserliche oder nicht parsebare Konfiguration ist keine nachweisbar leere
+                // Inventarmenge: Sie könnte gerade die fail-closed Namenskollision enthalten.
+                // Die Laufzeit ist daher nicht weniger streng als die Aktivierungsprobe.
+                throw new InvalidOperationException("Die benutzerbezogene Devin-/MCP-Konfiguration enthält nicht lesbare oder fehlerhafte Konfigurationsdateien; die Orchestrierung wird sicherheitshalber nicht gestartet. " + inventory.CreateSecretFreeSummary());
             }
 
             var spec = _plugin.CreateLaunchSpec(new OrchestrationLaunchRequest(
@@ -117,9 +136,37 @@ public sealed class DevinOrchestrationAgentBackend : IOrchestrationAgentBackend,
         catch
         {
             secretScope.Dispose();
-            try { await _mcpServer.EndSessionAsync(launch.ProjectId, launch.SessionKey, CancellationToken.None).ConfigureAwait(false); }
-            catch (Exception revokeEx) { _logger.LogWarning(revokeEx, "Der MCP-Sessionzugang nach einem fehlgeschlagenen Devin-Orchestrierungsstart konnte nicht widerrufen werden."); }
+            await TryRevokeFailedStartAccessAsync(launch).ConfigureAwait(false);
             throw;
+        }
+    }
+
+    private async Task TryRevokeFailedStartAccessAsync(OrchestrationAgentProcessLaunch launch)
+    {
+        var timeout = TimeSpan.FromSeconds(5);
+        using var timeoutCts = new CancellationTokenSource(timeout);
+        var revocationTask = _mcpServer.EndSessionAsync(launch.ProjectId, launch.SessionKey, timeoutCts.Token);
+        var completed = await Task.WhenAny(revocationTask, Task.Delay(timeout, CancellationToken.None)).ConfigureAwait(false);
+        if (completed != revocationTask)
+        {
+            try { timeoutCts.Cancel(); }
+            catch (ObjectDisposedException) { }
+            _ = revocationTask.ContinueWith(
+                static (faulted, _) => { _ = faulted.Exception; },
+                null,
+                CancellationToken.None,
+                TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
+                TaskScheduler.Default);
+            _logger.LogWarning("Der MCP-Sessionzugang nach einem fehlgeschlagenen Devin-Orchestrierungsstart überschritt beim Widerruf das interne Zeitlimit von {Sekunden} s.", timeout.TotalSeconds);
+            return;
+        }
+        try
+        {
+            await revocationTask.ConfigureAwait(false);
+        }
+        catch (Exception revokeEx)
+        {
+            _logger.LogWarning(revokeEx, "Der MCP-Sessionzugang nach einem fehlgeschlagenen Devin-Orchestrierungsstart konnte nicht widerrufen werden.");
         }
     }
 
@@ -143,9 +190,15 @@ public sealed class DevinOrchestrationAgentBackend : IOrchestrationAgentBackend,
         Guid projectId,
         string sessionKey,
         string executablePath,
-        OrchestrationSecretRedactor.SecretRegistrationScope secretScope) : IOrchestrationAgentSession
+        OrchestrationSecretRedactor.SecretRegistrationScope secretScope) : IOrchestrationAgentSession, IOrchestrationAgentSessionTerminationEvidence
     {
         public string? SessionId { get; private set; }
+
+        public bool IsAgentProcessTreeTerminated => inner.ProcessEndVerified;
+
+        public bool IsAgentProcessTerminationProofDegraded => inner.ProcessEndProofDegraded;
+
+        public string? AgentProcessTerminationError => inner.ProcessTerminationError;
 
         public async Task<string> StartNewSessionAsync(CancellationToken ct)
         {

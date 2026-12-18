@@ -29,7 +29,8 @@ public sealed record ProjectOrchestrationInsight(
     string? ActivePluginId = null,
     string? ActivePluginDisplayName = null,
     string? BoundSessionPluginId = null,
-    OrchestrationPluginRuntimeState PluginRuntimeState = OrchestrationPluginRuntimeState.Inactive);
+    OrchestrationPluginRuntimeState PluginRuntimeState = OrchestrationPluginRuntimeState.Inactive,
+    ProjectOrchestrationQuarantineSnapshot? Quarantine = null);
 
 /// <summary>Liest die projektbezogene Orchestrierungs-Einsicht: Sessionfakten, chronologischen
 /// Verlauf, Zwischenprompts sowie filterbare Audit-Einträge. Es werden ausschließlich bereits
@@ -98,7 +99,11 @@ public sealed class ProjectOrchestrationInsightService(
                 ? OrchestrationPluginDisplayNames.Resolve(project.OrchestrationSessionPluginId)
                 : null),
             project.OrchestrationSessionPluginId ?? runtime?.BoundSessionPluginId,
-            runtime?.PluginRuntimeState ?? OrchestrationPluginRuntimeState.Inactive);
+            runtime?.PluginRuntimeState ?? OrchestrationPluginRuntimeState.Inactive,
+            // Der projektbezogene Quarantänezustand gehört zwingend in die Einsicht: Ohne ihn
+            // erschiene ein von der Orchestrierung ausgeschlossenes Projekt aus der weiterhin
+            // persistierten Session-Bindung heraus fälschlich „aktiv" oder „bereit".
+            sessionManager.GetQuarantine(projectId));
     }
 
     /// <summary>Listet den kuratierten Session-Verlauf chronologisch (älteste zuerst).</summary>
@@ -118,8 +123,10 @@ public sealed class ProjectOrchestrationInsightService(
 
     /// <summary>Listet Audit-Einträge chronologisch (älteste zuerst) und optional gefiltert.
     /// Der Freitextfilter wirkt auf Repository-Korrelation, Werkzeug, Ergebnis, Fehlercode,
-    /// Batch- und Korrelationskennung; redigierte Parameter werden nicht als Geheimnisquelle
-    /// zusätzlich durchsucht.</summary>
+    /// Batch- und Korrelationskennung — bei Werkzeug und Ergebnis sowohl auf die rohen
+    /// gespeicherten Werte als auch auf deren deutsche Anzeigenamen, damit die Anwenderin
+    /// genau die Begriffe findet, die die Liste anzeigt. Redigierte Parameter werden nicht
+    /// als Geheimnisquelle zusätzlich durchsucht.</summary>
     public async Task<IReadOnlyList<ProjectOrchestrationAuditEntry>> ListAuditAsync(
         Guid projectId,
         string? filterText = null,
@@ -127,21 +134,44 @@ public sealed class ProjectOrchestrationInsightService(
         int maxCount = 300,
         CancellationToken ct = default)
     {
-        var query = db.ProjectOrchestrationAuditEntries.AsNoTracking()
+        var baseQuery = db.ProjectOrchestrationAuditEntries.AsNoTracking()
             .Where(x => x.ProjectId == projectId);
         if (!string.IsNullOrWhiteSpace(outcome))
-            query = query.Where(x => x.Outcome == outcome);
+            baseQuery = baseQuery.Where(x => x.Outcome == outcome);
+        IQueryable<ProjectOrchestrationAuditEntry> query = baseQuery;
         if (!string.IsNullOrWhiteSpace(filterText))
         {
             var filter = filterText.Trim();
             var batchFilter = Guid.TryParse(filter, out var parsedBatchId) ? parsedBatchId : (Guid?)null;
-            query = query.Where(x =>
+            // Die Anzeige übersetzt die technischen Rohwerte der Werkzeuge und Ergebnisse ins
+            // Deutsche — der Filter muss deshalb beide Welten abdecken: den rohen gespeicherten
+            // Wert (technischer Support, exakte Schlüssel) und die Rohwerte, deren deutscher
+            // Anzeigename den Filtertext enthält. Sonst fände die Anwenderin genau die Begriffe
+            // nicht, die sie in der Liste liest. Die inverse Abbildung kommt aus derselben
+            // einzigen verbindlichen Quelle wie die Anzeige selbst.
+            var displayMatchedToolNames = ProjectOrchestrationAuditDisplayNames.GetToolNameRawValuesMatchingDisplayFilter(filter);
+            var displayMatchedOutcomes = ProjectOrchestrationAuditDisplayNames.GetOutcomeRawValuesMatchingDisplayFilter(filter);
+            query = baseQuery.Where(x =>
                 x.CanonicalRepositoryAddress.Contains(filter)
                 || x.ToolName.Contains(filter)
+                || displayMatchedToolNames.Contains(x.ToolName)
                 || x.Outcome.Contains(filter)
+                || displayMatchedOutcomes.Contains(x.Outcome)
                 || (x.ErrorCode != null && x.ErrorCode.Contains(filter))
                 || (batchFilter != null && x.BatchId == batchFilter)
                 || x.CorrelationId.Contains(filter));
+            // Zusammengesetzte Ergebniswerte der produktiven Form „schlüssel:detail" (z. B.
+            // Sessionfehler mit technischem Detail) werden vom exakten Mengenvergleich oben
+            // nicht erfasst: Ihr Schlüsselteil ist der inverse Treffer. Je inversem Schlüssel
+            // ergänzt eine eigene Unterabfrage die Präfixform „schlüssel:" — bewusst nicht das
+            // bloße Schlüsselpräfix, damit keine künftig neuen, zufällig gleich beginnenden
+            // Ergebniswerte als Scheintreffer einströmen. Die Union dedupliziert Einträge, die
+            // bereits über die Standardbegriffe treffen; alle Terme bleiben SQL-seitig übersetzbar.
+            foreach (var matchedOutcome in displayMatchedOutcomes)
+            {
+                var compositePrefix = matchedOutcome + ":";
+                query = query.Union(baseQuery.Where(x => x.Outcome.StartsWith(compositePrefix)));
+            }
         }
 
         var newest = await query

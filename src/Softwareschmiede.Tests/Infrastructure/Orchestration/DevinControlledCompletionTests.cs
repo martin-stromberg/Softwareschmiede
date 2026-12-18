@@ -52,11 +52,15 @@ public sealed class DevinControlledCompletionTests
 
         // In-flight-Turn zum Wechselzeitpunkt: Der fake-devin-Prozess hängt im Turn, bis der Test
         // die Freigabedatei schreibt — so ist der Drain-Zeitpunkt deterministisch kontrolliert.
+        // Das Startbudget ist bewusst großzügiger als der Harness-Standard: Im vollständig
+        // parallelen Regressionslauf kann der reale Prozessstart selbst erheblich verzögert
+        // werden, ohne dass damit eine fachliche Abweichung vorliegt.
         await harness.IngestEventAsync("completion-drain-inflight");
         await harness.Manager.NotifyEventIngestedAsync(projectId, TestContext.Current.CancellationToken);
         await OrchestrationSessionHarness.WaitForAsync(
             () => File.Exists(promptLog) && File.ReadAllText(promptLog).Contains("completion-drain-inflight", StringComparison.Ordinal),
-            "der in-flight Turn der aktiven Devin-Session hat begonnen");
+            "der in-flight Turn der aktiven Devin-Session hat begonnen",
+            60000);
         capturingMcp.Should().NotBeNull();
         var access = capturingMcp!.LastAccess;
         access.Should().NotBeNull("die aktive Devin-Orchestrierungssession besitzt einen sessiongebundenen Zugang");
@@ -80,7 +84,7 @@ public sealed class DevinControlledCompletionTests
                 new ScmProcessingModeTransitionLock());
 
             // Auslöser smart → klassisch mitten im laufenden Turn: kein Abbruch, sondern Drain.
-            var change = await sut.ChangeModeAsync(ScmProcessingMode.ClassicMonitoring, "github-copilot-cli", TestContext.Current.CancellationToken);
+            var change = await sut.ChangeModeAsync(ScmProcessingMode.ClassicMonitoring, "github-copilot-cli", ct: TestContext.Current.CancellationToken);
             change.Succeeded.Should().BeTrue();
             change.ControlledCompletionStarted.Should().BeTrue();
         }
@@ -132,9 +136,10 @@ public sealed class DevinControlledCompletionTests
         }
 
         var sessionRoot = Path.GetFullPath(harness.SessionRootPath);
+        var devinPluginRoot = OrchestrationSessionRootLayout.GetPluginSessionRoot(sessionRoot, "devin-acp");
         await OrchestrationSessionHarness.WaitForAsync(
-            () => !Directory.Exists(sessionRoot),
-            "die Sessionroot ist nach dem kontrollierten Ende gelöscht");
+            () => !Directory.Exists(devinPluginRoot),
+            "der plugin-eigene Devin-Sessionroot ist nach dem kontrollierten Ende gelöscht");
         await OrchestrationSessionHarness.WaitForAsync(
             () => DevinRealBackendTestInfrastructure.CountProcessesForExecutable(executable) == 0,
             "kein verbleibender Devin-Prozess nach dem kontrollierten Abschluss");

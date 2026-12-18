@@ -18,8 +18,11 @@ namespace Softwareschmiede.Tests.Infrastructure.Orchestration;
 internal sealed class OrchestrationSessionHarness : IAsyncDisposable
 {
     private readonly string _root;
-    private string DatabasePath => _databasePath;
     private readonly string _databasePath;
+
+    /// <summary>Pfad der SQLite-Harness-Datenbank; zusätzliche Test-Contexts (z. B. mit
+    /// Interceptoren) können auf dieselbe Datei zeigen.</summary>
+    public string DatabasePath => _databasePath;
 
     public ServiceProvider Provider { get; }
     public OrchestrationMcpServer McpServer { get; }
@@ -35,7 +38,10 @@ internal sealed class OrchestrationSessionHarness : IAsyncDisposable
     public OrchestrationSessionHarness(
         TimeSpan? hostSwitchTerminationTimeout = null,
         TimeSpan? pluginSwitchTotalBudget = null,
-        IOrchestrationAgentBackendFactory? backendFactoryOverride = null)
+        IOrchestrationAgentBackendFactory? backendFactoryOverride = null,
+        TimeSpan? shutdownPerHostDisposeBudget = null,
+        TimeSpan? shutdownTotalDisposeBudget = null,
+        TimeSpan? sessionDisposeTimeout = null)
     {
         var services = new ServiceCollection();
         _databasePath = Path.Combine(Path.GetTempPath(), "sws-orch-host-" + Guid.NewGuid().ToString("N") + ".db");
@@ -87,8 +93,16 @@ internal sealed class OrchestrationSessionHarness : IAsyncDisposable
             _root,
             TimeSpan.FromMilliseconds(120),
             hostSwitchTerminationTimeout,
-            pluginSwitchTotalBudget);
+            pluginSwitchTotalBudget,
+            RuntimeStatus,
+            shutdownPerHostDisposeBudget,
+            shutdownTotalDisposeBudget,
+            sessionDisposeTimeout);
     }
+
+    /// <summary>Der dem Manager übergebene sichtbare Laufzeitstatus der smarten Orchestrierung;
+    /// Tests können darin die Spiegelung des projektbezogenen Quarantänezustands prüfen.</summary>
+    public SmartOrchestrationRuntimeStatus RuntimeStatus { get; } = new();
 
     /// <summary>Fügt ein weiteres Projekt mit Repository-Zuordnung hinzu (Mehrprojekt-Tests des
     /// Pluginwechsels) und liefert seine Projekt-ID.</summary>

@@ -216,13 +216,36 @@ public sealed partial class App : System.Windows.Application
     }
 
     /// <inheritdoc/>
-    protected override async void OnExit(ExitEventArgs e)
+    protected override void OnExit(ExitEventArgs e)
     {
         if (_host is not null)
         {
             try
             {
-                await _host.StopAsync(TimeSpan.FromSeconds(10));
+                // Eine laufende Devin-Aktivierungsprobe wird kontrolliert abgebrochen, bevor der
+                // Host endet: Ihr nativer Probe-Agentenprozess darf die Anwendung nicht als
+                // unkontrollierte Waise überleben. Die Ausführung erfolgt synchron und hart begrenzt
+                // über den Threadpool statt als async-void-Fortsetzung, die beim Herunterfahren des
+                // Dispatchers verloren gehen könnte; im Orchestrierungs-Testmodus ist die produktive
+                // Probe nicht registriert und der Schritt entfällt.
+                var activationProbe = _host.Services.GetService<DevinOrchestrationActivationProbe>();
+                if (activationProbe is not null)
+                {
+                    ApplicationShutdownCoordinator.RunStepSynchronously(
+                        () => activationProbe.CancelActiveProbeAndWaitAsync(TimeSpan.FromSeconds(10)),
+                        TimeSpan.FromSeconds(12));
+                }
+            }
+            catch (Exception ex)
+            {
+                Log.Logger.Error(ex, "Die Devin-Aktivierungsprobe konnte beim Anwendungsende nicht kontrolliert abgebrochen werden.");
+            }
+
+            try
+            {
+                ApplicationShutdownCoordinator.RunStepSynchronously(
+                    () => _host.StopAsync(TimeSpan.FromSeconds(10)),
+                    TimeSpan.FromSeconds(12));
             }
             catch (Exception ex)
             {
@@ -466,6 +489,9 @@ public sealed partial class App : System.Windows.Application
         }
         else
         {
+            // Dieselbe produktive CredentialStore-gestützte Executable-Auflösung wie das Devin-Backend:
+            // erst danach darf der Zertifizierungsdienst die deduplizierte Probe verwenden.
+            services.AddSingleton(sp => new DevinOrchestrationActivationProbe(sp.GetService<ICredentialStore>()));
             services.AddSingleton<IOrchestrationPluginCertificationService, OrchestrationPluginCertificationService>();
             services.AddSingleton<IOrchestrationAgentBackend>(sp =>
                 new CopilotOrchestrationAgentBackend(

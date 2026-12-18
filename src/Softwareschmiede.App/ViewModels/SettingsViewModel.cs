@@ -13,6 +13,7 @@ using Softwareschmiede.Domain.Interfaces;
 using Softwareschmiede.Domain.ValueObjects;
 using Softwareschmiede.Infrastructure.Data;
 using Softwareschmiede.Infrastructure.Orchestration;
+using System.Threading;
 using System.Windows.Input;
 
 namespace Softwareschmiede.App.ViewModels;
@@ -110,15 +111,23 @@ public sealed class SettingsViewModel : ViewModelBase, IDisposable
     private string _persistedOrchestrationPluginId = AppSettingService.DefaultOrchestrationPluginId;
     private OrchestrationPluginSelectionOption? _selectedOrchestrationPlugin;
     private string _globalOrchestrationPrompt = string.Empty;
+    private string _persistedGlobalOrchestrationPrompt = string.Empty;
     private string _processingModeHintText = string.Empty;
     private bool _isProcessingModeWarning;
     private string _smartOrchestrationGateText = string.Empty;
+    private string? _smartOrchestrationGateDiagnosticsText;
     private string _smartOrchestrationRuntimeErrorText = string.Empty;
     private string _orchestrationTransitionStatusText = string.Empty;
     private bool _isOrchestrationCompletionVisible;
     private string _orchestrationPluginExplanationText = string.Empty;
     private bool _isCertificationProbeRunning;
+    private bool _isPluginSwitchTransitionRunning;
+    private bool _isActivationPrecheckRunning;
     private bool _certificationProbeCancelRequested;
+    private bool _certificationProbeActuallyStarted;
+    private bool _isDevinExecutablePathOnlyRenewal;
+    private CancellationTokenSource? _probeGateCancellation;
+    private string _effectiveProcessingModeStatusText = string.Empty;
     private string _globalOrchestrationPromptByteCountText = FormatOrchestrationPromptByteCount(0);
     private ScmTaskCompletionCheckModeOption? _selectedScmTaskCompletionCheckmode = ScmTaskCompletionCheckModeOption.ForMode(ScmTaskCompletionCheckMode.EventDriven);
     private bool _isScmBackmergeDraftActivation;
@@ -238,8 +247,8 @@ public sealed class SettingsViewModel : ViewModelBase, IDisposable
     /// <summary>Feste Auswahlliste der globalen SCM-Verarbeitungsmodi (Steuerwert + Anzeige-Label).</summary>
     public IReadOnlyList<ScmProcessingModeOption> ProcessingModeOptions => ScmProcessingModeOption.All;
 
-    /// <summary>Zertifizierte Orchestrierungs-Plugin-Auswahl. In v1 enthält sie ausschließlich
-    /// die zertifizierte GitHub Copilot CLI.</summary>
+    /// <summary>Zertifizierte Orchestrierungs-Plugin-Auswahl: die versionsfeste GitHub Copilot CLI
+    /// und die probezertifizierte Devin-Option.</summary>
     public ObservableCollection<OrchestrationPluginSelectionOption> OrchestrationPluginOptions { get; } = [];
 
     /// <summary>Aktuell ausgewählter globaler Verarbeitungsmodus.</summary>
@@ -323,6 +332,16 @@ public sealed class SettingsViewModel : ViewModelBase, IDisposable
         private set => SetProperty(ref _smartOrchestrationGateText, value);
     }
 
+    /// <summary>Optionale geheimnisfreie Support-Diagnose zur Gate-Verweigerung (z. B. die
+    /// strukturierte Prüfpunkt-ID der fehlgeschlagenen Plugin-Kompatibilitätsprobe). Sie ist
+    /// bewusst nicht Teil der primären Anwendermeldung und bleibt bei Gate-Gründen ohne
+    /// Zertifizierungsbezug leer.</summary>
+    public string? SmartOrchestrationGateDiagnosticsText
+    {
+        get => _smartOrchestrationGateDiagnosticsText;
+        private set => SetProperty(ref _smartOrchestrationGateDiagnosticsText, value);
+    }
+
     /// <summary>Aktuell offener smarter Laufzeitfehler ohne klassischen Fallback.</summary>
     public string SmartOrchestrationRuntimeErrorText
     {
@@ -352,8 +371,29 @@ public sealed class SettingsViewModel : ViewModelBase, IDisposable
         private set => SetProperty(ref _orchestrationPluginExplanationText, value);
     }
 
-    /// <summary>Ob gerade eine Zertifizierungsprobe des Orchestrierungs-Plugins läuft. In dieser
-    /// Zeit sind Speichern und Pluginwechsel deaktiviert und die Schaltfläche `Probe abbrechen` sichtbar.</summary>
+    /// <summary>Gut sichtbare Statuszeile des tatsächlich wirksamen (gespeicherten) Verarbeitungsmodus,
+    /// im smarten Modus inklusive Plugin-Anzeigename. Sie folgt ausschließlich dem persistierten
+    /// Stand — nicht der gerade gewählten, möglicherweise noch nicht wirksamen ComboBox-Auswahl —
+    /// und aktualisiert sich beim Laden sowie nach jedem erfolgreichen Speichern. Nach einem
+    /// Abbruch oder einer Verweigerung bleibt so erkennbar, welche Auswahl wirklich gilt.</summary>
+    public string EffectiveProcessingModeStatusText
+    {
+        get => _effectiveProcessingModeStatusText;
+        private set => SetProperty(ref _effectiveProcessingModeStatusText, value);
+    }
+
+    private void UpdateEffectiveProcessingModeStatusText()
+    {
+        EffectiveProcessingModeStatusText = _persistedProcessingMode == ScmProcessingMode.SmartOrchestration
+            ? "Aktuell wirksam (gespeichert): Smarte Orchestrierung — Plugin: " + OrchestrationPluginDisplayNames.Resolve(_persistedOrchestrationPluginId)
+            : "Aktuell wirksam (gespeichert): Klassische Überwachung";
+    }
+
+    /// <summary>Ob gerade eine Zertifizierungsprobe des Orchestrierungs-Plugins läuft. Nur in dieser
+    /// echten Probefase ist die Schaltfläche `Probe abbrechen` sichtbar und wirksam; sobald die
+    /// Gate-Validierung abgeschlossen ist und der Pluginwechsel in die koordinierte Beendigung
+    /// übergeht, endet dieser Zustand — ein späterer Abbruchklick kann den atomaren Wechsel dann
+    /// nicht mehr halb abbrechen.</summary>
     public bool IsCertificationProbeRunning
     {
         get => _isCertificationProbeRunning;
@@ -362,16 +402,106 @@ public sealed class SettingsViewModel : ViewModelBase, IDisposable
             if (!SetProperty(ref _isCertificationProbeRunning, value)) return;
             OnPropertyChanged(nameof(IsOrchestrationPluginSelectionEnabled));
             OnPropertyChanged(nameof(CertificationProbeWaitText));
+            OnPropertyChanged(nameof(IsOrchestrationWaitStateVisible));
+            // Der Abbruchbutton wird zusammen mit diesem Zustand ein-/ausgeblendet und besitzt ein
+            // zustandsabhängiges CanExecute. Die WPF-Requery darf dafür nicht auf ein späteres
+            // zufälliges Eingabeereignis warten.
+            RelayCommand.Refresh();
         }
     }
 
-    /// <summary>Ob die Plugin-Auswahl aktuell verändert werden darf (nicht während einer laufenden Probe).</summary>
-    public bool IsOrchestrationPluginSelectionEnabled => !IsCertificationProbeRunning;
+    /// <summary>Ob gerade die Übergangsphase eines Pluginwechsels im aktiven smarten Modus läuft
+    /// (koordinierte Beendigung bestehender Sessions, atomare Umschreibung, Wiederanstoß). Dieser
+    /// Zustand ist richtungsunabhängig — er erscheint auch beim Wechsel weg von Devin — und besitzt
+    /// bewusst keine Abbruchschaltfläche, weil der mehrstufige Übergang nicht mehr halb abgebrochen
+    /// werden darf.</summary>
+    public bool IsPluginSwitchTransitionRunning
+    {
+        get => _isPluginSwitchTransitionRunning;
+        private set
+        {
+            if (!SetProperty(ref _isPluginSwitchTransitionRunning, value)) return;
+            OnPropertyChanged(nameof(IsOrchestrationPluginSelectionEnabled));
+            OnPropertyChanged(nameof(CertificationProbeWaitText));
+            OnPropertyChanged(nameof(IsOrchestrationWaitStateVisible));
+            RelayCommand.Refresh();
+        }
+    }
 
-    /// <summary>Verständlicher Wartezustandstext der laufenden Zertifizierungsprobe.</summary>
-    public string CertificationProbeWaitText => IsCertificationProbeRunning
-        ? "Die Kompatibilitätsprobe des Orchestrierungs-Plugins läuft — das kann bis zu ca. 3 Minuten dauern, weil genau ein kontrollierter Probe-Durchlauf des Agenten ausgeführt wird. Speichern und Pluginwechsel sind in dieser Zeit gesperrt."
-        : string.Empty;
+    /// <summary>Ob gerade die vorgeschalteten billigen Vorprüfungen der Aktivierung laufen
+    /// (GitHub-App-Anbindung, Migrationsdiagnose, Repository-Mehrfachzuordnungen), bevor die
+    /// eigentliche Plugin-Kompatibilitätsprobe überhaupt startet. Dieser Zustand ist bewusst
+    /// vom Probe-Zustand getrennt: Er besitzt keine Abbruchschaltfläche und darf nicht als
+    /// laufende Probe dargestellt werden, weil eine frühe Verweigerung die Probe aus
+    /// Zeitersparnis gar nicht startet.</summary>
+    public bool IsActivationPrecheckRunning
+    {
+        get => _isActivationPrecheckRunning;
+        private set
+        {
+            if (!SetProperty(ref _isActivationPrecheckRunning, value)) return;
+            OnPropertyChanged(nameof(IsOrchestrationPluginSelectionEnabled));
+            OnPropertyChanged(nameof(CertificationProbeWaitText));
+            OnPropertyChanged(nameof(IsOrchestrationWaitStateVisible));
+            RelayCommand.Refresh();
+        }
+    }
+
+    /// <summary>Ob der kombinierte Wartebereich (Vorprüfung, Probe oder Pluginwechsel-Übergang) sichtbar ist.</summary>
+    public bool IsOrchestrationWaitStateVisible => IsActivationPrecheckRunning || IsCertificationProbeRunning || IsPluginSwitchTransitionRunning;
+
+    /// <summary>Ob die Plugin-Auswahl aktuell verändert werden darf (nicht während einer laufenden
+    /// Vorprüfung, Probe oder eines laufenden Pluginwechsel-Übergangs).</summary>
+    public bool IsOrchestrationPluginSelectionEnabled => !IsActivationPrecheckRunning && !IsCertificationProbeRunning && !IsPluginSwitchTransitionRunning;
+
+    /// <summary>Verständlicher Wartezustandstext der laufenden Phase: während der echten Probe die
+    /// ehrliche Probenachricht, während der anschließenden Beendigungs-/Übergangsphase ein neutraler
+    /// Übergangstext ohne falsche Probezusage und ohne falsche exakte Obergrenze.</summary>
+    public string CertificationProbeWaitText
+    {
+        get
+        {
+            if (IsCertificationProbeRunning)
+            {
+                if (_certificationProbeCancelRequested)
+                    return "Die Probe wird abgebrochen. Bitte warten Sie, bis der laufende Probe-Durchlauf beendet ist. Es wird kein Ergebnis übernommen.";
+                // Die reine Pfadänderung ist kein Pluginwechsel: Die Abbruchentscheidung während
+                // der Probe ist nur dann informiert möglich, wenn der Text den Grund (geänderte
+                // Installation) und die Folge (kontrollierter Neuaufbau aller Sessions) benennt.
+                if (_isDevinExecutablePathOnlyRenewal)
+                {
+                    return "Die Aktivierungsprobe läuft, weil Sie die Devin-Installation geändert haben: Die neue Installation wird mit genau einem Probe-Durchlauf geprüft. Das kann bis zu ca. 3 Minuten dauern. Nach bestandener Prüfung werden die Orchestrierungs-Sessions kontrolliert beendet und mit der neuen Installation neu aufgebaut; nicht abgeschlossene Arbeit bleibt erhalten. Speichern und Pluginwechsel sind in dieser Zeit gesperrt.";
+                }
+                return "Die Aktivierungsprobe läuft: Die Installation wird mit genau einem Probe-Durchlauf geprüft. Das kann bis zu ca. 3 Minuten dauern. Speichern und Pluginwechsel sind in dieser Zeit gesperrt.";
+            }
+
+            if (IsActivationPrecheckRunning)
+            {
+                // Ehrliche Vorprüfungsphase: Die teure Devin-Probe läuft hier noch nicht — sie
+                // startet erst, wenn die schnellen Voraussetzungsprüfungen keine Verweigerung
+                // ergeben. Die Abbruchschaltfläche gehört ausschließlich der Probe an.
+                return "Die Aktivierungsprüfung läuft: Zuerst werden die Voraussetzungen geprüft (GitHub-App-Anbindung, Migration und Repository-Zuordnungen). Die Aktivierungsprobe Ihrer Devin-Installation startet erst danach. Speichern und Pluginwechsel sind in dieser Zeit gesperrt.";
+            }
+
+            if (IsPluginSwitchTransitionRunning)
+            {
+                // Die reine Pfadänderung ist kein Pluginwechsel: Die Anwenderin hat bewusst nur
+                // die Installation geändert und darf nicht den Eindruck eines Fehlverhaltens
+                // oder einer Fehlbedienung erhalten.
+                if (_isDevinExecutablePathOnlyRenewal)
+                {
+                    return "Die Devin-Installation wurde geändert. Zuerst wird die neue Installation geprüft. Danach werden die bestehenden Orchestrierungs-Sessions kontrolliert beendet und mit der neuen Installation neu aufgebaut; nicht abgeschlossene Arbeit bleibt erhalten. Das kann je nach Anzahl der aktiven Sessions einige Zeit dauern. Der Vorgang kann nicht mehr abgebrochen werden; Speichern und Pluginwechsel sind in dieser Zeit gesperrt.";
+                }
+                // Neutraler Text für den gesamten sichtbaren Wechsel: Er gilt bereits ab dem
+                // Start des Vorgangs, also auch während der vorgeschalteten Voraussetzungsprüfung
+                // (Gate/Zertifizierung), und darf daher nicht behaupten, die Beendigung der
+                // Sessions laufe bereits. Keine falsche exakte Obergrenze.
+                return "Der Pluginwechsel läuft. Zuerst werden die Voraussetzungen geprüft. Danach werden bestehende Sessions kontrolliert beendet und die Projekte unter der neuen Auswahl wieder angestoßen. Das kann je nach Anzahl der aktiven Sessions einige Zeit dauern. Der Vorgang kann nicht mehr abgebrochen werden; Speichern und Pluginwechsel sind in dieser Zeit gesperrt.";
+            }
+
+            return string.Empty;
+        }
+    }
 
     /// <summary>Bricht die laufende Zertifizierungsprobe kontrolliert ab. Es wird kein Ergebnis
     /// übernommen und die bisherige Auswahl bleibt unverändert.</summary>
@@ -402,10 +532,13 @@ public sealed class SettingsViewModel : ViewModelBase, IDisposable
     {
         if (IsDevinPluginSelected)
         {
-            return "Devin wird kompatibilitätsbasiert zertifiziert: Statt einer festen Version prüft eine Aktivierungsprobe beim Speichern die tatsächliche Installation mit genau einem kontrollierten Probe-Durchlauf (bis zu ca. 3 Minuten). "
-                + "Die Orchestrierung läuft ausschließlich im Berechtigungsmodus „smart“ mit least-privilege-Regeln: Erlaubt sind nur die internen Vertragswerkzeuge der Softwareschmiede; lokale Datei-, Shell- und Suchwerkzeuge sind gesperrt. "
-                + "Ihre eigene Devin-Konfiguration (benutzerbezogene MCP-Server, Regeln und Skills) bleibt unverändert bestehen und wird bei jeder Probe geheimnisfrei inventarisiert; belegt sie den internen Namensraum der Softwareschmiede, wird die Aktivierung verweigert. "
-                + "Nach einem CLI-Update oder einem kontrollierten Pluginwechsel wird die Session verbindlich kontrolliert neu aufgebaut statt eine möglicherweise inkompatible Historie zu laden.";
+            // Kurze, einzeln erfassbare Zeilen statt Fließtext; ohne Fachjargon, aber mit allen
+            // sicherheitsrelevanten Aussagen (Probe, eingeschränkte Werkzeuge, Umgang mit der
+            // eigenen Devin-Konfiguration, kontrollierter Neuaufbau).
+            return "Beim Speichern prüft eine Aktivierungsprobe Ihre Devin-Installation — genau ein kontrollierter Probe-Durchlauf, bis zu ca. 3 Minuten.\n"
+                + "Devin darf dabei nur die Werkzeuge der Softwareschmiede verwenden. Der Zugriff auf lokale Dateien, Programme und die Suche ist gesperrt.\n"
+                + "Ihre eigene Devin-Konfiguration (eigene MCP-Server, Regeln und Skills) bleibt unverändert. Sie wird bei jeder Prüfung ohne geheime Inhalte aufgelistet. Nutzt sie einen Namen, den die Softwareschmiede selbst benötigt, wird die Aktivierung verweigert.\n"
+                + "Nach einem Update der Devin CLI oder einem Pluginwechsel wird die Session neu aufgebaut.";
         }
 
         return "Nur erfolgreich zertifizierte Plugin-Versionen sind zulässig. Für die GitHub Copilot CLI ist ausschließlich die native Installation in der zertifizierten Version freigegeben; npm-/cmd-Shims werden nicht akzeptiert.";
@@ -413,7 +546,22 @@ public sealed class SettingsViewModel : ViewModelBase, IDisposable
 
     private void CancelCertificationProbe()
     {
+        if (!IsCertificationProbeRunning || _certificationProbeCancelRequested)
+            return;
         _certificationProbeCancelRequested = true;
+        OnPropertyChanged(nameof(CertificationProbeWaitText));
+        // Der erste Klick macht den Button sofort unausführbar — nicht erst bei der nächsten
+        // zufälligen CommandManager-Requery.
+        RelayCommand.Refresh();
+        // Der Abbruch wirkt in jedem Fall — auch wenn die teure Probe noch gar nicht gestartet
+        // ist und die billigen Gate-Vorprüfungen (GitHub-App-Status, Migrationsdiagnose) noch
+        // laufen: Das gate-eigene Token wird der gesamten Gate-/Probephase mitgegeben und beendet
+        // den Moduswechsel kontrolliert ohne Ergebnis. Nach dem verbindlichen Gate-Erfolg ist die
+        // Abbruchschaltfläche bereits verschwunden, sodass dieses Token den atomaren Pluginwechsel
+        // niemals erreichen kann. Zusätzlich wird eine bereits laufende geteilte Probe über ihren
+        // probe-eigenen Token abgebrochen.
+        try { _probeGateCancellation?.Cancel(); }
+        catch (ObjectDisposedException) { }
         _orchestrationPluginCertificationService?.CancelActiveProbe();
     }
 
@@ -423,6 +571,7 @@ public sealed class SettingsViewModel : ViewModelBase, IDisposable
         {
             IsProcessingModeWarning = false;
             SmartOrchestrationGateText = string.Empty;
+            SmartOrchestrationGateDiagnosticsText = null;
             SmartOrchestrationRuntimeErrorText = string.Empty;
             OrchestrationPluginExplanationText = string.Empty;
             ProcessingModeHintText = "Eingehende SCM-Ereignisse werden wie bisher klassisch überwacht und einzeln als Aufgaben verarbeitet. Beobachtungsweg, Kontomodus, Keyword und Prompt-Anhänge bleiben wirksam.";
@@ -430,15 +579,37 @@ public sealed class SettingsViewModel : ViewModelBase, IDisposable
         }
 
         IsProcessingModeWarning = false;
+        SmartOrchestrationGateDiagnosticsText = null;
         SmartOrchestrationGateText = IsDevinPluginSelected
-            ? "Voraussetzungen beim Speichern: vollständig eingerichtete und migrierte GitHub-App, keine Repository-Mehrfachzuordnungen sowie eine bestandene Kompatibilitätsprobe der installierten Devin CLI. Bei Verweigerung bleibt der bisher wirksame Modus unverändert."
+            ? "Voraussetzungen beim Speichern: vollständig eingerichtete und migrierte GitHub-App, keine Repository-Mehrfachzuordnungen sowie eine bestandene Aktivierungsprobe der installierten Devin CLI. Bei Verweigerung bleibt der bisher wirksame Modus unverändert."
             : "Voraussetzungen beim Speichern: vollständig eingerichtete und migrierte GitHub-App, keine Repository-Mehrfachzuordnungen sowie die zertifizierte native GitHub Copilot CLI. Bei Verweigerung bleibt der bisher wirksame Modus unverändert.";
         OrchestrationPluginExplanationText = BuildOrchestrationPluginExplanationText();
         ProcessingModeHintText = IsDevinPluginSelected
             ? "Eingehende SCM-Ereignisse werden projektverankert durch die Devin CLI orchestriert. Klassischer Pull-/Inbox-Abruf, Kontomodus, Trigger-Keyword und klassische Prompt-Anhänge sind in diesem Modus vollständig außer Kraft — auch bei einem Serverausfall gibt es keinen Fallback."
             : "Eingehende SCM-Ereignisse werden projektverankert durch die GitHub Copilot CLI orchestriert. Klassischer Pull-/Inbox-Abruf, Kontomodus, Trigger-Keyword und klassische Prompt-Anhänge sind in diesem Modus vollständig außer Kraft — auch bei einem Serverausfall gibt es keinen Fallback.";
 
+        UpdateSmartOrchestrationRuntimeLines();
+    }
+
+    /// <summary>Liest ausschließlich die Laufzeitdiagnose-Zeilen (Pull-/Verbindungsfehler und
+    /// Quarantäne) frisch aus dem RuntimeStatus. Die Methode ist bewusst von
+    /// <see cref="UpdateProcessingModeHint"/> getrennt: Sie tastet weder die Gate-Gründe noch
+    /// den Modus-Hinweis an und kann daher sowohl im Verweigerungspfad als auch durch das
+    /// Änderungsereignis des RuntimeStatus aufgerufen werden, ohne angezeigte
+    /// Verweigerungsgründe zu überschreiben.</summary>
+    private void UpdateSmartOrchestrationRuntimeLines()
+    {
+        if (!IsSmartOrchestrationSelected)
+        {
+            SmartOrchestrationRuntimeErrorText = string.Empty;
+            return;
+        }
+
         var runtimeError = _smartOrchestrationRuntimeStatus?.Snapshot();
+        // Pull-/Verbindungsdiagnose und Quarantänezustand sind unabhängige Fehlerquellen und
+        // werden nebeneinander sichtbar geführt: Das Entstehen oder Verschwinden des einen
+        // Zustands darf den anderen niemals verdecken oder löschen.
+        var runtimeLines = new List<string>();
         if (runtimeError?.HasError == true)
         {
             var since = runtimeError.SinceUtc?.ToLocalTime().ToString("g") ?? "unbekannt";
@@ -446,13 +617,23 @@ public sealed class SettingsViewModel : ViewModelBase, IDisposable
             // Kontext, sonst die zuletzt verbindlich persistierte Auswahl (Legacy/Default = Copilot).
             var pluginDisplay = runtimeError.ActivePluginDisplayName
                 ?? OrchestrationPluginDisplayNames.Resolve(_persistedOrchestrationPluginId);
-            SmartOrchestrationRuntimeErrorText = $"Plugin: {pluginDisplay} — Offener Fehler seit {since}: {runtimeError.ErrorMessage}";
+            runtimeLines.Add($"Plugin: {pluginDisplay} — Offener Fehler seit {since}: {runtimeError.ErrorMessage}");
         }
-        else
+        if (runtimeError?.HasQuarantine == true)
         {
-            SmartOrchestrationRuntimeErrorText = string.Empty;
+            var quarantineSince = runtimeError.QuarantineSinceUtc?.ToLocalTime().ToString("g") ?? "unbekannt";
+            runtimeLines.Add($"Quarantäne seit {quarantineSince}: {runtimeError.QuarantineMessage}");
         }
+        SmartOrchestrationRuntimeErrorText = string.Join(Environment.NewLine, runtimeLines);
     }
+
+    /// <summary>Live-Aktualisierung der Laufzeitdiagnose-Zeilen bei einer echten Zustandsänderung
+    /// des RuntimeStatus (neuer oder gelöschter Pull-Fehler, entstehende oder aufgehobene
+    /// Quarantäne). Das Ereignis kann auf einem Hintergrundthread feuern; WPF marshaliert
+    /// skalare Property-Änderungen der Bindung selbständig. Die Aktualisierung berührt nur die
+    /// Laufzeitzeilen — niemals die gerade angezeigten Gate-/Verweigerungsgründe.</summary>
+    private void OnSmartOrchestrationRuntimeStatusChanged(object? sender, EventArgs e)
+        => UpdateSmartOrchestrationRuntimeLines();
 
     /// <summary>Feste Auswahlliste der SCM-Beobachtungsmodi (Steuerwert + Anzeige-Label).</summary>
     public IReadOnlyList<ScmObservationModeOption> ObservationModeOptions => ScmObservationModeOption.All;
@@ -1028,11 +1209,22 @@ public sealed class SettingsViewModel : ViewModelBase, IDisposable
         _darkModeService.ModeChanged += OnDarkModeChanged;
         _remoteStatusConnectionText = _remoteStatusInfo.BuildStatusText();
         _remoteStatusInfo.StateChanged += OnRemoteStatusStateChanged;
+        // Live-Anzeige der Laufzeitdiagnose: Der RuntimeStatus besitzt ein echtes
+        // Änderungsereignis; die geöffneten Einstellungen folgen neu entstehenden oder
+        // verschwindenden Pull-Fehlern und Quarantänen damit ohne erneutes Laden.
+        if (_smartOrchestrationRuntimeStatus is not null)
+            _smartOrchestrationRuntimeStatus.Changed += OnSmartOrchestrationRuntimeStatusChanged;
 
         LoadCommand = new AsyncRelayCommand(LoadAsync);
-        SaveCommand = new AsyncRelayCommand(SaveAsync, () => !IsCertificationProbeRunning);
-        DiscardCommand = new AsyncRelayCommand(DiscardAsync);
-        CancelCertificationProbeCommand = new RelayCommand(CancelCertificationProbe);
+        SaveCommand = new AsyncRelayCommand(SaveAsync, () => !IsCertificationProbeRunning && !IsPluginSwitchTransitionRunning);
+        // „Verwerfen“ lädt alle Werte neu und darf deshalb niemals concurrent zu einer laufenden
+        // Probe oder einem laufenden Übergang starten — sonst überschreibt der Reload die gerade
+        // im Speichervorgang ermittelten Zustände. Das CanExecute-Gate entspricht exakt dem des
+        // SaveCommand; die zustandsabhängige RelayCommand.Refresh()-Requery gilt damit automatisch.
+        DiscardCommand = new AsyncRelayCommand(DiscardAsync, () => !IsCertificationProbeRunning && !IsPluginSwitchTransitionRunning);
+        CancelCertificationProbeCommand = new RelayCommand(
+            CancelCertificationProbe,
+            () => IsCertificationProbeRunning && !_certificationProbeCancelRequested);
         ScmPluginSelectedCommand = new RelayCommand<IGitPlugin>(SelectPluginByReference);
         AiPluginSelectedCommand = new RelayCommand<IAiPlugin>(SelectPluginByReference);
         PluginSelectedCommand = new RelayCommand<PluginActivationEntry>(entry =>
@@ -1293,13 +1485,21 @@ public sealed class SettingsViewModel : ViewModelBase, IDisposable
             foreach (var plugin in certifiedPlugins)
                 OrchestrationPluginOptions.Add(new OrchestrationPluginSelectionOption(plugin.PluginId, BuildOrchestrationPluginLabel(plugin)));
             if (OrchestrationPluginOptions.All(x => x.PluginId != _persistedOrchestrationPluginId))
-                OrchestrationPluginOptions.Add(new OrchestrationPluginSelectionOption(_persistedOrchestrationPluginId, $"Nicht zertifiziert: {_persistedOrchestrationPluginId}"));
+            {
+                var persistedDisplayName = OrchestrationPluginDisplayNames.Resolve(_persistedOrchestrationPluginId);
+                var orphanedLabel = string.Equals(persistedDisplayName, _persistedOrchestrationPluginId, StringComparison.Ordinal)
+                    ? "Unbekannte frühere Auswahl (nicht zertifiziert)"
+                    : "Nicht zertifiziert: " + persistedDisplayName;
+                OrchestrationPluginOptions.Add(new OrchestrationPluginSelectionOption(_persistedOrchestrationPluginId, orphanedLabel));
+            }
             SelectedOrchestrationPlugin = OrchestrationPluginOptions.FirstOrDefault(x => x.PluginId == _persistedOrchestrationPluginId)
                 ?? OrchestrationPluginOptions.FirstOrDefault();
             GlobalOrchestrationPrompt = _orchestrationPromptService is null
                 ? string.Empty
                 : await _orchestrationPromptService.GetAsync(ct);
+            _persistedGlobalOrchestrationPrompt = GlobalOrchestrationPrompt ?? string.Empty;
             UpdateProcessingModeHint();
+            UpdateEffectiveProcessingModeStatusText();
             await RefreshOrchestrationTransitionStatusAsync(ct);
 
             SelectedScmTaskCompletionCheckmode = ScmTaskCompletionCheckModeOption.ForMode(
@@ -1340,6 +1540,12 @@ public sealed class SettingsViewModel : ViewModelBase, IDisposable
     {
         ErrorMessage = null;
         SuccessMessage = null;
+        // Die Abbruch-Attribution gilt ausschließlich der Probe des aktuellen Speichervorgangs:
+        // Sie wird zu Beginn jedes Saves zurückgesetzt, damit ein späterer, anderweitig
+        // verursachter OperationCanceledException niemals als Probe-Abbruch fehlinterpretiert wird.
+        _certificationProbeCancelRequested = false;
+        var devinSessionRenewalSaved = false;
+        var globalOrchestrationPromptChanged = false;
 
         try
         {
@@ -1420,45 +1626,218 @@ public sealed class SettingsViewModel : ViewModelBase, IDisposable
             // Fachdienst (inkl. Watermark und kontrolliertem Abschluss).
             if (_processingModeService is not null)
             {
+                // Der im selben Speichervorgang wirksam werdende Devin-Executable-Pfad: Nur wenn
+                // gerade die Devin-Plugin-Einstellungen im Dialog ausgewählt sind, werden ihre
+                // Formularwerte in diesem Vorgang überhaupt persistiert (SavePluginSettingsAsync
+                // speichert ausschließlich das ausgewählte Plugin). Dann muss die Probe zwingend
+                // diesen noch ungespeicherten Zielwert prüfen — niemals den alten persistierten
+                // Stand. null bedeutet: In diesem Speichervorgang wird der Pfad nicht verändert.
+                string? devinExecutablePathOverride = null;
+                if (_selectedPlugin is not null
+                    && string.Equals(_selectedPlugin.Plugin.PluginPrefix, "Softwareschmiede.Devin", StringComparison.Ordinal))
+                {
+                    var devinPathEntry = _selectedPluginSettings
+                        .SelectMany(g => g.Entries)
+                        .FirstOrDefault(e => string.Equals(e.Field.Key, "ExecutablePath", StringComparison.Ordinal));
+                    if (devinPathEntry is not null)
+                        devinExecutablePathOverride = devinPathEntry.Value ?? string.Empty;
+                }
+
                 // Sichtbarer Zertifizierungs-Wartezustand: Die Devin-Aktivierungsprobe kann wegen des
                 // einen kontrollierten Probe-Modellturns bis zu ca. 3 Minuten dauern. In dieser Zeit
                 // sind Speichern und Pluginwechsel deaktiviert; allein die explizite Schaltfläche
-                // `Probe abbrechen` beendet die Probe kontrolliert ohne Ergebnis.
-                var probeWaitState = processingMode == ScmProcessingMode.SmartOrchestration && IsDevinPluginSelected;
+                // `Probe abbrechen` beendet die Probe kontrolliert ohne Ergebnis. Der Zustand
+                // wird nur aktiviert, wenn das Gate für diesen Speichervorgang tatsächlich erforderlich
+                // ist — analog der requiresGate-Logik des Fachdienstes (Moduswechsel in smart,
+                // Pluginwechsel im bereits wirksamen smarten Modus oder eine reine Pfadänderung
+                // der wirksamen Devin-Executable). Bleibt der bereits wirksame smarte Devin-Modus
+                // einschließlich des Pfads unverändert, läuft keine Probe; ein Wartehinweis samt
+                // Abbruchschaltfläche wäre dort eine Scheinaktion. Bis der Fachdienst den
+                // tatsächlichen Probestart meldet, erscheint nur die neutrale Vorprüfungsphase —
+                // die Abbruchschaltfläche gehört ausschließlich der echten Probefase an: Sobald
+                // das Gate verbindlich erfolgreich ist, meldet der Fachdienst den Phasenübergang
+                // und der neutrale, nicht mehr abbruchbare Übergangszustand der koordinierten
+                // Beendigung tritt an ihre Stelle.
+                var gateRequired = _persistedProcessingMode != ScmProcessingMode.SmartOrchestration
+                    || !string.Equals(_persistedOrchestrationPluginId, orchestrationPluginId, StringComparison.Ordinal);
+                var devinExecutablePathChangedForSave = false;
+                if (devinExecutablePathOverride is not null && IsDevinPluginSelected)
+                {
+                    // Reine Pfadänderung im wirksamen smarten Devin-Modus: Die künftig wirksame
+                    // Installation ist nicht die zuletzt geprüfte. Der Vergleichsstand ist exakt
+                    // der persistierte Credential-Wert, den SavePluginSettingsAsync anschließend
+                    // mit dem Formularwert überschreibt.
+                    var persistedDevinPath = _credentialStore.GetCredential(DevinOrchestrationSettingKeys.ConfiguredExecutablePathSettingKey) ?? string.Empty;
+                    devinExecutablePathChangedForSave = !string.Equals(persistedDevinPath, devinExecutablePathOverride, StringComparison.Ordinal);
+                    gateRequired = gateRequired || devinExecutablePathChangedForSave;
+                }
+                // Die reine Pfadänderung bei unveränderter Plugin-Auswahl ist fachlich kein
+                // Pluginwechsel: Der Übergang ist derselbe kontrollierte Neuaufbau, aber alle
+                // anwendersichtigen Texte des Vorgangs (Probe, Übergang, Fehler) müssen die
+                // tatsächliche Ursache benennen, statt einen Wechsel des Plugins zu behaupten.
+                var isDevinExecutablePathOnlyRenewal = devinExecutablePathChangedForSave
+                    && processingMode == ScmProcessingMode.SmartOrchestration
+                    && _persistedProcessingMode == ScmProcessingMode.SmartOrchestration
+                    && string.Equals(_persistedOrchestrationPluginId, orchestrationPluginId, StringComparison.Ordinal);
+                _isDevinExecutablePathOnlyRenewal = isDevinExecutablePathOnlyRenewal;
+                var probeWaitState = processingMode == ScmProcessingMode.SmartOrchestration && IsDevinPluginSelected && gateRequired;
+                // Der neutrale Übergangs-Wartezustand gilt für jeden Pluginwechsel im bereits
+                // wirksamen smarten Modus — in beiden Richtungen, unabhängig davon, ob das
+                // Ziel-Plugin Devin ist. Er erscheint von Beginn des Wechselvorgangs an; während
+                // einer etwaig vorgeschalteten Devin-Probe überlagert die Probeanzeige ihn textlich.
+                var pluginSwitchInActiveSmartModeForWait = processingMode == ScmProcessingMode.SmartOrchestration
+                    && _persistedProcessingMode == ScmProcessingMode.SmartOrchestration
+                    && (!string.Equals(_persistedOrchestrationPluginId, orchestrationPluginId, StringComparison.Ordinal)
+                        || devinExecutablePathChangedForSave);
                 if (probeWaitState)
                 {
                     _certificationProbeCancelRequested = false;
-                    IsCertificationProbeRunning = true;
+                    _certificationProbeActuallyStarted = false;
+                    // Bis zum gemeldeten Probestart läuft nur die neutrale Vorprüfungsphase —
+                    // die Probe selbst (und damit ihre Abbruchschaltfläche) beginnt erst mit der
+                    // CertificationProbeStarted-Phasenmeldung des Fachdienstes.
+                    IsActivationPrecheckRunning = true;
                 }
+                if (pluginSwitchInActiveSmartModeForWait)
+                    IsPluginSwitchTransitionRunning = true;
+
+                // Phasenrückmeldung des Fachdienstes: Erst nachdem die Gate-Validierung verbindlich
+                // erfolgreich abgeschlossen ist, beginnt die koordinierte Beendigung. Genau dort endet
+                // die abbruchbare Probefase — die Abbruchschaltfläche verschwindet und kann den
+                // atomaren Pluginwechsel nicht mehr halb abbrechen. Der Wechsel in den
+                // Übergangszustand erfolgt vor dem Verlassen des Probezustands, damit der
+                // Wartebereich niemals zwischendurch einbricht. Die Progress-Instanz führt die
+                // Meldung auf dem UI-Thread aus (Erzeugung hier im UI-Kontext); die aktive-Flagge
+                // verhindert, dass eine verspätet zugestellte Meldung nach dem Abschluss des
+                // Vorgangs noch einen verwaisten Wartezustand hinterlässt.
+                var modeChangeActive = true;
+                var phaseProgress = new Progress<ScmProcessingModeChangePhase>(phase =>
+                {
+                    if (!Volatile.Read(ref modeChangeActive))
+                        return;
+                    if (phase == ScmProcessingModeChangePhase.CertificationProbeStarted)
+                    {
+                        // Der Probestart ist nur dann ein sichtbarer Probe-Wartezustand, wenn
+                        // dieser Vorgang überhaupt den Devin-Probepfad gebunden hat: Der Fachdienst
+                        // meldet den Start der Plugin-Validierung pluginneutral — auch die billige
+                        // Validierung eines Nicht-Devin-Zielplugins im Wechsel weg von Devin ist
+                        // fachlich eine „Probe", aber niemals die minutenlange Devin-Aktivierungsprobe,
+                        // für die Wartezustand und Abbruchschaltfläche existieren. Für sie darf
+                        // zu keinem Zeitpunkt ein Probe-Zustand vorgetäuscht werden.
+                        if (!probeWaitState)
+                            return;
+                        // Erst jetzt — mit dem verbindlich gemeldeten tatsächlichen Probestart —
+                        // erscheint der Probe-Wartezustand samt Abbruchschaltfläche. Die zuvor
+                        // angezeigte neutrale Vorprüfungsphase endet genau hier.
+                        _certificationProbeActuallyStarted = true;
+                        IsActivationPrecheckRunning = false;
+                        IsCertificationProbeRunning = true;
+                        return;
+                    }
+                    if (phase != ScmProcessingModeChangePhase.PluginSwitchTermination)
+                        return;
+                    // Mit dem verbindlichen Gate-Erfolg endet die Probe-Attribution endgültig:
+                    // Ein ab hier auftretender OperationCanceledException stammt nicht mehr aus
+                    // der Probe-Abbruchschaltfläche und darf nicht als Probe-Abbruch gemeldet werden.
+                    _certificationProbeCancelRequested = false;
+                    IsPluginSwitchTransitionRunning = true;
+                    IsActivationPrecheckRunning = false;
+                    IsCertificationProbeRunning = false;
+                });
+
+                // Das gate-eigene Abbruchtoken der Aktivierungs-Gate-/Probephase: Es wird zusätzlich
+                // zum äußeren Token an den Moduswechsel gereicht und ausschließlich dort innerhalb
+                // der Gate-Validierung beobachtet. Dadurch wirkt der Abbruchklick auch dann, wenn die
+                // teure Probe noch nicht gestartet ist (billige Vorprüfungen laufen noch) — und er
+                // kann nach dem verbindlichen Gate-Erfolg den atomaren Pluginwechsel niemals erreichen,
+                // weil der Fachdienst das Token nur der Gate-Phase mitgibt.
+                _probeGateCancellation?.Dispose();
+                _probeGateCancellation = new CancellationTokenSource();
 
                 ScmProcessingModeChangeResult modeChange;
                 try
                 {
-                    modeChange = await _processingModeService.ChangeModeAsync(processingMode, orchestrationPluginId, ct);
+                    modeChange = await _processingModeService.ChangeModeAsync(processingMode, orchestrationPluginId, phaseProgress, ct, _probeGateCancellation.Token, devinExecutablePathOverride);
                 }
                 catch (OperationCanceledException) when (_certificationProbeCancelRequested)
                 {
                     // Verständlicher Reset nach dem expliziten Probe-Abbruch: Der Moduswechsel ist der
                     // erste Schreibschritt, daher wurde noch keine Einstellung übernommen; die bisher
                     // wirksame Auswahl bleibt unverändert und ein erneutes Speichern startet eine neue Probe.
-                    ErrorMessage = "Die Kompatibilitätsprobe wurde abgebrochen. Es wurde nichts gespeichert — die bisher wirksame Auswahl bleibt unverändert. Sie können die Probe jederzeit erneut starten, indem Sie wieder speichern.";
+                    // Der bewusste Abbruch der Anwenderin ist kein Fehler — er wird deshalb über den
+                    // neutralen Bestätigungskanal statt als rote Fehlermeldung angezeigt. Die
+                    // Benennung folgt ehrlich der tatsächlich erreichten Phase: War die Probe noch
+                    // gar nicht gestartet (Vorprüfungen liefen noch), wurde keine Probe abgebrochen.
+                    SuccessMessage = _certificationProbeActuallyStarted
+                        ? "Die Aktivierungsprobe wurde abgebrochen. Es wurde nichts gespeichert — die bisher wirksame Auswahl bleibt unverändert. Sie können die Probe jederzeit erneut starten, indem Sie wieder speichern."
+                        : "Die Aktivierungsprüfung wurde abgebrochen, bevor die eigentliche Probe Ihrer Devin-Installation gestartet ist. Es wurde nichts gespeichert — die bisher wirksame Auswahl bleibt unverändert. Sie können die Prüfung jederzeit erneut starten, indem Sie wieder speichern.";
                     return;
                 }
                 finally
                 {
+                    Volatile.Write(ref modeChangeActive, false);
                     IsCertificationProbeRunning = false;
+                    IsActivationPrecheckRunning = false;
+                    IsPluginSwitchTransitionRunning = false;
+                    _isDevinExecutablePathOnlyRenewal = false;
+                    _probeGateCancellation.Dispose();
+                    _probeGateCancellation = null;
                 }
 
                 if (!modeChange.Succeeded)
                 {
-                    SmartOrchestrationGateText = string.Join("\n• ", modeChange.Reasons);
+                    // Die vollständigen Verweigerungsgründe stehen entdoppelt an genau einer Stelle:
+                    // inline im Abschnitt „Verarbeitungsmodus" mit einheitlichen Aufzählungspunkten ab
+                    // der ersten Zeile. Das Fehlerbanner trägt nur noch die situationsabhängige
+                    // Überschrift mit Verweis auf diese Stelle. Bei bereits wirksamem smartem Modus
+                    // ist der fehlgeschlagene Vorgang der Pluginwechsel — die Überschrift darf dann
+                    // nicht fälschlich eine fehlgeschlagene Aktivierung behaupten, denn der bestehende
+                    // smarte Betrieb läuft unverändert weiter.
+                    SmartOrchestrationGateText = "• " + string.Join("\n• ", modeChange.Reasons);
+                    if (probeWaitState && !_certificationProbeActuallyStarted)
+                    {
+                        // Ehrliche Phasenbenennung bei früher Verweigerung: Die teure Probe wurde
+                        // aus Zeitersparnis gar nicht gestartet, weil bereits die vorgeschalteten
+                        // Voraussetzungen nicht erfüllt sind — die Installation ist damit weder
+                        // geprüft noch verworfen, sondern schlicht ungeprüft geblieben.
+                        SmartOrchestrationGateText += "\n• Die Aktivierungsprobe Ihrer Devin-Installation wurde aus Zeitersparnis noch nicht gestartet, weil bereits die vorgeschalteten Voraussetzungen nicht erfüllt sind. Ihre Installation wurde daher noch nicht geprüft.";
+                    }
+                    SmartOrchestrationGateDiagnosticsText = string.IsNullOrWhiteSpace(modeChange.CertificationCheckId)
+                        ? null
+                        : "Prüfpunkt der Plugin-Kompatibilitätsprobe: " + modeChange.CertificationCheckId;
                     IsProcessingModeWarning = true;
-                    ErrorMessage = processingMode == ScmProcessingMode.SmartOrchestration
-                        ? "Die Smarte Orchestrierung kann nicht aktiviert werden:\n• " + SmartOrchestrationGateText
-                        : "Der Verarbeitungsmodus konnte nicht gewechselt werden:\n• " + SmartOrchestrationGateText;
+                    // Die Laufzeitdiagnose wird auch im Verweigerungspfad verbindlich frisch
+                    // eingelesen: Gerade ein fehlgeschlagener Pluginwechsel ist der Moment, in dem
+                    // eine Quarantäne entstanden sein kann. Die Aktualisierung berührt nur die
+                    // Laufzeitzeilen — die soeben geschriebenen Verweigerungsgründe bleiben stehen.
+                    UpdateSmartOrchestrationRuntimeLines();
+                    var pluginSwitchInActiveSmartMode = processingMode == ScmProcessingMode.SmartOrchestration
+                        && _persistedProcessingMode == ScmProcessingMode.SmartOrchestration;
+                    // Die reine Pfadänderung ist kein Pluginwechsel: Die Überschrift des
+                    // Fehlerbanners benennt die tatsächlich gescheiterte Änderung der
+                    // Devin-Installation — die bisherige Installation läuft unverändert weiter.
+                    ErrorMessage = isDevinExecutablePathOnlyRenewal
+                        ? "Die Änderung der Devin-Installation konnte nicht durchgeführt werden — der bisherige smarte Betrieb mit der bisherigen Installation bleibt unverändert. Die vollständigen Gründe stehen im Abschnitt „Verarbeitungsmodus“."
+                        : pluginSwitchInActiveSmartMode
+                            ? "Der Wechsel des Orchestrierungs-Plugins konnte nicht durchgeführt werden — der bisherige smarte Betrieb bleibt unverändert. Die vollständigen Gründe stehen im Abschnitt „Verarbeitungsmodus“."
+                            : processingMode == ScmProcessingMode.SmartOrchestration
+                                ? "Die Smarte Orchestrierung kann nicht aktiviert werden. Die vollständigen Gründe stehen im Abschnitt „Verarbeitungsmodus“."
+                                : "Der Verarbeitungsmodus konnte nicht gewechselt werden. Die vollständigen Gründe stehen im Abschnitt „Verarbeitungsmodus“.";
                     return;
                 }
 
+                devinSessionRenewalSaved = devinExecutablePathChangedForSave
+                    && processingMode == ScmProcessingMode.SmartOrchestration
+                    && _persistedProcessingMode == ScmProcessingMode.SmartOrchestration
+                    && string.Equals(_persistedOrchestrationPluginId, orchestrationPluginId, StringComparison.Ordinal);
+
+                // Nach einem erfolgreichen Wechsel sind etwaige frühere Verweigerungsgründe
+                // und ihre Warnfärbung gegenstandslos: Der Gate-Bereich wird vollständig auf
+                // die neutrale, aus der aktuellen Auswahl abgeleitete Voraussetzungsanzeige
+                // zurückgesetzt — sonst stünden überholte Fehleraufzählungen in roter Färbung
+                // unmittelbar neben der Erfolgsmeldung des Speicherns. Die Ableitung deckt
+                // auch die Gate-Diagnose ab, die dabei ebenfalls entfernt wird.
+                UpdateProcessingModeHint();
                 _persistedProcessingMode = modeChange.EffectiveMode;
                 OnPropertyChanged(nameof(WorkItemsExecuteStatusText));
                 _persistedOrchestrationPluginId = orchestrationPluginId;
@@ -1476,8 +1855,24 @@ public sealed class SettingsViewModel : ViewModelBase, IDisposable
                 _persistedOrchestrationPluginId = orchestrationPluginId;
             }
 
+            // Die globale Runtime-Diagnose muss unmittelbar der nun wirksamen Plugin-Auswahl
+            // folgen; sonst zeigt sie bis zum erneuten Laden weiterhin das abgelöste Plugin an.
+            _smartOrchestrationRuntimeStatus?.SetActivePlugin(_persistedOrchestrationPluginId);
+            // Die Statuszeile des wirksamen gespeicherten Stands folgt dem erfolgreichen Speichern
+            // unmittelbar — nach einer Verweigerung oder einem Abbruch zeigt sie weiterhin den
+            // unveränderten bisherigen Stand, weil dieser Pfad dann nicht erreicht wird.
+            UpdateEffectiveProcessingModeStatusText();
+
             if (_orchestrationPromptService is not null)
+            {
+                var nextGlobalOrchestrationPrompt = GlobalOrchestrationPrompt ?? string.Empty;
+                globalOrchestrationPromptChanged = !string.Equals(
+                    _persistedGlobalOrchestrationPrompt,
+                    nextGlobalOrchestrationPrompt,
+                    StringComparison.Ordinal);
                 await _orchestrationPromptService.SetAsync(GlobalOrchestrationPrompt, ct);
+                _persistedGlobalOrchestrationPrompt = nextGlobalOrchestrationPrompt;
+            }
 
             var updateSettings = new UpdateSettings(updateMode, updatePath);
             await _settingService.SetUpdateSettingsAsync(updateSettings, ct);
@@ -1612,7 +2007,13 @@ public sealed class SettingsViewModel : ViewModelBase, IDisposable
             await RefreshGitHubAppSetupStatusAsync(ct);
             await RefreshOrchestrationTransitionStatusAsync(ct);
             UpdateProcessingModeHint();
-            SuccessMessage = databasePathSave.SuccessMessageOverride ?? "Settings gespeichert.";
+            var orchestrationPromptTimingHint = globalOrchestrationPromptChanged
+                ? " Der geänderte globale Orchestrierungs-Prompt wirkt erst in neu gestarteten Sessions; bereits laufende Sessions arbeiten mit ihrer bisherigen Anweisung weiter."
+                : string.Empty;
+            SuccessMessage = (databasePathSave.SuccessMessageOverride
+                ?? (devinSessionRenewalSaved
+                    ? "Einstellungen gespeichert. Die bestehenden Orchestrierungs-Sessions wurden kontrolliert beendet und werden mit der neuen Devin-Executable neu aufgebaut; nicht abgeschlossene Arbeit bleibt erhalten."
+                    : "Einstellungen gespeichert.")) + orchestrationPromptTimingHint;
         }
         catch (OperationCanceledException)
         {
@@ -1768,7 +2169,7 @@ public sealed class SettingsViewModel : ViewModelBase, IDisposable
                 var savedConfiguration = _databasePathConfigurationService.Load();
                 SelectedDatabasePathMode = DatabasePathModeOption.ForMode(savedConfiguration.Mode);
                 CustomDatabasePath = savedConfiguration.CustomPath;
-                return (true, "Settings gespeichert. Der Datenbankpfad wurde nicht geändert.");
+                return (true, "Einstellungen gespeichert. Der Datenbankpfad wurde nicht geändert.");
 
             case DatabasePathSwitchStatus.RestartRequired:
                 // Die Konfiguration ist bereits atomar gespeichert: „Nein“ ist fachlich korrekt
@@ -1779,7 +2180,7 @@ public sealed class SettingsViewModel : ViewModelBase, IDisposable
                     "Neustart erforderlich");
                 if (!restartNow)
                 {
-                    return (true, "Settings gespeichert. Der neue Datenbankpfad wird beim nächsten Start der Anwendung wirksam.");
+                    return (true, "Einstellungen gespeichert. Der neue Datenbankpfad wird beim nächsten Start der Anwendung wirksam.");
                 }
 
                 if (!_applicationRestartService.Restart())
@@ -1939,7 +2340,7 @@ public sealed class SettingsViewModel : ViewModelBase, IDisposable
             .Select(group => new PluginSettingGroupEntry(
                 group.GroupName,
                 group.Fields.Select(field => new PluginSettingEntry(
-                    field,
+                    WithDevinExecutablePathHint(plugin, field),
                     _pluginSettingsService.GetValue(plugin, field),
                     useDefaultValue: !IsCodexCommandLineParameters(plugin, field)))
                 .ToList()))
@@ -1957,6 +2358,27 @@ public sealed class SettingsViewModel : ViewModelBase, IDisposable
     private static bool IsCodexCommandLineParameters(IPlugin plugin, PluginSettingField field) =>
         string.Equals(plugin.PluginPrefix, CodexPluginPrefix, StringComparison.Ordinal)
         && string.Equals(field.Key, CommandLineParameterKey, StringComparison.Ordinal);
+
+    /// <summary>Trägt den Wirksamkeitshinweis der reinen Pfadänderung direkt an das
+    /// Executable-Eingabefeld des Devin-Plugins: Die Anwenderin erfährt bereits vor dem
+    /// Speichern, dass eine Änderung im aktiven smarten Betrieb die laufende
+    /// Orchestrierungsarbeit kontrolliert neu aufbaut. Die Feldkopie behält denselben
+    /// Schlüssel — Persistenz und Validierung bleiben unverändert.</summary>
+    private static PluginSettingField WithDevinExecutablePathHint(IPlugin plugin, PluginSettingField field)
+    {
+        const string hint = "Hinweis: Im aktiven smarten Betrieb werden beim Speichern einer Änderung dieses Pfads die laufenden Orchestrierungs-Sessions kontrolliert beendet und mit der neuen Installation neu aufgebaut; nicht abgeschlossene Arbeit bleibt erhalten.";
+        if (!string.Equals(plugin.PluginPrefix, "Softwareschmiede.Devin", StringComparison.Ordinal)
+            || !string.Equals(field.Key, "ExecutablePath", StringComparison.Ordinal))
+            return field;
+        if (field.Description?.Contains("kontrolliert beendet und mit der neuen Installation", StringComparison.Ordinal) == true)
+            return field;
+        return field with
+        {
+            Description = string.IsNullOrWhiteSpace(field.Description)
+                ? hint
+                : field.Description + "\n" + hint,
+        };
+    }
 
     private async Task SavePluginSettingsAsync(IPlugin? plugin, IReadOnlyList<PluginSettingGroupEntry> settings, CancellationToken ct)
     {
@@ -2236,6 +2658,8 @@ public sealed class SettingsViewModel : ViewModelBase, IDisposable
     {
         _darkModeService.ModeChanged -= OnDarkModeChanged;
         _remoteStatusInfo.StateChanged -= OnRemoteStatusStateChanged;
+        if (_smartOrchestrationRuntimeStatus is not null)
+            _smartOrchestrationRuntimeStatus.Changed -= OnSmartOrchestrationRuntimeStatusChanged;
 
         foreach (var entry in DevelopmentEnvironmentPlugins)
             entry.PropertyChanged -= OnIdePluginEntryPropertyChanged;

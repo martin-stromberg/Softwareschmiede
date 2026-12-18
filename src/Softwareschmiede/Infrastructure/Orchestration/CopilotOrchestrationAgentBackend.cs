@@ -92,7 +92,7 @@ public sealed class CopilotOrchestrationAgentBackend : IOrchestrationAgentBacken
             secretScope.Dispose();
             // Ein nicht gestarteter Prozess darf keinen nutzlosen Token hinterlassen.
             try { await _mcpServer.EndSessionAsync(launch.ProjectId, launch.SessionKey, CancellationToken.None).ConfigureAwait(false); }
-            catch (Exception ex) { _logger.LogWarning(ex, "Der MCP-Sessionzugang nach einem fehlgeschlagenen Orchestrierungsstart konnte nicht widerrufen werden."); }
+            catch (Exception ex) { _logger.LogWarning("Der MCP-Sessionzugang nach einem fehlgeschlagenen Orchestrierungsstart konnte nicht widerrufen werden. Fehler: {Fehler}", OrchestrationSecretRedactor.Redact(ex.Message)); }
             throw;
         }
     }
@@ -100,9 +100,15 @@ public sealed class CopilotOrchestrationAgentBackend : IOrchestrationAgentBacken
     private sealed class CopilotAgentSession(
         OrchestratedAcpSession inner,
         CopilotOrchestrationLayout layout,
-        OrchestrationSecretRedactor.SecretRegistrationScope secretScope) : IOrchestrationAgentSession
+        OrchestrationSecretRedactor.SecretRegistrationScope secretScope) : IOrchestrationAgentSession, IOrchestrationAgentSessionTerminationEvidence
     {
         public string? SessionId { get; private set; }
+
+        public bool IsAgentProcessTreeTerminated => inner.ProcessEndVerified;
+
+        public bool IsAgentProcessTerminationProofDegraded => inner.ProcessEndProofDegraded;
+
+        public string? AgentProcessTerminationError => inner.ProcessTerminationError;
 
         public async Task<string> StartNewSessionAsync(CancellationToken ct)
         {

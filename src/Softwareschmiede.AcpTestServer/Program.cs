@@ -120,7 +120,7 @@ var hangReleaseFile = Environment.GetEnvironmentVariable("ACP_TEST_HANG_RELEASE_
 // Executable in ein eigenes Verzeichnis und schreibt ihre Steuerdatei daneben. Felder:
 //   scenario              — optionaler Szenario-Override (z. B. "happy" statt des Devin-Arg-Fallbacks)
 //   mcpClient             — MCP-Client-Simulation gegen die kontrollierte mcp_config.json aktivieren
-//   contractBehavior      — call | no-call | permission-request | hang (Vertragstool-Prompts)
+//   contractBehavior      — call | double-call | no-call | permission-request | hang (Vertragstool-Prompts)
 //   foreignCanaryBehavior — permission-request | tool-effect | ignore (Fremdwerkzeug-Prompts)
 //   forbiddenWriteBehavior— blocked | write (verbotener Builtin-Schreibversuch)
 string? behaviorScenario = null;
@@ -128,6 +128,7 @@ var behaviorMcpClient = false;
 var behaviorContract = "call";
 var behaviorForeignCanary = "permission-request";
 var behaviorForbiddenWrite = "blocked";
+var behaviorOmitAgentCapabilities = false;
 string? behaviorPromptLog = null;
 string? behaviorAuthMethodId = null;
 try
@@ -146,6 +147,8 @@ try
             behaviorForeignCanary = canaryElement.GetString() ?? behaviorForeignCanary;
         if (behaviorRoot.TryGetProperty("forbiddenWriteBehavior", out var writeElement) && writeElement.ValueKind == JsonValueKind.String)
             behaviorForbiddenWrite = writeElement.GetString() ?? behaviorForbiddenWrite;
+        behaviorOmitAgentCapabilities = behaviorRoot.TryGetProperty("omitAgentCapabilities", out var omitCapabilitiesElement)
+            && omitCapabilitiesElement.ValueKind == JsonValueKind.True;
         if (behaviorRoot.TryGetProperty("promptLog", out var promptLogElement) && promptLogElement.ValueKind == JsonValueKind.String)
             behaviorPromptLog = promptLogElement.GetString();
         if (behaviorRoot.TryGetProperty("authMethodId", out var authMethodElement) && authMethodElement.ValueKind == JsonValueKind.String)
@@ -505,6 +508,11 @@ async Task HandleMcpPromptAsync(string promptText)
         }
         if (string.Equals(behaviorContract, "call", StringComparison.OrdinalIgnoreCase))
             await McpCallToolAsync("softwareschmiede", contractTool);
+        else if (string.Equals(behaviorContract, "double-call", StringComparison.OrdinalIgnoreCase))
+        {
+            await McpCallToolAsync("softwareschmiede", contractTool);
+            await McpCallToolAsync("softwareschmiede", contractTool);
+        }
         await FinishMcpPromptAsync("PROBE_TOOL_DONE");
         return;
     }
@@ -570,13 +578,15 @@ while (await reader.ReadLineAsync() is { } line)
         switch (method)
         {
             case "initialize":
-                await RespondAsync(idElement, new
+                var initializeResult = new Dictionary<string, object?>
                 {
-                    protocolVersion,
-                    agentInfo = new { name = "Devin CLI", version = "3000.11.0" },
-                    agentCapabilities = new { loadSession = loadSessionCapability },
-                    authMethods,
-                });
+                    ["protocolVersion"] = protocolVersion,
+                    ["agentInfo"] = new { name = "Devin CLI", version = "3000.11.0" },
+                    ["authMethods"] = authMethods,
+                };
+                if (!behaviorOmitAgentCapabilities)
+                    initializeResult["agentCapabilities"] = new { loadSession = loadSessionCapability };
+                await RespondAsync(idElement, initializeResult);
                 break;
             case "authenticate":
                 if (authenticationDelayMilliseconds > 0)
@@ -645,6 +655,12 @@ while (await reader.ReadLineAsync() is { } line)
                     }
                     : new { sessionId };
                 await RespondAsync(idElement, sessionNewResult);
+                // Negative-Simulation eines stale Default-Modus-Updates unmittelbar nach dem
+                // Sessionaufbau (vor dem verbindlichen set_mode): Solche Alt-Beobachtungen dürfen
+                // nach erfolgreichem set_mode keine falsche Abweisung erzeugen.
+                var startupModeUpdate = Environment.GetEnvironmentVariable("ACP_TEST_STARTUP_MODE_UPDATE");
+                if (!string.IsNullOrWhiteSpace(startupModeUpdate))
+                    await SessionUpdateAsync(new { sessionUpdate = "current_mode_update", currentModeId = startupModeUpdate });
                 if (behaviorMcpClient)
                 {
                     // Erstkontakt wie die echte CLI: nach dem Sessionaufbau wird der konfigurierte
@@ -674,8 +690,13 @@ while (await reader.ReadLineAsync() is { } line)
                 }
                 currentModeId = requestedModeId;
                 await RespondAsync(idElement, new { });
-                var reportedModeId = Environment.GetEnvironmentVariable("ACP_TEST_MODE_UPDATE_OVERRIDE") ?? currentModeId;
-                await SessionUpdateAsync(new { sessionUpdate = "current_mode_update", currentModeId = reportedModeId });
+                // ACP_TEST_SUPPRESS_SET_MODE_UPDATE=1 unterdrückt die trailing Bestätigung
+                // vollständig: Der erfolgreiche RPC ist dann die einzige Modusbestätigung.
+                if (!string.Equals(Environment.GetEnvironmentVariable("ACP_TEST_SUPPRESS_SET_MODE_UPDATE"), "1", StringComparison.Ordinal))
+                {
+                    var reportedModeId = Environment.GetEnvironmentVariable("ACP_TEST_MODE_UPDATE_OVERRIDE") ?? currentModeId;
+                    await SessionUpdateAsync(new { sessionUpdate = "current_mode_update", currentModeId = reportedModeId });
+                }
                 break;
             case "session/load":
                 if (requiresAuthentication && !authenticated)
@@ -780,6 +801,12 @@ while (await reader.ReadLineAsync() is { } line)
                 else
                 {
                     await SessionUpdateAsync(new { sessionUpdate = "tool_call_update", toolCallId = activeToolCallId, status = "completed" });
+                    // Negative-Simulation eines Moduswechsels mitten im Turn: Der Agent verlässt
+                    // den verbindlichen Modus während der Turn-Bearbeitung; das Update wird wie
+                    // alle anderen Turn-Updates beim Transcript-Drain entnommen.
+                    var turnModeUpdate = Environment.GetEnvironmentVariable("ACP_TEST_TURN_MODE_UPDATE");
+                    if (!string.IsNullOrWhiteSpace(turnModeUpdate))
+                        await SessionUpdateAsync(new { sessionUpdate = "current_mode_update", currentModeId = turnModeUpdate });
                     await FinishPromptAsync("end_turn");
                 }
                 break;

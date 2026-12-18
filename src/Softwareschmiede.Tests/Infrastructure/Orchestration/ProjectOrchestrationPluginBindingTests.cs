@@ -10,38 +10,58 @@ namespace Softwareschmiede.Tests.Infrastructure.Orchestration;
 /// <c>session/load</c> ist nur eine optionale Optimierung bei exakt übereinstimmender
 /// Plugin-Bindung; jede Abweichung — auch eine postmigratorische Datenintegritätsverletzung —
 /// führt ohne Ladeversuch zum verbindlichen Neuaufbau unter dem aktuell ausgewählten Plugin.
-/// Legacy-Sessions ohne Plugin-ID gelten als Copilot und laden bei Copilot-Auswahl unverändert.</summary>
+/// Migrierte Altbestände bleiben über den Backfill der Migration ladbar.</summary>
 public sealed class ProjectOrchestrationPluginBindingTests
 {
-    /// <summary>Eine Legacy-Bestandssession ohne persistierte Plugin-ID gilt als Copilot und
-    /// wird bei Copilot-Auswahl wie bisher per session/load fortgesetzt.</summary>
+    /// <summary>Eine nichtleere Bestandssession ohne persistierte Plugin-ID ist nach der
+    /// Migration eine Datenintegritätsabweichung (migrierte Altbestände sind durch den Backfill
+    /// belegt): Es darf kein session/load erfolgen, der kontrollierte Neuaufbau erzeugt eine
+    /// neue Session unter der aktuellen Auswahl.</summary>
     [Fact]
-    public async Task SessionHost_PluginBinding_LegacyNullBinding_LoadsWithCopilotSelection()
+    public async Task SessionHost_PluginBinding_NullBindingWithSession_RebuildsWithoutLoad()
     {
         await using var harness = new OrchestrationSessionHarness();
         await harness.EnableSmartOrchestrationAsync();
 
-        // Bestandssession simulieren: bekannte Session im simulierten CLI-Speicher, aber
-        // bewusst ohne Plugin-ID persistiert (Legacy-Zustand vor der Plugin-Bindung).
-        const string legacySessionId = "legacy-copilot-session";
-        harness.AgentStore.KnownSessionIds[legacySessionId] = 0;
+        // Datenintegritätsabweichung simulieren: bekannte Session im simulierten CLI-Speicher,
+        // aber bewusst ohne Plugin-ID persistiert — ein Zustand, den die Migration nicht
+        // hinterlassen darf (Backfill) und der daher fail-closed behandelt wird.
+        const string unboundSessionId = "unbound-legacy-session";
+        harness.AgentStore.KnownSessionIds[unboundSessionId] = 0;
         using (var scope = harness.Provider.CreateScope())
         {
             var db = scope.ServiceProvider.GetRequiredService<SoftwareschmiedeDbContext>();
             var project = await db.Projects.FindAsync([harness.ProjectId], TestContext.Current.CancellationToken);
-            project!.OrchestrationSessionId = legacySessionId;
+            project!.OrchestrationSessionId = unboundSessionId;
             project.OrchestrationSessionPluginId = null;
             await db.SaveChangesAsync(TestContext.Current.CancellationToken);
         }
 
-        await harness.IngestEventAsync("ev-legacy");
+        await harness.IngestEventAsync("ev-unbound");
         await harness.Manager.NotifyEventIngestedAsync(harness.ProjectId, TestContext.Current.CancellationToken);
         await OrchestrationSessionHarness.WaitForAsync(
-            () => harness.Backend.Prompts.Count >= 1, "Initialprompt der fortgesetzten Legacy-Session");
+            async () =>
+            {
+                var persisted = await harness.GetPersistedSessionIdAsync();
+                return persisted is not null && persisted != unboundSessionId;
+            }, "Neuaufbau mit neuer SessionId");
 
-        harness.Backend.LoadSessionCount.Should().Be(1, "die Legacy-Bindung gilt als Copilot und lädt unverändert");
-        harness.Backend.NewSessionCount.Should().Be(0, "es findet kein Neuaufbau statt");
-        (await harness.GetPersistedSessionIdAsync()).Should().Be(legacySessionId);
+        harness.Backend.LoadSessionCount.Should().Be(0, "eine nichtleere Session ohne Plugin-Bindung darf nicht geladen werden");
+        harness.Backend.NewSessionCount.Should().Be(1, "die Datenintegritätsabweichung erzwingt den kontrollierten Neuaufbau");
+        using (var scope = harness.Provider.CreateScope())
+        {
+            var binding = await scope.ServiceProvider.GetRequiredService<ProjectOrchestrationService>()
+                .GetSessionBindingAsync(harness.ProjectId, TestContext.Current.CancellationToken);
+            binding.PluginId.Should().Be("github-copilot-cli", "die neue Bindung folgt der aktuellen Auswahl");
+        }
+
+        using (var scope = harness.Provider.CreateScope())
+        {
+            var audit = scope.ServiceProvider.GetRequiredService<ProjectOrchestrationAuditService>();
+            var entries = await audit.ListByProjectAsync(harness.ProjectId, ct: TestContext.Current.CancellationToken);
+            entries.Should().Contain(x => x.Outcome.StartsWith("session-plugin-mismatch", StringComparison.Ordinal),
+                "die fehlende Bindung ist als kontrollierter Neuaufbaugrund auditierbar");
+        }
     }
 
     /// <summary>Bei übereinstimmender expliziter Plugin-Bindung lädt die Session normal.</summary>

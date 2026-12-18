@@ -55,20 +55,35 @@ public sealed class ProjectOrchestrationSessionManager : IAsyncDisposable, IDisp
     private readonly TimeSpan? _hostIdleWaitInterval;
     private readonly TimeSpan _hostSwitchTerminationTimeout;
     private readonly TimeSpan _pluginSwitchTotalBudget;
-    private readonly object _sync = new();
-    private readonly Dictionary<Guid, HostEntry> _hosts = [];
-    private readonly HashSet<Guid> _suppressedIngestProjectIds = [];
-    private readonly List<(Guid ProjectId, string Outcome)> _terminatedSwitchProjects = [];
-    private OrchestrationPluginSwitchState _switchState = OrchestrationPluginSwitchState.Stable;
-    private string? _switchTargetPluginId;
-    private CancellationTokenSource? _run;
+    private readonly TimeSpan? _sessionDisposeTimeout;
+    private readonly TimeSpan? _tokenRevocationTimeout;
+    private readonly TimeSpan _shutdownPerHostDisposeBudget;
+    private readonly TimeSpan _shutdownTotalDisposeBudget;
+    private readonly ProjectOrchestrationPluginSwitchCoordinator _pluginSwitch = new();
+    private readonly CancellationTokenSource _lifetimeCancellation = new();
+    private readonly ProjectOrchestrationHostRegistry _hostRegistry;
+    private readonly ProjectOrchestrationRecoverySupervisor _recoverySupervisor;
     private bool _disposed;
+    private int _pendingWorkRescanInvocationCount;
 
-    private sealed class HostEntry(ProjectOrchestrationSessionHost host, Task runTask)
-    {
-        public ProjectOrchestrationSessionHost Host { get; } = host;
-        public Task RunTask { get; } = runTask;
-    }
+    /// <summary>Testseitig injizierbarer transienter Fehler am Eingang des pending-Rescans.
+    /// Der Produktivcode setzt ihn niemals; dadurch lässt sich der recoveryfeste Wiederanstoß
+    /// ohne Datenbankmanipulation deterministisch prüfen.</summary>
+    internal Func<int, CancellationToken, Task>? PendingWorkRescanFailureHook { get; set; }
+
+    /// <summary>Testseitig injizierbarer transienter Einzelprojekt-Fehler des Wiederanstoßpfads.
+    /// Der Produktivcode setzt ihn niemals; dadurch lässt sich prüfen, dass projektbezogene
+    /// Teilausfälle den begrenzten Recovery-Requeue auslösen statt verschluckt zu werden.</summary>
+    internal Func<Guid, CancellationToken, Task>? ResumeProjectFailureHook { get; set; }
+
+    /// <summary>Testseitig injizierbare unerwartete Ausnahme unmittelbar nach dem Begin der
+    /// Pluginwechsel-Zustandsmaschine (nach der Entfernung der Alt-Hosts aus der Tabelle).
+    /// Der Produktivcode setzt ihn niemals; dadurch lässt sich der State-Failsafe prüfen, der den
+    /// Koordinator auch bei einer unerwarteten Ausnahme vor dem regulären Ausgang wieder in den
+    /// stabilen Zustand überführt statt ihn permanent non-Stable zu belassen.</summary>
+    internal Func<CancellationToken, Task>? PluginSwitchPostBeginFailureHook { get; set; }
+
+    private object Sync => _pluginSwitch.Sync;
 
     /// <summary>Erstellt den Manager.</summary>
     /// <param name="scopeFactory">Scope-Fabrik für die scoped Persistenzdienste.</param>
@@ -84,6 +99,18 @@ public sealed class ProjectOrchestrationSessionManager : IAsyncDisposable, IDisp
     /// Pluginwechsel; <see langword="null"/> nutzt die produktiven 20 Sekunden.</param>
     /// <param name="pluginSwitchTotalBudget">Hartes Gesamtbudget aller parallelen Host-Beendigungen
     /// beim Pluginwechsel; <see langword="null"/> nutzt die produktiven 90 Sekunden.</param>
+    /// <param name="runtimeStatus">Sichtbarer Laufzeitstatus der smarten Orchestrierung, in den der
+    /// projektbezogene Quarantänezustand als unabhängige Fehlerquelle gespiegelt wird;
+    /// <see langword="null"/> (nur Tests) deaktiviert diese Spiegelung.</param>
+    /// <param name="shutdownPerHostDisposeBudget">Harte Zeitkappe der Einzel-Host-Entsorgung beim
+    /// Anwendungsshutdown; <see langword="null"/> nutzt die produktiven 15 Sekunden.</param>
+    /// <param name="shutdownTotalDisposeBudget">Hartes Gesamtbudget des Wartens auf alle
+    /// Host-Entsorgungen beim Anwendungsshutdown; <see langword="null"/> nutzt die produktiven
+    /// 30 Sekunden.</param>
+    /// <param name="sessionDisposeTimeout">Harte Zeitkappe der Session-Entsorgung je Host
+    /// (nur Tests; <see langword="null"/> nutzt den produktiven Host-Standard).</param>
+    /// <param name="tokenRevocationTimeout">Harte Zeitkappe des Tokenwiderrufs je Host
+    /// (nur Tests; <see langword="null"/> nutzt den produktiven Host-Standard).</param>
     public ProjectOrchestrationSessionManager(
         IServiceScopeFactory scopeFactory,
         IOrchestrationMcpServer mcpServer,
@@ -93,7 +120,12 @@ public sealed class ProjectOrchestrationSessionManager : IAsyncDisposable, IDisp
         string? sessionRootBase = null,
         TimeSpan? hostIdleWaitInterval = null,
         TimeSpan? hostSwitchTerminationTimeout = null,
-        TimeSpan? pluginSwitchTotalBudget = null)
+        TimeSpan? pluginSwitchTotalBudget = null,
+        SmartOrchestrationRuntimeStatus? runtimeStatus = null,
+        TimeSpan? shutdownPerHostDisposeBudget = null,
+        TimeSpan? shutdownTotalDisposeBudget = null,
+        TimeSpan? sessionDisposeTimeout = null,
+        TimeSpan? tokenRevocationTimeout = null)
     {
         _scopeFactory = scopeFactory;
         _mcpServer = mcpServer;
@@ -103,73 +135,65 @@ public sealed class ProjectOrchestrationSessionManager : IAsyncDisposable, IDisp
         _hostIdleWaitInterval = hostIdleWaitInterval;
         _hostSwitchTerminationTimeout = hostSwitchTerminationTimeout ?? DefaultHostSwitchTerminationTimeout;
         _pluginSwitchTotalBudget = pluginSwitchTotalBudget ?? DefaultPluginSwitchTotalBudget;
+        _shutdownPerHostDisposeBudget = shutdownPerHostDisposeBudget ?? ShutdownPerHostDisposeBudget;
+        _sessionDisposeTimeout = sessionDisposeTimeout;
+        _tokenRevocationTimeout = tokenRevocationTimeout;
+        _shutdownTotalDisposeBudget = shutdownTotalDisposeBudget ?? ShutdownTotalDisposeBudget;
         _sessionRootBase = sessionRootBase ?? Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
             "Softwareschmiede", "orchestration-sessions");
+        _hostRegistry = new ProjectOrchestrationHostRegistry(_pluginSwitch, CreateHost, logger);
+        _recoverySupervisor = new ProjectOrchestrationRecoverySupervisor(
+            _pluginSwitch,
+            _lifetimeCancellation,
+            logger,
+            (rescanCt, excludedProjectIds, bypass) => RunPendingWorkRescanAsync(rescanCt, excludedProjectIds, bypass),
+            runtimeStatus,
+            async (projectIds, resolverCt) =>
+            {
+                // Namensauflösung der quarantänierten Projekte für die sichtbare Diagnose:
+                // rein lesend, in einem eigenen Scope, ohne jeden Seiteneffekt auf den
+                // Orchestrierungszustand.
+                using var scope = _scopeFactory.CreateScope();
+                var db = scope.ServiceProvider.GetRequiredService<SoftwareschmiedeDbContext>();
+                return await db.Projects.AsNoTracking()
+                    .Where(x => projectIds.Contains(x.Id))
+                    .OrderBy(x => x.Name)
+                    .Select(x => x.Name)
+                    .ToListAsync(resolverCt).ConfigureAwait(false);
+            });
     }
 
     /// <summary>Die Anzahl aktuell laufender Hosts (diagnostisch/testbar).</summary>
-    public int ActiveHostCount
-    {
-        get { lock (_sync) return _hosts.Count; }
-    }
+    public int ActiveHostCount => _hostRegistry.ActiveCount;
 
     /// <summary>Der aktuelle Zustand der Pluginwechsel-Zustandsmaschine (diagnostisch/testbar).</summary>
-    public OrchestrationPluginSwitchState SwitchState
-    {
-        get { lock (_sync) return _switchState; }
-    }
+    public OrchestrationPluginSwitchState SwitchState => _pluginSwitch.State;
 
     /// <summary>Ob aktuell ein Pluginwechsel läuft und neue Hoststarts zentral gesperrt sind.</summary>
-    public bool IsPluginSwitchInProgress
-    {
-        get { lock (_sync) return _switchState != OrchestrationPluginSwitchState.Stable; }
-    }
+    public bool IsPluginSwitchInProgress => _pluginSwitch.IsInProgress;
 
     /// <summary>Momentaufnahme der Merkliste während des Wechsels unterdrückter Projekt-Benachrichtigungen (diagnostisch/testbar).</summary>
-    public IReadOnlyList<Guid> GetSuppressedIngestProjectIds()
-    {
-        lock (_sync) return _suppressedIngestProjectIds.OrderBy(x => x).ToArray();
-    }
+    public IReadOnlyList<Guid> GetSuppressedIngestProjectIds() => _pluginSwitch.GetSuppressedIngestProjectIds();
 
     /// <summary>Momentaufnahme der Abschlussliste der durch den Wechsel beendeten Projekte mit ihrem Beendigungsausgang (diagnostisch/testbar).</summary>
-    public IReadOnlyList<(Guid ProjectId, string Outcome)> GetTerminatedSwitchProjects()
-    {
-        lock (_sync) return _terminatedSwitchProjects.ToArray();
-    }
+    public IReadOnlyList<(Guid ProjectId, string Outcome)> GetTerminatedSwitchProjects() => _pluginSwitch.GetTerminatedSwitchProjects();
+
+    /// <summary>Momentaufnahme aller Projekte, deren Alt-Host nicht nachweisbar beendet werden
+    /// konnte und deshalb projektbezogen gegen jeden Neustart quarantäniert ist.</summary>
+    public IReadOnlyList<ProjectOrchestrationQuarantineSnapshot> GetQuarantinedProjects() => _pluginSwitch.GetQuarantinedProjects();
+
+    /// <summary>Liefert die verständliche Quarantänediagnose eines Projekts oder <see langword="null"/>.</summary>
+    public ProjectOrchestrationQuarantineSnapshot? GetQuarantine(Guid projectId) => _pluginSwitch.GetQuarantine(projectId);
 
     /// <summary>Liefert die aktuelle ACP-SessionId des Projekt-Hosts (diagnostisch/testbar).</summary>
-    public string? GetSessionId(Guid projectId)
-    {
-        lock (_sync)
-        {
-            return _hosts.TryGetValue(projectId, out var entry) ? entry.Host.CurrentSessionId : null;
-        }
-    }
+    public string? GetSessionId(Guid projectId) => _hostRegistry.GetSessionId(projectId);
 
     /// <summary>Liefert einen Momentaufnahme der flüchtigen Host-Laufzeit für die Projekt-UI;
     /// <see langword="null"/>, wenn aktuell kein laufender Host existiert. Die durable SessionId
     /// und der Pausezustand bleiben weiterhin persistierte Datenbankfakten.</summary>
     public ProjectOrchestrationHostRuntimeSnapshot? GetRuntimeSnapshot(Guid projectId)
-    {
-        lock (_sync)
-        {
-            if (!_hosts.TryGetValue(projectId, out var entry) || entry.RunTask.IsCompleted)
-                return null;
-            var host = entry.Host;
-            return new ProjectOrchestrationHostRuntimeSnapshot(
-                host.CurrentSessionId,
-                host.CurrentActivity,
-                host.LastUnhandledError,
-                host.ConsecutiveFailureCount,
-                host.IsControlledCompletionRequested,
-                host.UserToolingInventorySummary,
-                host.ActivePluginId,
-                host.ActivePluginDisplayName,
-                host.BoundSessionPluginId,
-                host.PluginRuntimeState);
-        }
-    }
+        => _hostRegistry.GetRuntimeSnapshot(projectId);
 
     /// <summary>Prüft, ob der produktive globale Verarbeitungsmodus die smarte Orchestrierung aktiviert.</summary>
     public async Task<bool> IsEnabledAsync(CancellationToken ct = default)
@@ -205,10 +229,12 @@ public sealed class ProjectOrchestrationSessionManager : IAsyncDisposable, IDisp
             }
         }
 
-        if (TrySuppressDuringPluginSwitch(projectId, "Ereignis"))
+        if (!TryEnsureHostForIngest(projectId, out var host))
+        {
+            _logger.LogInformation("Die Ereignis-Benachrichtigung für Projekt {ProjektId} wird während des Pluginwechsels unterdrückt und in der Merkliste vorgehalten.", projectId);
             return;
+        }
 
-        var host = EnsureHost(projectId);
         host.NotifyEventsAvailable();
     }
 
@@ -221,30 +247,23 @@ public sealed class ProjectOrchestrationSessionManager : IAsyncDisposable, IDisp
         if (!await IsEnabledAsync(ct).ConfigureAwait(false))
             throw new InvalidOperationException("Zwischenprompts sind nur im aktiven smarten Orchestrierungsmodus zulässig.");
 
-        if (TrySuppressDuringPluginSwitch(projectId, "Zwischenprompt"))
+        if (!TryEnsureHostForIngest(projectId, out var host))
+        {
+            _logger.LogInformation("Die Zwischenprompt-Benachrichtigung für Projekt {ProjektId} wird während des Pluginwechsels unterdrückt und in der Merkliste vorgehalten.", projectId);
             return;
+        }
 
-        var host = EnsureHost(projectId);
         host.NotifyEventsAvailable();
     }
 
-    /// <summary>Trägt eine Benachrichtigung während des Pluginwechsels in die Merkliste
-    /// unterdrückter Projekte ein statt einen Host zu erzeugen oder zu wecken. Die durable
-    /// Arbeit selbst bleibt unverändert im Store; die Merkliste wird beim deterministischen
-    /// Wiederanstoß nach dem Commit bzw. beim Fehlschlag-Rollback unter alter Auswahl erneut
-    /// angestoßen und kann so niemals verloren gehen.</summary>
-    /// <returns><see langword="true"/>, wenn die Benachrichtigung unterdrückt wurde.</returns>
-    private bool TrySuppressDuringPluginSwitch(Guid projectId, string kind)
+    /// <summary>Prüft atomar unter derselben Sperre wie die Hostregistrierung, ob ein Ingest-Host
+    /// erzeugt bzw. geweckt werden darf. Während eines Pluginwechsels wird die Projekt-ID stattdessen
+    /// sofort in die Merkliste aufgenommen. Dadurch ist ausgeschlossen, dass eine Benachrichtigung die
+    /// Unterdrückungsprüfung passiert und ihr Host erst nach Entfernung der Alt-Hosts registriert wird.</summary>
+    private bool TryEnsureHostForIngest(Guid projectId, out ProjectOrchestrationSessionHost host)
     {
-        lock (_sync)
-        {
-            if (_switchState == OrchestrationPluginSwitchState.Stable)
-                return false;
-            _suppressedIngestProjectIds.Add(projectId);
-        }
-
-        _logger.LogInformation("Die {Art}-Benachrichtigung für Projekt {ProjektId} wird während des Pluginwechsels unterdrückt und in der Merkliste vorgehalten.", kind, projectId);
-        return true;
+        host = EnsureHost(projectId, allowDuringPluginSwitch: false)!;
+        return host is not null;
     }
 
     /// <summary>Weckt einen bereits vorhandenen Host nach projektbezogenen Steueränderungen
@@ -252,11 +271,8 @@ public sealed class ProjectOrchestrationSessionManager : IAsyncDisposable, IDisp
     /// oder bestehende Session darf eine reine Steueränderung keine Orchestrierung starten.</summary>
     public void NotifyExistingHost(Guid projectId)
     {
-        lock (_sync)
-        {
-            if (_hosts.TryGetValue(projectId, out var entry) && !entry.RunTask.IsCompleted)
-                entry.Host.NotifyEventsAvailable();
-        }
+        if (_hostRegistry.TryGetActiveHost(projectId, out var host))
+            host!.NotifyEventsAvailable();
     }
 
     /// <summary>Leitet den kontrollierten Abschluss aller aktiven oder ereignisbelegten
@@ -296,6 +312,11 @@ public sealed class ProjectOrchestrationSessionManager : IAsyncDisposable, IDisp
         foreach (var projectId in projectIds)
         {
             var host = EnsureHost(projectId);
+            if (host is null)
+            {
+                _logger.LogInformation("Der kontrollierte Abschluss für Projekt {ProjektId} erzeugt während eines Pluginwechsels keinen neuen Host außerhalb der Übergangskontrolle; der persistente Abschlusszustand bleibt erhalten und wird nach dem Übergang erneut angestoßen.", projectId);
+                continue;
+            }
             host.BeginControlledCompletion();
         }
 
@@ -315,93 +336,218 @@ public sealed class ProjectOrchestrationSessionManager : IAsyncDisposable, IDisp
     /// Bei Erfolg verbleibt die Zustandsmaschine in der Beendigungsphase, bis
     /// <see cref="CommitPluginSwitchAsync"/> nach dem atomaren Schreiben der Zielauswahl die
     /// deterministische Wiederaufnahme auslöst.</summary>
-    public async Task<OrchestrationPluginSwitchBeginResult> BeginPluginSwitchAsync(string targetPluginId, CancellationToken ct = default)
+    /// <param name="targetPluginId">Die Ziel-Plugin-ID des Übergangs.</param>
+    /// <param name="ct">Abbruchtoken des Übergangs.</param>
+    /// <param name="restartSessionsUsingTargetPlugin">Bei <see langword="true"/> werden zusätzlich
+    /// die Hosts beendet, die bereits das Ziel-Plugin verwenden. Das ist der kontrollierte
+    /// Erneuerungspfad für plugin-interne wirksame Startkonfiguration (z. B. eine geänderte
+    /// Devin-Executable); die Auswahl selbst bleibt unverändert und wird nach dem atomaren
+    /// Einstellungs-Commit erneut geschrieben.</param>
+    public async Task<OrchestrationPluginSwitchBeginResult> BeginPluginSwitchAsync(
+        string targetPluginId,
+        CancellationToken ct = default,
+        bool restartSessionsUsingTargetPlugin = false)
     {
         if (string.IsNullOrWhiteSpace(targetPluginId))
             throw new ArgumentException("Die Ziel-Plugin-ID des Wechsels darf nicht leer sein.", nameof(targetPluginId));
         targetPluginId = targetPluginId.Trim();
 
-        List<KeyValuePair<Guid, HostEntry>> affected;
-        lock (_sync)
+        // Fail-closed bei bestehender Quarantäne: Solange für irgendein Projekt ein Alt-Host
+        // unbewiesen beendet ist, darf kein erneuter Wechsel als erfolgreich committet werden —
+        // die quarantänierten Hosts sind aus der aktiven Registry entfernt und würden vom
+        // Beendigungsnachweis dieses Wechsels nicht mehr erfasst. Die zentrale Invariante
+        // „Auswahl erst nach erfolgreichem nachweisbarem Ende aller alten Sessions schreiben"
+        // gilt daher auch für jeden Retry: Der Wechsel wird mit verständlichem Grund abgelehnt,
+        // bis der Quarantäne-Reaper das Ende nachträglich nachgewiesen und die Sperre aufgehoben hat.
+        var quarantinedAtBegin = GetQuarantinedProjects();
+        if (quarantinedAtBegin.Count > 0)
         {
-            ObjectDisposedException.ThrowIf(_disposed, this);
-            if (_switchState != OrchestrationPluginSwitchState.Stable)
-                throw new InvalidOperationException("Es läuft bereits ein Pluginwechsel; parallele Übergänge sind ausgeschlossen.");
-            _switchState = OrchestrationPluginSwitchState.SwitchRequested;
-            _switchTargetPluginId = targetPluginId;
-            _suppressedIngestProjectIds.Clear();
-            _terminatedSwitchProjects.Clear();
-            _switchState = OrchestrationPluginSwitchState.TerminatingOldSessions;
-            affected = _hosts
-                .Where(pair => !pair.Value.RunTask.IsCompleted && !HostMatchesTargetPlugin(pair.Value.Host, targetPluginId))
-                .ToList();
-            foreach (var pair in affected)
-                _hosts.Remove(pair.Key);
-        }
-
-        _logger.LogInformation("Pluginwechsel auf '{ZielPlugin}' eingeleitet; {Anzahl} bestehende Hosts werden kontrolliert beendet.", targetPluginId, affected.Count);
-        if (affected.Count == 0)
-        {
-            return OrchestrationPluginSwitchBeginResult.Completed;
-        }
-
-        using var budgetCancellation = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        budgetCancellation.CancelAfter(_pluginSwitchTotalBudget);
-        var terminations = affected
-            .Select(pair => TerminateHostForPluginSwitchAsync(pair.Key, pair.Value, budgetCancellation.Token))
-            .ToArray();
-        try
-        {
-            await Task.WhenAll(terminations).ConfigureAwait(false);
-        }
-        catch (Exception)
-        {
-            // Einzelne Fehlschläge werden je Host als Ausgang erfasst; WhenAll wirft hier nur,
-            // weil das Gesamtbudget bzw. das Aufrufertoken ausgelöst hat — die Auswertung erfolgt
-            // unten einzeln je Beendigungsaufgabe.
-        }
-
-        var outcomes = new List<(Guid ProjectId, string Outcome)>();
-        for (var index = 0; index < terminations.Length; index++)
-        {
-            var projectId = affected[index].Key;
-            var task = terminations[index];
-            if (task.IsCompletedSuccessfully)
-            {
-                outcomes.Add((projectId, task.Result));
-            }
-            else if (task.IsCompleted)
-            {
-                outcomes.Add((projectId, "error:" + (task.Exception?.InnerException?.GetType().Name ?? "unbekannt")));
-            }
-            else
-            {
-                outcomes.Add((projectId, "timeout-unresolved"));
-            }
-        }
-
-        lock (_sync)
-        {
-            _terminatedSwitchProjects.AddRange(outcomes);
-        }
-
-        foreach (var outcome in outcomes.OrderBy(x => x.ProjectId))
-        {
-            _logger.LogInformation("Pluginwechsel-Beendigung: Projekt {ProjektId} → {Ausgang}.", outcome.ProjectId, outcome.Outcome);
-        }
-
-        var unresolved = outcomes.Where(x => x.Outcome == "timeout-unresolved").Select(x => x.ProjectId).ToArray();
-        if (unresolved.Length > 0)
-        {
-            _logger.LogWarning("Der Pluginwechsel auf '{ZielPlugin}' schlägt fehl: {Anzahl} Hosts konnten innerhalb des Budgets nicht nachweisbar beendet werden; die bisherige Auswahl bleibt wirksam und die beendeten Projekte werden unter ihr wieder angestoßen.", targetPluginId, unresolved.Length);
-            await RollbackPluginSwitchAsync(CancellationToken.None).ConfigureAwait(false);
+            _logger.LogWarning("Der Pluginwechsel auf '{ZielPlugin}' wird abgelehnt: Für {Anzahl} Projekt(e) steht der nachweisbare Beendigungsnachweis eines früheren Alt-Hosts noch aus (Quarantäne).", targetPluginId, quarantinedAtBegin.Count);
             return new OrchestrationPluginSwitchBeginResult(false,
             [
-                "Der Pluginwechsel konnte nicht abgeschlossen werden: Mindestens eine bestehende Orchestrierungs-Session konnte innerhalb des Zeitbudgets nicht nachweisbar beendet werden. Die bisherige Plugin-Auswahl bleibt unverändert wirksam; beendete Sessions werden unter ihr wieder angestoßen.",
+                "Der Pluginwechsel kann derzeit nicht durchgeführt werden: Für mindestens ein Projekt steht noch der Nachweis aus, dass eine frühere Orchestrierungs-Session vollständig beendet wurde. Dieser Nachweis wird im Hintergrund automatisch wiederholt; bitte versuchen Sie den Wechsel erneut, sobald die Blockade aufgehoben ist.",
             ]);
         }
 
-        return OrchestrationPluginSwitchBeginResult.Completed;
+        // Failsafe der Zustandsmaschine: Sobald der Begin einmal erfolgt ist, darf der Koordinator
+        // bei einer unerwarteten Ausnahme vor dem regulären Ausgang niemals permanent non-Stable
+        // verbleiben — sonst wären alle künftigen Hoststarts gesperrt und jeder folgende
+        // Moduswechsel schlüge mit „Es läuft bereits ein Pluginwechsel" fehl. Der Failsafe
+        // quarantäniert nicht nachweisbar beendete Alt-Hosts (kein Parallelbetrieb) und stößt den
+        // Wiederanstoß ausschließlich über die reguläre Rollback-/Recovery-Semantik an.
+        List<KeyValuePair<Guid, ProjectOrchestrationHostEntry>>? affected = null;
+        var switchBegun = false;
+        try
+        {
+            lock (Sync)
+            {
+                ObjectDisposedException.ThrowIf(_disposed, this);
+                _pluginSwitch.Begin(targetPluginId);
+                switchBegun = true;
+                affected = _hostRegistry.RemoveActiveHostsNotMatching(host =>
+                    restartSessionsUsingTargetPlugin
+                        ? false
+                        : HostMatchesTargetPlugin(host, targetPluginId));
+            }
+
+            _logger.LogInformation("Pluginwechsel auf '{ZielPlugin}' eingeleitet; {Anzahl} bestehende Hosts werden kontrolliert beendet.", targetPluginId, affected.Count);
+            if (affected.Count == 0)
+            {
+                return OrchestrationPluginSwitchBeginResult.Completed;
+            }
+
+            if (PluginSwitchPostBeginFailureHook is { } postBeginFailureHook)
+                await postBeginFailureHook(ct).ConfigureAwait(false);
+
+            using var budgetCancellation = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            budgetCancellation.CancelAfter(_pluginSwitchTotalBudget);
+            var terminations = affected
+                .Select(pair => TerminateHostForPluginSwitchAsync(pair.Key, pair.Value, budgetCancellation.Token))
+                .ToArray();
+            try
+            {
+                // Defense-in-depth: Das Warten auf alle Beendigungen ist selbst hart begrenzt
+                // (Gesamtbudget plus einer knappen Zugabe für die bereits intern gekappten
+                // erzwungenen Restpfade). Kehrt eine Beendigungsaufgabe selbst dann nicht zurück,
+                // endet der Pluginwechsel dennoch verbindlich — die noch offenen Aufgaben werden
+                // unten als „timeout-unresolved" erfasst, quarantäniert und zurückgerollt, statt
+                // den Übergang permanent non-stable hängen zu lassen.
+                var whenAll = Task.WhenAll(terminations);
+                var allCompleted = await Task.WhenAny(whenAll, Task.Delay(_pluginSwitchTotalBudget + TimeSpan.FromSeconds(30))).ConfigureAwait(false);
+                if (allCompleted == whenAll)
+                    await whenAll.ConfigureAwait(false);
+            }
+            catch (Exception)
+            {
+                // Einzelne Fehlschläge werden je Host als Ausgang erfasst; WhenAll wirft hier nur,
+                // weil das Gesamtbudget bzw. das Aufrufertoken ausgelöst hat — die Auswertung erfolgt
+                // unten einzeln je Beendigungsaufgabe.
+            }
+
+            var outcomes = new List<(Guid ProjectId, string Outcome)>();
+            for (var index = 0; index < terminations.Length; index++)
+            {
+                var projectId = affected[index].Key;
+                var task = terminations[index];
+                if (task.IsCompletedSuccessfully)
+                {
+                    outcomes.Add((projectId, task.Result));
+                }
+                else if (task.IsCompleted)
+                {
+                    outcomes.Add((projectId, "error:" + (task.Exception?.InnerException?.GetType().Name ?? "unbekannt")));
+                }
+                else
+                {
+                    outcomes.Add((projectId, "timeout-unresolved"));
+                }
+            }
+
+            _pluginSwitch.RecordTerminationOutcomes(outcomes);
+
+            foreach (var outcome in outcomes.OrderBy(x => x.ProjectId))
+            {
+                _logger.LogInformation("Pluginwechsel-Beendigung: Projekt {ProjektId} → {Ausgang}.", outcome.ProjectId, outcome.Outcome);
+            }
+
+            var unresolvedOutcomes = outcomes
+                .Where(x => x.Outcome is not ("controlled" or "timeout-kill"))
+                .ToArray();
+            if (unresolvedOutcomes.Length > 0)
+            {
+                var affectedByProject = affected.ToDictionary(x => x.Key, x => x.Value);
+                foreach (var unresolved in unresolvedOutcomes)
+                {
+                    if (!affectedByProject.TryGetValue(unresolved.ProjectId, out var quarantinedEntry))
+                        continue;
+                    _pluginSwitch.Quarantine(unresolved.ProjectId, quarantinedEntry, unresolved.Outcome);
+                    _logger.LogError("Projekt {ProjektId} ist nach dem Beendigungsausgang '{Ausgang}' quarantäniert: Der Alt-Host ist möglicherweise noch aktiv; ein neuer Host für dasselbe Projekt wird erst nach einem nachträglich nachgewiesenen Ende wieder zugelassen.",
+                        unresolved.ProjectId, unresolved.Outcome);
+                }
+
+                _recoverySupervisor.EnsureQuarantineReaper();
+                _logger.LogWarning("Der Pluginwechsel auf '{ZielPlugin}' schlägt fehl: {Anzahl} Hosts konnten nicht nachweisbar beendet werden oder ihr Beendigungsnachweis ist unvollständig; die bisherige Auswahl bleibt wirksam und nur nachweisbar beendete Projekte werden unter ihr wieder angestoßen.", targetPluginId, unresolvedOutcomes.Length);
+                await RollbackPluginSwitchAsync(CancellationToken.None).ConfigureAwait(false);
+                return new OrchestrationPluginSwitchBeginResult(false,
+                [
+                    "Der Pluginwechsel konnte nicht abgeschlossen werden: Mindestens eine bestehende Orchestrierungs-Session konnte innerhalb des Zeitbudgets nicht nachweisbar beendet werden. Die bisherige Plugin-Auswahl bleibt unverändert wirksam; beendete Sessions werden unter ihr wieder angestoßen.",
+                ]);
+            }
+
+            return OrchestrationPluginSwitchBeginResult.Completed;
+        }
+        catch
+        {
+            if (switchBegun)
+                await FailsafeAbortPluginSwitchAsync(affected, targetPluginId).ConfigureAwait(false);
+            throw;
+        }
+    }
+
+    /// <summary>Failsafe-Ausgang eines nach dem Begin unerwartet abgebrochenen Pluginwechsels:
+    /// Alle bereits aus der Host-Tabelle entfernten Alt-Hosts, deren Ende nicht nachweisbar ist
+    /// (Schleife läuft noch oder der Teardown-Nachweis ist unvollständig), werden quarantäniert,
+    /// damit für dasselbe Projekt niemals ein paralleler neuer Host entsteht. Danach wird der
+    /// reguläre Fehlschlag-Rollback ausgeführt — er respektiert die Quarantäne und stößt nur
+    /// nachweisbar freie Projekte unter der unveränderten Auswahl wieder an. Die Methode ist
+    /// idempotent: Ist der Übergang bereits regulär abgeschlossen, ist der Rollback ein No-op.</summary>
+    private async Task FailsafeAbortPluginSwitchAsync(
+        IReadOnlyList<KeyValuePair<Guid, ProjectOrchestrationHostEntry>>? affected,
+        string targetPluginId)
+    {
+        if (affected is not null)
+        {
+            foreach (var pair in affected)
+            {
+                var entry = pair.Value;
+                var endProven = entry.RunTask.IsCompleted
+                    && entry.Host.PluginSwitchTeardownEvidence?.IsReliable == true;
+                if (endProven)
+                    continue;
+                // Der Alt-Host ist möglicherweise noch aktiv (etwa weil seine Beendigungsaufgabe
+                // noch läuft oder nie gestartet wurde): Quarantäne statt Parallelbetrieb. Ein
+                // nachträglich nachgewiesenes Ende hebt die Quarantäne über den Reaper wieder auf.
+                _pluginSwitch.Quarantine(pair.Key, entry, "failsafe-unproven");
+
+                // Wurde die Beendigung dieses Hosts niemals angestoßen (Ausnahme vor oder während
+                // der Beendigungsaufsetzung), holt der Failsafe sie best-effort nach — sonst liefe
+                // der aus der Tabelle entfernte Alt-Host unbegrenzt weiter und die Quarantäne wäre
+                // permanent. Bereits laufende Beendigungsaufgaben werden nicht verdoppelt; der
+                // Wiedereintritt in die hostseitige Beendigung ist ohnehin idempotent abgesichert.
+                if (!entry.Host.IsPluginSwitchTerminationRequested)
+                {
+                    var projectId = pair.Key;
+                    _ = Task.Run(async () =>
+                    {
+                        try
+                        {
+                            await TerminateHostForPluginSwitchAsync(projectId, entry, CancellationToken.None).ConfigureAwait(false);
+                        }
+                        catch (Exception terminationEx)
+                        {
+                            _logger.LogError(terminationEx, "Die Failsafe-Nachbeendigung des Alt-Hosts von Projekt {ProjektId} ist fehlgeschlagen; die Quarantäne bleibt bestehen.", projectId);
+                        }
+                    });
+                }
+            }
+
+            if (_pluginSwitch.HasQuarantinedProjects)
+                _recoverySupervisor.EnsureQuarantineReaper();
+        }
+
+        try
+        {
+            await RollbackPluginSwitchAsync(CancellationToken.None).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            // Der Rollback selbst fängt Fehler des Wiederanstoßes intern ab und schließt die
+            // Zustandsmaschine in finally — dieser Catch ist lediglich die letzte Absicherung,
+            // damit die Ausnahme des Failsafes die ursprüngliche Ausnahme niemals überdeckt.
+            _logger.LogError(ex, "Der Failsafe-Rollback des Pluginwechsels auf '{ZielPlugin}' ist selbst fehlgeschlagen.", targetPluginId);
+        }
+
+        _logger.LogError("Der Pluginwechsel auf '{ZielPlugin}' wurde nach einer unerwarteten Ausnahme über den Failsafe abgesichert; nicht nachweisbar beendete Hosts bleiben quarantäniert.", targetPluginId);
     }
 
     /// <summary>Schließt den Pluginwechsel nach dem atomaren Schreiben der Zielauswahl ab:
@@ -412,22 +558,31 @@ public sealed class ProjectOrchestrationSessionManager : IAsyncDisposable, IDisp
     /// Plugin-Bindung wird niemals eine pluginfremde Session geladen.</summary>
     public async Task CommitPluginSwitchAsync(CancellationToken ct = default)
     {
-        lock (_sync)
-        {
-            if (_switchState == OrchestrationPluginSwitchState.Stable)
-                throw new InvalidOperationException("Es liegt kein aktiver Pluginwechsel vor, der abgeschlossen werden könnte.");
-            _switchState = OrchestrationPluginSwitchState.CommitSelection;
-        }
+        _pluginSwitch.BeginCommitSelection();
 
-        await ResumeAfterPluginSwitchAsync(ct).ConfigureAwait(false);
         string? target;
-        lock (_sync)
+        var scheduleRecovery = false;
+        try
         {
-            target = _switchTargetPluginId;
-            _switchState = OrchestrationPluginSwitchState.Stable;
-            _switchTargetPluginId = null;
+            await ResumeAfterPluginSwitchAsync(ct).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            // Der atomar geschriebene Auswahlstand ist bereits führend. Ein Fehler des
+            // Wiederanstoßes darf die Zustandsmaschine niemals dauerhaft verklemmen; zugleich
+            // darf durable pending Arbeit nicht vom Zufall eines neuen Ereignisses abhängen.
+            // Deshalb wird nach dem geordneten Stable-Übergang ein begrenzter Recovery-Requeue
+            // unter dem Manager-Lebenszyklustoken angestoßen.
+            scheduleRecovery = true;
+            _logger.LogError(ex, "Der deterministische Wiederanstoß nach dem Pluginwechsel-Commit ist fehlgeschlagen; der Übergang wird abgeschlossen und der pending-Rescan kontrolliert erneut angestoßen.");
+        }
+        finally
+        {
+            target = _pluginSwitch.Complete();
         }
 
+        if (scheduleRecovery)
+            _recoverySupervisor.SchedulePendingWorkRecoveryRequeue("Pluginwechsel-Commit");
         _logger.LogInformation("Der Pluginwechsel auf '{ZielPlugin}' wurde abgeschlossen; betroffene Projekte wurden unter der Zielauswahl wieder angestoßen.", target);
     }
 
@@ -438,19 +593,26 @@ public sealed class ProjectOrchestrationSessionManager : IAsyncDisposable, IDisp
     /// Wiederanstoßes wirksam; erst danach ist der Übergang wieder stabil unter alter Auswahl.</summary>
     public async Task RollbackPluginSwitchAsync(CancellationToken ct = default)
     {
-        lock (_sync)
+        if (!_pluginSwitch.IsInProgress)
+            return;
+
+        var scheduleRecovery = false;
+        try
         {
-            if (_switchState == OrchestrationPluginSwitchState.Stable)
-                return;
+            await ResumeAfterPluginSwitchAsync(ct).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            scheduleRecovery = true;
+            _logger.LogError(ex, "Der deterministische Wiederanstoß im Fehlschlag-Rollback ist fehlgeschlagen; die Startsperre wird geordnet aufgehoben und der pending-Rescan kontrolliert erneut angestoßen.");
+        }
+        finally
+        {
+            _pluginSwitch.Complete();
         }
 
-        await ResumeAfterPluginSwitchAsync(ct).ConfigureAwait(false);
-        lock (_sync)
-        {
-            _switchState = OrchestrationPluginSwitchState.Stable;
-            _switchTargetPluginId = null;
-        }
-
+        if (scheduleRecovery)
+            _recoverySupervisor.SchedulePendingWorkRecoveryRequeue("Pluginwechsel-Rollback");
         _logger.LogInformation("Der Fehlschlag-Rollback des Pluginwechsels wurde abgeschlossen; betroffene Projekte wurden unter der unveränderten bisherigen Auswahl wieder angestoßen.");
     }
 
@@ -461,42 +623,53 @@ public sealed class ProjectOrchestrationSessionManager : IAsyncDisposable, IDisp
     /// zu keinem Zeitpunkt Parallelität desselben Projekts oder beider Plugins entsteht.</summary>
     private async Task ResumeAfterPluginSwitchAsync(CancellationToken ct)
     {
-        List<Guid> suppressed;
-        lock (_sync)
+        IReadOnlyList<Guid> suppressed;
+        HashSet<Guid> unprovenTerminationProjectIds;
+        lock (Sync)
         {
-            _switchState = OrchestrationPluginSwitchState.RebuildPending;
-            suppressed = _suppressedIngestProjectIds.ToList();
+            _pluginSwitch.BeginRebuildPending();
+            unprovenTerminationProjectIds = _pluginSwitch.GetUnprovenTerminationProjectIds();
+            suppressed = _pluginSwitch.TakeSuppressedForResume(unprovenTerminationProjectIds);
         }
 
+        var suppressedFailures = 0;
         foreach (var projectId in suppressed)
         {
             try
             {
-                await ResumeProjectIngestAsync(projectId, ct).ConfigureAwait(false);
+                await ResumeProjectIngestAsync(projectId, ct, bypassPluginSwitch: true).ConfigureAwait(false);
             }
             catch (Exception ex)
             {
-                // Verbleibende Host-Neustartfehler einzelner Projekte sind projektbezogene
-                // sichtbare Runtime-Fehler; der durable pending-Stand bleibt erhalten und wird
-                // über den normalen Wiederholungs-/Recoverypfad weiter angestoßen.
+                // Verbleibende Host-Neustartfehler einzelner Projekte werden best-effort
+                // protokolliert, aber niemals still verschluckt: Sie werden nach dem
+                // vollständigen Durchlauf aggregiert nach oben gemeldet, damit der
+                // begrenzte Recovery-Requeue des Commit-/Rollback-Pfads erneut läuft.
+                suppressedFailures++;
                 _logger.LogError(ex, "Der Wiederanstoß des unterdrückten Projekts {ProjektId} nach dem Pluginwechsel ist fehlgeschlagen; der durable Stand bleibt erhalten.", projectId);
             }
         }
 
-        lock (_sync)
-        {
-            _suppressedIngestProjectIds.Clear();
-        }
+        _pluginSwitch.ClearSuppressed();
 
-        await RunPendingWorkRescanAsync(ct).ConfigureAwait(false);
+        // Der Rescan ist Teil des Übergangs selbst: Er muss die Startsperre passieren dürfen
+        // (bypassPluginSwitch), sonst würde er die Projekte erneut in die Merkliste eintragen,
+        // statt sie jetzt deterministisch unter der wirksamen Auswahl wieder anzustoßen.
+        // Einzelprojekt-Fehler des Rescans werden dort aggregiert als Ausnahme gemeldet.
+        await RunPendingWorkRescanAsync(ct, unprovenTerminationProjectIds, bypassPluginSwitch: true).ConfigureAwait(false);
+
+        if (suppressedFailures > 0)
+            throw new InvalidOperationException($"Der Wiederanstoß von {suppressedFailures} unterdrückten Projekten nach dem Pluginwechsel ist fehlgeschlagen; der durable pending-Stand bleibt erhalten und wird über den Recovery-Requeue erneut angestoßen.");
     }
 
     /// <summary>Der normale Ingest-Wiederanstoß eines einzelnen Projekts ohne Unterdrückungslogik:
     /// wie bei einer frischen Ereignis-Benachrichtigung wird — sofern kein kontrollierter
     /// Abschluss läuft — genau ein Host sichergestellt und geweckt. Der Pfad ist idempotent,
     /// weil die Zustellung dedupliziert und bereits zugestellte Batches nicht erneut öffnet.</summary>
-    private async Task ResumeProjectIngestAsync(Guid projectId, CancellationToken ct)
+    private async Task ResumeProjectIngestAsync(Guid projectId, CancellationToken ct, bool bypassPluginSwitch = false)
     {
+        if (ResumeProjectFailureHook is { } projectFailureHook)
+            await projectFailureHook(projectId, ct).ConfigureAwait(false);
         if (!await IsEnabledAsync(ct).ConfigureAwait(false))
             return;
 
@@ -511,7 +684,9 @@ public sealed class ProjectOrchestrationSessionManager : IAsyncDisposable, IDisp
                 return;
         }
 
-        var host = EnsureHost(projectId);
+        var host = EnsureHost(projectId, allowDuringPluginSwitch: bypassPluginSwitch);
+        if (host is null)
+            return;
         host.NotifyEventsAvailable();
     }
 
@@ -523,8 +698,11 @@ public sealed class ProjectOrchestrationSessionManager : IAsyncDisposable, IDisp
     /// Neustartfenster eingegangenes Ereignis eines Projekts ohne Host wird spätestens hier
     /// wieder angestoßen — ohne App-Neustart und ohne neues Ereignis.</summary>
     /// <returns>Die Anzahl re-notifizierter Projekte.</returns>
-    public async Task<int> RunPendingWorkRescanAsync(CancellationToken ct = default)
+    public async Task<int> RunPendingWorkRescanAsync(CancellationToken ct = default, IReadOnlySet<Guid>? excludedProjectIds = null, bool bypassPluginSwitch = false)
     {
+        var invocation = Interlocked.Increment(ref _pendingWorkRescanInvocationCount);
+        if (PendingWorkRescanFailureHook is { } failureHook)
+            await failureHook(invocation, ct).ConfigureAwait(false);
         if (!await IsEnabledAsync(ct).ConfigureAwait(false))
             return 0;
 
@@ -548,22 +726,32 @@ public sealed class ProjectOrchestrationSessionManager : IAsyncDisposable, IDisp
             projectIds = withEvents.Union(withUserPrompts).Distinct().ToList();
         }
 
+        if (excludedProjectIds is not null && excludedProjectIds.Count > 0)
+            projectIds = projectIds.Where(x => !excludedProjectIds.Contains(x)).ToList();
+
         var resumed = 0;
+        var failed = 0;
         foreach (var projectId in projectIds)
         {
             try
             {
-                await ResumeProjectIngestAsync(projectId, ct).ConfigureAwait(false);
+                await ResumeProjectIngestAsync(projectId, ct, bypassPluginSwitch).ConfigureAwait(false);
                 resumed++;
             }
             catch (Exception ex)
             {
+                // Jedes Projekt wird best-effort versucht; ein Einzelprojekt-Fehler wird aber
+                // niemals still verschluckt, sondern nach dem vollständigen Durchlauf aggregiert
+                // als Misserfolg signalisiert, damit der begrenzte Recovery-Requeue erneut läuft.
+                failed++;
                 _logger.LogError(ex, "Der pending-Rescan-Wiederanstoß für Projekt {ProjektId} ist fehlgeschlagen; der durable Stand bleibt erhalten.", projectId);
             }
         }
 
         if (projectIds.Count > 0)
             _logger.LogInformation("Der idempotente pending-Rescan hat {Anzahl} Projekte mit durablem pending Stand erneut angestoßen.", resumed);
+        if (failed > 0)
+            throw new InvalidOperationException($"Der pending-Rescan-Wiederanstoß ist für {failed} von {projectIds.Count} Projekten fehlgeschlagen; der durable pending-Stand bleibt erhalten und wird über den Recovery-Requeue erneut angestoßen.");
         return resumed;
     }
 
@@ -588,7 +776,7 @@ public sealed class ProjectOrchestrationSessionManager : IAsyncDisposable, IDisp
     /// Nachfrist. Der Rückgabewert ist der geheimnisfreie Beendigungsausgang für die
     /// Abschlussliste: <c>controlled</c>, <c>timeout-kill</c>, <c>timeout-unresolved</c> oder
     /// <c>error:&lt;Typ&gt;</c>.</summary>
-    private async Task<string> TerminateHostForPluginSwitchAsync(Guid projectId, HostEntry entry, CancellationToken ct)
+    private async Task<string> TerminateHostForPluginSwitchAsync(Guid projectId, ProjectOrchestrationHostEntry entry, CancellationToken ct)
     {
         var host = entry.Host;
         try
@@ -598,29 +786,76 @@ public sealed class ProjectOrchestrationSessionManager : IAsyncDisposable, IDisp
             if (controlled == termination)
             {
                 await termination.ConfigureAwait(false);
-                return "controlled";
+                return host.PluginSwitchTeardownEvidence?.IsReliable == true
+                    ? "controlled"
+                    : "error:unverified-teardown";
             }
 
             // Erzwungene Beendigung nach dem hostbezogenen Budget: Prozessbaumende über die
             // Entsorgung (Tokenwiderruf inklusive) und kurze Nachfrist auf das Schleifenende.
-            try { await host.DisposeAsync().ConfigureAwait(false); }
-            catch (Exception) { }
+            // Auch dieser Ausgang gilt nur mit nachgewiesenem Prozessbaumende und Tokenwiderruf.
+            // Die Entsorgung selbst ist hart begrenzt: Ein hängender Teardown (z. B. blockierte
+            // Datenbankarbeit im Tokenwiderruf) darf das Gesamtbudget niemals unbegrenzt offen
+            // halten — bei Überschreitung gilt der Host als nicht aufgelöst und wird quarantäniert.
+            await DisposeHostBoundedAsync(host, ForcedDisposeBudget).ConfigureAwait(false);
             var grace = await Task.WhenAny(entry.RunTask, Task.Delay(TimeSpan.FromSeconds(5), ct)).ConfigureAwait(false);
-            return grace == entry.RunTask ? "timeout-kill" : "timeout-unresolved";
+            return grace == entry.RunTask && host.PluginSwitchTeardownEvidence?.IsReliable == true
+                ? "timeout-kill"
+                : "timeout-unresolved";
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
             // Gesamtbudget oder Aufruferabbruch: Die kontrollierte Wartezeit ist erschöpft; die
             // erzwungene Beendigung wird noch versucht, der Host gilt aber als nicht nachweisbar
-            // kontrolliert beendet.
-            try { await host.DisposeAsync().ConfigureAwait(false); }
-            catch (Exception) { }
+            // kontrolliert beendet. Auch dieser Restpfad ist hart begrenzt, damit die
+            // Beendigungsaufgabe selbst garantiert endet.
+            await DisposeHostBoundedAsync(host, ForcedDisposeBudget).ConfigureAwait(false);
             return "timeout-unresolved";
         }
         catch (Exception ex)
         {
             return "error:" + ex.GetType().Name;
         }
+    }
+
+    /// <summary>Harte Obergrenze der erzwungenen Host-Entsorgung im Pluginwechsel. Die internen
+    /// Teardown-Teilstrecken des Hosts besitzen eigene engere Timeouts; diese Kappe ist die
+    /// defense-in-depth-Grenze des Gesamtaufrufs, damit kein hängender Einzelteardown das
+    /// Pluginwechsel-Gesamtbudget unbegrenzt offen halten kann.</summary>
+    private static readonly TimeSpan ForcedDisposeBudget = TimeSpan.FromSeconds(15);
+
+    /// <summary>Entsorgt einen Host hart begrenzt: Kehrt die Entsorgung nicht innerhalb des
+    /// Budgets zurück, wird sie im Hintergrund weiterlaufen gelassen, aber zuverlässig beobachtet
+    /// (kein unobserved exception) — der Aufrufer behandelt den Host dann als nicht nachweisbar
+    /// beendet, was den Quarantäne- und Rollback-Pfad auslöst, statt unbegrenzt zu hängen.</summary>
+    private static async Task DisposeHostBoundedAsync(ProjectOrchestrationSessionHost host, TimeSpan budget)
+    {
+        Task disposeTask;
+        try
+        {
+            disposeTask = host.DisposeAsync().AsTask();
+        }
+        catch (Exception)
+        {
+            return;
+        }
+
+        var completed = await Task.WhenAny(disposeTask, Task.Delay(budget)).ConfigureAwait(false);
+        if (completed == disposeTask)
+        {
+            try { await disposeTask.ConfigureAwait(false); }
+            catch (Exception) { }
+            return;
+        }
+
+        // Der überzogene Hintergrundteardown wird zuverlässig beobachtet, damit weder ein
+        // unobserved exception entsteht noch der begrenzte Pfad auf ihn wartet.
+        _ = disposeTask.ContinueWith(
+            static (faulted, _) => { _ = faulted.Exception; },
+            null,
+            CancellationToken.None,
+            TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
+            TaskScheduler.Default);
     }
 
     /// <summary>Stellt nach einem Anwendungsneustart die zuvor aktiven Sessions wieder her:
@@ -674,6 +909,11 @@ public sealed class ProjectOrchestrationSessionManager : IAsyncDisposable, IDisp
         foreach (var projectId in projectIds)
         {
             var host = EnsureHost(projectId);
+            if (host is null)
+            {
+                _logger.LogInformation("Die Wiederherstellung der Orchestrierungs-Session für Projekt {ProjektId} wird während eines Pluginwechsels verschoben; es entsteht kein Host außerhalb der Übergangskontrolle.", projectId);
+                continue;
+            }
             if (completingProjectIds.Contains(projectId))
                 host.BeginControlledCompletion();
             else
@@ -690,38 +930,46 @@ public sealed class ProjectOrchestrationSessionManager : IAsyncDisposable, IDisp
         // spätestens beim nächsten Anwendungsstart angestoßen.
         if (smartEnabled)
         {
-            await RunPendingWorkRescanAsync(ct).ConfigureAwait(false);
+            try
+            {
+                await RunPendingWorkRescanAsync(ct).ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                // Einzelprojekt-Fehler des Neustart-Rescans dürfen die Wiederherstellung der
+                // übrigen Sessions nicht blockieren; der durable Stand bleibt erhalten und wird
+                // über denselben begrenzten Recovery-Requeue wie nach dem Pluginwechsel erneut
+                // angestoßen statt bis zum nächsten externen Ereignis liegen zu bleiben.
+                _logger.LogError(ex, "Der pending-Rescan nach dem Anwendungsneustart ist für einzelne Projekte fehlgeschlagen; der Wiederanstoß wird kontrolliert erneut geplant.");
+                _recoverySupervisor.SchedulePendingWorkRecoveryRequeue("Anwendungsneustart");
+            }
         }
     }
 
-    private ProjectOrchestrationSessionHost EnsureHost(Guid projectId)
+    /// <summary>Erzeugt den projektbezogenen Host für die flüchtige Registry. Die Registry selbst
+    /// serialisiert Erzeugung und Lebenszyklus; diese Fabrik kapselt lediglich die Abhängigkeiten
+    /// und den projektbezogenen Sessionroot.</summary>
+    private ProjectOrchestrationSessionHost CreateHost(Guid projectId)
     {
-        lock (_sync)
-        {
-            ObjectDisposedException.ThrowIf(_disposed, this);
-            if (_hosts.TryGetValue(projectId, out var existing) && !existing.RunTask.IsCompleted)
-            {
-                return existing.Host;
-            }
+        var sessionRoot = Path.Combine(_sessionRootBase, projectId.ToString("N"));
+        return new ProjectOrchestrationSessionHost(
+            projectId,
+            _scopeFactory,
+            _backendFactory,
+            _mcpServer,
+            sessionRoot,
+            _loggerFactory.CreateLogger<ProjectOrchestrationSessionHost>(),
+            _hostIdleWaitInterval,
+            _sessionDisposeTimeout,
+            _tokenRevocationTimeout);
+    }
 
-            // Genau ein Host je Projekt: Der Serialisierungspunkt ist diese Sperre; ein
-            // verwaister Eintrag (abgeschlossene Schleife) wird ersetzt statt verdoppelt.
-            existing?.Host.DisposeAsync().AsTask().GetAwaiter().GetResult();
-            _run ??= new CancellationTokenSource();
-            var sessionRoot = Path.Combine(_sessionRootBase, projectId.ToString("N"));
-            var host = new ProjectOrchestrationSessionHost(
-                projectId,
-                _scopeFactory,
-                _backendFactory,
-                _mcpServer,
-                sessionRoot,
-                _loggerFactory.CreateLogger<ProjectOrchestrationSessionHost>(),
-                _hostIdleWaitInterval);
-            var runTask = Task.Run(() => host.RunAsync(_run.Token));
-            _hosts[projectId] = new HostEntry(host, runTask);
-            _logger.LogInformation("Orchestrierungs-Host für Projekt {ProjektId} gestartet.", projectId);
-            return host;
-        }
+    /// <summary>Dünner fachlicher Übergabepunkt an die Host-Registry. Der verwendete Sperr-
+    /// und Quarantänemechanismus bleibt ausschließlich dort bzw. im Pluginwechsel-Koordinator.</summary>
+    private ProjectOrchestrationSessionHost? EnsureHost(Guid projectId, bool allowDuringPluginSwitch = false)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        return _hostRegistry.EnsureHost(projectId, allowDuringPluginSwitch);
     }
 
     /// <summary>Synchrone Entsorgung für DI-Container, die nur <see cref="IDisposable"/> unterstützen:
@@ -738,7 +986,22 @@ public sealed class ProjectOrchestrationSessionManager : IAsyncDisposable, IDisp
         }
     }
 
-    /// <summary>Beendet alle Hosts kontrolliert (Token-Widerruf, Prozessende).</summary>
+    /// <summary>Harte Obergrenze der Einzel-Host-Entsorgung beim Anwendungsshutdown. Wie im
+    /// Pluginwechsel darf ein hängender Host-Teardown (z. B. eine Cancellation nicht kooperativ
+    /// beachtende Datenbankoperation im Tokenwiderruf) den Shutdown niemals unbegrenzt offen halten.</summary>
+    private static readonly TimeSpan ShutdownPerHostDisposeBudget = TimeSpan.FromSeconds(15);
+
+    /// <summary>Hartes Gesamtbudget der gesamten Manager-Entsorgung beim Anwendungsshutdown.
+    /// Die Hosts werden parallel entsorgt; dennoch darf die Gesamtdauer nicht von der
+    /// Projektanzahl oder einem einzelnen blockierten Pfad abhängen — nach Ablauf kehrt die
+    /// Entsorgung verbindlich zurück, überzogene Restarbeiten werden zuverlässig beobachtet.</summary>
+    private static readonly TimeSpan ShutdownTotalDisposeBudget = TimeSpan.FromSeconds(30);
+
+    /// <summary>Beendet alle Hosts kontrolliert (Token-Widerruf, Prozessende). Die Entsorgung ist
+    /// global begrenzt: Die Hosts werden parallel statt sequenziell abgearbeitet, jede Einzel-
+    /// Entsorgung ist zusätzlich hart per Zeitkappe begrenzt und das Warten auf den Gesamtabschluss
+    /// besitzt ein eigenes hartes Budget — der Anwendungsshutdown hängt damit niemals unbegrenzt
+    /// an einer einzelnen blockierten Host- oder Datenbankoperation.</summary>
     public async ValueTask DisposeAsync()
     {
         if (_disposed)
@@ -747,32 +1010,57 @@ public sealed class ProjectOrchestrationSessionManager : IAsyncDisposable, IDisp
         }
 
         _disposed = true;
-        List<HostEntry> entries;
-        lock (_sync)
+        try { _lifetimeCancellation.Cancel(); }
+        catch (Exception) { }
+        List<ProjectOrchestrationHostEntry> entries;
+        lock (Sync)
         {
-            entries = _hosts.Values.ToList();
-            _hosts.Clear();
+            entries = _hostRegistry.DrainAll();
+            entries.AddRange(_pluginSwitch.DrainQuarantinedEntries());
         }
 
-        try { _run?.Cancel(); }
-        catch (Exception) { }
+        _hostRegistry.CancelRun();
 
-        foreach (var entry in entries)
+        var disposals = entries
+            .Select(entry => DisposeHostAtShutdownAsync(entry))
+            .ToArray();
+        try
         {
-            try
-            {
-                await entry.RunTask.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
-            }
-            catch (Exception)
-            {
-                // Der kontrollierte Abbruch ist best effort; das Token wird in jedem Fall widerrufen.
-            }
-
-            try { await entry.Host.DisposeAsync().ConfigureAwait(false); }
-            catch (Exception) { }
+            // Defense-in-depth: Das Warten auf alle parallel laufenden Host-Entsorgungen ist selbst
+            // hart begrenzt. Überzogene Restarbeiten laufen im Hintergrund zu Ende und werden
+            // zuverlässig beobachtet (kein unobserved exception) — der Shutdown kehrt dennoch
+            // verbindlich innerhalb des Gesamtbudgets zurück.
+            var whenAll = Task.WhenAll(disposals);
+            var completed = await Task.WhenAny(whenAll, Task.Delay(_shutdownTotalDisposeBudget)).ConfigureAwait(false);
+            if (completed == whenAll)
+                await whenAll.ConfigureAwait(false);
+        }
+        catch (Exception)
+        {
+            // Beim Shutdown ist die Entsorgung best effort; Einzelfehler sind bereits je Host
+            // abgefangen — dieser Catch ist lediglich die letzte Absicherung des Gesamtpfads.
         }
 
-        try { _run?.Dispose(); }
+        _hostRegistry.DisposeRun();
+        try { _lifetimeCancellation.Dispose(); }
         catch (Exception) { }
+    }
+
+    /// <summary>Entsorgt einen einzelnen Host beim Anwendungsshutdown hart begrenzt: zunächst
+    /// kurze Nachfrist auf das Schleifenende, danach die Host-Entsorgung unter einer eigenen
+    /// harten Zeitkappe. Kehrt die Entsorgung nicht rechtzeitig zurück, läuft sie beobachtet im
+    /// Hintergrund weiter, statt den Shutdown zu blockieren.</summary>
+    private async Task DisposeHostAtShutdownAsync(ProjectOrchestrationHostEntry entry)
+    {
+        try
+        {
+            await entry.RunTask.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+        }
+        catch (Exception)
+        {
+            // Der kontrollierte Abbruch ist best effort; das Token wird in jedem Fall widerrufen.
+        }
+
+        await DisposeHostBoundedAsync(entry.Host, _shutdownPerHostDisposeBudget).ConfigureAwait(false);
     }
 }

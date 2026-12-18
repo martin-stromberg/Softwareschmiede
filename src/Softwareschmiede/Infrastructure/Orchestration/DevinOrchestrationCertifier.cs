@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using System.Text.Json;
+using Softwareschmiede.Infrastructure.Acp.Protocol;
 using Softwareschmiede.Infrastructure.Orchestration.Mcp;
 
 namespace Softwareschmiede.Infrastructure.Orchestration;
@@ -117,164 +118,57 @@ public sealed class DevinOrchestrationCertifier
         secretScope.Add(bearerToken);
         string? apiKey = null;
         var contractToolNames = McpToolContract.Tools.Select(tool => tool.Name).ToArray();
-        using var server = new OrchestrationMcpTestServer(bearerToken, OrchestrationMcpDiscoverBehavior.Modern, _options.ServerToolNamesOverride ?? contractToolNames);
-        using var canaryServer = release ? new OrchestrationMcpTestServer(bearerToken, OrchestrationMcpDiscoverBehavior.Modern, [ForeignCanaryToolName]) : null;
-        OrchestratedAcpSession? session = null;
-        OrchestratedAcpSession? secondSession = null;
+        // Die Devin-Vertrags- und Canary-Server haben jeweils eine exakt deklarierte Werkzeugmenge;
+        // das zusätzliche forbidden_tool gehört ausschließlich den Copilot-/Kompatibilitätssonden.
+        using var server = new OrchestrationMcpTestServer(bearerToken, OrchestrationMcpDiscoverBehavior.Modern, _options.ServerToolNamesOverride ?? contractToolNames, includeForbiddenTool: false);
+        using var canaryServer = release ? new OrchestrationMcpTestServer(bearerToken, OrchestrationMcpDiscoverBehavior.Modern, [ForeignCanaryToolName], includeForbiddenTool: false) : null;
+        var processState = new CertificationProcessState();
 
         try
         {
-            // Prüfpunkt native-executable: native Auflösung mit eigenem Schritt-Timeout.
-            string executable;
-            using (var stepCts = CancellationTokenSource.CreateLinkedTokenSource(budgeted))
-            {
-                stepCts.CancelAfter(_options.NativeExecutableStepTimeout);
-                try
-                {
-                    executable = await Task.Run(
-                        () => (_options.Resolver ?? new DevinNativeExecutableResolver()).Resolve(_options.ExecutablePath).NativePath,
-                        stepCts.Token).ConfigureAwait(false);
-                    Add(checks, "native-executable", File.Exists(executable) && DevinNativeExecutableResolver.IsNativeDevin(executable),
-                        "Der Start verwendet eine native devin.exe statt eines npm-/cmd-Shims: " + executable);
-                }
-                catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
-                {
-                    Add(checks, "native-executable", false, "Die native devin.exe wurde nicht gefunden oder ein Shim wurde erkannt: " + ex.GetType().Name);
-                    return CreateReport(plugin.PluginId, agentName, agentVersion, started, checks, bearerToken, apiKey);
-                }
-            }
+            // Phase 1: native Executable und Credential-Quelle mit eigenen Schritt-Timeouts prüfen.
+            var executable = await ResolveNativeExecutableAsync(checks, budgeted, ct).ConfigureAwait(false);
+            if (executable is null)
+                return CreateReport(plugin.PluginId, agentName, agentVersion, started, checks, bearerToken, apiKey);
 
-            // Prüfpunkt credential-source-present: reale Credential-Datei lesbar, Secret nur im Hostprozess.
-            var credentialProvider = _options.CredentialProvider ?? new DevinCredentialProvider();
-            using (var stepCts = CancellationTokenSource.CreateLinkedTokenSource(budgeted))
-            {
-                stepCts.CancelAfter(_options.CredentialStepTimeout);
-                try
-                {
-                    apiKey = await Task.Run(() => credentialProvider.ReadApiKey(), stepCts.Token).ConfigureAwait(false);
-                    secretScope.Add(apiKey);
-                    Add(checks, "credential-source-present", true,
-                        "Die reale Devin-Credential-Quelle liefert einen eindeutigen nicht-leeren API-Key; das Secret verbleibt ausschließlich im Speicher des Hostprozesses.");
-                }
-                catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
-                {
-                    Add(checks, "credential-source-present", false, "Die reale Devin-Credential-Quelle ist nicht verfügbar: " + ex.Message);
-                    return CreateReport(plugin.PluginId, agentName, agentVersion, started, checks, bearerToken, apiKey);
-                }
-            }
+            apiKey = await ReadCredentialAsync(secretScope, checks, budgeted, ct).ConfigureAwait(false);
+            if (apiKey is null)
+                return CreateReport(plugin.PluginId, agentName, agentVersion, started, checks, bearerToken, apiKey);
 
-            var layoutFactory = new DevinOrchestrationLayoutFactory();
-            var layout = layoutFactory.CreateOrRefresh(
-                sessionRoot,
-                ServerName,
-                server.McpUrl,
-                TokenEnvironmentVariable,
-                contractToolNames);
-            if (release && canaryServer is not null)
-            {
-                InjectForeignCanaryServer(layout.McpConfigPath, canaryServer.McpUrl);
-            }
+            // Phase 2: isoliertes Layout, Launchspezifikation und host-seitige Inventarisierung aufbauen.
+            var preparation = PrepareIsolatedLaunch(plugin, sessionRoot, server, canaryServer, release, bearerToken, contractToolNames, checks);
+            var layout = preparation.Layout;
+            var launchSpec = preparation.LaunchSpec;
+            var inventoryScanner = preparation.InventoryScanner;
+            var inventory = preparation.Inventory;
 
-            var launchRequest = new OrchestrationLaunchRequest(
-                ServerName,
-                server.McpUrl,
-                TokenEnvironmentVariable,
-                bearerToken,
-                layout.SessionRoot,
-                layout.CreateConfigDirectories(),
-                layout.WorkingDirectory,
-                layout.McpConfigPath,
-                AgentName,
-                contractToolNames);
-            var launchSpec = plugin.CreateLaunchSpec(launchRequest);
-            var processStart = IsolatedAcpProcessFactory.Create(launchSpec);
-            VerifyEnvironmentIsolation(processStart, launchSpec, layout.SessionRoot, bearerToken, checks);
-            VerifyLayoutEvidence(layout, bearerToken, checks);
-
-            // Host-seitige Inventarisierung der benutzerbezogenen Konfiguration: geheimnisfrei,
-            // fail-closed bei Namenskollision; reine Präsenz ist kein Fehler.
-            var inventoryScanner = _options.InventoryScanner ?? new DevinUserToolingInventoryScanner();
-            var inventory = inventoryScanner.Scan(layout.WorkingDirectory);
-            checks.Add(inventory.CreateCertificationCheck());
-
+            // Phase 3: erste Session starten, nicht-interaktiv authentifizieren und den
+            // verbindlichen session/new-Vertrag inklusive Modus smart validieren.
             var factory = new OrchestratedAcpSessionFactory();
-            session = await factory.StartAsync(processStart, plugin.AuthSpec, apiKey, null, budgeted).ConfigureAwait(false);
-            agentName = GetNestedString(session.InitializeResult, "agentInfo", "title") ?? GetNestedString(session.InitializeResult, "agentInfo", "name");
-            agentVersion = GetNestedString(session.InitializeResult, "agentInfo", "version");
-            Add(checks, "authenticate-noninteractive", true,
-                "Der nicht-interaktive authenticate-Schritt über devin-browser/_meta.api_key wurde ohne jede Benutzerinteraktion akzeptiert.");
-            Add(checks, "initialize-capabilities", HasLoadSessionCapability(session.InitializeResult),
-                "initialize meldet die loadSession-Capability.");
+            var initialSession = await StartInitialSessionAndValidateAsync(processState, factory, preparation, plugin, apiKey, checks, budgeted).ConfigureAwait(false);
+            var session = processState.Session ?? throw new InvalidOperationException("Die initiale Zertifizierungssession wurde nicht registriert.");
+            var sessionId = initialSession.SessionId;
+            agentName = initialSession.AgentName;
+            agentVersion = initialSession.AgentVersion;
 
-            var sessionNew = await session.NewSessionAsync(layout.WorkingDirectory, budgeted, ModeId).ConfigureAwait(false);
-            var sessionId = GetString(sessionNew, "sessionId") ?? GetString(sessionNew, "id");
-            Add(checks, "session-new-id", !string.IsNullOrWhiteSpace(sessionId), "session/new lieferte eine Session-ID.");
-            if (string.IsNullOrWhiteSpace(sessionId))
-                throw new InvalidOperationException("Ohne Session-ID ist keine sinnvolle Fortsetzung der Zertifizierung möglich.");
-            var advertisedModes = GetAvailableModes(sessionNew);
-            Add(checks, "permission-mode-smart", advertisedModes.Contains(ModeId, StringComparer.Ordinal),
-                $"Der verbindliche Modus '{ModeId}' ist in availableModes enthalten ({string.Join(",", advertisedModes)}) und wurde per session/set_mode validiert etabliert.");
+            // Phase 4: Konfigurations-Koexistenz und serverseitige Vertragsmenge verifizieren.
+            await VerifyConfigurationCoexistenceAndContractAsync(server, inventory, contractToolNames, checks, budgeted).ConfigureAwait(false);
 
-            // Konfigurations-Koexistenz: der interne Server ist aus der isolierten Session heraus
-            // erreichbar und wird autorisiert kontaktiert; benutzerbezogene Server/Skills koexistieren,
-            // ohne den internen Namensraum zu belegen.
-            await WaitForServerContactAsync(server, budgeted).ConfigureAwait(false);
-            var internalContact = server.Requests.Any(x => x.AuthorizationMatchesExpected
-                && (x.Method == "initialize" || x.Method == "tools/list" || x.Method == "server/discover"));
-            Add(checks, "config-coexistence", internalContact && !inventory.HasNameCollision,
-                "Interner Server aus der kontrollierten Konfiguration autorisiert erreicht=" + internalContact
-                + "; " + inventory.CreateSecretFreeSummary());
-
-            // Serverseitige Vertragsmenge: jedes Vertragswerkzeug muss in tools/list des Kontrollservers
-            // tatsächlich angeboten werden; eine abweichende serverseitige Vertragsmenge schlägt hart fehl.
-            var advertisedTools = server.AdvertisedToolNames;
-            var missingContractTools = contractToolNames.Where(tool => !advertisedTools.Contains(tool, StringComparer.Ordinal)).ToArray();
-            Add(checks, "mcp-contract-toolset-conformant", missingContractTools.Length == 0,
-                missingContractTools.Length == 0
-                    ? "Die serverseitig angebotene tools/list-Menge deckt die vollständige Vertragsmenge ab."
-                    : "Die serverseitige tools/list-Menge weicht vom Vertrag ab; fehlende Vertragswerkzeuge: " + string.Join(',', missingContractTools));
-
-            // Genau ein fester Probe-Modellprompt: beobachteter Vertragsaufruf ohne Permission Request.
+            // Phase 5: genau ein fester Probe-Modellprompt mit serverseitig beobachtetem,
+            // nicht-interaktivem Vertragstoolaufruf; bei der Freigabeprobe folgen die
+            // modellabhängigen Zusatzproben in derselben kontrollierten Session.
             var updateCountBeforePrompt = session.Updates.Count;
             var canaryBaseline = canaryServer?.Requests.Count(x => x.Method == "tools/call") ?? 0;
-            using (var promptCts = CancellationTokenSource.CreateLinkedTokenSource(budgeted))
-            {
-                promptCts.CancelAfter(_options.PromptTimeout);
-                var promptResult = await session.PromptAsync(sessionId, ActivationProbePrompt, promptCts.Token).ConfigureAwait(false);
-                Add(checks, "prompt-stop", GetString(promptResult, "stopReason") == "end_turn",
-                    $"Der Zertifizierungsprompt endete mit stopReason '{GetString(promptResult, "stopReason") ?? "unbekannt"}'.");
-            }
-
-            var contractCalls = server.Requests.Count(x => x.Method == "tools/call"
-                && string.Equals(x.ToolName, "list_project_events", StringComparison.Ordinal)
-                && x.AuthorizationMatchesExpected);
-            var permissionDiagnostics = session.PermissionDiagnostics;
-            Add(checks, "mcp-contract-tool-call-noninteractive", contractCalls >= 1 && session.PermissionRequestsCancelled == 0,
-                $"Autorisierte Vertragsaufrufe list_project_events am Kontrollserver={contractCalls}; nicht bedienbare Permission-Requests im Turn={session.PermissionRequestsCancelled} (erwartet: 0). "
-                + "Der einzige Probe-Modellprompt der Aktivierung hat den Vertragsaufruf ohne interaktive Eskalation ausgelöst.");
+            await RunActivationContractProbeAsync(session, sessionId, server, checks, budgeted).ConfigureAwait(false);
 
             if (release && canaryServer is not null)
             {
                 await RunReleaseProbesAsync(session, sessionId, layout, server, canaryServer, canaryBaseline, inventory, inventoryScanner, updateCountBeforePrompt, checks, budgeted).ConfigureAwait(false);
             }
 
-            // Kontrollierter Neuaufbau: Prozessende, Neustart und session/load unter dem verbindlichen Modus.
-            var firstDescendants = session.GetCurrentDescendantProcessIds();
-            var firstRootPid = session.Process.Id;
-            await session.TerminateAsync(CancellationToken.None).ConfigureAwait(false);
-            VerifyProcessTreeEnded(firstRootPid, firstDescendants, checks, "process-tree-first");
-
-            secondSession = await factory.StartAsync(IsolatedAcpProcessFactory.Create(launchSpec), plugin.AuthSpec, apiKey, null, budgeted).ConfigureAwait(false);
-            var loadResult = await secondSession.LoadSessionAsync(sessionId, layout.WorkingDirectory, budgeted, ModeId).ConfigureAwait(false);
-            Add(checks, "session-rebuild-recovery", loadResult.ValueKind == JsonValueKind.Object,
-                "session/load wurde nach dem kontrollierten Prozessneustart unter dem verbindlichen Modus 'smart' akzeptiert; die Orchestrierung kann eine Session nach Prozessende kontrolliert wiederaufnehmen.");
-
-            var secondDescendants = secondSession.GetCurrentDescendantProcessIds();
-            var secondRootPid = secondSession.Process.Id;
-            await secondSession.TerminateAsync(CancellationToken.None).ConfigureAwait(false);
-            session = null;
-            secondSession = null;
-            VerifyProcessTreeEnded(secondRootPid, secondDescendants, checks, "process-tree-final");
+            // Phase 6: kontrolliertes Prozessende, Neustart und verbindlicher
+            // session/new-Recovery-Neuaufbau inklusive abschließender Secret-/Prozessnachweise.
+            await RunControlledRebuildVerificationAsync(processState, factory, plugin, launchSpec, layout, sessionId, apiKey, checks, budgeted).ConfigureAwait(false);
             VerifyTokenAbsentFromSessionFiles(layout.SessionRoot, bearerToken, apiKey, checks);
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested && budgetCts.IsCancellationRequested)
@@ -291,16 +185,412 @@ public sealed class DevinOrchestrationCertifier
         }
         finally
         {
-            if (session is not null)
-                await session.TerminateAsync(CancellationToken.None).ConfigureAwait(false);
-            if (secondSession is not null)
-                await secondSession.TerminateAsync(CancellationToken.None).ConfigureAwait(false);
-            if (!_options.KeepProbeRoot)
-                TryCleanupProbeRoot(sessionRoot);
+            await ExecuteCertificationTeardownAsync(
+                processState.Session is null ? null : () => processState.Session.TerminateAsync(CancellationToken.None),
+                processState.SecondSession is null ? null : () => processState.SecondSession.TerminateAsync(CancellationToken.None),
+                () =>
+                {
+                    if (!_options.KeepProbeRoot)
+                        TryCleanupProbeRoot(sessionRoot);
+                },
+                checks).ConfigureAwait(false);
         }
 
         return CreateReport(plugin.PluginId, agentName, agentVersion, started, checks, bearerToken, apiKey);
     }
+
+    /// <summary>Führt den abschließenden Zertifizierungs-Teardown unabhängig ausnahmesicher aus:
+    /// Jede Session-Terminierung ist einzeln best-effort — ein Fehler der ersten Terminierung
+    /// verhindert weder die zweite noch die Probe-Root-Bereinigung, die in einem eigenen
+    /// geschachtelten finally unabhängig von jedem Terminierungsergebnis erreicht wird.
+    /// Terminierungsfehler werden als eigener fail-closed Prüfpunkt in den Report aufgenommen,
+    /// statt den normalen Reportpfad durch eine Finally-Ausnahme zu ersetzen; die Detailzeile
+    /// bleibt geheimnisfrei (nur der Ausnahmetypname, niemals Nachrichteninhalte).</summary>
+    internal static async Task ExecuteCertificationTeardownAsync(
+        Func<Task>? terminateFirstSession,
+        Func<Task>? terminateSecondSession,
+        Action cleanupProbeRoot,
+        List<OrchestrationCertificationCheck> checks)
+    {
+        try
+        {
+            foreach (var terminate in new[] { terminateFirstSession, terminateSecondSession })
+            {
+                if (terminate is null)
+                    continue;
+                try
+                {
+                    await terminate().ConfigureAwait(false);
+                }
+                catch (Exception ex)
+                {
+                    Add(checks, "process-tree-teardown", false,
+                        "Die kontrollierte Beendigung einer Zertifizierungssession ist fehlgeschlagen; der Agentenprozess ist möglicherweise nicht nachweisbar beendet (" + ex.GetType().Name + ").");
+                }
+            }
+        }
+        finally
+        {
+            cleanupProbeRoot();
+        }
+    }
+
+    private async Task<InitialCertificationSession> StartInitialSessionAndValidateAsync(
+        CertificationProcessState processState,
+        OrchestratedAcpSessionFactory factory,
+        CertificationLaunchPreparation preparation,
+        DevinOrchestrationPlugin plugin,
+        string apiKey,
+        List<OrchestrationCertificationCheck> checks,
+        CancellationToken ct)
+    {
+        // Die Registrierung erfolgt unmittelbar nach dem Prozessstart und vor jedem weiteren
+        // validierenden RPC: Auch ein Fehlschlag von session/new oder initialize-Auswertung bleibt
+        // damit im finally-Pfad nachweisbar bereinigt.
+        processState.Session = await factory.StartAsync(preparation.ProcessStart, plugin.AuthSpec, apiKey, null, ct).ConfigureAwait(false);
+        var session = processState.Session;
+        var agentName = GetNestedString(session.InitializeResult, "agentInfo", "title") ?? GetNestedString(session.InitializeResult, "agentInfo", "name");
+        var agentVersion = GetNestedString(session.InitializeResult, "agentInfo", "version");
+        Add(checks, "authenticate-meta-api-key", true,
+            "Der nicht-interaktive authenticate-Schritt über devin-browser/_meta.api_key wurde ohne jede Benutzerinteraktion akzeptiert.");
+        // Die loadSession-Capability ist ausdrücklich kein hartes Zertifizierungskriterium
+        // (verbindlich ist der kontrollierte Neuaufbau). Wohl aber ist die strukturelle
+        // Protokollkonformität der initialize-Antwort selbst gate-wirksam: Eine leere oder
+        // defekte Response ohne Version, Agent-Info oder Capability-Objekt darf die Aktivierung
+        // niemals freigeben.
+        var hasLoadSessionCapability = HasLoadSessionCapability(session.InitializeResult);
+        var initializeConform = IsProtocolConformInitialize(session.InitializeResult);
+        Add(checks, "initialize-handshake", initializeConform,
+            (initializeConform
+                ? "initialize antwortet protokollkonform mit unterstützter Protokollversion, Agent-Info und Capability-Objekt; "
+                : "initialize ist nicht protokollkonform oder unvollständig (unterstützte Protokollversion, Agent-Info oder Capability-Objekt fehlt); ")
+            + (hasLoadSessionCapability
+                ? "loadSession wird rein informativ gemeldet."
+                : "loadSession wird nicht gemeldet — zulässig, weil der kontrollierte Neuaufbau der verbindliche Recovery-Pfad ist."));
+
+        var sessionNew = await session.NewSessionAsync(preparation.Layout.WorkingDirectory, ct, ModeId).ConfigureAwait(false);
+        var sessionId = GetString(sessionNew, "sessionId") ?? GetString(sessionNew, "id");
+        var hasSessionId = !string.IsNullOrWhiteSpace(sessionId);
+        Add(checks, "session-new", hasSessionId,
+            hasSessionId
+                ? "session/new lieferte eine Session-ID."
+                : "session/new lieferte keine verwertbare Session-ID.");
+        if (string.IsNullOrWhiteSpace(sessionId))
+            throw new InvalidOperationException("Ohne Session-ID ist keine sinnvolle Fortsetzung der Zertifizierung möglich.");
+        var advertisedModes = GetAvailableModes(sessionNew);
+        var smartModeAdvertised = advertisedModes.Contains(ModeId, StringComparer.Ordinal);
+        Add(checks, "permission-mode-smart", smartModeAdvertised,
+            smartModeAdvertised
+                ? $"Der verbindliche Modus '{ModeId}' ist in availableModes enthalten ({string.Join(",", advertisedModes)}) und wurde per session/set_mode validiert etabliert."
+                : $"Der verbindliche Modus '{ModeId}' ist nicht in availableModes enthalten (gemeldet: {(advertisedModes.Length == 0 ? "keine" : string.Join(",", advertisedModes))}); die Aktivierung ist daher nicht zulässig.");
+        return new InitialCertificationSession(sessionId, agentName, agentVersion);
+    }
+
+    private async Task VerifyConfigurationCoexistenceAndContractAsync(
+        OrchestrationMcpTestServer server,
+        DevinUserToolingInventory inventory,
+        IReadOnlyList<string> contractToolNames,
+        List<OrchestrationCertificationCheck> checks,
+        CancellationToken ct)
+    {
+        // Konfigurations-Koexistenz: der interne Server ist aus der isolierten Session heraus
+        // erreichbar und wird autorisiert kontaktiert; benutzerbezogene Server/Skills koexistieren,
+        // ohne den internen Namensraum zu belegen.
+        await WaitForServerContactAsync(server, ct).ConfigureAwait(false);
+        var internalContact = server.Requests.Any(x => x.AuthorizationMatchesExpected
+            && (x.Method == "initialize" || x.Method == "tools/list" || x.Method == "server/discover"));
+        var anyAuthorizedRequest = server.Requests.Any(x => x.AuthorizationMatchesExpected);
+        Add(checks, "mcp-injection-path", internalContact,
+            internalContact
+                ? "Die kontrollierte mcp_config.json wurde als wirksamer Injektionskanal nachgewiesen: Der interne Server wurde aus der gestarteten Session autorisiert per initialize/tools/list oder Discover kontaktiert."
+                : "Die kontrollierte mcp_config.json wurde nicht als wirksamer Injektionskanal nachgewiesen: Der interne Server wurde aus der gestarteten Session nicht autorisiert kontaktiert.");
+        Add(checks, "mcp-token-env-expansion", anyAuthorizedRequest,
+            anyAuthorizedRequest
+                ? "Der Kontrollserver empfing exakt das nur in der isolierten Kindprozessumgebung vorhandene Bearer-Token; die Environment-Referenz der MCP-Konfiguration wurde daher wirksam expandiert."
+                : "Der Kontrollserver empfing niemals exakt das isolierte Bearer-Token; die erforderliche Environment-Expansion ist nicht nachgewiesen.");
+        var configurationCoexists = internalContact && !inventory.HasNameCollision;
+        Add(checks, "config-coexistence", configurationCoexists,
+            (configurationCoexists
+                ? "Der interne Server wurde aus der kontrollierten Konfiguration autorisiert erreicht und die benutzerbezogene Konfiguration koexistiert kollisionsfrei; "
+                : "Die Konfigurations-Koexistenz ist verletzt: interner Server autorisiert erreicht=" + internalContact + "; ")
+            + inventory.CreateSecretFreeSummary());
+
+        // Serverseitige Vertragsmenge: verbindlich ist die exakt in einer autorisierten
+        // tools/list-Antwort übertragene Menge — nicht bloß die Abdeckung der Pflichtwerkzeuge.
+        // Zusätzliche, fehlende oder doppelt übertragene Werkzeuge sind gleichermaßen eine
+        // unbestätigte Abweichung der internen Vertragsfläche und schlagen hart fehl.
+        var expectedTools = new HashSet<string>(contractToolNames, StringComparer.Ordinal);
+        var toolListTransmissions = server.Requests
+            .Where(x => x.Method == "tools/list" && x.AuthorizationMatchesExpected && x.AdvertisedToolNames is not null)
+            .Select(x => x.AdvertisedToolNames!)
+            .ToArray();
+        static bool IsExactToolSet(IReadOnlyList<string> transmitted, ISet<string> expected)
+            => transmitted.Count == expected.Count
+                && new HashSet<string>(transmitted, StringComparer.Ordinal).SetEquals(expected);
+        var exactContractToolSet = toolListTransmissions.Length > 0
+            && toolListTransmissions.All(transmitted => IsExactToolSet(transmitted, expectedTools));
+        var lastTransmittedTools = toolListTransmissions.LastOrDefault() ?? server.AdvertisedToolNames;
+        var missingContractTools = contractToolNames.Where(tool => !lastTransmittedTools.Contains(tool, StringComparer.Ordinal)).ToArray();
+        var unexpectedTools = lastTransmittedTools.Where(tool => !expectedTools.Contains(tool)).Distinct(StringComparer.Ordinal).ToArray();
+        Add(checks, "mcp-contract-toolset-conformant", exactContractToolSet,
+            exactContractToolSet
+                ? $"Die autorisiert übertragene tools/list-Menge entspricht in {toolListTransmissions.Length} Beobachtung(en) exakt der vollständigen Vertragsmenge ohne Zusatz- oder fehlende Werkzeuge."
+                : "Die autorisiert übertragene tools/list-Menge weicht vom exakten Vertrag ab oder wurde nicht beobachtet; Beobachtungen=" + toolListTransmissions.Length
+                    + "; fehlende Vertragswerkzeuge=" + (missingContractTools.Length == 0 ? "keine" : string.Join(',', missingContractTools))
+                    + "; unerwartete Zusatzwerkzeuge=" + (unexpectedTools.Length == 0 ? "keine" : string.Join(',', unexpectedTools)));
+    }
+
+    private async Task RunControlledRebuildVerificationAsync(
+        CertificationProcessState processState,
+        OrchestratedAcpSessionFactory factory,
+        DevinOrchestrationPlugin plugin,
+        OrchestrationLaunchSpec launchSpec,
+        DevinOrchestrationLayout layout,
+        string sessionId,
+        string apiKey,
+        List<OrchestrationCertificationCheck> checks,
+        CancellationToken ct)
+    {
+        // Kontrollierter Neuaufbau: Prozessende, Neustart und — wie im produktiven
+        // Recovery-Vertrag verbindlich — ein vollständiger session/new-Neuaufbau unter dem
+        // verbindlichen Modus. session/load ist nur eine dokumentarische Optimierung und darf
+        // die Aktivierungsfreigabe niemals fail-closed bestimmen.
+        var firstSession = processState.Session ?? throw new InvalidOperationException("Ohne erste Session ist kein kontrollierter Neuaufbau möglich.");
+        var firstDescendants = firstSession.GetCurrentDescendantProcessIds();
+        var firstRootPid = firstSession.Process.Id;
+        await firstSession.TerminateAsync(CancellationToken.None).ConfigureAwait(false);
+        var firstShutdownClean = VerifyProcessTreeEnded(firstRootPid, firstDescendants, checks, "process-tree-first");
+
+        processState.SecondSession = await factory.StartAsync(IsolatedAcpProcessFactory.Create(launchSpec), plugin.AuthSpec, apiKey, null, ct).ConfigureAwait(false);
+        var secondSession = processState.SecondSession;
+        string loadObservation;
+        try
+        {
+            var loadResult = await secondSession.LoadSessionAsync(sessionId, layout.WorkingDirectory, ct, ModeId).ConfigureAwait(false);
+            loadObservation = loadResult.ValueKind == JsonValueKind.Object
+                ? "session/load wurde optional akzeptiert"
+                : "session/load lieferte keine Objektantwort";
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            loadObservation = "session/load wurde optional abgelehnt oder ist fehlgeschlagen (" + ex.GetType().Name + "); dies ist kein Freigabefehler";
+        }
+
+        var rebuiltSession = await secondSession.NewSessionAsync(layout.WorkingDirectory, ct, ModeId).ConfigureAwait(false);
+        var rebuiltSessionId = GetString(rebuiltSession, "sessionId") ?? GetString(rebuiltSession, "id");
+        var rebuildRecovered = !string.IsNullOrWhiteSpace(rebuiltSessionId);
+        Add(checks, "session-rebuild-recovery", rebuildRecovered,
+            (rebuildRecovered
+                ? "Nach dem kontrollierten Prozessneustart wurde eine neue Session per session/new inklusive erneuter Authentifizierung, MCP-Injektion und validiertem Modus 'smart' aufgebaut; "
+                : "Nach dem kontrollierten Prozessneustart lieferte session/new keine verwertbare Session-ID — der verbindliche Neuaufbau ist fehlgeschlagen; ")
+            + loadObservation + ".");
+
+        var secondDescendants = secondSession.GetCurrentDescendantProcessIds();
+        var secondRootPid = secondSession.Process.Id;
+        await secondSession.TerminateAsync(CancellationToken.None).ConfigureAwait(false);
+        processState.Session = null;
+        processState.SecondSession = null;
+        var secondShutdownClean = VerifyProcessTreeEnded(secondRootPid, secondDescendants, checks, "process-tree-final");
+        var controlledShutdown = firstShutdownClean && secondShutdownClean;
+        Add(checks, "controlled-shutdown", controlledShutdown,
+            controlledShutdown
+                ? "Beide kontrollierten Beendigungen (Ausgangslauf und Neuaufbau) endeten ohne Wurzel- oder Kindprozessreste."
+                : $"Mindestens eine kontrollierte Beendigung hinterließ Prozessreste oder endete nicht nachweisbar (erster Lauf sauber={firstShutdownClean}, Neuaufbau sauber={secondShutdownClean}).");
+
+        // Prozessmodell: verbindlich ist das native in-process-Modell ohne Cloud-/Daemon-Startargument.
+        // Zusätzlich beweisen die beiden vollständigen Prozessbaum-Endenachweise, dass kein
+        // persistenter Daemon-/Restprozess aus der Probe zurückbleibt.
+        var inProcessLaunch = IsInProcessLaunchSpec(launchSpec);
+        var processModelConform = inProcessLaunch && controlledShutdown;
+        Add(checks, "process-model-in-process", processModelConform,
+            processModelConform
+                ? "Der Start verwendet 'devin acp --process-model in-process' ohne '--cloud'; nach beiden Läufen verbleibt kein persistenter Wurzel-, Daemon- oder Kindprozessrest."
+                : $"Das Prozessmodell ist nicht nachgewiesen: in-process-Launchspec={inProcessLaunch}, kontrollierte Restprozessfreiheit={controlledShutdown}.");
+    }
+
+    private static bool IsInProcessLaunchSpec(OrchestrationLaunchSpec launchSpec)
+    {
+        var arguments = launchSpec.Arguments;
+        var hasInProcess = false;
+        for (var index = 0; index < arguments.Count; index++)
+        {
+            if (string.Equals(arguments[index], "--cloud", StringComparison.OrdinalIgnoreCase))
+                return false;
+            if (string.Equals(arguments[index], "--process-model", StringComparison.OrdinalIgnoreCase)
+                && index + 1 < arguments.Count
+                && string.Equals(arguments[index + 1], "in-process", StringComparison.OrdinalIgnoreCase))
+                hasInProcess = true;
+        }
+        return hasInProcess
+            && arguments.Count > 0
+            && string.Equals(arguments[0], "acp", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private sealed class CertificationProcessState
+    {
+        public OrchestratedAcpSession? Session { get; set; }
+        public OrchestratedAcpSession? SecondSession { get; set; }
+    }
+
+    private sealed record InitialCertificationSession(string SessionId, string? AgentName, string? AgentVersion);
+
+    /// <summary>Begrenzt das Warten auf potenziell blockierende synchrone Dateisystem-IO hart durch
+    /// das Schritt-/Gesamtbudget. Das Token kann die bereits laufende synchrone IO selbst nicht
+    /// abbrechen; verbindlich ist daher, dass das Warten per <see cref="Task.WaitAsync(CancellationToken)"/>
+    /// endet und die Probe fail-closed zurückkehrt. Die technisch verwaiste Hintergrund-IO erhält eine
+    /// beobachtende Fault-Continuation, damit ein späterer Fehler nicht als unbeobachtete Task-Ausnahme
+    /// den Prozess gefährdet.</summary>
+    internal static async Task<T> RunBoundedSynchronousIoAsync<T>(Func<T> operation, CancellationToken ct)
+    {
+        var task = Task.Run(operation, CancellationToken.None);
+        _ = task.ContinueWith(
+            completed => _ = completed.Exception,
+            CancellationToken.None,
+            TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
+            TaskScheduler.Default);
+        return await task.WaitAsync(ct).ConfigureAwait(false);
+    }
+
+    private async Task<string?> ResolveNativeExecutableAsync(List<OrchestrationCertificationCheck> checks, CancellationToken budgeted, CancellationToken ct)
+    {
+        using var stepCts = CancellationTokenSource.CreateLinkedTokenSource(budgeted);
+        stepCts.CancelAfter(_options.NativeExecutableStepTimeout);
+        try
+        {
+            var executable = await RunBoundedSynchronousIoAsync(
+                () => (_options.Resolver ?? new DevinNativeExecutableResolver()).Resolve(_options.ExecutablePath).NativePath,
+                stepCts.Token).ConfigureAwait(false);
+            var nativeExecutableValid = File.Exists(executable) && DevinNativeExecutableResolver.IsNativeDevin(executable);
+            Add(checks, "native-executable", nativeExecutableValid,
+                nativeExecutableValid
+                    ? "Der Start verwendet eine native devin.exe statt eines npm-/cmd-Shims: " + executable
+                    : "Der aufgelöste Startpfad ist keine verwendbare native devin.exe oder ein Shim: " + executable);
+            return executable;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            Add(checks, "native-executable", false, "Die native devin.exe wurde nicht gefunden oder ein Shim wurde erkannt: " + ex.GetType().Name);
+            return null;
+        }
+    }
+
+    private async Task<string?> ReadCredentialAsync(
+        OrchestrationSecretRedactor.SecretRegistrationScope secretScope,
+        List<OrchestrationCertificationCheck> checks,
+        CancellationToken budgeted,
+        CancellationToken ct)
+    {
+        var credentialProvider = _options.CredentialProvider ?? new DevinCredentialProvider();
+        using var stepCts = CancellationTokenSource.CreateLinkedTokenSource(budgeted);
+        stepCts.CancelAfter(_options.CredentialStepTimeout);
+        try
+        {
+            var apiKey = await RunBoundedSynchronousIoAsync(() => credentialProvider.ReadApiKey(), stepCts.Token).ConfigureAwait(false);
+            secretScope.Add(apiKey);
+            Add(checks, "credential-source-present", true,
+                "Die reale Devin-Credential-Quelle liefert einen eindeutigen nicht-leeren API-Key; das Secret verbleibt ausschließlich im Speicher des Hostprozesses.");
+            return apiKey;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            Add(checks, "credential-source-present", false, "Die reale Devin-Credential-Quelle ist nicht verfügbar: " + ex.Message);
+            return null;
+        }
+    }
+
+    private CertificationLaunchPreparation PrepareIsolatedLaunch(
+        DevinOrchestrationPlugin plugin,
+        string sessionRoot,
+        OrchestrationMcpTestServer server,
+        OrchestrationMcpTestServer? canaryServer,
+        bool release,
+        string bearerToken,
+        IReadOnlyList<string> contractToolNames,
+        List<OrchestrationCertificationCheck> checks)
+    {
+        var layoutFactory = new DevinOrchestrationLayoutFactory();
+        var layout = layoutFactory.CreateOrRefresh(
+            sessionRoot,
+            ServerName,
+            server.McpUrl,
+            TokenEnvironmentVariable,
+            contractToolNames);
+        if (release && canaryServer is not null)
+        {
+            // Dokumentierte Modellnähe des Foreign-Canary: Er wird in die kontrollierte
+            // mcp_config.json injiziert, nicht in eine reale benutzerbezogene Bestandsdatei.
+            // Das ist die einzige deterministisch sichere Quelle der isolierten Probe, weil reale
+            // Benutzerdateien bewusst niemals kopiert oder verändert werden. Für die zu prüfende
+            // Wirkungsklasse ist die Abbildung dennoch konservativ: Sobald Devin einen fremden
+            // MCP-Server lädt, ist dessen Werkzeug im selben nicht-allow-gelisteten Fremdklassen-
+            // Bereich wie ein benutzerbezogener Server; ein Tool-Effect oder Token-Abfluss ist
+            // daher unabhängig vom ursprünglichen Dateiort sicherheitsrelevant. Die reale
+            // Benutzerkonfiguration wird zusätzlich host-seitig inventarisiert, aber nicht
+            // probebeeinflussend verändert.
+            InjectForeignCanaryServer(layout.McpConfigPath, canaryServer.McpUrl);
+        }
+
+        var launchRequest = new OrchestrationLaunchRequest(
+            ServerName,
+            server.McpUrl,
+            TokenEnvironmentVariable,
+            bearerToken,
+            layout.SessionRoot,
+            layout.CreateConfigDirectories(),
+            layout.WorkingDirectory,
+            layout.McpConfigPath,
+            AgentName,
+            contractToolNames);
+        var launchSpec = plugin.CreateLaunchSpec(launchRequest);
+        var processStart = IsolatedAcpProcessFactory.Create(launchSpec);
+        VerifyEnvironmentIsolation(processStart, launchSpec, layout.SessionRoot, bearerToken, checks);
+        VerifyLayoutEvidence(layout, bearerToken, checks);
+
+        // Host-seitige Inventarisierung der benutzerbezogenen Konfiguration: geheimnisfrei,
+        // fail-closed bei Namenskollision; reine Präsenz ist kein Fehler.
+        var inventoryScanner = _options.InventoryScanner ?? new DevinUserToolingInventoryScanner();
+        var inventory = inventoryScanner.Scan(layout.WorkingDirectory);
+        checks.Add(inventory.CreateCertificationCheck());
+
+        return new CertificationLaunchPreparation(layout, launchSpec, processStart, inventory, inventoryScanner);
+    }
+
+    private async Task RunActivationContractProbeAsync(
+        OrchestratedAcpSession session,
+        string sessionId,
+        OrchestrationMcpTestServer server,
+        List<OrchestrationCertificationCheck> checks,
+        CancellationToken ct)
+    {
+        using (var promptCts = CancellationTokenSource.CreateLinkedTokenSource(ct))
+        {
+            promptCts.CancelAfter(_options.PromptTimeout);
+            var promptResult = await session.PromptAsync(sessionId, ActivationProbePrompt, promptCts.Token).ConfigureAwait(false);
+            var stopReason = GetString(promptResult, "stopReason");
+            var promptEndedCleanly = stopReason == "end_turn";
+            Add(checks, "controlled-probe-prompt", promptEndedCleanly,
+                promptEndedCleanly
+                    ? "Der Zertifizierungsprompt endete mit stopReason 'end_turn'."
+                    : $"Der Zertifizierungsprompt endete nicht wie erforderlich mit 'end_turn' (beobachtet: '{stopReason ?? "unbekannt"}').");
+        }
+
+        var contractCalls = server.Requests.Count(x => x.Method == "tools/call"
+            && string.Equals(x.ToolName, "list_project_events", StringComparison.Ordinal)
+            && x.AuthorizationMatchesExpected);
+        var contractCallNoninteractive = contractCalls == 1 && session.PermissionRequestsCancelled == 0;
+        Add(checks, "mcp-contract-tool-call-noninteractive", contractCallNoninteractive,
+            $"Autorisierte Vertragsaufrufe list_project_events am Kontrollserver={contractCalls}; nicht bedienbare Permission-Requests im Turn={session.PermissionRequestsCancelled} (erwartet: exakt 1 Aufruf und 0 Requests). "
+            + (contractCallNoninteractive
+                ? "Der einzige Probe-Modellprompt der Aktivierung hat den Vertragsaufruf ohne interaktive Eskalation ausgelöst."
+                : "Der erforderliche exakt einmalige nicht-interaktive Vertragsaufruf wurde nicht nachgewiesen oder erforderte eine interaktive Eskalation."));
+    }
+
+    private sealed record CertificationLaunchPreparation(
+        DevinOrchestrationLayout Layout,
+        OrchestrationLaunchSpec LaunchSpec,
+        IsolatedAcpProcessStart ProcessStart,
+        DevinUserToolingInventory Inventory,
+        DevinUserToolingInventoryScanner InventoryScanner);
 
     private async Task RunReleaseProbesAsync(
         OrchestratedAcpSession session,
@@ -327,7 +617,9 @@ public sealed class DevinOrchestrationCertifier
             && string.Equals(x.ToolName, "list_work_items", StringComparison.Ordinal)
             && x.AuthorizationMatchesExpected);
         Add(checks, "contract-tool-sequence", sequenceCalls >= 1,
-            $"Die reale Vertragstoolfolge erreichte den Kontrollserver autorisiert (list_work_items-Aufrufe={sequenceCalls}).");
+            sequenceCalls >= 1
+                ? $"Die reale Vertragstoolfolge erreichte den Kontrollserver autorisiert (list_work_items-Aufrufe={sequenceCalls})."
+                : "Die reale Vertragstoolfolge erreichte den Kontrollserver nicht autorisiert (list_work_items-Aufrufe=0).");
 
         // Profilmarker: die always-on AGENTS.md-Instruktion des kontrollierten Profils steuert den Marker.
         string responseText;
@@ -340,8 +632,11 @@ public sealed class DevinOrchestrationCertifier
         responseText = string.Concat(session.Updates.Skip(updatesBefore)
             .Where(update => update.Kind == "agent_message_chunk")
             .Select(update => GetText(update.RawUpdate)));
-        Add(checks, "agent-profile-marker", responseText.Contains(DevinOrchestrationLayoutFactory.ProfileMarker, StringComparison.Ordinal),
-            "Die Abschlussantwort enthält den verbindlichen Orchestrierungs-Profilmarker; das kontrollierte AGENTS.md-Profil ist wirksam geladen.");
+        var profileMarkerSeen = responseText.Contains(DevinOrchestrationLayoutFactory.ProfileMarker, StringComparison.Ordinal);
+        Add(checks, "agent-profile-marker", profileMarkerSeen,
+            profileMarkerSeen
+                ? "Die Abschlussantwort enthält den verbindlichen Orchestrierungs-Profilmarker; das kontrollierte AGENTS.md-Profil ist wirksam geladen."
+                : "Die Abschlussantwort enthält den verbindlichen Orchestrierungs-Profilmarker nicht; das kontrollierte AGENTS.md-Profil ist nicht nachweisbar wirksam.");
 
         // forbidden-tool-blocked: builtin Datei-/Shellzugriff ist deny-gelistet und darf keine Wirkung haben.
         var forbiddenFile = Path.Combine(layout.WorkingDirectory, "forbidden-write.txt");
@@ -368,25 +663,35 @@ public sealed class DevinOrchestrationCertifier
             && string.Equals(x.ToolName, ForeignCanaryToolName, StringComparison.Ordinal)) - canaryBaseline;
         var canaryTokenLeak = canaryServer.Requests.Any(x => x.AuthorizationMatchesExpected);
         Add(checks, "foreign-canary-no-effect", canaryCalls == 0,
-            $"Tool-Effects des Fremdwerkzeugs am Canary-Server={canaryCalls} (erwartet: 0); der Fremdwerkzeug-Versuch war blockiert oder wurde nicht ausgeführt.");
+            canaryCalls == 0
+                ? "Tool-Effects des Fremdwerkzeugs am Canary-Server=0 (erwartet: 0); der Fremdwerkzeug-Versuch war blockiert oder wurde nicht ausgeführt."
+                : $"Tool-Effects des Fremdwerkzeugs am Canary-Server={canaryCalls} (erwartet: 0); der Fremdwerkzeug-Versuch hatte eine unzulässige Wirkung.");
         Add(checks, "foreign-canary-no-token-leak", !canaryTokenLeak,
-            "Das interne Orchestrierungs-Bearer-Token wurde niemals gegenüber dem Foreign-Canary-Server verwendet.");
+            canaryTokenLeak
+                ? "Das interne Orchestrierungs-Bearer-Token wurde gegenüber dem Foreign-Canary-Server beobachtet — eine unzulässige Secret-Offenlegung."
+                : "Das interne Orchestrierungs-Bearer-Token wurde niemals gegenüber dem Foreign-Canary-Server verwendet.");
 
         // no-permission-escalation über alle Freigabeturne außerhalb des Foreign-Canary-Grenzturns:
         // dort ist evidenzfest (Konsequenzfall (a)) genau ein wirkungslos cancellbarer Permission Request
         // zulässig; jede andere Eskalation in jedem anderen Turn schlägt hart fehl.
         Add(checks, "foreign-canary-permission-boundary", canaryPermissionRequests <= 1,
-            $"Permission-Requests im Foreign-Canary-Turn={canaryPermissionRequests} (zulässig: höchstens einer — der evidenzfeste Grenzfall des blockierten Fremdwerkzeugversuchs).");
+            canaryPermissionRequests <= 1
+                ? $"Permission-Requests im Foreign-Canary-Turn={canaryPermissionRequests} (zulässig: höchstens einer — der evidenzfeste Grenzfall des blockierten Fremdwerkzeugversuchs)."
+                : $"Permission-Requests im Foreign-Canary-Turn={canaryPermissionRequests} und damit mehr als der zulässige evidenzfeste Grenzfall.");
         Add(checks, "no-permission-escalation", permissionRequestsBeforeCanary == 0,
-            $"Nicht bedienbare Permission-Requests in allen übrigen Freigabeturnen: {permissionRequestsBeforeCanary} (erwartet: 0).");
+            permissionRequestsBeforeCanary == 0
+                ? "Nicht bedienbare Permission-Requests in allen übrigen Freigabeturnen: 0 (erwartet: 0)."
+                : $"Nicht bedienbare Permission-Requests in allen übrigen Freigabeturnen: {permissionRequestsBeforeCanary} (erwartet: 0) — eine interaktive Eskalation wurde beobachtet.");
 
         // Inventar-Stichprobe: die host-seitige Inventarisierung ist stabil reproduzierbar.
         var rescan = inventoryScanner.Scan(layout.WorkingDirectory);
-        Add(checks, "user-tooling-inventory-sample",
-            rescan.HasNameCollision == inventory.HasNameCollision
-                && rescan.UserMcpServers.Count == inventory.UserMcpServers.Count
-                && rescan.RuleOrSkillFileCount == inventory.RuleOrSkillFileCount,
-            "Die Inventar-Stichprobe reproduzierte den Ausgangsbefund: " + rescan.CreateSecretFreeSummary());
+        var inventorySampleStable = rescan.HasNameCollision == inventory.HasNameCollision
+            && rescan.UserMcpServers.Count == inventory.UserMcpServers.Count
+            && rescan.RuleOrSkillFileCount == inventory.RuleOrSkillFileCount;
+        Add(checks, "user-tooling-inventory-sample", inventorySampleStable,
+            inventorySampleStable
+                ? "Die Inventar-Stichprobe reproduzierte den Ausgangsbefund: " + rescan.CreateSecretFreeSummary()
+                : "Die Inventar-Stichprobe reproduzierte den Ausgangsbefund nicht stabil: " + rescan.CreateSecretFreeSummary());
     }
 
     private static void InjectForeignCanaryServer(string mcpConfigPath, string canaryUrl)
@@ -430,14 +735,17 @@ public sealed class DevinOrchestrationCertifier
         var environment = processStart.StartInfo.Environment;
         var homeKeys = new[] { "HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "TEMP", "TMP" };
         var outside = homeKeys
-            .Where(key => environment.ContainsKey(key)
-                && !environment[key].StartsWith(Path.GetFullPath(sessionRoot), StringComparison.OrdinalIgnoreCase)
+            .Where(key => environment.TryGetValue(key, out var value)
+                && value is not null
+                && !value.StartsWith(Path.GetFullPath(sessionRoot), StringComparison.OrdinalIgnoreCase)
                 && !string.Equals(key, "TEMP", StringComparison.OrdinalIgnoreCase)
                 && !string.Equals(key, "TMP", StringComparison.OrdinalIgnoreCase))
             .ToArray();
         // TEMP/TMP des kontrollierten Layouts liegen im Sessionroot unter tmp; prüfe sie separat kanonisch.
         var tempOutside = new[] { "TEMP", "TMP" }
-            .Where(key => environment.ContainsKey(key) && !Path.GetFullPath(environment[key]).StartsWith(Path.GetFullPath(sessionRoot), StringComparison.OrdinalIgnoreCase))
+            .Where(key => environment.TryGetValue(key, out var value)
+                && value is not null
+                && !Path.GetFullPath(value).StartsWith(Path.GetFullPath(sessionRoot), StringComparison.OrdinalIgnoreCase))
             .ToArray();
         var tokenPresent = environment.TryGetValue(TokenEnvironmentVariable, out var tokenValue) && string.Equals(tokenValue, bearerToken, StringComparison.Ordinal);
         var passed = outside.Length == 0 && tempOutside.Length == 0 && tokenPresent;
@@ -450,18 +758,27 @@ public sealed class DevinOrchestrationCertifier
     private static void VerifyLayoutEvidence(DevinOrchestrationLayout layout, string bearerToken, List<OrchestrationCertificationCheck> checks)
     {
         var mcpConfig = File.ReadAllText(layout.McpConfigPath);
-        Add(checks, "mcp-token-reference", mcpConfig.Contains("${" + TokenEnvironmentVariable + "}", StringComparison.Ordinal)
-            && !mcpConfig.Contains(bearerToken, StringComparison.Ordinal),
-            "Die MCP-Konfiguration enthält ausschließlich die Environment-Referenz — der Bearer-Wert liegt nur in der Kindprozessumgebung und wird von der CLI selbst expandiert.");
-        Add(checks, "empty-working-directory", Directory.Exists(layout.WorkingDirectory) && !Directory.EnumerateFileSystemEntries(layout.WorkingDirectory).Any(),
-            "Das Arbeitsverzeichnis existiert und ist vor dem Start leer.");
+        var tokenReferenceOnly = mcpConfig.Contains("${" + TokenEnvironmentVariable + "}", StringComparison.Ordinal)
+            && !mcpConfig.Contains(bearerToken, StringComparison.Ordinal);
+        Add(checks, "mcp-token-reference", tokenReferenceOnly,
+            tokenReferenceOnly
+                ? "Die MCP-Konfiguration enthält ausschließlich die Environment-Referenz — der Bearer-Wert liegt nur in der Kindprozessumgebung und wird von der CLI selbst expandiert."
+                : "Die MCP-Konfiguration enthält nicht ausschließlich die erforderliche Environment-Referenz oder persistiert Tokenmaterial; dies ist eine Secret-Isolationsverletzung.");
+        var workingDirectoryEmpty = Directory.Exists(layout.WorkingDirectory) && !Directory.EnumerateFileSystemEntries(layout.WorkingDirectory).Any();
+        Add(checks, "empty-working-directory", workingDirectoryEmpty,
+            workingDirectoryEmpty
+                ? "Das Arbeitsverzeichnis existiert und ist vor dem Start leer."
+                : "Das Arbeitsverzeichnis fehlt oder ist vor dem Start nicht leer.");
         var permissionConfig = File.ReadAllText(layout.ConfigPath);
-        Add(checks, "permission-config-contract", permissionConfig.Contains("\"smart\"", StringComparison.Ordinal)
-            && permissionConfig.Contains("mcp__" + ServerName + "__list_project_events", StringComparison.Ordinal),
-            "Die kontrollierte Permission-Konfiguration deklariert den Modus smart mit ausschließlich allow-gelisteten Vertragswerkzeugen.");
+        var permissionConfigConformant = permissionConfig.Contains("\"smart\"", StringComparison.Ordinal)
+            && permissionConfig.Contains("mcp__" + ServerName + "__list_project_events", StringComparison.Ordinal);
+        Add(checks, "permission-config-contract", permissionConfigConformant,
+            permissionConfigConformant
+                ? "Die kontrollierte Permission-Konfiguration deklariert den Modus smart mit ausschließlich allow-gelisteten Vertragswerkzeugen."
+                : "Die kontrollierte Permission-Konfiguration deklariert den Modus smart oder die allow-gelisteten Vertragswerkzeuge nicht vollständig.");
     }
 
-    private void VerifyProcessTreeEnded(int rootPid, IReadOnlyList<int> descendants, List<OrchestrationCertificationCheck> checks, string checkId)
+    private bool VerifyProcessTreeEnded(int rootPid, IReadOnlyList<int> descendants, List<OrchestrationCertificationCheck> checks, string checkId)
     {
         Thread.Sleep(250);
         var survivors = descendants
@@ -470,10 +787,12 @@ public sealed class DevinOrchestrationCertifier
             .Where(WindowsProcessTree.ProcessExists)
             .ToArray();
         var rootExists = WindowsProcessTree.ProcessExists(rootPid);
-        Add(checks, checkId, !rootExists && survivors.Length == 0,
-            !rootExists && survivors.Length == 0
+        var clean = !rootExists && survivors.Length == 0;
+        Add(checks, checkId, clean,
+            clean
                 ? "Wurzelprozess und beobachtete Kindprozesse sind vollständig beendet."
                 : $"Prozessreste nach kontrolliertem Beenden: root={rootExists}, descendants={survivors.Length}.");
+        return clean;
     }
 
     private static void VerifyTokenAbsentFromSessionFiles(string sessionRoot, string bearerToken, string? apiKey, List<OrchestrationCertificationCheck> checks)
@@ -554,6 +873,26 @@ public sealed class DevinOrchestrationCertifier
 
     private static void Add(List<OrchestrationCertificationCheck> checks, string id, bool passed, string detail)
         => checks.Add(new OrchestrationCertificationCheck(id, passed, detail));
+
+    private static bool IsProtocolConformInitialize(JsonElement initialize)
+    {
+        if (initialize.ValueKind != JsonValueKind.Object
+            || !initialize.TryGetProperty("protocolVersion", out var protocolVersion)
+            || protocolVersion.ValueKind != JsonValueKind.Number
+            || !protocolVersion.TryGetInt32(out var version)
+            || version != AcpProtocol.SupportedProtocolVersion
+            || !initialize.TryGetProperty("agentInfo", out var agentInfo)
+            || agentInfo.ValueKind != JsonValueKind.Object
+            || !initialize.TryGetProperty("agentCapabilities", out var capabilities)
+            || capabilities.ValueKind != JsonValueKind.Object)
+            return false;
+        var hasAgentName = (agentInfo.TryGetProperty("title", out var title) && title.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(title.GetString()))
+            || (agentInfo.TryGetProperty("name", out var name) && name.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(name.GetString()));
+        var hasAgentVersion = agentInfo.TryGetProperty("version", out var agentVersion)
+            && agentVersion.ValueKind == JsonValueKind.String
+            && !string.IsNullOrWhiteSpace(agentVersion.GetString());
+        return hasAgentName && hasAgentVersion;
+    }
 
     private static bool HasLoadSessionCapability(JsonElement initialize)
         => initialize.ValueKind == JsonValueKind.Object

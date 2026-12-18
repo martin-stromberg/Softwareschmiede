@@ -65,6 +65,27 @@ internal sealed class FakeOrchestrationAgentBackend : IOrchestrationAgentBackend
     /// fehlschlagen (z. B. simulierte verbindliche Mode-Fehler beim frischen Neuaufbau).</summary>
     public int FailNewSessionCount { get; set; }
 
+    /// <summary>Steuerbarer simulierter Prozessbaum-Endenachweis des prozesslosen Fakes.
+    /// Der Standard ist erfolgreich; Tests sicherheitskritischer Übergänge können den Nachweis
+    /// gezielt verweigern oder nach einem späten simulierten Ende wieder zulassen.</summary>
+    public bool IsAgentProcessTreeTerminatedAfterDispose { get; set; } = true;
+
+    /// <summary>Simuliert einen positiven, aber degradierten Prozessendenachweis ohne harte
+    /// OS-Prozessgruppierung. Auch bei beendetem Prozessbaum darf er irreversible Übergänge
+    /// nicht freigeben.</summary>
+    public bool IsAgentProcessTerminationProofDegradedAfterDispose { get; set; }
+
+    /// <summary>Geheimnisfreier simulierter Beendigungsfehler bei verweigertem Endenachweis.</summary>
+    public string? AgentProcessTerminationErrorAfterDispose { get; set; }
+
+    /// <summary>Optionale externe Barriere der Session-Entsorgung. Tests sicherheitskritischer
+    /// Teardown-Überlappungen können die Entsorgung damit gezielt offen halten und kontrolliert freigeben.</summary>
+    public Task? DisposeCompletionBarrier { get; set; }
+
+    /// <summary>Anzahl aufgerufener Session-Entsorgungen.</summary>
+    public int DisposeCallCount => _disposeCallCount;
+    private int _disposeCallCount;
+
     private readonly ConcurrentQueue<OrchestratedAcpUpdateObservation> _updates = [];
 
     /// <inheritdoc/>
@@ -89,11 +110,11 @@ internal sealed class FakeOrchestrationAgentBackend : IOrchestrationAgentBackend
         return new FakeAgentSession(this, launch);
     }
 
-    private sealed class FakeAgentSession : IOrchestrationAgentSession
+    private sealed class FakeAgentSession : IOrchestrationAgentSession, IOrchestrationAgentSessionTerminationEvidence
     {
         private readonly FakeOrchestrationAgentBackend _backend;
         private readonly OrchestrationAgentProcessLaunch _launch;
-        private bool _disposed;
+        private volatile bool _disposed;
 
         internal FakeAgentSession(FakeOrchestrationAgentBackend backend, OrchestrationAgentProcessLaunch launch)
         {
@@ -102,6 +123,12 @@ internal sealed class FakeOrchestrationAgentBackend : IOrchestrationAgentBackend
         }
 
         public string? SessionId { get; private set; }
+
+        public bool IsAgentProcessTreeTerminated => _disposed && _backend.IsAgentProcessTreeTerminatedAfterDispose;
+
+        public bool IsAgentProcessTerminationProofDegraded => _backend.IsAgentProcessTerminationProofDegradedAfterDispose;
+
+        public string? AgentProcessTerminationError => _backend.AgentProcessTerminationErrorAfterDispose;
 
         public bool Disposed => _disposed;
 
@@ -168,10 +195,13 @@ internal sealed class FakeOrchestrationAgentBackend : IOrchestrationAgentBackend
             return document.RootElement.Clone();
         }
 
-        public ValueTask DisposeAsync()
+        public async ValueTask DisposeAsync()
         {
+            Interlocked.Increment(ref _backend._disposeCallCount);
+            var barrier = _backend.DisposeCompletionBarrier;
+            if (barrier is not null)
+                await barrier.ConfigureAwait(false);
             _disposed = true;
-            return ValueTask.CompletedTask;
         }
     }
 }

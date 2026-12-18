@@ -10,6 +10,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Softwareschmiede.Application.Services;
 using Softwareschmiede.Infrastructure.Data;
+using Softwareschmiede.Infrastructure.Orchestration;
 
 namespace Softwareschmiede.Infrastructure.Orchestration.Mcp;
 
@@ -59,13 +60,30 @@ public sealed class OrchestrationMcpServer : IOrchestrationMcpServer, IDisposabl
         var hash = HashToken(bearerToken);
         using var scope = _scopeFactory.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<SoftwareschmiedeDbContext>();
+        // Vor der Ausstellung des neuen Zugangs werden alle bisher aktiven Tokens desselben
+        // Projekts widerrufen und aus dem aktiven Speicher entfernt: Je Projekt ist fachlich
+        // genau eine aktive Agentensession vorgesehen (projektverankerter Singleton-Host ohne
+        // Parallelbetrieb; beim Pluginwechsel endet die alte Session vor der neuen). Ein
+        // überlebendes Vorgängertoken — etwa weil der kooperative Teardown nach einem Fehler
+        // nicht oder nicht vollständig lief — verliert damit spätestens beim Ersatzzugang
+        // seine Wirksamkeit, statt unbefristet autorisiert zu bleiben.
+        var now = DateTimeOffset.UtcNow;
+        var predecessors = await db.OrchestrationMcpTokens
+            .Where(x => x.ProjectId == projectId && x.RevokedUtc == null)
+            .ToListAsync(ct);
+        foreach (var predecessor in predecessors)
+        {
+            predecessor.RevokedUtc = now;
+            _sessionsByTokenHash.TryRemove(predecessor.TokenHash, out _);
+        }
+
         db.OrchestrationMcpTokens.Add(new Domain.Entities.OrchestrationMcpToken
         {
             Id = Guid.NewGuid(),
             ProjectId = projectId,
             SessionId = sessionId,
             TokenHash = hash,
-            CreatedUtc = DateTimeOffset.UtcNow,
+            CreatedUtc = now,
         });
         await db.SaveChangesAsync(ct);
         _sessionsByTokenHash[hash] = new SessionRegistration(projectId, sessionId);
@@ -218,7 +236,7 @@ public sealed class OrchestrationMcpServer : IOrchestrationMcpServer, IDisposabl
         }
         catch (Exception ex)
         {
-            _logger.LogError(ex, "Interner Fehler bei der MCP-Anfrageverarbeitung.");
+            _logger.LogError("Interner Fehler bei der MCP-Anfrageverarbeitung. Fehler: {Fehler}", OrchestrationSecretRedactor.Redact(ex.Message));
             try
             {
                 context.Response.StatusCode = (int)HttpStatusCode.InternalServerError;
@@ -248,27 +266,24 @@ public sealed class OrchestrationMcpServer : IOrchestrationMcpServer, IDisposabl
                 GetCurrentDeliveryBatch(registration.SessionId));
         }
 
-        // Persistierte Tokens nachschlagen (z. B. nach einem Prozessneustart — widerrufene Tokens
-        // werden mit dem spezifischen stabilen Fehlercode TOKEN_REVOKED abgelehnt).
+        // Persistierte Tokens werden nach einem Prozess-/Server-Neustart niemals wieder in die
+        // Authentifizierung übernommen: Die aktive Menge ist ausschließlich der in-memory Speicher
+        // der laufenden Servergeneration. Der Token-Lebenszyklus hängt damit nicht am kooperativen
+        // Teardown derselben Prozessgeneration — ein nach Absturz/Kill unrevoked persistierter Token
+        // eines verwaisten Agenten bleibt fail-closed ungültig. Die Persistenz dient hier nur noch
+        // der Diagnoseunterscheidung: Widerrufene Tokens werden mit dem spezifischen stabilen
+        // Fehlercode TOKEN_REVOKED abgelehnt, alle anderen als generisch ungültig.
         using var scope = _scopeFactory.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<SoftwareschmiedeDbContext>();
         var stored = await db.OrchestrationMcpTokens.AsNoTracking().FirstOrDefaultAsync(x => x.TokenHash == hash);
-        if (stored is null)
-        {
-            await WriteTransportErrorAsync(context, default, "UNAUTHORIZED", "Das Bearer-Token ist ungültig.", HttpStatusCode.Unauthorized);
-            return null;
-        }
-
-        if (stored.RevokedUtc is not null)
+        if (stored is not null && stored.RevokedUtc is not null)
         {
             await WriteTransportErrorAsync(context, default, "TOKEN_REVOKED", "Das Bearer-Token wurde mit dem Ende der Session widerrufen.", HttpStatusCode.Unauthorized);
             return null;
         }
 
-        registration = new SessionRegistration(stored.ProjectId, stored.SessionId);
-        _sessionsByTokenHash[hash] = registration;
-        return new McpSessionContext(registration.ProjectId, registration.SessionId,
-            GetCurrentDeliveryBatch(registration.SessionId));
+        await WriteTransportErrorAsync(context, default, "UNAUTHORIZED", "Das Bearer-Token ist ungültig.", HttpStatusCode.Unauthorized);
+        return null;
     }
 
     private async Task<object> HandleToolCallAsync(McpSessionContext session, JsonElement root)

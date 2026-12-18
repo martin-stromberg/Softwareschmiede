@@ -15,7 +15,8 @@ public sealed class DevinActivationProbeContractTests
         string contractBehavior = "call",
         string foreignCanaryBehavior = "permission-request",
         string forbiddenWriteBehavior = "blocked",
-        string? promptLog = null)
+        string? promptLog = null,
+        bool omitAgentCapabilities = false)
     {
         var behavior = new Dictionary<string, object>(StringComparer.Ordinal)
         {
@@ -28,6 +29,8 @@ public sealed class DevinActivationProbeContractTests
         };
         if (promptLog is not null)
             behavior["promptLog"] = promptLog;
+        if (omitAgentCapabilities)
+            behavior["omitAgentCapabilities"] = true;
         return behavior;
     }
 
@@ -49,13 +52,19 @@ public sealed class DevinActivationProbeContractTests
         report.Checks.Select(check => check.Id).Should().Contain([
             "native-executable",
             "credential-source-present",
-            "authenticate-noninteractive",
+            "authenticate-meta-api-key",
+            "initialize-handshake",
+            "session-new",
             "permission-mode-smart",
+            "mcp-injection-path",
+            "mcp-token-env-expansion",
             "config-coexistence",
             "mcp-contract-toolset-conformant",
-            "prompt-stop",
+            "controlled-probe-prompt",
             "mcp-contract-tool-call-noninteractive",
             "session-rebuild-recovery",
+            "controlled-shutdown",
+            "process-model-in-process",
             "token-not-in-session-files",
         ], "die Aktivierungsprobe umfasst den verbindlichen Aktivierungsumfang");
         var contractCheck = report.Checks.Should().ContainSingle(check => check.Id == "mcp-contract-tool-call-noninteractive").Subject;
@@ -97,8 +106,48 @@ public sealed class DevinActivationProbeContractTests
         var report = await certifier.CertifyActivationAsync(TestContext.Current.CancellationToken);
 
         report.Succeeded.Should().BeFalse();
+        var failedCheck = report.FailedChecks.Should().ContainSingle(check => check.Id == "mcp-contract-tool-call-noninteractive",
+            "ohne beobachteten Vertragsaufruf muss die Aktivierung hart fehlschlagen").Subject;
+        failedCheck.Detail.Should().Contain("nicht nachgewiesen",
+            "der Detailtext muss den tatsächlichen Fehlschlag neutral beschreiben");
+        failedCheck.Detail.Should().NotContain("hat den Vertragsaufruf ohne interaktive Eskalation ausgelöst",
+            "ein fehlgeschlagener Prüfpunkt darf nicht fest das Gegenteil als Erfolg behaupten");
+    }
+
+    /// <summary>Fehlfall doppelter Aufruf: Der feste Prompt verlangt exakt einen Vertragsaufruf;
+    /// zwei autorisierte Aufrufe sind keine Mehrabdeckung, sondern eine Vertragsabweichung und
+    /// schlagen hart fehl.</summary>
+    [Fact]
+    public async Task DevinActivationProbe_ContractToolCallNoninteractive_DoubleCall_FailsHard()
+    {
+        using var harness = new FakeDevinCertificationHarness();
+        var executable = harness.CreateFakeDevinExecutable(Behavior(contractBehavior: "double-call"));
+        var hostEnvironment = harness.CreateControlledHostEnvironment();
+        var certifier = new DevinOrchestrationCertifier(harness.CreateOptions(executable, hostEnvironment, totalBudget: TimeSpan.FromSeconds(120)));
+
+        var report = await certifier.CertifyActivationAsync(TestContext.Current.CancellationToken);
+
+        report.Succeeded.Should().BeFalse();
         report.FailedChecks.Should().Contain(check => check.Id == "mcp-contract-tool-call-noninteractive",
-            "ohne beobachteten Vertragsaufruf muss die Aktivierung hart fehlschlagen");
+            "zwei Vertragsaufrufe verletzen die exakt-einmalige feste Probe");
+    }
+
+    /// <summary>Fehlfall unvollständige initialize-Antwort: Ohne das Pflichtobjekt
+    /// agentCapabilities ist die Protokollstruktur nicht nachgewiesen; die Aktivierung bleibt
+    /// fail-closed gesperrt, auch wenn der anschließende ACP-Fluss technisch weiterlaufen könnte.</summary>
+    [Fact]
+    public async Task DevinActivationProbe_InitializeHandshake_MissingAgentCapabilities_FailsHard()
+    {
+        using var harness = new FakeDevinCertificationHarness();
+        var executable = harness.CreateFakeDevinExecutable(Behavior(omitAgentCapabilities: true));
+        var hostEnvironment = harness.CreateControlledHostEnvironment();
+        var certifier = new DevinOrchestrationCertifier(harness.CreateOptions(executable, hostEnvironment, totalBudget: TimeSpan.FromSeconds(120)));
+
+        var report = await certifier.CertifyActivationAsync(TestContext.Current.CancellationToken);
+
+        report.Succeeded.Should().BeFalse();
+        report.FailedChecks.Should().Contain(check => check.Id == "initialize-handshake",
+            "eine initialize-Antwort ohne Pflicht-Capabilitystruktur darf nicht freigeben");
     }
 
     /// <summary>Fehlfall Permission Request: Der Vertragsversuch erzeugt einen nicht bedienbaren
@@ -230,6 +279,30 @@ public sealed class DevinActivationProbeContractTests
         report.Succeeded.Should().BeFalse();
         report.FailedChecks.Should().Contain(check => check.Id == "mcp-contract-toolset-conformant",
             "eine serverseitig abweichende tools/list-Vertragsmenge muss hart fehlschlagen");
+    }
+
+    /// <summary>Fehlfall zusätzliches serverseitiges Werkzeug: Die Vertragsmenge ist exakt — ein
+    /// zusätzlich in tools/list übertragenes internes Werkzeug ist eine unbestätigte Abweichung
+    /// und schlägt ebenso hart fehl wie ein fehlendes Vertragswerkzeug.</summary>
+    [Fact]
+    public async Task DevinActivationProbe_ContractToolset_UnexpectedAdditionalTool_FailsHard()
+    {
+        using var harness = new FakeDevinCertificationHarness();
+        var executable = harness.CreateFakeDevinExecutable(Behavior());
+        var hostEnvironment = harness.CreateControlledHostEnvironment();
+        var divergingToolSet = McpToolContract.Tools.Select(tool => tool.Name).Concat(["unexpected_internal_tool"]).ToArray();
+        var certifier = new DevinOrchestrationCertifier(harness.CreateOptions(
+            executable,
+            hostEnvironment,
+            totalBudget: TimeSpan.FromSeconds(120),
+            serverToolNamesOverride: divergingToolSet));
+
+        var report = await certifier.CertifyActivationAsync(TestContext.Current.CancellationToken);
+
+        report.Succeeded.Should().BeFalse();
+        var check = report.FailedChecks.Should().ContainSingle(x => x.Id == "mcp-contract-toolset-conformant",
+            "ein zusätzliches serverseitiges Werkzeug verletzt die exakte Vertragsmenge").Subject;
+        check.Detail.Should().Contain("unexpected_internal_tool");
     }
 
     /// <summary>Inventar-Report bei Kollisionsfreiheit trotz Präsenz: benutzerbezogene MCP-Server

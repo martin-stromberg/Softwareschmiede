@@ -23,9 +23,40 @@ internal sealed record DevinUserToolingInventory(
             $"inventarisierte Konfigurationsdateien={InventoryFiles.Count}; benutzerbezogene MCP-Server={servers}; Regel-/Skill-Dateien={RuleOrSkillFileCount}; Namenskollision={HasNameCollision}{collision}{unreadable}");
     }
 
+    /// <summary>Geheimnisfreie, endanwenderverständliche deutsche Darstellung für die
+    /// Projektdetail-Ansicht. Der kritische Kollisions-/Lesefehlerfall wird als deutlicher
+    /// eigener Hinweis mit Handlungsempfehlung formuliert; geheime Inhalte bleiben ausgeschlossen.</summary>
+    public string CreateUserFacingSummary()
+    {
+        var sentences = new List<string>
+        {
+            InventoryFiles.Count == 0
+                ? "Es wurden keine eigenen Devin-Konfigurationsdateien gefunden."
+                : $"Es wurden {InventoryFiles.Count} eigene Devin-Konfigurationsdateien erkannt.",
+        };
+        sentences.Add(UserMcpServers.Count == 0
+            ? "Eigene MCP-Server sind nicht eingerichtet."
+            : "Eigene MCP-Server: " + string.Join(", ", UserMcpServers.OrderBy(x => x, StringComparer.OrdinalIgnoreCase)) + ".");
+        if (RuleOrSkillFileCount > 0)
+            sentences.Add($"Dazu gehören {RuleOrSkillFileCount} Regel- oder Skill-Dateien.");
+        if (HasNameCollision)
+        {
+            sentences.Add("Achtung: Ein eigener MCP-Server verwendet einen Namen, den die Softwareschmiede für die Orchestrierung selbst benötigt. "
+                + "Benennen Sie diesen Server in Ihrer Devin-Konfiguration um — solange der Konflikt besteht, kann die Orchestrierung mit Devin nicht aktiviert werden.");
+        }
+        else if (UnreadableInventoryFileCount == 0)
+        {
+            sentences.Add("Es wurden keine Konflikte erkannt.");
+        }
+
+        if (UnreadableInventoryFileCount > 0)
+            sentences.Add($"{UnreadableInventoryFileCount} Konfigurationsdateien konnten nicht gelesen werden. Prüfen Sie diese Dateien auf Schreibfehler.");
+        return OrchestrationSecretRedactor.Redact(string.Join(" ", sentences));
+    }
+
     /// <summary>Erzeugt den standardisierten geheimnisfreien Zertifizierungsprüfpunkt des Inventars.</summary>
     public OrchestrationCertificationCheck CreateCertificationCheck()
-        => new("user-tooling-inventory", !HasNameCollision, CreateSecretFreeSummary());
+        => new("user-tooling-inventory", !HasNameCollision && UnreadableInventoryFileCount == 0, CreateSecretFreeSummary());
 }
 
 /// <summary>Optionale Diagnoseschnittstelle eines Orchestrierungs-Backends mit geheimnisfreiem
@@ -54,15 +85,24 @@ internal sealed class DevinUserToolingInventoryScanner
     /// dokumentierten Vaterverzeichnis-Suche; benutzerbezogene Home-/APPDATA-Quellen werden immer geprüft.</summary>
     internal DevinUserToolingInventory Scan(string? effectiveWorkingDirectory = null)
     {
-        var roots = EnumerateConfigurationRoots(effectiveWorkingDirectory).ToArray();
-        var actualFiles = roots
-            .SelectMany(EnumerateMcpConfigFiles)
+        var rootScan = EnumerateConfigurationRoots(effectiveWorkingDirectory);
+        var roots = rootScan.Roots;
+        var unreadable = rootScan.EnumerationFailures;
+        var mcpFiles = new List<string>();
+        foreach (var root in roots)
+        {
+            var enumeration = EnumerateMcpConfigFiles(root);
+            if (enumeration.EnumerationFailed)
+                unreadable++;
+            mcpFiles.AddRange(enumeration.Files);
+        }
+
+        var actualFiles = mcpFiles
             .Where(File.Exists)
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .OrderBy(x => x, StringComparer.OrdinalIgnoreCase)
             .ToArray();
         var servers = new SortedSet<string>(StringComparer.OrdinalIgnoreCase);
-        var unreadable = 0;
         foreach (var file in actualFiles)
         {
             var (success, names) = ReadServerNames(file);
@@ -75,6 +115,8 @@ internal sealed class DevinUserToolingInventoryScanner
                 servers.Add(server);
         }
 
+        var ruleOrSkillCount = CountRuleAndSkillFiles(roots, out var ruleEnumerationFailures);
+        unreadable += ruleEnumerationFailures;
         var collisions = servers
             .Where(IsCollision)
             .Select(x => "fremder MCP-Server belegt den internen Namensraum: " + OrchestrationSecretRedactor.Redact(x))
@@ -82,15 +124,16 @@ internal sealed class DevinUserToolingInventoryScanner
         return new DevinUserToolingInventory(
             actualFiles.Select(RedactPath).ToArray(),
             servers.Select(x => OrchestrationSecretRedactor.Redact(x)).ToArray(),
-            CountRuleAndSkillFiles(roots),
+            ruleOrSkillCount,
             collisions.Length != 0,
             collisions,
             unreadable);
     }
 
-    private IEnumerable<string> EnumerateConfigurationRoots(string? effectiveWorkingDirectory)
+    private (IReadOnlyList<string> Roots, int EnumerationFailures) EnumerateConfigurationRoots(string? effectiveWorkingDirectory)
     {
         var roots = new List<string>();
+        var failures = 0;
         var appData = _environment("APPDATA");
         if (!string.IsNullOrWhiteSpace(appData))
             roots.Add(Path.Combine(appData, "devin"));
@@ -124,32 +167,30 @@ internal sealed class DevinUserToolingInventoryScanner
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
-                // Ein nicht auswertbarer optionaler Arbeitsverzeichniskontext darf die host-seitige
-                // Inventarisierung nicht verhindern; Benutzerquellen bleiben weiterhin verbindlich.
+                // Ein nicht enumerierbarer Konfigurationskontext ist keine leere Inventarmenge:
+                // Er könnte gerade die Namenskollision enthalten und wird daher fail-closed gezählt.
+                failures++;
             }
         }
 
-        foreach (var root in roots.Distinct(StringComparer.OrdinalIgnoreCase))
-            yield return root;
+        return (roots.Distinct(StringComparer.OrdinalIgnoreCase).ToArray(), failures);
     }
 
     private string? HomePath => _environment("USERPROFILE") ?? _environment("HOME");
 
-    private static IEnumerable<string> EnumerateMcpConfigFiles(string root)
+    private static (IReadOnlyList<string> Files, bool EnumerationFailed) EnumerateMcpConfigFiles(string root)
     {
-        IEnumerable<string> files;
         try
         {
-            files = Directory.Exists(root)
+            var files = Directory.Exists(root)
                 ? Directory.EnumerateFiles(root, "mcp_config*.json", SearchOption.TopDirectoryOnly).ToArray()
                 : [];
+            return (files, false);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            files = [];
+            return ([], true);
         }
-
-        return files;
     }
 
     private static (bool Success, IReadOnlyList<string> Names) ReadServerNames(string path)
@@ -187,9 +228,10 @@ internal sealed class DevinUserToolingInventoryScanner
         return fullPath;
     }
 
-    private static int CountRuleAndSkillFiles(IEnumerable<string> configurationRoots)
+    private static int CountRuleAndSkillFiles(IEnumerable<string> configurationRoots, out int enumerationFailures)
     {
         var count = 0;
+        enumerationFailures = 0;
         foreach (var configurationRoot in configurationRoots.Distinct(StringComparer.OrdinalIgnoreCase))
         {
             foreach (var subdirectory in new[] { "rules", "skills" })
@@ -202,8 +244,7 @@ internal sealed class DevinUserToolingInventoryScanner
                 }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
                 {
-                    // Unleserliche optionale Benutzerbereiche werden nicht geheimnisvoll gelesen; sie sind
-                    // kein Token-/Secretträger des Inventars und werden durch die Zertifizierungsprobe ergänzt.
+                    enumerationFailures++;
                 }
             }
 
@@ -214,8 +255,7 @@ internal sealed class DevinUserToolingInventoryScanner
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
-                // Wie bei den optionalen Regel-/Skill-Verzeichnissen ist eine unleserliche AGENTS-Datei
-                // kein Secret im Inventar und wird nicht inhaltlich geöffnet.
+                enumerationFailures++;
             }
         }
         return count;

@@ -275,8 +275,8 @@ public sealed class ProjectOrchestrationPluginSwitchTests
             (await harness.Harness.GetPluginSelectionAsync()).Should().Be(CopilotPluginId, "die Auswahl wurde nie geändert");
             harness.Manager.GetRuntimeSnapshot(projectA).Should().NotBeNull(
                 "Projekt A besitzt nach dem Rollback wieder genau seinen einen Host unter der alten Auswahl");
-            harness.Manager.GetRuntimeSnapshot(projectB).Should().NotBeNull(
-                "keine Parallelität: die projektbezogene Host-Tabelle hält je Projekt höchstens einen Host — die wieder angestoßenen Projekte laufen unter derselben alten Auswahl, niemals plugin-übergreifend");
+            harness.Manager.GetRuntimeSnapshot(projectB).Should().BeNull(
+                "Projekt B wurde nicht nachweisbar beendet und darf im Rollback niemals erneut angestoßen werden — sonst entstünde genau die verbotene Parallelität mit seinem möglicherweise weiterlaufenden Alt-Host");
 
             await OrchestrationSessionHarness.WaitForAsync(
                 () => harness.CopilotBackend.Prompts.Any(x => x.Prompt.Contains("rollback-a-inflight", StringComparison.Ordinal)
@@ -294,6 +294,230 @@ public sealed class ProjectOrchestrationPluginSwitchTests
         {
             releaseB.TrySetResult();
         }
+    }
+
+    /// <summary>Ein ausdrücklich unbewiesener Teardown ist kein kontrollierter Erfolg: Der
+    /// Wechsel schlägt fail-closed fehl, das Projekt wird quarantäniert und auch eine spätere
+    /// Ereignisbenachrichtigung erzeugt keinen parallelen Ersatz-Host.</summary>
+    [Fact]
+    public async Task SessionManager_PluginSwitch_UnverifiedTeardown_IsFailClosedAndQuarantined()
+    {
+        await using var harness = new SwitchHarness();
+        await harness.Harness.EnableSmartOrchestrationAsync();
+        var projectId = harness.Harness.ProjectId;
+        await harness.Harness.IngestEventAsync("unverified-seed");
+        await harness.Manager.NotifyEventIngestedAsync(projectId, TestContext.Current.CancellationToken);
+        await OrchestrationSessionHarness.WaitForAsync(
+            () => harness.CopilotBackend.Prompts.Count >= 1,
+            "die Copilot-Ausgangssession ist aktiv");
+
+        harness.CopilotBackend.IsAgentProcessTreeTerminatedAfterDispose = false;
+        harness.CopilotBackend.AgentProcessTerminationErrorAfterDispose = "Simulierter fehlender Prozessbaum-Endenachweis.";
+        var begin = await harness.Manager.BeginPluginSwitchAsync(DevinPluginId, TestContext.Current.CancellationToken);
+
+        begin.Success.Should().BeFalse("ein Teardown ohne Prozessbaum-Endenachweis ist niemals controlled");
+        harness.Manager.GetTerminatedSwitchProjects().Should().Contain(x => x.ProjectId == projectId && x.Outcome == "error:unverified-teardown");
+        harness.Manager.GetQuarantinedProjects().Should().Contain(x => x.ProjectId == projectId && x.Outcome == "error:unverified-teardown");
+        harness.Manager.ActiveHostCount.Should().Be(0, "der Alt-Host ist aus der aktiven Registry entfernt, aber projektbezogen gesperrt");
+
+        await harness.Harness.IngestEventAsync("unverified-after-failure");
+        await harness.Manager.NotifyEventIngestedAsync(projectId, TestContext.Current.CancellationToken);
+        await Task.Delay(500, TestContext.Current.CancellationToken);
+
+        harness.Manager.ActiveHostCount.Should().Be(0, "ein unbewiesen beendeter Alt-Host darf niemals parallel ersetzt werden");
+        harness.Manager.GetQuarantinedProjects().Should().Contain(x => x.ProjectId == projectId, "die Quarantäne bleibt ohne Endenachweis sichtbar bestehen");
+        harness.DevinBackend.Launches.Should().BeEmpty("die fehlgeschlagene Zielauswahl startet keinen Prozess");
+    }
+
+    /// <summary>Ein zunächst unaufgelöster Timeout-Host bleibt quarantäniert und wird nicht
+    /// parallel neu gestartet. Endet seine Schleife später nachweisbar, hebt der Reaper die
+    /// Quarantäne kontrolliert auf und stößt durable pending Arbeit genau einmal wieder an.</summary>
+    [Fact]
+    public async Task SessionManager_PluginSwitch_UnresolvedHost_IsNotRehostedUntilLateProvenEnd()
+    {
+        await using var harness = new SwitchHarness(TimeSpan.FromMilliseconds(150), TimeSpan.FromMilliseconds(700));
+        await harness.Harness.EnableSmartOrchestrationAsync();
+        var projectId = harness.Harness.ProjectId;
+        var releasePrompt = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        harness.CopilotBackend.PromptHandler = async context =>
+        {
+            await releasePrompt.Task;
+        };
+
+        await harness.Harness.IngestEventAsync("late-end-pending");
+        await harness.Manager.NotifyEventIngestedAsync(projectId, TestContext.Current.CancellationToken);
+        await OrchestrationSessionHarness.WaitForAsync(
+            () => harness.CopilotBackend.Prompts.Count >= 1,
+            "der Alt-Host hängt quittierungsoffen im Initialprompt");
+
+        var begin = await harness.Manager.BeginPluginSwitchAsync(DevinPluginId, TestContext.Current.CancellationToken);
+
+        begin.Success.Should().BeFalse();
+        harness.Manager.GetTerminatedSwitchProjects().Should().Contain(x => x.ProjectId == projectId && x.Outcome == "timeout-unresolved");
+        harness.Manager.GetQuarantinedProjects().Should().Contain(x => x.ProjectId == projectId);
+        harness.Manager.GetRuntimeSnapshot(projectId).Should().BeNull("der unaufgelöste Alt-Host ist nicht Teil der aktiven Hostsicht");
+
+        await harness.Manager.NotifyEventIngestedAsync(projectId, TestContext.Current.CancellationToken);
+        await Task.Delay(400, TestContext.Current.CancellationToken);
+        harness.Manager.ActiveHostCount.Should().Be(0, "auch eine neue Benachrichtigung darf keinen Parallelhost erzeugen");
+
+        var promptsBeforeLateEnd = harness.CopilotBackend.Prompts.Count;
+        releasePrompt.TrySetResult();
+        await OrchestrationSessionHarness.WaitForAsync(
+            () => harness.Manager.GetQuarantinedProjects().Count == 0,
+            "der Reaper erkennt das spät nachgewiesene Ende und hebt die Quarantäne auf");
+        await OrchestrationSessionHarness.WaitForAsync(
+            () => harness.CopilotBackend.Prompts.Count > promptsBeforeLateEnd,
+            "durable pending Arbeit wird erst nach dem nachgewiesenen Ende unter der alten Auswahl wieder angestoßen");
+        harness.Manager.ActiveHostCount.Should().Be(1, "erst nach Ende-Nachweis entsteht kontrolliert genau ein neuer Host");
+    }
+
+    /// <summary>Session-Wiederherstellung während eines laufenden Pluginwechsels registriert
+    /// keinen Host am Übergang vorbei. Die Projekt-ID geht stattdessen in die atomare Merkliste
+    /// und wird nach dem Commit über die kontrollierte Wiederaufnahme gestartet.</summary>
+    [Fact]
+    public async Task SessionManager_RestoreSessionsDuringPluginSwitch_DoesNotBypassTransition()
+    {
+        await using var harness = new SwitchHarness();
+        await harness.Harness.EnableSmartOrchestrationAsync();
+        var projectId = harness.Harness.ProjectId;
+        await harness.Harness.SetPersistedSessionIdAsync("restore-during-switch");
+
+        var begin = await harness.Manager.BeginPluginSwitchAsync(DevinPluginId, TestContext.Current.CancellationToken);
+        begin.Success.Should().BeTrue();
+        harness.Manager.SwitchState.Should().NotBe(OrchestrationPluginSwitchState.Stable);
+
+        await harness.Manager.RestoreSessionsAsync(TestContext.Current.CancellationToken);
+
+        harness.Manager.ActiveHostCount.Should().Be(0, "Restore erzeugt während des Wechsels keinen Host außerhalb der Übergangskontrolle");
+        harness.Manager.GetSuppressedIngestProjectIds().Should().Contain(projectId, "die verschobene Wiederherstellung ist atomar vorgemerkt");
+
+        await harness.Harness.SetPluginSelectionAsync(DevinPluginId);
+        await harness.Manager.CommitPluginSwitchAsync(TestContext.Current.CancellationToken);
+        await OrchestrationSessionHarness.WaitForAsync(
+            () => harness.DevinBackend.Prompts.Count >= 1,
+            "die vorgemerkte Wiederherstellung wird nach dem Commit kontrolliert angestoßen");
+        harness.Manager.ActiveHostCount.Should().Be(1);
+    }
+
+    /// <summary>Der kontrollierte Abschluss während eines laufenden Pluginwechsels erzeugt
+    /// ebenfalls keinen Umgehungs-Host; der persistente Completing-Zustand bleibt führend.</summary>
+    [Fact]
+    public async Task SessionManager_ControlledCompletionDuringPluginSwitch_DoesNotBypassTransition()
+    {
+        await using var harness = new SwitchHarness();
+        await harness.Harness.EnableSmartOrchestrationAsync();
+        var projectId = harness.Harness.ProjectId;
+        await harness.Harness.SetPersistedSessionIdAsync("completion-during-switch");
+
+        var begin = await harness.Manager.BeginPluginSwitchAsync(DevinPluginId, TestContext.Current.CancellationToken);
+        begin.Success.Should().BeTrue();
+
+        var marked = await harness.Manager.BeginControlledCompletionAsync(TestContext.Current.CancellationToken);
+
+        marked.Should().Be(1);
+        harness.Manager.ActiveHostCount.Should().Be(0, "der kontrollierte Abschluss registriert keinen neuen Host am Pluginwechsel vorbei");
+        harness.Manager.GetSuppressedIngestProjectIds().Should().Contain(projectId, "der verschobene Abschluss ist in der Übergangs-Merkliste sichtbar");
+    }
+
+    /// <summary>Ein transienter Fehler des Commit-Rescans verklemmt weder die Zustandsmaschine
+    /// noch lässt er durable pending Arbeit bis zum nächsten Zufallsereignis liegen: Der Manager
+    /// stößt den Rescan kontrolliert erneut an und startet erst dann den Ziel-Host.</summary>
+    [Fact]
+    public async Task SessionManager_PluginSwitchCommit_TransientRescanFailure_IsRetriedInBackground()
+    {
+        await using var harness = new SwitchHarness();
+        await harness.Harness.EnableSmartOrchestrationAsync();
+        var projectId = harness.Harness.ProjectId;
+        var rescanInvocations = 0;
+        harness.Manager.PendingWorkRescanFailureHook = (invocation, _) =>
+        {
+            rescanInvocations = invocation;
+            return invocation == 1
+                ? Task.FromException(new InvalidOperationException("Simulierter transienter Rescan-Fehler."))
+                : Task.CompletedTask;
+        };
+
+        var begin = await harness.Manager.BeginPluginSwitchAsync(DevinPluginId, TestContext.Current.CancellationToken);
+        begin.Success.Should().BeTrue();
+        await harness.Harness.IngestEventAsync("commit-rescan-transient");
+        await harness.Harness.SetPluginSelectionAsync(DevinPluginId);
+
+        await harness.Manager.CommitPluginSwitchAsync(TestContext.Current.CancellationToken);
+
+        harness.Manager.SwitchState.Should().Be(OrchestrationPluginSwitchState.Stable, "der transiente Fehler verklemmt die Zustandsmaschine nicht");
+        harness.Manager.ActiveHostCount.Should().Be(0, "der erste Rescan scheiterte, bevor ein Host entstand");
+        await OrchestrationSessionHarness.WaitForAsync(
+            () => harness.DevinBackend.Prompts.Count >= 1,
+            "der begrenzte Hintergrund-Requeue stößt durable pending Arbeit ohne neues Ereignis erneut an");
+        harness.Manager.ActiveHostCount.Should().Be(1, "der Recovery-Rescan startet genau einen Host");
+        rescanInvocations.Should().BeGreaterThanOrEqualTo(2, "der erste Fehler wurde durch mindestens einen erneuten Rescan-Versuch überwunden");
+    }
+
+    /// <summary>Ein transienter Fehler, der nur einzelne Projekte des Commit-Rescans betrifft
+    /// (z. B. SQLite-Lock-Kontention beim gleichzeitigen Host-Neustart), darf nicht verschluckt
+    /// werden: Der Rescan signalisiert den Teilausfall aggregiert als Misserfolg, der begrenzte
+    /// Recovery-Requeue läuft erneut und das Projekt erhält seinen Host ohne neues Ereignis.</summary>
+    [Fact]
+    public async Task SessionManager_PluginSwitchCommit_TransientPerProjectFailure_IsRetriedInBackground()
+    {
+        await using var harness = new SwitchHarness();
+        await harness.Harness.EnableSmartOrchestrationAsync();
+        var projectId = harness.Harness.ProjectId;
+        var resumeAttempts = 0;
+        harness.Manager.ResumeProjectFailureHook = (id, _) =>
+        {
+            if (id != projectId)
+                return Task.CompletedTask;
+            var attempt = Interlocked.Increment(ref resumeAttempts);
+            // Die ersten beiden Versuche (Merklisten-Wiederanstoß und erster Rescan desselben
+            // Commit-Durchlaufs) scheitern transient; erst der Recovery-Requeue überwindet sie.
+            return attempt <= 2
+                ? Task.FromException(new InvalidOperationException("Simulierter transienter Einzelprojekt-Fehler."))
+                : Task.CompletedTask;
+        };
+
+        var begin = await harness.Manager.BeginPluginSwitchAsync(DevinPluginId, TestContext.Current.CancellationToken);
+        begin.Success.Should().BeTrue();
+        await harness.Harness.IngestEventAsync("commit-per-project-transient");
+        await harness.Manager.NotifyEventIngestedAsync(projectId, TestContext.Current.CancellationToken);
+        await harness.Harness.SetPluginSelectionAsync(DevinPluginId);
+
+        await harness.Manager.CommitPluginSwitchAsync(TestContext.Current.CancellationToken);
+
+        harness.Manager.SwitchState.Should().Be(OrchestrationPluginSwitchState.Stable, "der Einzelprojekt-Fehler verklemmt die Zustandsmaschine nicht");
+        await OrchestrationSessionHarness.WaitForAsync(
+            () => harness.DevinBackend.Prompts.Count >= 1,
+            "der begrenzte Recovery-Requeue stößt das transient fehlgeschlagene Projekt ohne neues Ereignis erneut an");
+        harness.Manager.ActiveHostCount.Should().Be(1, "nach dem transienten Fehler entsteht genau ein Host unter dem Ziel-Plugin");
+        resumeAttempts.Should().BeGreaterThanOrEqualTo(3, "die beiden transienten Einzelprojekt-Fehler wurden durch einen erneuten Wiederanstoß überwunden");
+    }
+
+    /// <summary>Beim ersten Copilot-Sessionstart wird ein flacher Legacy-Bestand genau einmal
+    /// durch den produktiven Hostpfad in den plugin-eigenen Copilot-Teilbaum übernommen.</summary>
+    [Fact]
+    public async Task SessionManager_CopilotStart_MigratesLegacyFlatSessionRootThroughHostPath()
+    {
+        await using var harness = new SwitchHarness();
+        await harness.Harness.EnableSmartOrchestrationAsync();
+        var projectId = harness.Harness.ProjectId;
+        var projectRoot = harness.Harness.SessionRootPath;
+        var legacyHome = Directory.CreateDirectory(Path.Combine(projectRoot, "copilot-home"));
+        File.WriteAllText(Path.Combine(legacyHome.FullName, "config.json"), """{"lastLoggedInUser":{"host":"h","login":"u"},"loggedInUsers":[{"host":"h","login":"u"}]}""");
+        var sessionStore = Directory.CreateDirectory(Path.Combine(legacyHome.FullName, "session-store"));
+        File.WriteAllText(Path.Combine(sessionStore.FullName, "session-alt.json"), """{"messages":["hostpfad-migration"]}""");
+        File.WriteAllText(Path.Combine(projectRoot, "mcp-config.json"), """{"mcpServers":{}}""");
+
+        await harness.Harness.IngestEventAsync("legacy-copilot-migration");
+        await harness.Manager.NotifyEventIngestedAsync(projectId, TestContext.Current.CancellationToken);
+        await OrchestrationSessionHarness.WaitForAsync(
+            () => harness.CopilotBackend.Prompts.Count >= 1,
+            "der produktive Hostpfad startet die Copilot-Session nach der Migration");
+
+        var copilotRoot = OrchestrationSessionRootLayout.GetPluginSessionRoot(projectRoot, CopilotPluginId);
+        File.Exists(Path.Combine(copilotRoot, "copilot-home", "session-store", "session-alt.json")).Should().BeTrue(
+            "die Legacy-Session-Historie wurde vor dem Backendstart in den plugin-eigenen Copilot-Teilbaum übernommen");
+        Directory.Exists(Path.Combine(projectRoot, "copilot-home")).Should().BeFalse("die Migration ist einmalig und hinterlässt keinen flachen Duplikatbestand");
     }
 
     /// <summary>Test 86 (Service-Ebene): ChangeModeAsync ordnet Gate vor Terminierung vor dem
@@ -352,7 +576,7 @@ public sealed class ProjectOrchestrationPluginSwitchTests
         // Während der Terminierungsphase muss die alte Auswahl noch wirksam sein: Die Reihenfolge
         // wird über den Beobachtungspunkt im Zustandsmodell belegt — nach erfolgreichem Aufruf
         // steht die Zielauswahl und die Wiederaufnahme ist bereits angestoßen.
-        var result = await sut.ChangeModeAsync(ScmProcessingMode.SmartOrchestration, DevinPluginId, TestContext.Current.CancellationToken);
+        var result = await sut.ChangeModeAsync(ScmProcessingMode.SmartOrchestration, DevinPluginId, ct: TestContext.Current.CancellationToken);
 
         result.Succeeded.Should().BeTrue();
         result.EffectiveMode.Should().Be(ScmProcessingMode.SmartOrchestration);

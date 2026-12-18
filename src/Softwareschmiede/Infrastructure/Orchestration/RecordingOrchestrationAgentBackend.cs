@@ -82,13 +82,22 @@ public sealed class RecordingOrchestrationAgentBackend : IOrchestrationAgentBack
         object sync,
         string pluginId,
         string? controlFilePath,
-        RecordingOrchestrationTestControlState controlState) : IOrchestrationAgentSession
+        RecordingOrchestrationTestControlState controlState) : IOrchestrationAgentSession, IOrchestrationAgentSessionTerminationEvidence
     {
         private readonly List<OrchestratedAcpUpdateObservation> _updates = [];
         private bool _disposed;
         private bool _processExited;
+        private bool _terminationUnverified;
 
         public string? SessionId { get; private set; }
+
+        public bool IsAgentProcessTreeTerminated => !_terminationUnverified;
+
+        public bool IsAgentProcessTerminationProofDegraded => false;
+
+        public string? AgentProcessTerminationError => _terminationUnverified
+            ? "Simulierter unbewiesener Teardown (teardown-unverified) des aufzeichnenden Agenten."
+            : null;
 
         public Task<string> StartNewSessionAsync(CancellationToken ct)
         {
@@ -217,6 +226,11 @@ public sealed class RecordingOrchestrationAgentBackend : IOrchestrationAgentBack
         public ValueTask DisposeAsync()
         {
             _disposed = true;
+            if (TryConsumeArmedFault("teardown-unverified"))
+            {
+                _terminationUnverified = true;
+                Append($"fault-injected type=teardown-unverified plugin={pluginId}");
+            }
             Append($"session/end key={launch.SessionKey} plugin={pluginId}");
             return ValueTask.CompletedTask;
         }

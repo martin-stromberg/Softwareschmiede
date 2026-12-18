@@ -45,6 +45,35 @@ public sealed class RealCopilotOrchestrationChainTests
         public Task<bool> SendPromptAsync(Guid workItemId, string promptText, CancellationToken ct) => Task.FromResult(true);
     }
 
+    /// <summary>Token-erfassende Dekoration des echten Loopback-MCP-Servers. Sie ermöglicht den
+    /// nicht mutierenden Boundary-Probes die Wiederverwendung des bereits aktiven Sessionzugangs,
+    /// ohne ein zweites projektweites Token zu erzeugen; Tokenwerte werden nicht protokolliert.</summary>
+    private sealed class TokenCapturingMcpServer(IOrchestrationMcpServer inner) : IOrchestrationMcpServer
+    {
+        private readonly List<OrchestrationMcpSessionAccess> _accesses = [];
+        private readonly object _sync = new();
+
+        public string EndpointUrl => inner.EndpointUrl;
+
+        public IReadOnlyList<OrchestrationMcpSessionAccess> Accesses
+        {
+            get { lock (_sync) return _accesses.ToArray(); }
+        }
+
+        public async Task<OrchestrationMcpSessionAccess> StartSessionAsync(Guid projectId, string sessionId, CancellationToken ct = default)
+        {
+            var access = await inner.StartSessionAsync(projectId, sessionId, ct).ConfigureAwait(false);
+            lock (_sync) _accesses.Add(access);
+            return access;
+        }
+
+        public Task EndSessionAsync(Guid projectId, string sessionId, CancellationToken ct = default)
+            => inner.EndSessionAsync(projectId, sessionId, ct);
+        public void OpenDeliveryBatch(string sessionId, Guid batchId) => inner.OpenDeliveryBatch(sessionId, batchId);
+        public void CloseDeliveryBatch(string sessionId, Guid batchId) => inner.CloseDeliveryBatch(sessionId, batchId);
+        public Guid? GetCurrentDeliveryBatch(string sessionId) => inner.GetCurrentDeliveryBatch(sessionId);
+    }
+
     private static void AddCheck(List<OrchestrationCertificationCheck> checks, string id, bool passed, string detail)
         => checks.Add(new OrchestrationCertificationCheck(id, passed, detail));
 
@@ -56,6 +85,9 @@ public sealed class RealCopilotOrchestrationChainTests
     /// nicht existierendes Werkzeug wird auditiert abgelehnt, die Session-Konfiguration
     /// (Agent-Profil-Allowlist und MCP-Config) enthält exakt die Vertragsmenge, und kein
     /// erfolgreicher Werkzeugaufruf außerhalb des Vertrags ist in der Audit-Spur denkbar.
+    /// Die nicht mutierenden/negativen Boundary-Probes verwenden den bereits aktiven Sessionzugang,
+    /// damit kein zweites projektweites Token den produktiven Ersatzwiderruf gegen die laufende
+    /// Agentensession auslöst.
     /// Alle Prüfpunkte werden als maschinell auswertbarer, tokenfreier Report nach
     /// <c>SWS_REAL_CHAIN_CERTIFICATION_REPORT</c> geschrieben (sofern gesetzt).</summary>
     [Fact]
@@ -97,8 +129,9 @@ public sealed class RealCopilotOrchestrationChainTests
         var mcpServer = new OrchestrationMcpServer(
             provider.GetRequiredService<IServiceScopeFactory>(),
             NullLogger<OrchestrationMcpServer>.Instance);
+        var capturingMcp = new TokenCapturingMcpServer(mcpServer);
         var backend = new CopilotOrchestrationAgentBackend(
-            mcpServer, NullLogger<CopilotOrchestrationAgentBackend>.Instance);
+            capturingMcp, NullLogger<CopilotOrchestrationAgentBackend>.Instance);
         var manager = new ProjectOrchestrationSessionManager(
             provider.GetRequiredService<IServiceScopeFactory>(),
             mcpServer,
@@ -181,7 +214,15 @@ public sealed class RealCopilotOrchestrationChainTests
             }
 
             // ---- Negativer Werkzeugnachweis in derselben realen Kette ----
-            await VerifyRestrictedToolSurfaceAsync(mcpServer, provider, projectId, sessionRoot, contractTools, contractToolNames, checks, TestContext.Current.CancellationToken);
+            // Bewusst kein zweites Probe-Token am selben Projekt: Der produktive projektweite
+            // Ersatzwiderruf würde sonst das Token der noch laufenden Agentensession invalidieren.
+            // Die nicht mutierenden/negativen Boundary-Probes verwenden deshalb den bereits aktiven
+            // Sessionzugang; sie bleiben selbst ungültig bzw. nicht mutierend.
+            var activeSessionAccesses = capturingMcp.Accesses;
+            activeSessionAccesses.Should().NotBeEmpty(
+                "nach dem nachgewiesenen Sessionstart muss mindestens ein hostseitiger MCP-Zugang erfasst worden sein");
+            var activeSessionAccess = activeSessionAccesses.Last();
+            await VerifyRestrictedToolSurfaceAsync(activeSessionAccess, provider, projectId, sessionRoot, contractTools, contractToolNames, checks, TestContext.Current.CancellationToken);
         }
         finally
         {
@@ -200,10 +241,11 @@ public sealed class RealCopilotOrchestrationChainTests
     /// verbotenes Werkzeug wird abgelehnt und die Ablehnung auditiert; die durable Audit-Spur
     /// enthält keinen erfolgreichen Aufruf außerhalb des Vertrags; die Session-Konfiguration
     /// (Agent-Profil-Allowlist, MCP-Config) enthält exakt die Vertragsmenge. Der Probe-Zugang
-    /// nutzt ein eigenes, anschließend widerrufenes Token auf demselben Server — die
-    /// serverseitige Werkzeugoberfläche ist tokenunabhängig dieselbe wie die der Session.</summary>
+    /// nutzt absichtlich den bereits aktiven Sessionzugang — die serverseitige Werkzeugoberfläche
+    /// ist tokenunabhängig dieselbe, und ein zweites projektweites Token würde den produktiven
+    /// Ersatzwiderruf gegen die noch laufende Agentensession auslösen.</summary>
     private static async Task VerifyRestrictedToolSurfaceAsync(
-        OrchestrationMcpServer mcpServer,
+        OrchestrationMcpSessionAccess probeAccess,
         ServiceProvider provider,
         Guid projectId,
         string sessionRoot,
@@ -212,10 +254,7 @@ public sealed class RealCopilotOrchestrationChainTests
         List<OrchestrationCertificationCheck> checks,
         CancellationToken ct)
     {
-        var probeSessionId = "surface-probe-" + Guid.NewGuid().ToString("N");
-        var probeAccess = await mcpServer.StartSessionAsync(projectId, probeSessionId, ct);
         const string forbiddenToolName = "shell_exec";
-        try
         {
             using var client = new HttpClient();
             client.DefaultRequestHeaders.Add("Authorization", "Bearer " + probeAccess.BearerToken);
@@ -286,10 +325,6 @@ public sealed class RealCopilotOrchestrationChainTests
                         : $"Der verbotene Werkzeugaufruf '{forbiddenToolName}' wurde nicht wie erwartet abgelehnt (isError={isError}, NOT_FOUND={(rejected ? "ja" : "nein")}).");
             }
         }
-        finally
-        {
-            await mcpServer.EndSessionAsync(projectId, probeSessionId, CancellationToken.None);
-        }
 
         // 3. Die Ablehnung ist durable auditiert — die Audit-Spur erfasst auch den negativen Fall.
         using (var scope = provider.CreateScope())
@@ -319,8 +354,13 @@ public sealed class RealCopilotOrchestrationChainTests
 
         // 5. Die Session-Konfiguration der realen Kette enthält exakt die Vertragsmenge:
         // Agent-Profil-Allowlist (CLI-sichtbare Werkzeuge) und MCP-Config-Filter.
-        var projectSessionRoot = Path.Combine(sessionRoot, projectId.ToString("N"));
-        var agentProfilePath = Path.Combine(projectSessionRoot, "copilot-home", "agents", CopilotOrchestrationAgentBackend.AgentName + ".agent.md");
+        // Die produktive Sessionablage ist plugin-spezifisch isoliert: Beide verwalteten Dateien
+        // liegen nicht flach im Projektcontainer, sondern im plugin-eigenen Teilbaum (gleicher
+        // Layout-Vertrag wie im Produktivpfad über den gemeinsamen Layout-Helper).
+        var pluginSessionRoot = OrchestrationSessionRootLayout.GetPluginSessionRoot(
+            Path.Combine(sessionRoot, projectId.ToString("N")),
+            "github-copilot-cli");
+        var agentProfilePath = Path.Combine(pluginSessionRoot, "copilot-home", "agents", CopilotOrchestrationAgentBackend.AgentName + ".agent.md");
         if (!File.Exists(agentProfilePath))
         {
             AddCheck(checks, "agent-profile-allowlist-exact", false, "Das Agent-Profil der realen Session wurde nicht gefunden.");
@@ -350,7 +390,7 @@ public sealed class RealCopilotOrchestrationChainTests
                     : $"Agent-Profil-Allowlist weicht ab — gefunden: [{string.Join(", ", profileTools)}], erwartet: [{string.Join(", ", expectedCliNames)}].");
         }
 
-        var mcpConfigPath = Path.Combine(projectSessionRoot, "mcp-config.json");
+        var mcpConfigPath = Path.Combine(pluginSessionRoot, "mcp-config.json");
         if (!File.Exists(mcpConfigPath))
         {
             AddCheck(checks, "mcp-config-tools-exact", false, "Die MCP-Konfiguration der realen Session wurde nicht gefunden.");

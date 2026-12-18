@@ -182,7 +182,7 @@ public sealed class OrchestrationRealServerCertifier
             }
         }
 
-        return new OrchestrationCertificationReport(plugin.PluginId, agentName, agentVersion, started, DateTimeOffset.UtcNow, checks);
+        return CreateReport(plugin.PluginId, agentName, agentVersion, started, checks);
     }
 
     /// <summary>Devin-Variante der realen Serverzertifizierung: kontrolliertes isoliertes Devin-Home,
@@ -227,7 +227,7 @@ public sealed class OrchestrationRealServerCertifier
                 catch (Exception ex) when (ex is not OperationCanceledException)
                 {
                     Add(checks, "credential-source-present", false, "Die reale Devin-Credential-Quelle ist nicht verfügbar: " + ex.Message);
-                    return new OrchestrationCertificationReport(plugin.PluginId, agentName, agentVersion, started, DateTimeOffset.UtcNow, checks);
+                    return CreateReport(plugin.PluginId, agentName, agentVersion, started, checks);
                 }
 
                 var layout = new DevinOrchestrationLayoutFactory().CreateOrRefresh(
@@ -305,7 +305,7 @@ public sealed class OrchestrationRealServerCertifier
             }
         }
 
-        return new OrchestrationCertificationReport(plugin.PluginId, agentName, agentVersion, started, DateTimeOffset.UtcNow, checks);
+        return CreateReport(plugin.PluginId, agentName, agentVersion, started, checks);
     }
 
     private static void VerifyDevinLayoutEvidence(DevinOrchestrationLayout layout, string bearerToken, List<OrchestrationCertificationCheck> checks)
@@ -504,6 +504,23 @@ public sealed class OrchestrationRealServerCertifier
             ? property.GetString()
             : null;
 
+    /// <summary>Zentrale Nachredaktion aller Prüfpunkt-Details: Solange der Redaktionsscope des
+    /// Zertifizierungslaufs aktiv ist, werden alle registrierten Secrets (Bearer-Token, API-Key)
+    /// aus jedem Detail entfernt — auch aus technischen Ausnahmetexten, die Secret-Echos des
+    /// Kindprozesses enthalten können.</summary>
+    private static OrchestrationCertificationReport CreateReport(
+        string pluginId,
+        string? agentName,
+        string? agentVersion,
+        DateTimeOffset started,
+        List<OrchestrationCertificationCheck> checks)
+    {
+        var redacted = checks
+            .Select(check => new OrchestrationCertificationCheck(check.Id, check.Passed, OrchestrationSecretRedactor.Redact(check.Detail)))
+            .ToArray();
+        return new OrchestrationCertificationReport(pluginId, agentName, agentVersion, started, DateTimeOffset.UtcNow, redacted);
+    }
+
     private static void Add(List<OrchestrationCertificationCheck> checks, string id, bool passed, string detail)
-        => checks.Add(new OrchestrationCertificationCheck(id, passed, detail));
+        => checks.Add(new OrchestrationCertificationCheck(id, passed, OrchestrationSecretRedactor.Redact(detail)));
 }

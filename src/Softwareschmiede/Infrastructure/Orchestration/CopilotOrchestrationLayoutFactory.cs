@@ -1,7 +1,4 @@
-using System.Security.AccessControl;
-using System.Security.Principal;
 using System.Text.Json;
-using System.Text.RegularExpressions;
 
 namespace Softwareschmiede.Infrastructure.Orchestration;
 
@@ -16,8 +13,6 @@ internal sealed record CopilotOrchestrationLayout(
 
 internal sealed class CopilotOrchestrationLayoutFactory
 {
-    private static readonly Regex SafeNamePattern = new("^[A-Za-z0-9][A-Za-z0-9_.-]*$", RegexOptions.Compiled | RegexOptions.CultureInvariant);
-    private static readonly Regex EnvironmentVariablePattern = new("^[A-Za-z_][A-Za-z0-9_]*$", RegexOptions.Compiled | RegexOptions.CultureInvariant);
     private readonly string _sourceCopilotHome;
 
     internal CopilotOrchestrationLayoutFactory(string? sourceCopilotHome = null)
@@ -35,28 +30,19 @@ internal sealed class CopilotOrchestrationLayoutFactory
         string? systemPromptMarkdown = null)
     {
         sessionRoot = Path.GetFullPath(sessionRoot);
-        ValidateName(mcpServerName, nameof(mcpServerName));
-        ValidateName(agentName, nameof(agentName));
-        if (!EnvironmentVariablePattern.IsMatch(tokenEnvironmentVariable))
-            throw new ArgumentException("Die Token-Umgebungsvariable hat keinen zulässigen Namen.", nameof(tokenEnvironmentVariable));
-        if (IsolatedAcpProcessFactory.IsSystemWhitelistedKey(tokenEnvironmentVariable)
-            || tokenEnvironmentVariable.Equals("COPILOT_HOME", StringComparison.OrdinalIgnoreCase)
-            || tokenEnvironmentVariable.Equals("COPILOT_CACHE_HOME", StringComparison.OrdinalIgnoreCase)
-            || tokenEnvironmentVariable.Equals("COPILOT_AUTO_UPDATE", StringComparison.OrdinalIgnoreCase))
-            throw new ArgumentException("Die Token-Umgebungsvariable darf keinen System- oder Copilot-Steuerungsschlüssel überschreiben.", nameof(tokenEnvironmentVariable));
-        if (!Uri.TryCreate(mcpServerUrl, UriKind.Absolute, out var uri) || (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps))
-            throw new ArgumentException("Die MCP-Server-URL muss eine absolute HTTP(S)-URL sein.", nameof(mcpServerUrl));
-        if (!uri.IsLoopback)
-            throw new ArgumentException("Die MCP-Server-URL der isolierten Orchestrierung muss auf den Loopback-Host zeigen, damit das Sessiontoken nicht an fremde Systeme gelangen kann.", nameof(mcpServerUrl));
+        OrchestrationLayoutSecurity.ValidateName(mcpServerName, nameof(mcpServerName), "Konfiguration");
+        OrchestrationLayoutSecurity.ValidateName(agentName, nameof(agentName), "YAML-/Kommandozeilen");
+        OrchestrationLayoutSecurity.ValidateTokenEnvironmentVariable(tokenEnvironmentVariable, rejectCopilotControlKeys: true);
+        OrchestrationLayoutSecurity.ValidateLoopbackHttpUrl(mcpServerUrl);
         if (allowedTools.Count == 0)
             throw new ArgumentException("Die Orchestrierung benötigt mindestens ein ausdrücklich erlaubtes MCP-Werkzeug; eine leere Werkzeugliste wäre kein sicheres restriktives Profil.", nameof(allowedTools));
         foreach (var tool in allowedTools)
-            ValidateName(tool, nameof(allowedTools));
+            OrchestrationLayoutSecurity.ValidateName(tool, nameof(allowedTools), "Konfiguration");
 
-        EnsureOutsideGitRepository(sessionRoot);
+        OrchestrationLayoutSecurity.EnsureOutsideGitRepository(sessionRoot);
         if (Directory.Exists(sessionRoot) && Directory.EnumerateFileSystemEntries(sessionRoot).Any())
             throw new InvalidOperationException($"Das Orchestrierungsverzeichnis '{sessionRoot}' ist nicht leer und kann nicht als isoliertes Sessionroot verwendet werden.");
-        CreatePrivateDirectory(sessionRoot);
+        OrchestrationLayoutSecurity.CreatePrivateDirectory(sessionRoot);
         var layout = new CopilotOrchestrationLayout(
             Path.GetFullPath(sessionRoot),
             Path.Combine(sessionRoot, "copilot-home"),
@@ -66,11 +52,11 @@ internal sealed class CopilotOrchestrationLayoutFactory
             Path.Combine(sessionRoot, "copilot-home", "agents", agentName + ".agent.md"),
             Path.Combine(sessionRoot, "mcp-config.json"));
 
-        CreatePrivateDirectory(layout.CopilotHome);
-        CreatePrivateDirectory(layout.CacheHome);
-        CreatePrivateDirectory(layout.WorkingDirectory);
-        CreatePrivateDirectory(Path.GetDirectoryName(layout.AgentProfilePath)!);
-        EnsureOutsideGitRepository(layout.WorkingDirectory);
+        OrchestrationLayoutSecurity.CreatePrivateDirectory(layout.CopilotHome);
+        OrchestrationLayoutSecurity.CreatePrivateDirectory(layout.CacheHome);
+        OrchestrationLayoutSecurity.CreatePrivateDirectory(layout.WorkingDirectory);
+        OrchestrationLayoutSecurity.CreatePrivateDirectory(Path.GetDirectoryName(layout.AgentProfilePath)!);
+        OrchestrationLayoutSecurity.EnsureOutsideGitRepository(layout.WorkingDirectory);
 
         WriteMinimalConfig(layout.ConfigPath);
         WriteAgentProfile(layout, agentName, mcpServerName, allowedTools, systemPromptMarkdown);
@@ -100,10 +86,10 @@ internal sealed class CopilotOrchestrationLayoutFactory
             return Create(sessionRoot, mcpServerName, mcpServerUrl, tokenEnvironmentVariable, agentName, allowedTools, systemPromptMarkdown);
         }
 
-        ValidateName(mcpServerName, nameof(mcpServerName));
-        ValidateName(agentName, nameof(agentName));
+        OrchestrationLayoutSecurity.ValidateName(mcpServerName, nameof(mcpServerName), "Konfiguration");
+        OrchestrationLayoutSecurity.ValidateName(agentName, nameof(agentName), "YAML-/Kommandozeilen");
         foreach (var tool in allowedTools)
-            ValidateName(tool, nameof(allowedTools));
+            OrchestrationLayoutSecurity.ValidateName(tool, nameof(allowedTools), "Konfiguration");
         var layout = new CopilotOrchestrationLayout(
             sessionRoot,
             Path.Combine(sessionRoot, "copilot-home"),
@@ -142,12 +128,6 @@ internal sealed class CopilotOrchestrationLayoutFactory
     }
 
     internal static string CliToolName(string serverName, string toolName) => serverName + "-" + toolName;
-
-    private static void ValidateName(string value, string parameterName)
-    {
-        if (!SafeNamePattern.IsMatch(value))
-            throw new ArgumentException("Der Name darf nur sichere Zeichen ohne YAML-/Kommandozeilen-Sonderbedeutung enthalten.", parameterName);
-    }
 
     private void WriteMinimalConfig(string targetPath)
     {
@@ -231,36 +211,5 @@ tools:
 
 {{body}}
 """;
-    }
-
-    private static void EnsureOutsideGitRepository(string path)
-    {
-        var full = Path.GetFullPath(path);
-        var current = new DirectoryInfo(full);
-        while (current is not null)
-        {
-            if (Directory.Exists(Path.Combine(current.FullName, ".git")) || File.Exists(Path.Combine(current.FullName, ".git")))
-                throw new InvalidOperationException($"Das Orchestrierungsverzeichnis '{full}' liegt innerhalb eines Git-Repositories.");
-            current = current.Parent;
-        }
-    }
-
-    private static void CreatePrivateDirectory(string path)
-    {
-        Directory.CreateDirectory(path);
-        if (OperatingSystem.IsWindows())
-        {
-            var identity = WindowsIdentity.GetCurrent().User ?? throw new UnauthorizedAccessException("Benutzeridentität unbekannt.");
-            var security = new DirectorySecurity();
-            security.SetOwner(identity);
-            security.SetAccessRuleProtection(isProtected: true, preserveInheritance: false);
-            security.AddAccessRule(new FileSystemAccessRule(identity, FileSystemRights.FullControl,
-                InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit, PropagationFlags.None, AccessControlType.Allow));
-            new DirectoryInfo(path).SetAccessControl(security);
-        }
-        else
-        {
-            File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
-        }
     }
 }

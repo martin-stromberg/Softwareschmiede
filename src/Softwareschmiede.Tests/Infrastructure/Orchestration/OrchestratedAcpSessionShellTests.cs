@@ -272,6 +272,89 @@ public sealed class OrchestratedAcpSessionShellTests
         frames.Should().Contain("\"method\":\"session/prompt\"");
     }
 
+    /// <summary>Regressionstest (a): Ein stale Default-mode_update aus der Setup-Phase (vor dem
+    /// verbindlichen set_mode) darf nach erfolgreichem set_mode keine falsche fail-closed-Abweisung
+    /// erzeugen — der erfolgreiche RPC ist die autoritative Baseline; der Prompt bleibt zulässig,
+    /// auch wenn der Agent keine trailing Bestätigungsnotification sendet.</summary>
+    [Fact]
+    public async Task NewSessionAsync_StaleDefaultModeUpdateBeforeSetMode_DoesNotFailValidation()
+    {
+        using var directories = new TemporaryTestDirectories();
+        var requestLog = Path.Combine(directories.Root, "frames.ndjson");
+        var environment = ModeEnvironment(requestLog, "accept-edits,smart,ask");
+        environment["ACP_TEST_STARTUP_MODE_UPDATE"] = "accept-edits";
+        environment["ACP_TEST_SUPPRESS_SET_MODE_UPDATE"] = "1";
+        await using var session = await new OrchestratedAcpSessionFactory().StartAsync(
+            CreateServerStart(directories.WorkingDirectory, environment),
+            CancellationToken.None);
+
+        var newResult = await session.NewSessionAsync(directories.WorkingDirectory, CancellationToken.None, requiredSessionModeId: "smart");
+        var sessionId = newResult.GetProperty("sessionId").GetString()!;
+
+        await session.PromptAsync(sessionId, "fachlicher Prompt nach stale Update", CancellationToken.None);
+
+        var frames = File.ReadAllText(requestLog);
+        frames.Should().Contain("\"method\":\"session/set_mode\"");
+        frames.Should().Contain("\"method\":\"session/prompt\"", "die stale Vor-Baseline-Beobachtung darf den Prompt nicht verwerfen");
+    }
+
+    /// <summary>Regressionstest (b): Ein abweichendes current_mode_update nach der autoritativen
+    /// set_mode-Baseline — hier der Moduswechsel mitten im ersten Turn — wird auch ohne
+    /// Transcript-Entnahme erkannt und verhindert den nächsten Prompt fail-closed.</summary>
+    [Fact]
+    public async Task PromptAsync_PostBaselineModeDeviation_FailsClosedOnNextPrompt()
+    {
+        using var directories = new TemporaryTestDirectories();
+        var requestLog = Path.Combine(directories.Root, "frames.ndjson");
+        var environment = ModeEnvironment(requestLog, "accept-edits,smart,ask");
+        environment["ACP_TEST_TURN_MODE_UPDATE"] = "accept-edits";
+        await using var session = await new OrchestratedAcpSessionFactory().StartAsync(
+            CreateServerStart(directories.WorkingDirectory, environment),
+            CancellationToken.None);
+
+        var newResult = await session.NewSessionAsync(directories.WorkingDirectory, CancellationToken.None, requiredSessionModeId: "smart");
+        var sessionId = newResult.GetProperty("sessionId").GetString()!;
+
+        await session.PromptAsync(sessionId, "erster fachlicher Prompt", CancellationToken.None);
+
+        var act = async () => await session.PromptAsync(sessionId, "zweiter fachlicher Prompt", CancellationToken.None);
+
+        await act.Should().ThrowAsync<InvalidOperationException>()
+            .WithMessage("*current_mode_update*accept-edits*smart*");
+    }
+
+    /// <summary>Regressionstest: Ein abweichender Moduswechsel mitten im Turn wird mit allen
+    /// anderen Turn-Updates zur Transcript-Persistierung entnommen (DrainUpdates); die Vor-Prompt-Validierung
+    /// muss den nächsten Prompt dennoch fail-closed verweigern, weil der Beobachtungsstand drainfest ist.</summary>
+    [Fact]
+    public async Task PromptAsync_DrainedModeDeviation_FailsClosedOnNextPrompt()
+    {
+        using var directories = new TemporaryTestDirectories();
+        var requestLog = Path.Combine(directories.Root, "frames.ndjson");
+        var environment = ModeEnvironment(requestLog, "accept-edits,smart,ask");
+        environment["ACP_TEST_TURN_MODE_UPDATE"] = "accept-edits";
+        await using var session = await new OrchestratedAcpSessionFactory().StartAsync(
+            CreateServerStart(directories.WorkingDirectory, environment),
+            CancellationToken.None);
+
+        var newResult = await session.NewSessionAsync(directories.WorkingDirectory, CancellationToken.None, requiredSessionModeId: "smart");
+        var sessionId = newResult.GetProperty("sessionId").GetString()!;
+
+        // Erster Turn: Die Modusabweichung entsteht erst während der Turn-Bearbeitung.
+        await session.PromptAsync(sessionId, "erster fachlicher Prompt", CancellationToken.None);
+
+        // Der Host entnimmt alle Turn-Updates zur Transcript-Persistierung — die drainbare
+        // Anzeigeliste ist danach leer, der Modus-Beobachtungsstand muss es nicht sein.
+        var drained = session.DrainUpdates();
+        drained.Should().Contain(x => x.Kind == "current_mode_update", "die Abweichung wurde im Turn beobachtet und zur Anzeige entnommen");
+        session.Updates.Should().BeEmpty("die drainbare Update-Liste ist nach der Entnahme leer");
+
+        var act = async () => await session.PromptAsync(sessionId, "zweiter fachlicher Prompt", CancellationToken.None);
+
+        await act.Should().ThrowAsync<InvalidOperationException>()
+            .WithMessage("*current_mode_update*accept-edits*smart*");
+    }
+
     /// <summary>Prüft PromptAsync PermissionRequestIsAlwaysCancelledAndCountedSecretFree.</summary>
     [Fact]
     public async Task PromptAsync_PermissionRequestIsAlwaysCancelledAndCountedSecretFree()

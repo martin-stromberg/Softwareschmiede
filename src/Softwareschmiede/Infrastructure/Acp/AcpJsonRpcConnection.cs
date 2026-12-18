@@ -28,7 +28,24 @@ public sealed class AcpJsonRpcConnection : IDisposable
     private readonly Stream _output;
     private readonly bool _leaveOpen;
     private readonly SemaphoreSlim _writeLock = new(1, 1);
-    private readonly ConcurrentDictionary<string, TaskCompletionSource<JsonElement>> _pendingRequests = new(StringComparer.Ordinal);
+    /// <summary>Ein ausstehender Request nebst der Stream-Position seiner Antwort. Die Position wird
+    /// auf dem Empfangsthread unmittelbar vor der Task-Vervollständigung gesetzt; Awaiting-Seiten
+    /// lesen sie erst nach der (happens-before-geordneten) Vervollständigung.</summary>
+    private sealed class PendingRequest
+    {
+        internal readonly TaskCompletionSource<JsonElement> Completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal long ResponseSequence;
+    }
+
+    private readonly ConcurrentDictionary<string, PendingRequest> _pendingRequests = new(StringComparer.Ordinal);
+    // Monotone Eingangssequenz über alle eingehenden Frames, ausschließlich auf dem Empfangsthread
+    // erhöht. Responses und Notifications teilen damit eine gemeinsame Stream-Ordnung, die für
+    // racefreie Vor/Nach-Vergleiche (z. B. Modus-Baselines) genutzt wird.
+    private long _inboundSequence;
+
+    /// <summary>Die monotone Sequenz des zuletzt eingehenden Frames. Notification-Handler laufen
+    /// synchron auf dem Empfangsthread und lesen hier exakt die Position des aktuellen Frames.</summary>
+    internal long InboundSequence => Interlocked.Read(ref _inboundSequence);
     private readonly ConcurrentDictionary<string, Task> _incomingRequestTasks = new(StringComparer.Ordinal);
     private readonly CancellationTokenSource _disposeCts = new();
     private readonly string?[] _redactionSecrets;
@@ -65,15 +82,22 @@ public sealed class AcpJsonRpcConnection : IDisposable
     /// <param name="ct">Abbruch-Token.</param>
     /// <returns>Das Result als <see cref="JsonElement"/>.</returns>
     public async Task<JsonElement> SendRequestAsync(string method, object? parameters, CancellationToken ct = default)
+        => (await SendRequestWithResponseSequenceAsync(method, parameters, ct).ConfigureAwait(false)).Result;
+
+    /// <summary>Wie <see cref="SendRequestAsync"/>, liefert zusätzlich die monotone Eingangssequenz
+    /// der korrelierten Response. Damit kann ein Aufrufer racefrei bestimmen, ob eine Notification
+    /// im Nachrichtenstrom vor oder nach dieser Response eingegangen ist — unabhängig davon, auf
+    /// welchem Thread die Fortsetzung läuft.</summary>
+    internal async Task<(JsonElement Result, long ResponseSequence)> SendRequestWithResponseSequenceAsync(string method, object? parameters, CancellationToken ct = default)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         var id = Interlocked.Increment(ref _nextRequestId);
         var key = id.ToString(System.Globalization.CultureInfo.InvariantCulture);
-        var completion = new TaskCompletionSource<JsonElement>(TaskCreationOptions.RunContinuationsAsynchronously);
-        _pendingRequests[key] = completion;
+        var pending = new PendingRequest();
+        _pendingRequests[key] = pending;
         try
         {
-            using var registration = ct.Register(() => completion.TrySetCanceled(ct));
+            using var registration = ct.Register(() => pending.Completion.TrySetCanceled(ct));
             await WriteMessageAsync(new Dictionary<string, object?>
             {
                 ["jsonrpc"] = "2.0",
@@ -81,7 +105,8 @@ public sealed class AcpJsonRpcConnection : IDisposable
                 ["method"] = method,
                 ["params"] = parameters,
             }, method, ct).ConfigureAwait(false);
-            return await completion.Task.ConfigureAwait(false);
+            var result = await pending.Completion.Task.ConfigureAwait(false);
+            return (result, pending.ResponseSequence);
         }
         finally
         {
@@ -102,8 +127,8 @@ public sealed class AcpJsonRpcConnection : IDisposable
         ObjectDisposedException.ThrowIf(_disposed, this);
         var id = Interlocked.Increment(ref _nextRequestId);
         var key = id.ToString(System.Globalization.CultureInfo.InvariantCulture);
-        var completion = new TaskCompletionSource<JsonElement>(TaskCreationOptions.RunContinuationsAsynchronously);
-        _pendingRequests[key] = completion;
+        var pending = new PendingRequest();
+        _pendingRequests[key] = pending;
         try
         {
             await WriteMessageAsync(new Dictionary<string, object?>
@@ -120,7 +145,7 @@ public sealed class AcpJsonRpcConnection : IDisposable
             throw;
         }
 
-        return (key, completion.Task);
+        return (key, pending.Completion.Task);
     }
 
     /// <summary>Schreibt einen JSON-RPC-Request-Frame unter dem Schreib-Lock und gibt die Aufgabe der
@@ -184,11 +209,14 @@ public sealed class AcpJsonRpcConnection : IDisposable
             SafeInvoke(ConnectionClosed, handler => handler(closeReason));
 
         foreach (var pending in _pendingRequests)
-            pending.Value.TrySetException(new AcpJsonRpcException("Die ACP-Verbindung wurde vor Erhalt der Antwort geschlossen."));
+            pending.Value.Completion.TrySetException(new AcpJsonRpcException("Die ACP-Verbindung wurde vor Erhalt der Antwort geschlossen."));
     }
 
     private async Task DispatchLineAsync(string line)
     {
+        // Die Eingangssequenz wird ausschließlich auf diesem Empfangsthread erhöht; Responses und
+        // Notifications erhalten so eine gemeinsame, racefreie Stream-Ordnung.
+        Interlocked.Increment(ref _inboundSequence);
         JsonDocument? document;
         try
         {
@@ -264,22 +292,25 @@ public sealed class AcpJsonRpcConnection : IDisposable
                 // Eine Response ist die terminale Behandlung ihres Requests. Sie wird hier bewusst
                 // entfernt statt nur gelesen, damit die Registrierung auch dann nicht zurückbleibt,
                 // wenn ein Submit-and-Track-Aufrufer die Antwort nicht mehr selbst awaitet.
-                if (!_pendingRequests.TryRemove(key, out var completion))
+                if (!_pendingRequests.TryRemove(key, out var pending))
                     return;
 
+                // Stream-Position der Response vor der Vervollständigung festhalten: Awaiting-Seiten
+                // vergleichen sie racefrei mit den Positionen von Notifications desselben Stroms.
+                pending.ResponseSequence = InboundSequence;
                 if (root.TryGetProperty("error", out var error) && error.ValueKind == JsonValueKind.Object)
                 {
                     var code = error.TryGetProperty("code", out var codeElement) && codeElement.TryGetInt32(out var parsedCode) ? parsedCode : (int?)null;
                     var message = AcpProtocol.GetString(error, "message") ?? "Unbekannter JSON-RPC-Fehler.";
-                    completion.TrySetException(new AcpJsonRpcException(message, code));
+                    pending.Completion.TrySetException(new AcpJsonRpcException(message, code));
                 }
                 else if (root.TryGetProperty("result", out var result))
                 {
-                    completion.TrySetResult(AcpProtocol.Clone(result));
+                    pending.Completion.TrySetResult(AcpProtocol.Clone(result));
                 }
                 else
                 {
-                    completion.TrySetResult(default);
+                    pending.Completion.TrySetResult(default);
                 }
                 return;
             }
@@ -410,7 +441,7 @@ public sealed class AcpJsonRpcConnection : IDisposable
         _disposed = true;
         _disposeCts.Cancel();
         foreach (var pending in _pendingRequests)
-            pending.Value.TrySetCanceled();
+            pending.Value.Completion.TrySetCanceled();
 
         // Der Loop ist durch das Abbruchtoken endlich; das kurze synchrone Warten ist hier bewusst
         // best-effort, weil IDisposable keine asynchrone Beendigung zulässt. Ein Timeout wird nicht

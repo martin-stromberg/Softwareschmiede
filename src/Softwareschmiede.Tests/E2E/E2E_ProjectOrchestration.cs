@@ -150,9 +150,10 @@ public partial class End2EndTest
             // Audit: chronologische Sicht mit Repository-/Batch-Korrelation und wirksamer Freitextfilter.
             Assert.Contains("audit-tool-alpha", WaitForListTextAsync(mainWindow, "OrchestrationAuditList", "audit-tool-alpha"), StringComparison.Ordinal);
             Assert.Contains("audit-tool-beta", ReadListText(mainWindow, "OrchestrationAuditList"), StringComparison.Ordinal);
+            // Der Audit-Filter wirkt live während der Eingabe (keine explizite Anwenden-Schaltfläche):
+            // die automatische Aktualisierung übernimmt den Text in die nächste gefilterte Ansicht.
             WaitForElement(mainWindow, cf => cf.ByName("OrchestrationAuditFilter"), Short).AsTextBox().Text = "audit-tool-alpha";
-            ClickButton(mainWindow, "ApplyOrchestrationAuditFilter");
-            var filteredAudit = WaitForListTextAsync(mainWindow, "OrchestrationAuditList", "audit-tool-alpha");
+            var filteredAudit = WaitForListTextAsync(mainWindow, "OrchestrationAuditList", "audit-tool-alpha", absent: "audit-tool-beta");
             Assert.Contains("audit-tool-alpha", filteredAudit, StringComparison.Ordinal);
             Assert.DoesNotContain("audit-tool-beta", filteredAudit, StringComparison.Ordinal);
             Assert.Contains("e2e/repo", filteredAudit, StringComparison.Ordinal);
@@ -504,14 +505,15 @@ public partial class End2EndTest
         return string.Join("\n---\n", list.Items.Select(x => x.Text));
     }
 
-    private static string WaitForListTextAsync(Window mainWindow, string automationName, string expected)
+    private static string WaitForListTextAsync(Window mainWindow, string automationName, string expected, string? absent = null)
     {
         var deadline = DateTime.UtcNow + Medium;
         var text = string.Empty;
         while (DateTime.UtcNow < deadline)
         {
             text = ReadListText(mainWindow, automationName);
-            if (text.Contains(expected, StringComparison.Ordinal))
+            if (text.Contains(expected, StringComparison.Ordinal)
+                && (absent is null || !text.Contains(absent, StringComparison.Ordinal)))
                 return text;
             Thread.Sleep(180);
         }

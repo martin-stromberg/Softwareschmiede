@@ -70,12 +70,12 @@ public sealed class SettingsView : BaseWindowView
         return new Dialogs.ConsoleTestDialogView(Window).ForceShow();
     }
 
-    /// <summary>Klickt den "Speichern"-Button und wartet auf die Bestätigung "Settings gespeichert.".</summary>
+    /// <summary>Klickt den "Speichern"-Button und wartet auf die Bestätigung "Einstellungen gespeichert.".</summary>
     /// <returns>Diese Instanz.</returns>
     public SettingsView SaveSettings()
     {
         WaitForElement(Window, cf => cf.ByName("Save"), Short).AsButton().ClickInForeground();
-        WaitForElement(Window, cf => cf.ByName("Settings gespeichert."), Short);
+        WaitForElement(Window, cf => cf.ByName("Einstellungen gespeichert."), Short);
 
         return this;
     }
@@ -1134,12 +1134,12 @@ public sealed class SettingsView : BaseWindowView
     public string GetDerivedUpdateChannel()
         => WaitForElement(Window, cf => cf.ByAutomationId("UpdateChannel"), Short).Name;
 
-    /// <summary>Wartet auf die Speicher-Bestätigung "Settings gespeichert.".</summary>
+    /// <summary>Wartet auf die Speicher-Bestätigung "Einstellungen gespeichert.".</summary>
     /// <returns>Diese Instanz.</returns>
     /// <exception cref="TimeoutException">Die Bestätigung erschien nicht rechtzeitig.</exception>
     public SettingsView WaitForSettingsSaved()
     {
-        WaitForElement(Window, cf => cf.ByName("Settings gespeichert."), Medium);
+        WaitForElement(Window, cf => cf.ByName("Einstellungen gespeichert."), Medium);
         return this;
     }
 }
