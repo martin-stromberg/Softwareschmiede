@@ -216,13 +216,36 @@ public sealed partial class App : System.Windows.Application
     }
 
     /// <inheritdoc/>
-    protected override async void OnExit(ExitEventArgs e)
+    protected override void OnExit(ExitEventArgs e)
     {
         if (_host is not null)
         {
             try
             {
-                await _host.StopAsync(TimeSpan.FromSeconds(10));
+                // Eine laufende Devin-Aktivierungsprobe wird kontrolliert abgebrochen, bevor der
+                // Host endet: Ihr nativer Probe-Agentenprozess darf die Anwendung nicht als
+                // unkontrollierte Waise überleben. Die Ausführung erfolgt synchron und hart begrenzt
+                // über den Threadpool statt als async-void-Fortsetzung, die beim Herunterfahren des
+                // Dispatchers verloren gehen könnte; im Orchestrierungs-Testmodus ist die produktive
+                // Probe nicht registriert und der Schritt entfällt.
+                var activationProbe = _host.Services.GetService<DevinOrchestrationActivationProbe>();
+                if (activationProbe is not null)
+                {
+                    ApplicationShutdownCoordinator.RunStepSynchronously(
+                        () => activationProbe.CancelActiveProbeAndWaitAsync(TimeSpan.FromSeconds(10)),
+                        TimeSpan.FromSeconds(12));
+                }
+            }
+            catch (Exception ex)
+            {
+                Log.Logger.Error(ex, "Die Devin-Aktivierungsprobe konnte beim Anwendungsende nicht kontrolliert abgebrochen werden.");
+            }
+
+            try
+            {
+                ApplicationShutdownCoordinator.RunStepSynchronously(
+                    () => _host.StopAsync(TimeSpan.FromSeconds(10)),
+                    TimeSpan.FromSeconds(12));
             }
             catch (Exception ex)
             {
@@ -439,20 +462,48 @@ public sealed partial class App : System.Windows.Application
         // und sichtbarer offener Laufzeitfehler ohne klassischen Fallback.
         services.AddScoped<SmartOrchestrationIngestionService>();
         services.AddScoped<ScmProcessingModeService>();
+        // Prozessweite Serialisierung aller smarten Modus-/Pluginwechsel: Der scoped Modusdienst
+        // teilt sich dieselbe Singleton-Sperre, damit auch Saves aus verschiedenen Scopes die
+        // mehrstufige Pluginwechsel-Zustandsmaschine niemals gleichzeitig steuern.
+        services.AddSingleton<ScmProcessingModeTransitionLock>();
         services.AddSingleton<SmartOrchestrationRuntimeStatus>();
-        services.AddSingleton<IOrchestrationPluginCertificationService, OrchestrationPluginCertificationService>();
-        services.AddSingleton<IOrchestrationAgentBackend>(sp =>
+        // Backend-Auswahl zur Laufzeit: produktiv sind Copilot und Devin als benannte
+        // Singleton-Backends registriert; die auswahlauflösende Factory liest die persistierte
+        // Plugin-ID je Sessionstart erneut und lehnt unbekannte IDs fail-closed ab. Ausschließlich
+        // im explizit instrumentierten E2E-Testmodus ersetzt die Aufzeichnungs-Factory die
+        // externen Agentenprozesse (mit angefordertem Plugin-Kontext) und der steuerbare
+        // Aufzeichnungs-Zertifizierungsdienst die reale Probe — niemals produktiv.
+        var orchestrationRecordingPath = Environment.GetEnvironmentVariable("SOFTWARESCHMIEDE_TEST_ORCHESTRATION_LOG");
+        var orchestrationTestMode = TestModeDetector.IsTestMode() && !string.IsNullOrWhiteSpace(orchestrationRecordingPath);
+        if (orchestrationTestMode)
         {
-            // Ausschließlich im explizit instrumentierten E2E-Testmodus wird der externe
-            // Agentenprozess durch den prozesslosen Aufzeichnungs-Agenten ersetzt. Produktiv
-            // oder ohne expliziten Aufzeichnungspfad bleibt Copilot das einzige Backend.
-            var recordingPath = Environment.GetEnvironmentVariable("SOFTWARESCHMIEDE_TEST_ORCHESTRATION_LOG");
-            if (TestModeDetector.IsTestMode() && !string.IsNullOrWhiteSpace(recordingPath))
-                return new RecordingOrchestrationAgentBackend(recordingPath);
-            return new CopilotOrchestrationAgentBackend(
-                sp.GetRequiredService<IOrchestrationMcpServer>(),
-                sp.GetRequiredService<ILogger<CopilotOrchestrationAgentBackend>>());
-        });
+            services.AddSingleton<IOrchestrationPluginCertificationService>(
+                new RecordingOrchestrationPluginCertificationService(
+                    orchestrationRecordingPath!,
+                    Environment.GetEnvironmentVariable("SOFTWARESCHMIEDE_TEST_ORCHESTRATION_CONTROL")));
+            services.AddSingleton<IOrchestrationAgentBackendFactory>(sp =>
+                new RecordingOrchestrationAgentBackendFactory(
+                    sp.GetRequiredService<IServiceScopeFactory>(),
+                    orchestrationRecordingPath!,
+                    Environment.GetEnvironmentVariable("SOFTWARESCHMIEDE_TEST_ORCHESTRATION_CONTROL")));
+        }
+        else
+        {
+            // Dieselbe produktive CredentialStore-gestützte Executable-Auflösung wie das Devin-Backend:
+            // erst danach darf der Zertifizierungsdienst die deduplizierte Probe verwenden.
+            services.AddSingleton(sp => new DevinOrchestrationActivationProbe(sp.GetService<ICredentialStore>()));
+            services.AddSingleton<IOrchestrationPluginCertificationService, OrchestrationPluginCertificationService>();
+            services.AddSingleton<IOrchestrationAgentBackend>(sp =>
+                new CopilotOrchestrationAgentBackend(
+                    sp.GetRequiredService<IOrchestrationMcpServer>(),
+                    sp.GetRequiredService<ILogger<CopilotOrchestrationAgentBackend>>()));
+            services.AddSingleton<IOrchestrationAgentBackend>(sp =>
+                new DevinOrchestrationAgentBackend(
+                    sp.GetRequiredService<IOrchestrationMcpServer>(),
+                    sp.GetRequiredService<ILogger<DevinOrchestrationAgentBackend>>(),
+                    credentialStore: sp.GetService<ICredentialStore>()));
+            services.AddSingleton<IOrchestrationAgentBackendFactory, OrchestrationAgentBackendFactory>();
+        }
         services.AddSingleton<ProjectOrchestrationSessionManager>();
         services.AddSingleton<OrchestrationRetentionService>();
         services.AddHostedService(sp => sp.GetRequiredService<OrchestrationRetentionService>());

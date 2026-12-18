@@ -15,12 +15,12 @@ partial class SoftwareschmiedeDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261214212122_AddWorkItemLastActivityUtc";
+    public override string LastMigrationId => "20261216202100_AddOrchestrationSessionPluginId";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
 #pragma warning disable 612, 618
-        modelBuilder.HasAnnotation("ProductVersion", "11.0.0");
+        modelBuilder.HasAnnotation("ProductVersion", "11.0.1");
 
         modelBuilder.Entity("Softwareschmiede.Domain.Entities.AlertReference", b =>
             {
@@ -815,6 +815,10 @@ partial class SoftwareschmiedeDbContextModelSnapshot : ModelSnapshot
 
                 b.Property<string>("OrchestrationSessionId")
                     .HasMaxLength(128)
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("OrchestrationSessionPluginId")
+                    .HasMaxLength(64)
                     .HasColumnType("TEXT");
 
                 b.Property<string>("OrchestrationTransitionState")

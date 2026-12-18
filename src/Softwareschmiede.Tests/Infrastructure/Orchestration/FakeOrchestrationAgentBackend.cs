@@ -24,10 +24,11 @@ internal sealed class FakeOrchestrationAgentBackend : IOrchestrationAgentBackend
     private readonly PersistedStore _store;
     private readonly IOrchestrationMcpServer? _mcpServer;
 
-    internal FakeOrchestrationAgentBackend(PersistedStore store, IOrchestrationMcpServer? mcpServer = null)
+    internal FakeOrchestrationAgentBackend(PersistedStore store, IOrchestrationMcpServer? mcpServer = null, string? pluginId = null)
     {
         _store = store;
         _mcpServer = mcpServer;
+        PluginId = string.IsNullOrWhiteSpace(pluginId) ? "github-copilot-cli" : pluginId.Trim();
     }
 
     /// <summary>Die beim Start erzeugten MCP-Sessionzugänge je Sessionkey — spiegelt exakt das
@@ -60,13 +61,43 @@ internal sealed class FakeOrchestrationAgentBackend : IOrchestrationAgentBackend
     /// als beobachtetes ACP-Update erzeugt (für Verlaufs-/UI-Tests).</summary>
     public bool EmitAgentResponseUpdates { get; set; }
 
+    /// <summary>Anzahl der nächsten session/new-Aufrufe, die nach Zählererhöhung gezielt
+    /// fehlschlagen (z. B. simulierte verbindliche Mode-Fehler beim frischen Neuaufbau).</summary>
+    public int FailNewSessionCount { get; set; }
+
+    /// <summary>Steuerbarer simulierter Prozessbaum-Endenachweis des prozesslosen Fakes.
+    /// Der Standard ist erfolgreich; Tests sicherheitskritischer Übergänge können den Nachweis
+    /// gezielt verweigern oder nach einem späten simulierten Ende wieder zulassen.</summary>
+    public bool IsAgentProcessTreeTerminatedAfterDispose { get; set; } = true;
+
+    /// <summary>Simuliert einen positiven, aber degradierten Prozessendenachweis ohne harte
+    /// OS-Prozessgruppierung. Auch bei beendetem Prozessbaum darf er irreversible Übergänge
+    /// nicht freigeben.</summary>
+    public bool IsAgentProcessTerminationProofDegradedAfterDispose { get; set; }
+
+    /// <summary>Geheimnisfreier simulierter Beendigungsfehler bei verweigertem Endenachweis.</summary>
+    public string? AgentProcessTerminationErrorAfterDispose { get; set; }
+
+    /// <summary>Optionale externe Barriere der Session-Entsorgung. Tests sicherheitskritischer
+    /// Teardown-Überlappungen können die Entsorgung damit gezielt offen halten und kontrolliert freigeben.</summary>
+    public Task? DisposeCompletionBarrier { get; set; }
+
+    /// <summary>Anzahl aufgerufener Session-Entsorgungen.</summary>
+    public int DisposeCallCount => _disposeCallCount;
+    private int _disposeCallCount;
+
     private readonly ConcurrentQueue<OrchestratedAcpUpdateObservation> _updates = [];
+
+    /// <inheritdoc/>
+    public string PluginId { get; }
 
     /// <summary>Kontext eines eintreffenden Prompts für das scriptbare Verhalten.</summary>
     /// <param name="SessionId">Die ACP-SessionId.</param>
     /// <param name="Prompt">Der Prompt-Text.</param>
     /// <param name="Launch">Der zugehörige Prozesslaunch (inkl. Sessionkey und MCP-Anbindungsdaten der Produktion — im Fake ohne Token).</param>
-    internal sealed record FakePromptContext(string SessionId, string Prompt, OrchestrationAgentProcessLaunch Launch);
+    /// <param name="CancellationToken">Das Abbruchtoken des zustellenden Turns; ein ehrlicher Handler
+    /// beendet verzögerte oder gehaltene Turns bei seiner Auslösung (Turn-Abbruch des Pluginwechsels).</param>
+    internal sealed record FakePromptContext(string SessionId, string Prompt, OrchestrationAgentProcessLaunch Launch, CancellationToken CancellationToken);
 
     public async Task<IOrchestrationAgentSession> StartAsync(OrchestrationAgentProcessLaunch launch, CancellationToken ct)
     {
@@ -79,11 +110,11 @@ internal sealed class FakeOrchestrationAgentBackend : IOrchestrationAgentBackend
         return new FakeAgentSession(this, launch);
     }
 
-    private sealed class FakeAgentSession : IOrchestrationAgentSession
+    private sealed class FakeAgentSession : IOrchestrationAgentSession, IOrchestrationAgentSessionTerminationEvidence
     {
         private readonly FakeOrchestrationAgentBackend _backend;
         private readonly OrchestrationAgentProcessLaunch _launch;
-        private bool _disposed;
+        private volatile bool _disposed;
 
         internal FakeAgentSession(FakeOrchestrationAgentBackend backend, OrchestrationAgentProcessLaunch launch)
         {
@@ -93,12 +124,23 @@ internal sealed class FakeOrchestrationAgentBackend : IOrchestrationAgentBackend
 
         public string? SessionId { get; private set; }
 
+        public bool IsAgentProcessTreeTerminated => _disposed && _backend.IsAgentProcessTreeTerminatedAfterDispose;
+
+        public bool IsAgentProcessTerminationProofDegraded => _backend.IsAgentProcessTerminationProofDegradedAfterDispose;
+
+        public string? AgentProcessTerminationError => _backend.AgentProcessTerminationErrorAfterDispose;
+
         public bool Disposed => _disposed;
 
         public Task<string> StartNewSessionAsync(CancellationToken ct)
         {
             ObjectDisposedException.ThrowIf(_disposed, this);
             _backend._newSessionCount++;
+            if (_backend.FailNewSessionCount > 0)
+            {
+                _backend.FailNewSessionCount--;
+                throw new InvalidOperationException("Simulierter Fehler beim verbindlichen Mode-Neuaufbau.");
+            }
             SessionId = "fake-acp-session-" + Guid.NewGuid().ToString("N");
             _backend._store.KnownSessionIds[SessionId] = 0;
             return Task.FromResult(SessionId);
@@ -125,7 +167,7 @@ internal sealed class FakeOrchestrationAgentBackend : IOrchestrationAgentBackend
             _backend.Prompts.Enqueue((SessionId, prompt));
             if (_backend.PromptHandler is { } handler)
             {
-                await handler(new FakePromptContext(SessionId, prompt, _launch));
+                await handler(new FakePromptContext(SessionId, prompt, _launch, ct));
             }
 
             if (_backend.EmitAgentResponseUpdates)
@@ -153,10 +195,13 @@ internal sealed class FakeOrchestrationAgentBackend : IOrchestrationAgentBackend
             return document.RootElement.Clone();
         }
 
-        public ValueTask DisposeAsync()
+        public async ValueTask DisposeAsync()
         {
+            Interlocked.Increment(ref _backend._disposeCallCount);
+            var barrier = _backend.DisposeCompletionBarrier;
+            if (barrier is not null)
+                await barrier.ConfigureAwait(false);
             _disposed = true;
-            return ValueTask.CompletedTask;
         }
     }
 }

@@ -164,6 +164,7 @@ public sealed class SoftwareschmiedeDbContext : DbContext
             // DateTimeOffset als Unix-Millisekunden (long) speichern, damit SQLite ORDER BY funktioniert.
             e.Property(p => p.CreatedAt).HasConversion(UnixMillisConverter);
             e.Property(p => p.OrchestrationSessionId).HasMaxLength(128);
+            e.Property(p => p.OrchestrationSessionPluginId).HasMaxLength(64);
             e.Property(p => p.OrchestrationPaused).HasDefaultValue(false);
             e.Property(p => p.OrchestrationPausedUntilUtc).HasConversion(NullableUnixMillisConverter);
             e.Property(p => p.OrchestrationTransitionState)

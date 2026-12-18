@@ -76,12 +76,52 @@ Die Registerkarte **Automatisierung** (direkt nach **Allgemein**) bündelt den V
 1. Öffnen Sie die Registerkarte **Automatisierung** und klappen Sie das Panel **Aufgaben ausführen** auf
 2. Wählen Sie unter **Verarbeitungsmodus** entweder:
    - **Klassische Überwachung** — der bisherige Standardweg mit repository-/postfachbezogener Überwachung und Aufgabenstarts
-   - **Smarte Orchestrierung** — projektverankerte Verarbeitung durch die zertifizierte GitHub Copilot CLI über die GitHub-App
+   - **Smarte Orchestrierung** — projektverankerte Verarbeitung durch das zertifizierte Orchestrierungs-Plugin (GitHub Copilot CLI oder Devin ACP) über die GitHub-App
 3. Bei **Smarte Orchestrierung** wählen Sie das angezeigte zertifizierte Orchestrierungs-Plugin und ergänzen bei Bedarf den mehrzeiligen **globalen Orchestrierungs-Prompt** (maximal 64 KiB UTF-8; leer ist zulässig)
 4. Klicken Sie **Speichern**
-5. Ist eine Voraussetzung nicht erfüllt, erscheinen alle erkannten Gründe als verständliche Fehlermeldung. Der bisher wirksame Modus bleibt dann unverändert; beheben Sie die genannten Punkte (vollständige GitHub-App, erfolgreiche Rechte-/Webhook-Migration, keine Repository-Mehrfachzuordnungen, zertifizierte native Copilot CLI) und speichern Sie erneut
+5. Ist eine Voraussetzung nicht erfüllt, erscheinen alle erkannten Gründe als verständliche Fehlermeldung. Der bisher wirksame Modus bleibt dann unverändert; beheben Sie die genannten Punkte (vollständige GitHub-App, erfolgreiche Rechte-/Webhook-Migration, keine Repository-Mehrfachzuordnungen, zertifizierte native Copilot CLI bzw. bestandene Devin-Kompatibilitätsprobe) und speichern Sie erneut
 
 > **Hinweis:** Im smarten Modus sind Kontomodus, Trigger-Keyword, klassische Prompt-Anhänge und klassischer Pull-/Inbox-Abruf außer Kraft und werden ausgeblendet. Die gespeicherten Werte bleiben erhalten und stehen nach einem Rückwechsel wieder unverändert zur Verfügung. Ein offener smarter Laufzeitfehler wird im selben Bereich angezeigt; er erzeugt niemals einen klassischen Fallback. Beim Rückwechsel nach klassisch werden bereits zugestellte Orchestrierungsarbeiten kontrolliert abgeschlossen und smart verarbeitete Ereignisse nicht erneut klassisch verarbeitet.
+
+#### Orchestrierungs-Plugin auswählen (Copilot oder Devin)
+
+Die Auswahlliste des Orchestrierungs-Plugins enthält zwei zertifizierte Optionen:
+
+- **GitHub Copilot CLI (1.0.125)** — versionsfest zertifiziert: Zulässig ist ausschließlich die native Installation in genau dieser zertifizierten Version; das Versionslabel im Eintrag zeigt die geforderte Version.
+- **Devin ACP** — kompatibilitätsbasiert zertifiziert: Es gibt keine feste Versionsnummer im Eintrag. Statt einer Versionsprüfung prüft eine **Aktivierungsprobe** beim Speichern die tatsächlich installierte Devin CLI auf die verbindlichen Kompatibilitätsbedingungen.
+
+Ein kurzer Erklärtext unter der Auswahl beschreibt das jeweils gewählte Plugin: Bei Devin weist er auf die kompatibilitätsbasierte Zertifizierung, den Berechtigungsmodus „smart", die geheimnisfreie Inventarisierung Ihrer eigenen Devin-Konfiguration und den kontrollierten Neuaufbau nach CLI-Updates hin.
+
+#### Wartezeit bei der Devin-Kompatibilitätsprobe
+
+Wenn Sie mit ausgewähltem Plugin **Devin ACP** in den smarten Modus speichern, läuft zunächst die Aktivierungsprobe:
+
+1. Es erscheint ein sichtbarer **Wartezustand** mit dem Hinweis, dass die Probe bis zu **ca. 3 Minuten** dauern kann — sie führt genau **einen kontrollierten Probe-Durchlauf** des Agenten aus (ein fester Probe-Prompt mit genau einem internen Werkzeugaufruf).
+2. In dieser Zeit sind **Speichern** und der **Pluginwechsel gesperrt**.
+3. Über die Schaltfläche **Probe abbrechen** können Sie die Probe kontrolliert beenden: Es wird dann **nichts gespeichert** — weder Modus noch Plugin-Auswahl noch andere Einstellungen ändern sich. Beim nächsten Speichern startet eine frische Probe.
+4. War die Probe bereits kurz vorher erfolgreich, wird das Ergebnis kurzzeitig wiederverwendet und das Speichern geht ohne erneuten Probe-Durchlauf sofort weiter; ein fehlgeschlagener Versuch wird nur sehr kurz gespeichert, damit Sie nach einer Korrektur zügig erneut prüfen können.
+
+> **Hinweis:** Die Probe prüft die tatsächliche Installation. Voraussetzung ist eine lokal installierte, nativ ausführbare Devin CLI mit eingerichteter Anmeldung (`devin auth login`) — siehe [Devin-Plugin: Installation](../plugins/devin-plugin/installation.md).
+
+#### Verständliche Gate-Gründe bei Verweigerung
+
+Wird die smarte Aktivierung verweigert, nennt die Fehlermeldung die erkannten Gründe in verständlicher Form, z. B.:
+
+- die GitHub-App ist nicht vollständig eingerichtet oder die Rechte-/Webhook-Migration steht noch aus,
+- mindestens ein Repository ist mehreren Projekten zugeordnet,
+- bei Copilot: die native `copilot.exe` fehlt, ist ein Shim oder weicht von der zertifizierten Version ab,
+- bei Devin: die Aktivierungsprobe ist fail-closed fehlgeschlagen — die Meldung nennt den führenden Prüfpunkt, etwa eine nicht auffindbare native Devin-Installation, fehlende oder ungültige Anmeldedaten, eine Namenskollision Ihrer eigenen MCP-Konfiguration mit dem internen Softwareschmiede-Namensraum oder einen Probe-Durchlauf ohne den erwarteten nicht-interaktiven Vertragswerkzeug-Aufruf.
+
+In jedem Fall bleibt der bisher wirksame Modus und die bisher wirksame Plugin-Auswahl unverändert — es entsteht niemals ein halb umgeschalteter Zustand.
+
+#### Pluginwechsel im laufenden Betrieb
+
+Wenn Sie im smarten Modus das Orchestrierungs-Plugin wechseln (z. B. von Copilot auf Devin) oder zwischen den Modi umschalten, läuft der Wechsel kontrolliert ab:
+
+1. Laufende Orchestrierungs-Sitzungen des bisherigen Plugins werden zuerst **kontrolliert beendet** — ein laufender Prompt-Turn wird abgebrochen, nicht quittierte Arbeiten bleiben dauerhaft vorgehalten und werden mit einem Hinweis auf mögliche Teilbearbeitung erneut zugestellt.
+2. Erst wenn alle alten Sitzungen beendet sind, wird die neue Auswahl wirksam; betroffene Projekte werden danach automatisch wieder angestoßen — ein neues Ereignis oder ein Neustart ist dafür nicht erforderlich.
+3. Gelingt die kontrollierte Beendigung nicht vollständig, wird der Wechsel **abgebrochen**: Die bisherige Plugin-Auswahl bleibt wirksam, und die unter dem alten Plugin beendeten Projekte werden wieder angestoßen.
+4. Während des Wechsels eintreffende Ereignisse gehen nicht verloren — sie werden nach dem Wechsel gebündelt nachgeliefert.
 
 ### Ereignisüberwachung einstellen (Panel „Aufgaben ausführen")
 

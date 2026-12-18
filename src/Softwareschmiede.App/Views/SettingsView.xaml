@@ -190,7 +190,7 @@
                     Padding="12,8"
                     Margin="0,8,0,8"
                     Visibility="{Binding SuccessMessage, Converter={StaticResource NullOrEmptyToVisibilityConverter}}">
-                <TextBlock Text="{Binding SuccessMessage}" Foreground="White" />
+                <TextBlock Text="{Binding SuccessMessage}" Foreground="White" TextWrapping="Wrap" />
             </Border>
             <Border Background="{DynamicResource ErrorBrush}"
                     CornerRadius="4"
@@ -435,6 +435,7 @@
                             <ComboBox ItemsSource="{Binding ProcessingModeOptions}"
                                       SelectedItem="{Binding SelectedProcessingMode, UpdateSourceTrigger=PropertyChanged}"
                                       AutomationProperties.Name="Verarbeitungsmodus"
+                                      IsEnabled="{Binding IsOrchestrationPluginSelectionEnabled}"
                                       HorizontalAlignment="Stretch"
                                       Padding="8,6">
                                 <ComboBox.ItemTemplate>
@@ -443,6 +444,13 @@
                                     </DataTemplate>
                                 </ComboBox.ItemTemplate>
                             </ComboBox>
+                            <TextBlock Text="{Binding EffectiveProcessingModeStatusText}"
+                                       AutomationProperties.Name="EffectiveProcessingModeStatus"
+                                       AutomationProperties.HelpText="{Binding EffectiveProcessingModeStatusText}"
+                                       Foreground="{DynamicResource PrimaryTextBrush}"
+                                       FontWeight="SemiBold"
+                                       TextWrapping="Wrap"
+                                       Margin="0,6,0,0" />
                             <TextBlock Text="{Binding ProcessingModeHintText}"
                                        AutomationProperties.Name="ScmProcessingModeHint"
                                        AutomationProperties.HelpText="{Binding ProcessingModeHintText}"
@@ -477,6 +485,7 @@
                                 <ComboBox ItemsSource="{Binding OrchestrationPluginOptions}"
                                           SelectedItem="{Binding SelectedOrchestrationPlugin, UpdateSourceTrigger=PropertyChanged}"
                                           AutomationProperties.Name="OrchestrationPluginCombo"
+                                          IsEnabled="{Binding IsOrchestrationPluginSelectionEnabled}"
                                           HorizontalAlignment="Stretch"
                                           Padding="8,6">
                                     <ComboBox.ItemTemplate>
@@ -485,16 +494,50 @@
                                         </DataTemplate>
                                     </ComboBox.ItemTemplate>
                                 </ComboBox>
-                                <TextBlock Text="Nur erfolgreich zertifizierte Plugin-Versionen sind zulässig. In dieser Version ist ausschließlich die native GitHub Copilot CLI in der zertifizierten Version freigegeben; npm-/cmd-Shims werden nicht akzeptiert."
+                                <TextBlock Text="{Binding OrchestrationPluginExplanationText}"
+                                           AutomationProperties.Name="OrchestrationPluginExplanation"
+                                           AutomationProperties.HelpText="{Binding OrchestrationPluginExplanationText}"
                                            Foreground="{DynamicResource SecondaryTextBrush}"
                                            TextWrapping="Wrap"
                                            Margin="0,4,0,0" />
+                                <StackPanel Orientation="Horizontal"
+                                            Visibility="{Binding IsOrchestrationWaitStateVisible, Converter={StaticResource BoolToVisibilityConverter}}"
+                                            Margin="0,8,0,0">
+                                    <TextBlock Text="{Binding CertificationProbeWaitText}"
+                                               AutomationProperties.Name="CertificationProbeWaitText"
+                                               AutomationProperties.HelpText="{Binding CertificationProbeWaitText}"
+                                               Foreground="{DynamicResource WarningBrush}"
+                                               FontWeight="SemiBold"
+                                               TextWrapping="Wrap"
+                                               VerticalAlignment="Center"
+                                               MaxWidth="520" />
+                                    <Button Content="Probe abbrechen"
+                                            Command="{Binding CancelCertificationProbeCommand}"
+                                            AutomationProperties.Name="CancelCertificationProbeButton"
+                                            Visibility="{Binding IsCertificationProbeRunning, Converter={StaticResource BoolToVisibilityConverter}}"
+                                            Margin="12,0,0,0"
+                                            Padding="10,4"
+                                            VerticalAlignment="Center" />
+                                </StackPanel>
                                 <TextBlock Text="{Binding SmartOrchestrationGateText}"
                                            AutomationProperties.Name="SmartOrchestrationGateText"
                                            AutomationProperties.HelpText="{Binding SmartOrchestrationGateText}"
                                            Foreground="{DynamicResource SecondaryTextBrush}"
                                            TextWrapping="Wrap"
                                            Margin="0,8,0,0" />
+                                <Expander Header="Technische Details für den Support"
+                                          IsExpanded="False"
+                                          AutomationProperties.Name="SmartOrchestrationGateDiagnosticsExpander"
+                                          Foreground="{DynamicResource PrimaryTextBrush}"
+                                          Visibility="{Binding SmartOrchestrationGateDiagnosticsText, Converter={StaticResource NullOrEmptyToVisibilityConverter}}"
+                                          Margin="0,8,0,0">
+                                    <TextBlock Text="{Binding SmartOrchestrationGateDiagnosticsText}"
+                                               AutomationProperties.Name="SmartOrchestrationGateDiagnosticsText"
+                                               AutomationProperties.HelpText="{Binding SmartOrchestrationGateDiagnosticsText}"
+                                               Foreground="{DynamicResource SecondaryTextBrush}"
+                                               TextWrapping="Wrap"
+                                               Margin="0,4,0,0" />
+                                </Expander>
                                 <TextBlock Text="{Binding SmartOrchestrationRuntimeErrorText}"
                                            AutomationProperties.Name="SmartOrchestrationRuntimeErrorText"
                                            AutomationProperties.HelpText="{Binding SmartOrchestrationRuntimeErrorText}"
@@ -515,7 +558,7 @@
                                          VerticalScrollBarVisibility="Auto"
                                          Padding="8,6"
                                          BorderBrush="{DynamicResource BorderBrush}" />
-                                <TextBlock Text="Zusätzliche projektübergreifende Steuerungsanweisung für die Orchestrierung. Maximal 64 KiB UTF-8; der Text wird als eigener persistenter Datensatz gespeichert und niemals trunkiert."
+                                <TextBlock Text="Zusätzliche projektübergreifende Steuerungsanweisung für die Orchestrierung. Maximal 64 KiB UTF-8; der Text wird als eigener persistenter Datensatz gespeichert und niemals trunkiert. Bereits laufende Sessions behalten ihre bisherige Anweisung; eine Änderung wirkt erst beim nächsten kontrollierten Sessionstart."
                                            Foreground="{DynamicResource SecondaryTextBrush}"
                                            TextWrapping="Wrap"
                                            Margin="0,4,0,0" />

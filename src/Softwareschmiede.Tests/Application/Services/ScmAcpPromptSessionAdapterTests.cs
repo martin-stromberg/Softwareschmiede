@@ -151,7 +151,11 @@ public sealed class ScmAcpPromptSessionAdapterTests
 
             access.Status.Should().Be(ScmExchangeAccessStatus.Unknown);
             access.Reason.Should().Contain("Dateitool-Zugriff");
-            agent.LastPrompt.Should().NotBeNullOrWhiteSpace();
+            // Die Übergabequittierung des Probe-Prompts (Handover) ist clientseitig: Sie bestätigt
+            // den vollständigen Transport-Schreibvorgang, aber noch nicht die Verarbeitung des
+            // Frames durch den Agenten — die läuft in dessen eigener Leseschleife asynchron nach.
+            // Wie in den übrigen Adaptertests wird daher deterministisch auf die Verarbeitung gewartet.
+            await WaitUntilAsync(() => !string.IsNullOrWhiteSpace(agent.LastPrompt));
             agent.LastPrompt.Should().Contain("challengePath");
             agent.LastPrompt.Should().Contain("proofPath");
             agent.LastPrompt.Should().Contain("ACP-Probe-Test");

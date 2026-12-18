@@ -45,9 +45,30 @@ public interface IOrchestrationAgentSession : IAsyncDisposable
     IReadOnlyList<OrchestratedAcpUpdateObservation> DrainUpdates();
 }
 
+/// <summary>Nachweisdiagnose des kontrollierten Endes eines Agenten. Produktive
+/// Prozess-Backends müssen sie implementieren; auch prozesslose Test-/Aufzeichnungs-Backends
+/// implementieren sie explizit mit steuerbarem simuliertem Erfolg/Fehler. Fehlt die Schnittstelle
+/// dennoch, gilt die Beendigung fail-closed als unbewiesen.</summary>
+public interface IOrchestrationAgentSessionTerminationEvidence
+{
+    /// <summary>Ob der Wurzelprozess und alle beim Beenden beobachteten Kindprozesse nachweisbar nicht mehr existieren.</summary>
+    bool IsAgentProcessTreeTerminated { get; }
+
+    /// <summary>Ob der positive Prozessendenachweis auf einem degradierten PID-/Startzeit-Fallback
+    /// beruht, der nach dem letzten beobachteten Snapshot erzeugte Nachkommen nicht mehr sicher
+    /// erfassen kann. Ein solcher Nachweis ist für irreversible Lebenszyklusübergänge unzuverlässig.</summary>
+    bool IsAgentProcessTerminationProofDegraded { get; }
+
+    /// <summary>Geheimnisfreier technischer Beendigungsfehler, falls vorhanden.</summary>
+    string? AgentProcessTerminationError { get; }
+}
+
 /// <summary>Plugin-/testseitig austauschbare Fabrik isolierter Orchestrierungs-Agentenprozesse.</summary>
 public interface IOrchestrationAgentBackend
 {
+    /// <summary>Stabile Plugin-ID des Backends.</summary>
+    string PluginId { get; }
+
     /// <summary>Startet einen neuen isolierten Agentenprozess samt interner MCP-Anbindung.
     /// Der Aufruf erzeugt den sessionbezogenen MCP-Zugang (Token) selbständig.</summary>
     Task<IOrchestrationAgentSession> StartAsync(OrchestrationAgentProcessLaunch launch, CancellationToken ct);

@@ -42,10 +42,15 @@ public sealed class CopilotOrchestrationAgentBackend : IOrchestrationAgentBacken
     }
 
     /// <inheritdoc/>
+    public string PluginId => _plugin.PluginId;
+
+    /// <inheritdoc/>
     public async Task<IOrchestrationAgentSession> StartAsync(OrchestrationAgentProcessLaunch launch, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(launch);
         var access = await _mcpServer.StartSessionAsync(launch.ProjectId, launch.SessionKey, ct).ConfigureAwait(false);
+        var secretScope = OrchestrationSecretRedactor.CreateScope();
+        secretScope.Add(access.BearerToken);
         try
         {
             var toolNames = McpToolContract.Tools.Select(tool => tool.Name).ToArray();
@@ -63,29 +68,47 @@ public sealed class CopilotOrchestrationAgentBackend : IOrchestrationAgentBacken
                 TokenEnvironmentVariable,
                 access.BearerToken,
                 layout.SessionRoot,
-                layout.CopilotHome,
-                layout.CacheHome,
+                new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+                {
+                    ["CopilotHome"] = layout.CopilotHome,
+                    ["CopilotCacheHome"] = layout.CacheHome,
+                },
                 layout.WorkingDirectory,
                 layout.McpConfigPath,
                 AgentName,
                 toolNames));
             var processStart = IsolatedAcpProcessFactory.Create(spec);
-            var session = await new OrchestratedAcpSessionFactory().StartAsync(processStart, ct).ConfigureAwait(false);
+            var mcpServerInjection = _plugin.McpInjectionMode == OrchestrationPluginMcpInjectionMode.SessionNewMcpServers
+                ? new OrchestratedAcpMcpServerInjection(McpServerName, access.EndpointUrl, TokenEnvironmentVariable)
+                : null;
+            var session = await new OrchestratedAcpSessionFactory()
+                .StartAsync(processStart, OrchestrationPluginAuthSpec.None, null, mcpServerInjection, ct)
+                .ConfigureAwait(false);
             _logger.LogInformation("Copilot-Orchestrierungsprozess für Projekt {ProjektId} gestartet (Sessionkey {SessionKey}).", launch.ProjectId, launch.SessionKey);
-            return new CopilotAgentSession(session, layout);
+            return new CopilotAgentSession(session, layout, secretScope);
         }
         catch
         {
+            secretScope.Dispose();
             // Ein nicht gestarteter Prozess darf keinen nutzlosen Token hinterlassen.
             try { await _mcpServer.EndSessionAsync(launch.ProjectId, launch.SessionKey, CancellationToken.None).ConfigureAwait(false); }
-            catch (Exception ex) { _logger.LogWarning(ex, "Der MCP-Sessionzugang nach einem fehlgeschlagenen Orchestrierungsstart konnte nicht widerrufen werden."); }
+            catch (Exception ex) { _logger.LogWarning("Der MCP-Sessionzugang nach einem fehlgeschlagenen Orchestrierungsstart konnte nicht widerrufen werden. Fehler: {Fehler}", OrchestrationSecretRedactor.Redact(ex.Message)); }
             throw;
         }
     }
 
-    private sealed class CopilotAgentSession(OrchestratedAcpSession inner, CopilotOrchestrationLayout layout) : IOrchestrationAgentSession
+    private sealed class CopilotAgentSession(
+        OrchestratedAcpSession inner,
+        CopilotOrchestrationLayout layout,
+        OrchestrationSecretRedactor.SecretRegistrationScope secretScope) : IOrchestrationAgentSession, IOrchestrationAgentSessionTerminationEvidence
     {
         public string? SessionId { get; private set; }
+
+        public bool IsAgentProcessTreeTerminated => inner.ProcessEndVerified;
+
+        public bool IsAgentProcessTerminationProofDegraded => inner.ProcessEndProofDegraded;
+
+        public string? AgentProcessTerminationError => inner.ProcessTerminationError;
 
         public async Task<string> StartNewSessionAsync(CancellationToken ct)
         {
@@ -104,11 +127,16 @@ public sealed class CopilotOrchestrationAgentBackend : IOrchestrationAgentBacken
                 await inner.LoadSessionAsync(sessionId, layout.WorkingDirectory, ct).ConfigureAwait(false);
                 SessionId = sessionId;
             }
-            catch (AcpJsonRpcException ex) when (ex.ErrorCode is not null)
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
             {
-                // Eine fachliche JSON-RPC-Fehlerantwort des Agenten auf session/load bedeutet:
-                // Die Session ist nicht ladbar (unbekannt, veraltet, beschädigt). Das ist kein
-                // Kommunikationsfehler, sondern der definierte Neuaufbau-Pfad.
+                throw;
+            }
+            catch (Exception ex)
+            {
+                // session/load ist ausschließlich eine Optimierung. Jeder Fehlschlag — fachliche
+                // RPC-Ablehnung, beschädigte Antwort oder Transportproblem in diesem optionalen
+                // Schritt — macht die alte Session unbrauchbar und folgt dem verbindlichen
+                // kontrollierten Neuaufbau statt eine Wiederholungsschleife zu sperren.
                 throw new OrchestrationSessionLoadException($"Die Orchestrierungs-Session ist nicht ladbar: {ex.Message}", ex);
             }
         }
@@ -125,7 +153,14 @@ public sealed class CopilotOrchestrationAgentBackend : IOrchestrationAgentBacken
 
         public async ValueTask DisposeAsync()
         {
-            await inner.TerminateAsync().ConfigureAwait(false);
+            try
+            {
+                await inner.TerminateAsync().ConfigureAwait(false);
+            }
+            finally
+            {
+                secretScope.Dispose();
+            }
         }
 
         private static string? GetString(JsonElement element, string name)

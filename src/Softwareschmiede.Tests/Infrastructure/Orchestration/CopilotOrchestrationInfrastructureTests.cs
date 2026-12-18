@@ -128,7 +128,7 @@ public sealed class CopilotOrchestrationInfrastructureTests
         spec.Arguments.Should().Contain("--available-tools=probe-probe_tool");
         spec.Arguments.Should().ContainInOrder("--allow-tool", "probe(probe_tool)");
         spec.Arguments.Should().ContainInOrder("--agent", "orchestrator");
-        spec.EnvironmentVariables.Should().ContainKey("COPILOT_HOME").WhoseValue.Should().Be(request.CopilotHome);
+        spec.EnvironmentVariables.Should().ContainKey("COPILOT_HOME").WhoseValue.Should().Be(request.GetConfigDirectory("CopilotHome"));
         spec.EnvironmentVariables["SWS_TEST_TOKEN"].Should().Be("secret-token");
     }
 
@@ -350,7 +350,7 @@ public sealed class CopilotOrchestrationInfrastructureTests
     {
         var plugin = new CopilotOrchestrationPlugin();
         var registry = new OrchestrationPluginCertificationRegistry();
-        var passed = new OrchestrationCertificationReport(plugin.PluginId, "GitHub Copilot", plugin.RequiredAgentVersion,
+        var passed = new OrchestrationCertificationReport(plugin.PluginId, "GitHub Copilot", CopilotOrchestrationPlugin.CertifiedVersion,
             DateTimeOffset.UtcNow, DateTimeOffset.UtcNow,
             [new OrchestrationCertificationCheck("check", true, "ok")]);
 
@@ -389,8 +389,11 @@ public sealed class CopilotOrchestrationInfrastructureTests
             "SWS_TEST_TOKEN",
             "secret-token",
             directories.Root,
-            Path.Combine(directories.Root, "copilot-home"),
-            Path.Combine(directories.Root, "cache"),
+            new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["CopilotHome"] = Path.Combine(directories.Root, "copilot-home"),
+                ["CopilotCacheHome"] = Path.Combine(directories.Root, "cache"),
+            },
             Path.Combine(directories.Root, "work"),
             Path.Combine(directories.Root, "mcp-config.json"),
             "orchestrator",

@@ -23,6 +23,52 @@ Beim Speichern ruft `SettingsViewModel.SaveAsync` vor den übrigen Settings-Schr
 
 Die klassischen Ausführungsoptionen werden in der View über `IsClassicExecutionOptionsVisible` ausgeblendet, ohne ihre Persistenz zu löschen. Der Panelstatus „aktiviert (smart)" basiert auf `_persistedProcessingMode`, nicht auf einer noch ungespeicherten Auswahl.
 
+### 0a. Orchestrierungs-Plugin-Katalog und kompatibilitätsbasierte Devin-Zertifizierung
+
+`OrchestrationPluginCertificationService.GetCertifiedPlugins` liefert einen zweielementigen Katalog:
+
+- `github-copilot-cli` — versionsfest (`IsVersionPinned = true`, zertifizierte Version 1.0.125); `ValidateAsync` prüft die native Executable und die exakte Versionsgleichheit.
+- `devin-acp` — kompatibilitätsbasiert (`IsVersionPinned = false`, leere Versionszeichenfolge, kein Versionslabel in der Anzeige). `ValidateAsync("devin-acp")` delegiert an `DevinOrchestrationActivationProbe.GetOrRunAsync`; der einzige verbindliche Maßstab ist der fail-closed Report der Probe selbst — es gibt keinerlei Versions-Pinning. Ein Fehlschlag liefert `CheckId` und `FailureCode` des leitenden Prüfpunkts (`activation-probe-failed`, `activation-probe-error`, `unknown-plugin`).
+
+Die Aktivierungsprobe (`DevinOrchestrationActivationProbe`) kapselt `DevinOrchestrationCertifier.CertifyActivationAsync` mit drei produktiven Verhaltensmerkmalen:
+
+1. **In-flight-Deduplizierung:** Parallele Aufrufer teilen sich denselben laufenden Probelauf — es entsteht niemals mehr als ein gleichzeitiger Probe-Modellturn.
+2. **Kurzzeit-Cache:** Ein Erfolg wird 15 Minuten, ein Fehlschlag 30 Sekunden wiederverwendet. Abbrüche erzeugen niemals ein Cache-Ergebnis.
+3. **Probe-eigener Abbruch:** `CancelActiveProbe()` löst den probe-eigenen CancellationToken der geteilten Probe aus. Die Probe endet kontrolliert ohne Ergebnis — ein Abbruch wird weder in ein positives noch in ein negatives Zertifizierungsergebnis umgewidmet. `IOrchestrationPluginCertificationService.CancelActiveProbe` ist Teil des produktiven Vertrags; das `SettingsViewModel` ruft ihn über die Schaltfläche „Probe abbrechen" auf und verwirft den gesamten Speichervorgang (`OperationCanceledException` → verständlicher Reset-Hinweis, keinerlei Persistenzänderung).
+
+Der UI-Wartezustand (`IsCertificationProbeRunning`, `CertificationProbeWaitText`) umschließt in `SaveAsync` genau den `ChangeModeAsync`-Aufruf bei smart + Devin-Auswahl: Speichern und Pluginwechsel sind über `CanExecute` gesperrt, der Wartetext benennt die Dauer von bis zu ca. 3 Minuten (harte 180-s-Grenze der Probe inkl. genau einem Probe-Modellturn).
+
+### 0b. Devin-Aktivierungsprobe: Prüfpunkte, Auth und Koexistenz
+
+`DevinOrchestrationCertifier.CertifyActivationAsync` führt deterministische Prüfpunkte gegen die tatsächliche Installation aus (hartes Gesamtbudget 180 s, Schritt-Timeouts, Prozessbaum-Verifikation, vollständiges Probe-Root-Cleanup):
+
+- **Native Executable:** Shim-freie Auflösung der nativen `devin.exe` mit MZ-Nachweis und Eindeutigkeitsprüfung (`DevinNativeExecutableResolver`; Präzedenz expliziter Parameter → `Softwareschmiede.Devin.ExecutablePath` → `SOFTWARESCHMIEDE_DEVIN_EXE` → `PATH`).
+- **Credential (`devin-browser` + `_meta.api_key`):** `DevinCredentialProvider` liest `windsurf_api_key` ausschließlich lesend aus der realen `%APPDATA%\devin\credentials.toml` der Benutzeranmeldung (`devin auth login`). Der Schlüssel wird im Speicher als `_meta.api_key` beim ACP-`initialize`-Handshake übergeben (Auth-Methode `devin-browser`); er landet nachweislich weder in Prozessargumenten noch in der Kindprozess-Umgebung noch in Dateien des kontrollierten Profils und ist für die Sessionlebensdauer redaktionsregistriert.
+- **`config-coexistence`:** Die kontrollierte Konfiguration greift, der interne MCP-Server ist autorisiert erreichbar, und die host-seitige Inventarisierung wird geheimnisfrei dem Report beigefügt. Die reine Präsenz benutzerbezogener MCP-Server/Skills ist **kein** Fehler — fail-closed ist nur eine **Namenskollision** mit dem internen Servernamen `softwareschmiede` oder `mcp__softwareschmiede__*`-Präfixen.
+- **`user-tooling-inventory`:** `DevinUserToolingInventoryScanner` inventarisiert geheimnisfrei die effektiven benutzerbezogenen Konfigurationsorte (`%APPDATA%\devin`, `~/.devin`, `~/.config/devin` bzw. XDG-Devinorte sowie `.devin` im Arbeitsverzeichnis und übergeordneten Projektverzeichnissen bis zur Home-Grenze); unleserliche Dateien werden gezählt. Das Inventar dient Report und Laufzeitdiagnose — es werden niemals Inhalte oder Secrets übernommen.
+- **`permission-mode-smart`:** Die kontrollierte `config.json` schreibt `permission_mode = smart` mit least-privilege-Deny-Regeln (`read`, `edit`, `grep`, `glob`, `exec`) und ausschließlich exakten `mcp__softwareschmiede__<tool>`-Allow-Einträgen. Nach dem Handshake wird der Modus zusätzlich verbindlich per `session/set_mode` auf `smart` gesetzt.
+- **`mcp-contract-tool-call-noninteractive` (hartes Gate):** Genau ein fester, evidenzverifizierter Probe-Prompt („Call the MCP tool mcp__softwareschmiede__list_project_events exactly once …", Turn-Budget 90 s) muss serverseitig beobachtbar genau einen Vertragswerkzeug-Aufruf **ohne** Permission Request auslösen. Kein Aufruf, ein Permission Request, ein Timeout oder eine abweichende serverseitige `tools/list`-Vertragsmenge lassen die Probe hart fehlschlagen.
+
+**Dokumentierter Permissionspielraum von `smart` (Evidenzbefund):** Der Modus `smart` wurde evidenzbasiert vermessen. Verbotene Built-in-Aktionen erzeugen keine Dateiwirkung; erlaubte interne Vertragsaufrufe laufen ohne Rückfrage. Für die Klasse **fremder/benutzerbezogener MCP-Werkzeuge** gilt der verbindliche **Konsequenzfall (a)**: Ein Aufrufversuch erzeugt einen Permission Request, den die Orchestrierungshülle grundsätzlich mit `cancelled` beantwortet — es entsteht in keinem Fall ein Tool-Effect am fremden Server. Weil Permission Requests in der Orchestrierung niemals interaktiv freigegeben werden, ist die Fremdwerkzeugklasse damit wirksam ausgeschlossen; eine zusätzliche Deny-Regel für Fremdwerkzeuge (Konsequenzfall b) ist nicht erforderlich. Interaktive Freigaben jeder Art sind ausgeschlossen — die Orchestrierungssession ist nicht-interaktiv.
+
+### 0c. Pluginwechsel-Zustandsmaschine
+
+Alle Modus- und Pluginwechsel werden über das prozessweite Singleton `ScmProcessingModeTransitionLock` serialisiert. `ScmProcessingModeService.ChangeModeAsync` folgt der verbindlichen Reihenfolge **Gate → Terminierung → atomares Schreiben → Wiederaufnahme**:
+
+1. **Gate:** Zuerst wird die Zielkonfiguration vollständig geprüft (inkl. Devin-Aktivierungsprobe). Erst bei erfolgreichem Gate beginnt der Wechsel.
+2. **Terminierung:** `ProjectOrchestrationSessionManager.BeginPluginSwitchAsync` setzt den Zustand `PluginSwitchInProgress` mit `TargetPluginId` und sperrt zentral alle neuen Starts. Jeder betroffene Host erhält `TerminateForPluginSwitchAsync`: Abbruch des laufenden Prompt-Turns, kontrolliertes Prozessende, MCP-Tokenwiderruf sowie idempotenter Reset nicht quittierter Arbeit mit Unsicherheitsvermerk. Das Budget beträgt 20 s je Host und 90 s insgesamt; eine Überschreitung erzwingt den Prozessbaum-Kill.
+3. **Atomares Schreiben:** Erst nach vollständiger Terminierung werden `scm.processing.mode` und `scm.processing.orchestration.plugin` gemeinsam geschrieben (`CommitPluginSwitchAsync`).
+4. **Wiederaufnahme:** Betroffene Projekte werden zweistufig wieder angestoßen — über die Merkliste `SuppressedIngestProjectIds` (während des Wechsels unterdrückte Ingest-/Zwischenprompt-Benachrichtigungen) und einen vollständigen idempotenten pending-Rescan aller Projekte. Die Abschlussliste `TerminatedSwitchProjectIds` protokolliert je Projekt den Beendigungsausgang geheimnisfrei im Diagnoseprotokoll.
+5. **Rollback:** Schlägt die Terminierung fehl, wird die Auswahl **nicht** geändert. Der Übergang `TerminatingOldSessions → Stable` unter der alten Auswahl stößt denselben zweistufigen Wiederaufnahmeweg an, sodass alle bereits beendeten Projekte ohne App-Neustart und ohne neues Ereignis weiterarbeiten; die Sperrung wird erst nach Abschluss des Wiederanstoßes gelöst.
+
+### 0d. Devin-Recovery und Session-Bindung
+
+Der verbindliche Recovery-Pfad der Devin-Orchestrierung ist der **kontrollierte Neuaufbau**: `session/load` ist nur eine optionale Optimierung vor dem Neuaufbau. Jeder Load-Fehlschlag (inkl. `Session not found`) führt ohne Sperrung zum kontrollierten Neuaufbau mit Wiederherstellungs-Prompt, neuen Session-IDs und Reset/Requeue mit Recovery-/Unsicherheitsvermerk; durable pending Ereignisse werden erneut zugestellt. Zusätzlich schreibt das Backend nach erfolgreichem `session/new` einen atomaren Executable-Fingerprint (`agent-fingerprint.json`: Pfad, SHA-256, Länge, UTC-mtime); ein Fingerprint-Mismatch (z. B. nach einem CLI-Update) unterdrückt den Load fail-closed zugunsten des Neuaufbaus. Session-ID und Plugin-ID werden ausschließlich gemeinsam persistiert bzw. gelöscht; `session/load` bindet nur bei exakt übereinstimmender persistierter Plugin-ID.
+
+### 0e. Plugin-Laufzeitdiagnose
+
+Der Plugin-Kontext ist geheimnisfrei diagnostizierbar: `ProjectOrchestrationHostRuntimeSnapshot` und `ProjectOrchestrationInsight` melden `ActivePluginId`, `ActivePluginDisplayName`, `BoundSessionPluginId` und `PluginRuntimeState` (bereit/aktiv/fehlerhaft). Die Projektdetailansicht zeigt den Status über `OrchestrationPluginStatusText`; die Settings-Laufzeitstatuszeile ergänzt den Plugin-Kontext — bevorzugt den gemeldeten aktiven Kontext, sonst die zuletzt persistierte Auswahl. Zertifizierungsreports, Gate-Gründe und Diagnosetexte laufen durch die zentrale Secret-Redaction (`OrchestrationSecretRedactor` mit prozessweit referenzgezählter Secret-Registrierung an den Session- und Zertifizierungslebenszyklen).
+
 ### 1. Laden der Einstellungen beim Öffnen
 
 Auslöser: Anwender öffnet die Einstellungsansicht.

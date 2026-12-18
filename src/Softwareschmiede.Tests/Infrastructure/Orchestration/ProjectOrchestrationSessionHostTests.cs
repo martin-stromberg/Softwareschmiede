@@ -137,7 +137,7 @@ public sealed class ProjectOrchestrationSessionHostTests
         var manager2 = new ProjectOrchestrationSessionManager(
             harness.Provider.GetRequiredService<IServiceScopeFactory>(),
             harness.McpServer,
-            backend2,
+            new FixedOrchestrationAgentBackendFactory(backend2),
             Microsoft.Extensions.Logging.Abstractions.NullLoggerFactory.Instance,
             NullLogger<ProjectOrchestrationSessionManager>.Instance,
             Path.Combine(Path.GetTempPath(), "orch-test-r2-" + Guid.NewGuid().ToString("N")),
@@ -196,7 +196,7 @@ public sealed class ProjectOrchestrationSessionHostTests
         var manager2 = new ProjectOrchestrationSessionManager(
             harness.Provider.GetRequiredService<IServiceScopeFactory>(),
             harness.McpServer,
-            backend2,
+            new FixedOrchestrationAgentBackendFactory(backend2),
             NullLoggerFactory.Instance,
             NullLogger<ProjectOrchestrationSessionManager>.Instance,
             Path.Combine(Path.GetTempPath(), "orch-test-r3-" + Guid.NewGuid().ToString("N")),
@@ -214,6 +214,18 @@ public sealed class ProjectOrchestrationSessionHostTests
             var redelivery = backend2.Prompts.First(p => IsBatchPrompt(p.Prompt) && p.Prompt.Contains("ev-unfertig")).Prompt;
             redelivery.Should().Contain("HINWEIS", "die Recovery-Wiederzustellung trägt den Hinweis auf mögliche Teilbarbeitung");
             redelivery.Should().Contain("bereits");
+            await OrchestrationSessionHarness.WaitForAsync(
+                async () =>
+                {
+                    using var waitScope = harness.Provider.CreateScope();
+                    var waitDb = waitScope.ServiceProvider.GetRequiredService<SoftwareschmiedeDbContext>();
+                    return await waitDb.ProjectOrchestrationTranscriptEntries.AsNoTracking()
+                        .AnyAsync(x => x.ProjectId == harness.ProjectId
+                            && x.EntryType == "system"
+                            && x.Text.Contains("Wiederherstellung: Dieser Ereignisbatch wird erneut zugestellt"),
+                            TestContext.Current.CancellationToken);
+                },
+                "anwenderlesbarer Recovery-Unsicherheitsvermerk im Session-Verlauf");
             backend2.Prompts.Where(p => IsBatchPrompt(p.Prompt))
                 .Should().NotContain(p => p.Prompt.Contains("ev-abgeschlossen"),
                     "abgeschlossene Ereignisse werden niemals erneut zugestellt");
@@ -247,6 +259,49 @@ public sealed class ProjectOrchestrationSessionHostTests
         initial.Should().Contain("Verarbeitungsstand");
     }
 
+    /// <summary>Ein Fehler beim frischen Session-Neuaufbau (z. B. verbindlicher Mode kann nicht
+    /// etabliert werden) wird als sichtbarer Session-Fehler geführt und nicht in enger Schleife
+    /// wiederholt: Der Host zählt den Fehler, schreibt einen Verlaufseintrag und hält den Backoff ein.</summary>
+    [Fact]
+    public async Task Session_ShouldExposeBackoffError_WhenFreshSessionSetupFails()
+    {
+        await using var harness = new OrchestrationSessionHarness();
+        await harness.EnableSmartOrchestrationAsync();
+        harness.Backend.FailNewSessionCount = 1;
+        await harness.IngestEventAsync("ev-neuaufbau-fehler");
+
+        await harness.Manager.NotifyEventIngestedAsync(harness.ProjectId, TestContext.Current.CancellationToken);
+
+        await OrchestrationSessionHarness.WaitForAsync(
+            () => harness.Manager.GetRuntimeSnapshot(harness.ProjectId)?.ConsecutiveFailureCount >= 1,
+            "sichtbarer Session-Fehler nach fehlgeschlagenem Neuaufbau");
+        await OrchestrationSessionHarness.WaitForAsync(
+            async () =>
+            {
+                using var waitScope = harness.Provider.CreateScope();
+                var waitDb = waitScope.ServiceProvider.GetRequiredService<SoftwareschmiedeDbContext>();
+                return await waitDb.ProjectOrchestrationTranscriptEntries.AsNoTracking()
+                    .AnyAsync(x => x.ProjectId == harness.ProjectId && x.EntryType == "error" && x.Text.Contains("Simulierter Fehler beim verbindlichen Mode-Neuaufbau"), TestContext.Current.CancellationToken);
+            },
+            "geheimnisfreier Verlaufseintrag des Neuaufbaufehlers");
+        var snapshot = harness.Manager.GetRuntimeSnapshot(harness.ProjectId);
+        snapshot.Should().NotBeNull();
+        snapshot!.LastUnhandledError.Should().Contain("Simulierter Fehler beim verbindlichen Mode-Neuaufbau");
+        snapshot.CurrentActivity.Should().Contain("Fehlerhaft");
+
+        using var verifyScope = harness.Provider.CreateScope();
+        var verifyDb = verifyScope.ServiceProvider.GetRequiredService<SoftwareschmiedeDbContext>();
+        var transcript = await verifyDb.ProjectOrchestrationTranscriptEntries.AsNoTracking()
+            .Where(x => x.ProjectId == harness.ProjectId)
+            .ToListAsync(TestContext.Current.CancellationToken);
+        transcript.Should().Contain(x => x.EntryType == "error" && x.Text.Contains("Simulierter Fehler beim verbindlichen Mode-Neuaufbau"),
+            "der Neuaufbaufehler ist im geheimnisfreien Session-Verlauf sichtbar");
+
+        harness.Backend.NewSessionCount.Should().Be(1);
+        await Task.Delay(TimeSpan.FromMilliseconds(1200), TestContext.Current.CancellationToken);
+        harness.Backend.NewSessionCount.Should().Be(1, "der konfigurierte Backoff verhindert eine enge Fehlerschleife");
+    }
+
     /// <summary>Der kontrollierte Moduswechsel bricht einen laufenden Turn niemals ab: Er wird
     /// vollständig beendet, während niemals zugestellte Restereignisse nicht mehr orchestriert
     /// werden. Danach endet die Session kontrolliert; Übergangszustand und SessionId werden
@@ -268,8 +323,9 @@ public sealed class ProjectOrchestrationSessionHostTests
         await OrchestrationSessionHarness.WaitForAsync(
             () => harness.Backend.Prompts.Any(p => IsBatchPrompt(p.Prompt) && p.Prompt.Contains("ev-laufend-beim-wechsel")),
             "Beginn des beim Moduswechsel laufenden Turns");
-        Directory.CreateDirectory(harness.SessionRootPath);
-        File.WriteAllText(Path.Combine(harness.SessionRootPath, "copilot-home-state.json"), "{}");
+        var copilotPluginRoot = Softwareschmiede.Infrastructure.Orchestration.OrchestrationSessionRootLayout.GetPluginSessionRoot(harness.SessionRootPath, "github-copilot-cli");
+        Directory.CreateDirectory(copilotPluginRoot);
+        File.WriteAllText(Path.Combine(copilotPluginRoot, "copilot-home-state.json"), "{}");
 
         // Das zweite Ereignis wurde noch niemals zugestellt. Es gehört damit nicht zum
         // kontrollierten Drain und muss für die klassische Nachverfolgung durable liegen bleiben.
@@ -299,8 +355,50 @@ public sealed class ProjectOrchestrationSessionHostTests
         (await harness.GetPersistedSessionIdAsync()).Should().BeNull(
             "die Orchestrierungssession endet nach dem Drain und hinterlässt keine halbe Aktivierung");
         await OrchestrationSessionHarness.WaitForAsync(
-            () => !Directory.Exists(harness.SessionRootPath),
-            "Entfernung der COPILOT_HOME-Sessiondaten nach dem kontrollierten Session-Ende");
+            () => !Directory.Exists(copilotPluginRoot),
+            "Entfernung des plugin-eigenen Copilot-Sessionroots nach dem kontrollierten Session-Ende");
+    }
+
+    /// <summary>Der kontrollierte Copilot-Abschluss löscht ausschließlich den plugin-eigenen
+    /// Copilot-Teilbaum: Ein beim Pluginwechsel bewusst erhaltener Devin-Bestand unterhalb von
+    /// plugins/devin-acp gehört nicht zum Lebenszyklus der beendeten Copilot-Session und muss
+    /// vollständig erhalten bleiben.</summary>
+    [Fact]
+    public async Task Session_ControlledCopilotCompletion_PreservesForeignDevinPluginSubtree()
+    {
+        await using var harness = new OrchestrationSessionHarness();
+        await harness.EnableSmartOrchestrationAsync();
+        await harness.IngestEventAsync("ev-vor-abschluss");
+        await harness.Manager.NotifyEventIngestedAsync(harness.ProjectId, TestContext.Current.CancellationToken);
+        await OrchestrationSessionHarness.WaitForAsync(
+            async () => (await harness.GetProcessingStateAsync()).GetValueOrDefault(ProjectOrchestrationEventStatus.Completed) == 1,
+            "erste Zustellung unter Copilot");
+
+        // Bestand eines früheren Devin-Lebenszyklus im selben Projektcontainer, der beim
+        // Pluginwechsel zurück zu Copilot bewusst erhalten blieb.
+        var devinPluginRoot = Softwareschmiede.Infrastructure.Orchestration.OrchestrationSessionRootLayout.GetPluginSessionRoot(harness.SessionRootPath, "devin-acp");
+        var devinHome = Directory.CreateDirectory(Path.Combine(devinPluginRoot, "home"));
+        File.WriteAllText(Path.Combine(devinHome.FullName, "agent-fingerprint.json"), """{"fingerprint":"devin-altbestand"}""");
+        var copilotPluginRoot = Softwareschmiede.Infrastructure.Orchestration.OrchestrationSessionRootLayout.GetPluginSessionRoot(harness.SessionRootPath, "github-copilot-cli");
+
+        var affected = await harness.Manager.BeginControlledCompletionAsync(TestContext.Current.CancellationToken);
+        affected.Should().Be(1);
+        await OrchestrationSessionHarness.WaitForAsync(
+            async () =>
+            {
+                using var scope = harness.Provider.CreateScope();
+                var projectService = scope.ServiceProvider.GetRequiredService<ProjectOrchestrationService>();
+                return await projectService.GetTransitionStateAsync(harness.ProjectId, TestContext.Current.CancellationToken)
+                    == ProjectOrchestrationTransitionState.None;
+            },
+            "persistentes Ende des kontrollierten Abschlusses");
+
+        await OrchestrationSessionHarness.WaitForAsync(
+            () => !Directory.Exists(copilotPluginRoot),
+            "der plugin-eigene Copilot-Teilbaum der beendeten Session wird entfernt");
+        File.Exists(Path.Combine(devinHome.FullName, "agent-fingerprint.json")).Should().BeTrue(
+            "der pluginfremde Devin-Bestand bleibt beim kontrollierten Copilot-Abschluss vollständig erhalten");
+        Directory.Exists(devinPluginRoot).Should().BeTrue();
     }
 
     /// <summary>Nach einem Anwendungsneustart wird ein persistenter Completing-Zustand auch im

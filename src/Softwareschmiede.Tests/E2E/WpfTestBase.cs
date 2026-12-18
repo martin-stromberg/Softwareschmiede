@@ -49,6 +49,7 @@ public abstract class WpfTestBase : IDisposable
         "Softwareschmiede.Codex.ExecutablePath",
         "Softwareschmiede.Devin.ExecutablePath",
         "Softwareschmiede.Devin.SessionMode",
+        "Softwareschmiede.Devin.CommandLineParameters",
         "Softwareschmiede:RemoteStatus:RelayToken",
     ];
     private static readonly string[] ProjectsButtonNames = [" Projekte", "Projekte"];
@@ -996,7 +997,7 @@ public abstract class WpfTestBase : IDisposable
         var saveButton = WaitForElement(mainWindow, cf => cf.ByName("Save"), Short);
         saveButton.AsButton().ClickInForeground();
 
-        WaitForElement(mainWindow, cf => cf.ByName("Settings gespeichert."), Short);
+        WaitForElement(mainWindow, cf => cf.ByName("Einstellungen gespeichert."), Short);
 
         var dashboardButton = WaitForElement(mainWindow, cf => cf.ByName("Dashboard"), Short);
         dashboardButton.AsButton().ClickInForeground();

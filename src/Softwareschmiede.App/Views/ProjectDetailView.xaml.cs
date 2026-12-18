@@ -47,4 +47,38 @@ public sealed partial class ProjectDetailView : UserControl
             _logger?.LogError(ex, "Fehler in IssueDoubleClick");
         }
     }
+
+    private readonly ListEndAutoScroller _transcriptScroller = new();
+    private readonly ListEndAutoScroller _auditScroller = new();
+
+    private void OnOrchestrationTranscriptScrollChanged(object sender, ScrollChangedEventArgs e)
+        => _transcriptScroller.HandleScrollChanged(e);
+
+    private void OnOrchestrationAuditScrollChanged(object sender, ScrollChangedEventArgs e)
+        => _auditScroller.HandleScrollChanged(e);
+
+    /// <summary>Hält das untere — aktuelle — Ende einer chronologischen Verlaufsliste sichtbar,
+    /// solange die Anwenderin nicht bewusst weiter oben liest. Liest sie ältere Einträge, bleibt
+    /// die Position beim Anhängen neuer Einträge unverändert stehen; ein manuelles Zurückscrollen
+    /// ans Ende aktiviert das automatische Nachführen wieder. Entspricht dem etablierten Muster
+    /// der ACP-Sitzungsansicht (<c>AcpSessionControl</c>).</summary>
+    private sealed class ListEndAutoScroller
+    {
+        private const double EndOfHistoryTolerance = 12;
+        private bool _autoScrollToEnd = true;
+
+        public void HandleScrollChanged(ScrollChangedEventArgs e)
+        {
+            if (e.OriginalSource is not ScrollViewer viewer)
+                return;
+            if (e.ExtentHeightChange != 0)
+            {
+                if (_autoScrollToEnd)
+                    viewer.ScrollToEnd();
+                return;
+            }
+
+            _autoScrollToEnd = viewer.VerticalOffset + viewer.ViewportHeight >= viewer.ExtentHeight - EndOfHistoryTolerance;
+        }
+    }
 }

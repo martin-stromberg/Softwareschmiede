@@ -43,7 +43,7 @@ public sealed class OrchestrationRetentionServiceTests : IDisposable
         var manager = new ProjectOrchestrationSessionManager(
             provider.GetRequiredService<IServiceScopeFactory>(),
             Mock.Of<IOrchestrationMcpServer>(),
-            Mock.Of<IOrchestrationAgentBackend>(),
+            new Softwareschmiede.Tests.Infrastructure.Orchestration.FixedOrchestrationAgentBackendFactory(Mock.Of<IOrchestrationAgentBackend>()),
             NullLoggerFactory.Instance,
             NullLogger<ProjectOrchestrationSessionManager>.Instance,
             _sessionRoot);

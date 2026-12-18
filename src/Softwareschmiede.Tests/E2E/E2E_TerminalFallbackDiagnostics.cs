@@ -3,6 +3,7 @@ using Microsoft.EntityFrameworkCore;
 using Softwareschmiede.Application.Services;
 using Softwareschmiede.Domain.Entities;
 using Softwareschmiede.Domain.Enums;
+using Softwareschmiede.Infrastructure.Services;
 using Softwareschmiede.Infrastructure.Terminal;
 using Softwareschmiede.Tests.E2E.Views;
 
@@ -32,6 +33,15 @@ public partial class End2EndTest
     protected async Task TerminalFallbackDiagnostics_PipeFallbackAndRequiresPtyError_E2E(Window mainWindow)
     {
         ConfirmLocalDirectoryGitInitInSourceDirectory();
+        // Der RequiresPty-Pfad ist nur dann deterministisch, wenn Devin wirklich im
+        // Konsolenmodus ohne benutzerbezogene Parameter gestartet wird. Ein vorhandener
+        // ACP-Modus oder ACP-erzwingende CommandLineParameters des Entwicklerrechners dürfen
+        // den Konsolen-RequiresPty-Vertrag dieses Tests nicht umgehen.
+        var credentialStore = new WindowsCredentialStore();
+        var originalSessionMode = credentialStore.GetCredential("Softwareschmiede.Devin.SessionMode");
+        var originalCommandLineParameters = credentialStore.GetCredential("Softwareschmiede.Devin.CommandLineParameters");
+        credentialStore.SetCredential("Softwareschmiede.Devin.SessionMode", "Konsole");
+        credentialStore.DeleteCredential("Softwareschmiede.Devin.CommandLineParameters");
         await SetForcePtyUnavailableAsync(true);
 
         try
@@ -66,6 +76,10 @@ public partial class End2EndTest
         }
         finally
         {
+            if (originalSessionMode is null) credentialStore.DeleteCredential("Softwareschmiede.Devin.SessionMode");
+            else credentialStore.SetCredential("Softwareschmiede.Devin.SessionMode", originalSessionMode);
+            if (originalCommandLineParameters is null) credentialStore.DeleteCredential("Softwareschmiede.Devin.CommandLineParameters");
+            else credentialStore.SetCredential("Softwareschmiede.Devin.CommandLineParameters", originalCommandLineParameters);
             await SetForcePtyUnavailableAsync(null);
         }
 

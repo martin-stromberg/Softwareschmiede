@@ -240,6 +240,19 @@
                                            TextTrimming="CharacterEllipsis" />
                             </Grid>
                         </Border>
+                        <TextBlock Text="{Binding OrchestrationPluginStatusText}"
+                                   AutomationProperties.AutomationId="OrchestrationPluginStatusText"
+                                   FontWeight="SemiBold"
+                                   Foreground="{DynamicResource PrimaryTextBrush}"
+                                   TextWrapping="Wrap"
+                                   Margin="0,0,0,8"
+                                   Visibility="{Binding OrchestrationPluginStatusText, Converter={StaticResource NullOrEmptyToVisibilityConverter}}" />
+                        <TextBlock Text="{Binding OrchestrationUserToolingInventoryText}"
+                                   AutomationProperties.AutomationId="OrchestrationUserToolingInventory"
+                                   Foreground="{DynamicResource SecondaryTextBrush}"
+                                   TextWrapping="Wrap"
+                                   Margin="0,0,0,8"
+                                   Visibility="{Binding OrchestrationUserToolingInventoryText, Converter={StaticResource NullOrEmptyToVisibilityConverter}}" />
                         <TextBlock Text="{Binding OrchestrationActivityText}"
                                    AutomationProperties.AutomationId="OrchestrationActivity"
                                    Foreground="{DynamicResource SecondaryTextBrush}"
@@ -270,7 +283,8 @@
                                  MinHeight="100"
                                  MaxHeight="180"
                                  Margin="0,0,0,12"
-                                 ScrollViewer.VerticalScrollBarVisibility="Auto">
+                                 ScrollViewer.VerticalScrollBarVisibility="Auto"
+                                 ScrollViewer.ScrollChanged="OnOrchestrationTranscriptScrollChanged">
                             <ListBox.ItemTemplate>
                                 <DataTemplate>
                                     <TextBlock Text="{Binding}" TextWrapping="Wrap" Foreground="{DynamicResource PrimaryTextBrush}" />
@@ -314,6 +328,12 @@
                                     BorderThickness="0"
                                     Padding="10,4" />
                         </Grid>
+                        <TextBlock Text="{Binding IntermediatePromptAvailabilityText}"
+                                   AutomationProperties.AutomationId="IntermediatePromptAvailability"
+                                   Foreground="{DynamicResource SecondaryTextBrush}"
+                                   TextWrapping="Wrap"
+                                   Margin="0,-6,0,12"
+                                   Visibility="{Binding IntermediatePromptAvailabilityText, Converter={StaticResource NullOrEmptyToVisibilityConverter}}" />
 
                         <!-- Zwischenprompt-Warteschlange -->
                         <TextBlock Text="Zwischenprompt-Verlauf und FIFO-Zustände"
@@ -412,32 +432,26 @@
                                    FontWeight="SemiBold"
                                    Foreground="{DynamicResource PrimaryTextBrush}"
                                    Margin="0,0,0,6" />
-                        <Grid Margin="0,0,0,6">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="Auto" />
-                            </Grid.ColumnDefinitions>
-                            <TextBox Grid.Column="0"
-                                     Text="{Binding OrchestrationAuditFilterText, UpdateSourceTrigger=PropertyChanged}"
-                                     AutomationProperties.Name="OrchestrationAuditFilter"
-                                     Background="{DynamicResource BackgroundBrush}"
-                                     Foreground="{DynamicResource PrimaryTextBrush}"
-                                     BorderBrush="{DynamicResource BorderBrush}"
-                                     Padding="8,5"
-                                     Margin="0,0,8,0" />
-                            <Button Grid.Column="1"
-                                    Content="Audit filtern"
-                                    AutomationProperties.Name="ApplyOrchestrationAuditFilter"
-                                    Command="{Binding RefreshOrchestrationAuditCommand}"
-                                    Padding="10,4" />
-                        </Grid>
+                        <TextBlock Text="Filter (wirkt sofort während der Eingabe) — z. B. nach Werkzeug, Ergebnis oder Repository"
+                                   Foreground="{DynamicResource SecondaryTextBrush}"
+                                   TextWrapping="Wrap"
+                                   FontSize="11"
+                                   Margin="0,0,0,4" />
+                        <TextBox Text="{Binding OrchestrationAuditFilterText, UpdateSourceTrigger=PropertyChanged}"
+                                 AutomationProperties.Name="OrchestrationAuditFilter"
+                                 Background="{DynamicResource BackgroundBrush}"
+                                 Foreground="{DynamicResource PrimaryTextBrush}"
+                                 BorderBrush="{DynamicResource BorderBrush}"
+                                 Padding="8,5"
+                                 Margin="0,0,0,6" />
                         <ListBox ItemsSource="{Binding OrchestrationAuditLines}"
                                  AutomationProperties.Name="OrchestrationAuditList"
                                  Background="{DynamicResource BackgroundBrush}"
                                  BorderBrush="{DynamicResource BorderBrush}"
                                  MinHeight="100"
                                  MaxHeight="180"
-                                 ScrollViewer.VerticalScrollBarVisibility="Auto">
+                                 ScrollViewer.VerticalScrollBarVisibility="Auto"
+                                 ScrollViewer.ScrollChanged="OnOrchestrationAuditScrollChanged">
                             <ListBox.ItemTemplate>
                                 <DataTemplate>
                                     <TextBlock Text="{Binding}" TextWrapping="Wrap" Foreground="{DynamicResource PrimaryTextBrush}" />

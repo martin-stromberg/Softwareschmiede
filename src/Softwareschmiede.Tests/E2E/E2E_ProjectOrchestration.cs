@@ -3,6 +3,7 @@ using Microsoft.EntityFrameworkCore;
 using Softwareschmiede.Application.Services;
 using Softwareschmiede.Domain.Entities;
 using Softwareschmiede.Domain.Enums;
+using Softwareschmiede.Tests.E2E.Views;
 
 namespace Softwareschmiede.Tests.E2E;
 
@@ -149,9 +150,10 @@ public partial class End2EndTest
             // Audit: chronologische Sicht mit Repository-/Batch-Korrelation und wirksamer Freitextfilter.
             Assert.Contains("audit-tool-alpha", WaitForListTextAsync(mainWindow, "OrchestrationAuditList", "audit-tool-alpha"), StringComparison.Ordinal);
             Assert.Contains("audit-tool-beta", ReadListText(mainWindow, "OrchestrationAuditList"), StringComparison.Ordinal);
+            // Der Audit-Filter wirkt live während der Eingabe (keine explizite Anwenden-Schaltfläche):
+            // die automatische Aktualisierung übernimmt den Text in die nächste gefilterte Ansicht.
             WaitForElement(mainWindow, cf => cf.ByName("OrchestrationAuditFilter"), Short).AsTextBox().Text = "audit-tool-alpha";
-            ClickButton(mainWindow, "ApplyOrchestrationAuditFilter");
-            var filteredAudit = WaitForListTextAsync(mainWindow, "OrchestrationAuditList", "audit-tool-alpha");
+            var filteredAudit = WaitForListTextAsync(mainWindow, "OrchestrationAuditList", "audit-tool-alpha", absent: "audit-tool-beta");
             Assert.Contains("audit-tool-alpha", filteredAudit, StringComparison.Ordinal);
             Assert.DoesNotContain("audit-tool-beta", filteredAudit, StringComparison.Ordinal);
             Assert.Contains("e2e/repo", filteredAudit, StringComparison.Ordinal);
@@ -163,6 +165,202 @@ public partial class End2EndTest
             FlaUiApp.Close();
         }
     }
+
+    /// <summary>Abnahme des echten Orchestrierungs-Pluginwechsels Copilot → Devin über die reale
+    /// Einstellungs-UI in einer einzigen App-Instanz (Schritt 93): cancellation-echt gehaltener
+    /// in-flight Turn des alten Plugins während des Wechsels, serielle Terminierung vor dem Neuaufbau
+    /// (keine Parallelität), durable Ereigniserhaltung mit genau-einmal-Zustellung über den Wechsel,
+    /// sichtbare Plugin-Diagnose im Projektdetail sowie einmalige Fault-Injection
+    /// (communication-error, process-exit, load-failure) mit sichtbarem Fehlerzustand und
+    /// kontrollierter Wiederherstellung. Zertifizierung und Agentenbackend sind testmode-deterministisch
+    /// gesteuert; der Wechsel selbst läuft vollständig über die produktive Zustandsmaschine.</summary>
+    [Fact]
+    public async Task ProjectDetail_OrchestrationPluginSwitchCopilotToDevin_E2E()
+    {
+        var recordingPath = TestDbPath + ".orchestration.log";
+        var controlPath = TestDbPath + ".orchestration-control.json";
+        var environment = new Dictionary<string, string?>
+        {
+            ["SOFTWARESCHMIEDE_TEST_ORCHESTRATION_LOG"] = recordingPath,
+            ["SOFTWARESCHMIEDE_TEST_ORCHESTRATION_CONTROL"] = controlPath,
+        };
+        var app = LaunchApp(true, environment);
+        using var adminStub = new LoopbackGitHubAppAdminApiStub();
+        try
+        {
+            var mainWindow = WaitOnRealMainwindow(app);
+            adminStub.Migrated = true;
+            ConfigureRemoteStatusStub(adminStub.BaseUrl, enabled: true);
+            var projectName = "Pluginwechsel E2E " + Guid.NewGuid().ToString("N")[..8];
+            NavigateToProjects(mainWindow);
+            CreateAndOpenProject(mainWindow, projectName);
+            var projectId = await SeedOrchestrationFixtureAsync(projectName);
+
+            // Zuerst läuft die Copilot-Strecke ungehalten: Der initiale Systemprompt-Turn und der
+            // Ereignis-Batch werden regulär quittiert, e2e-event-initial ist unter Copilot abgeschlossen.
+            mainWindow = RestartAppPreservingDatabase();
+            await WaitForFileTextAsync(recordingPath, "e2e-event-initial");
+            await WaitForEventCompletedAsync(projectId, "e2e-event-initial");
+
+            // Erst danach wird der nächste Copilot-Turn cancellation-echt in-flight gehalten: Das
+            // Folgeereignis ist zugestellt, seine Quittierung bleibt zum Wechselzeitpunkt offen.
+            WriteOrchestrationControl(controlPath, "{\"backend\":{\"github-copilot-cli\":{\"ackMode\":\"manual\"}}}");
+            await AppendPendingEventAsync(projectId, "ev-inflight");
+            await WaitForFileTextAsync(recordingPath, "ev-inflight");
+            await WaitForFileTextAsync(recordingPath, "mode=manual plugin=github-copilot-cli");
+            var recording = await File.ReadAllTextAsync(recordingPath, TestContext.Current.CancellationToken);
+
+            // Echter Pluginwechsel über die Einstellungs-UI: Die Devin-Probe ist im Testmodus
+            // standardmäßig erfolgreich; die GitHub-App-Gate-Seite bedient der migrierte Loopback-Stub.
+            var settings = new SettingsView(mainWindow).ForceShow();
+            settings.ExecuteOpenWorkItems();
+            Assert.Equal("Smarte Orchestrierung", WaitForProcessingMode(mainWindow, "Smarte Orchestrierung"));
+            settings.SelectOrchestrationPlugin("Devin ACP");
+            settings.ClickSaveWithoutWaiting();
+
+            // Serielle Ordnung: Die kontrollierte Terminierung des Copilot-Hosts (inkl. Abbruch des
+            // gehaltenen in-flight Turns ohne Quittierung) liegt vollständig vor dem ersten
+            // Devin-Sessionstart — zu keinem Zeitpunkt laufen beide Plugins parallel.
+            await WaitForFileTextAsync(recordingPath, "session/end");
+            await WaitForFileTextAsync(recordingPath, "plugin=devin-acp");
+            recording = await File.ReadAllTextAsync(recordingPath, TestContext.Current.CancellationToken);
+            var copilotEnd = recording.IndexOf("session/end", StringComparison.Ordinal);
+            var devinStart = recording.IndexOf("plugin=devin-acp ---", StringComparison.Ordinal);
+            Assert.True(copilotEnd >= 0 && devinStart > copilotEnd,
+                "Der Copilot-Host muss vollständig terminiert sein, bevor die erste Devin-Session startet (keine Parallelität).");
+
+            // Persistenz der atomaren Auswahl und Ereigniserhalt: Das unquittierte in-flight Ereignis
+            // wird der neuen Devin-Session erneut zugestellt und dort genau einmal abgeschlossen; das
+            // bereits unter Copilot abgeschlossene initiale Ereignis wird nicht erneut zugestellt.
+            var persistDeadline = DateTime.UtcNow + Medium;
+            string? persistedPlugin = null;
+            while (DateTime.UtcNow < persistDeadline && persistedPlugin != "devin-acp")
+            {
+                persistedPlugin = ReadSetting(AppSettingService.ScmOrchestrationPluginKey);
+                if (persistedPlugin != "devin-acp")
+                    Thread.Sleep(150);
+            }
+
+            Assert.Equal("devin-acp", persistedPlugin);
+            await WaitForEventCompletedAsync(projectId, "ev-inflight");
+            recording = await File.ReadAllTextAsync(recordingPath, TestContext.Current.CancellationToken);
+            var devinSection = recording[devinStart..];
+            Assert.Contains("ev-inflight", devinSection, StringComparison.Ordinal);
+            Assert.DoesNotContain("e2e-event-initial", devinSection, StringComparison.Ordinal);
+
+            // Plugin-Diagnose im Projektdetail: Die gebundene/aktive Plugin-Zeile nennt Devin.
+            NavigateToProjects(mainWindow);
+            OpenProject(mainWindow, projectName);
+            ClickButton(mainWindow, "RefreshOrchestration");
+            Assert.Contains("Devin ACP", WaitForPluginStatusTextAsync(mainWindow, "Devin ACP"), StringComparison.Ordinal);
+            CaptureEvidence(mainWindow, "orch-switch-devin-active.png");
+
+            // Fault 1 — communication-error: genau einmal wirksam; der Fehlerzustand ist in der
+            // Plugin-Diagnose sichtbar, die Wiederholung danach erfolgreich.
+            WriteOrchestrationControl(controlPath, "{\"backend\":{\"devin-acp\":{\"faults\":[\"communication-error\"]}}}");
+            await AppendPendingEventAsync(projectId, "ev-fault-comm");
+            await WaitForFileTextAsync(recordingPath, "fault-injected type=communication-error plugin=devin-acp");
+            var faultSeen = false;
+            var faultDeadline = DateTime.UtcNow + TimeSpan.FromSeconds(6);
+            while (DateTime.UtcNow < faultDeadline && !faultSeen)
+            {
+                ClickButton(mainWindow, "RefreshOrchestration");
+                faultSeen = ReadElementText(mainWindow, "OrchestrationPluginStatusText").Contains("fehlerhaft", StringComparison.Ordinal)
+                    || ReadElementText(mainWindow, "OrchestrationStatus").Contains("Fehlerhaft", StringComparison.Ordinal);
+                if (!faultSeen)
+                    Thread.Sleep(200);
+            }
+
+            Assert.True(faultSeen, "Der Fehlerzustand des communication-error muss in der Plugin-Diagnose des Projektdetails sichtbar sein.");
+            CaptureEvidence(mainWindow, "orch-switch-fault-visible.png");
+            await WaitForEventCompletedAsync(projectId, "ev-fault-comm");
+
+            // Fault 2+3 — process-exit und load-failure: Der Prozess stirbt während des Turns;
+            // der kontrollierte Neuaufbau scheitert einmal am Laden der gebundenen Session und
+            // baut die Session daraufhin verbindlich neu auf statt eine inkompatible Historie zu laden.
+            WriteOrchestrationControl(controlPath, "{\"backend\":{\"devin-acp\":{\"faults\":[\"process-exit\",\"load-failure\"]}}}");
+            await AppendPendingEventAsync(projectId, "ev-fault-exit");
+            await WaitForFileTextAsync(recordingPath, "fault-injected type=process-exit plugin=devin-acp", Long);
+            await WaitForFileTextAsync(recordingPath, "fault-injected type=load-failure plugin=devin-acp", Long);
+            await WaitForEventCompletedAsync(projectId, "ev-fault-exit");
+
+            // Genau-einmal-Zustellung über den gesamten Wechsel und alle Faults: Jedes Ereignis
+            // existiert durable genau einmal im abgeschlossenen Endzustand.
+            await using (var verifyDb = OpenTestDbContext())
+            {
+                foreach (var eventKey in new[] { "e2e-event-initial", "ev-inflight", "ev-fault-comm", "ev-fault-exit" })
+                {
+                    var rows = await verifyDb.ProjectOrchestrationEvents
+                        .Where(x => x.ProjectId == projectId && x.EventKey == eventKey)
+                        .ToListAsync(TestContext.Current.CancellationToken);
+                    Assert.Single(rows);
+                    Assert.Equal(ProjectOrchestrationEventStatus.Completed, rows[0].Status);
+                }
+            }
+
+            recording = await File.ReadAllTextAsync(recordingPath, TestContext.Current.CancellationToken);
+            var faultIndex = recording.IndexOf("fault-injected type=load-failure", StringComparison.Ordinal);
+            Assert.Contains("session/new", recording[faultIndex..], StringComparison.Ordinal);
+            ClickButton(mainWindow, "RefreshOrchestration");
+            Assert.Contains("Devin ACP", ReadElementText(mainWindow, "OrchestrationPluginStatusText"), StringComparison.Ordinal);
+            CaptureEvidence(mainWindow, "orch-switch-recovered.png");
+        }
+        finally
+        {
+            ConfigureRemoteStatusStub(adminStub.BaseUrl, enabled: false);
+            FlaUiApp.Close();
+        }
+    }
+
+    /// <summary>Wartet tolerant auf einen erwarteten Teiltext der Plugin-Statuszeile: Die Zeile
+    /// ist bei leerem Text ausgeblendet und kann daher zwischenzeitlich im UIA-Baum fehlen;
+    /// jeder Poll erzwingt zudem eine echte Aktualisierung der Einsicht über die UI.</summary>
+    private static string WaitForPluginStatusTextAsync(Window mainWindow, string expected)
+    {
+        var deadline = DateTime.UtcNow + Medium;
+        var last = string.Empty;
+        while (DateTime.UtcNow < deadline)
+        {
+            try
+            {
+                ClickButton(mainWindow, "RefreshOrchestration");
+                var element = mainWindow.FindFirstDescendant(cf => cf.ByAutomationId("OrchestrationPluginStatusText"));
+                last = element?.AsLabel().Text ?? string.Empty;
+                if (last.Contains(expected, StringComparison.Ordinal))
+                    return last;
+            }
+            catch (FlaUI.Core.Exceptions.FlaUIException)
+            {
+                // Elemente können während der UIA-Abfrage kurzzeitig verschwinden.
+            }
+            catch (TimeoutException)
+            {
+                // Die ausgeblendete Zeile existiert noch nicht im UIA-Baum — weiter pollen.
+            }
+
+            Thread.Sleep(200);
+        }
+
+        throw new TimeoutException($"'OrchestrationPluginStatusText' enthielt '{expected}' nicht rechtzeitig. Zuletzt: {last}");
+    }
+
+    private async Task WaitForEventCompletedAsync(Guid projectId, string eventKey)
+    {
+        var deadline = DateTime.UtcNow + Long;
+        while (DateTime.UtcNow < deadline)
+        {
+            await using var db = OpenTestDbContext();
+            if (await db.ProjectOrchestrationEvents.AnyAsync(x => x.ProjectId == projectId
+                    && x.EventKey == eventKey
+                    && x.Status == ProjectOrchestrationEventStatus.Completed,
+                    TestContext.Current.CancellationToken))
+                return;
+            await Task.Delay(200, TestContext.Current.CancellationToken);
+        }
+
+        throw new TimeoutException($"Das Ereignis '{eventKey}' wurde nicht rechtzeitig durable abgeschlossen.");
+    }
+
 
     private async Task<Guid> SeedOrchestrationFixtureAsync(string projectName)
     {
@@ -254,9 +452,9 @@ public partial class End2EndTest
         throw new TimeoutException("Der Zwischenprompt wurde nicht durable als zugestellt abgeschlossen.");
     }
 
-    private static async Task WaitForFileTextAsync(string path, string expected)
+    private static async Task WaitForFileTextAsync(string path, string expected, TimeSpan? timeout = null)
     {
-        var deadline = DateTime.UtcNow + Medium;
+        var deadline = DateTime.UtcNow + (timeout ?? Medium);
         while (DateTime.UtcNow < deadline)
         {
             if (File.Exists(path))
@@ -307,14 +505,15 @@ public partial class End2EndTest
         return string.Join("\n---\n", list.Items.Select(x => x.Text));
     }
 
-    private static string WaitForListTextAsync(Window mainWindow, string automationName, string expected)
+    private static string WaitForListTextAsync(Window mainWindow, string automationName, string expected, string? absent = null)
     {
         var deadline = DateTime.UtcNow + Medium;
         var text = string.Empty;
         while (DateTime.UtcNow < deadline)
         {
             text = ReadListText(mainWindow, automationName);
-            if (text.Contains(expected, StringComparison.Ordinal))
+            if (text.Contains(expected, StringComparison.Ordinal)
+                && (absent is null || !text.Contains(absent, StringComparison.Ordinal)))
                 return text;
             Thread.Sleep(180);
         }

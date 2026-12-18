@@ -25,6 +25,12 @@ public sealed class Project
     /// <c>session/load</c>-Fortsetzung am eigenen Projekt.</summary>
     public string? OrchestrationSessionId { get; set; }
 
+    /// <summary>Plugin-ID, mit der die persistierte Orchestrierungs-Session erzeugt wurde;
+    /// <see langword="null"/>, solange keine Session besteht. Der Wert bindet spätere
+    /// Fortsetzungen an das ursprüngliche Plugin und macht Pluginwechsel als kontrollierten
+    /// Neuaufbau statt als stillen Session-Mix erkennbar.</summary>
+    public string? OrchestrationSessionPluginId { get; set; }
+
     /// <summary>Projektbezogener Orchestrierungs-Prompt (unbegrenztes Textfeld);
     /// <see langword="null"/> oder leer bedeutet „kein zusätzlicher Prompt".</summary>
     public string? OrchestrationPrompt { get; set; }

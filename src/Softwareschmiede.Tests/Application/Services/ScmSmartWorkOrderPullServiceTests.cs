@@ -74,7 +74,7 @@ public sealed class SmartWorkOrderPullServiceTests
             services.AddSingleton<ProjectOrchestrationSessionManager>(sp => new ProjectOrchestrationSessionManager(
                 sp.GetRequiredService<IServiceScopeFactory>(),
                 sp.GetRequiredService<IOrchestrationMcpServer>(),
-                sp.GetRequiredService<IOrchestrationAgentBackend>(),
+                new Softwareschmiede.Tests.Infrastructure.Orchestration.FixedOrchestrationAgentBackendFactory(sp.GetRequiredService<IOrchestrationAgentBackend>()),
                 NullLoggerFactory.Instance,
                 NullLogger<ProjectOrchestrationSessionManager>.Instance,
                 Path.Combine(Path.GetTempPath(), "orch-pull-test-" + Guid.NewGuid().ToString("N")),

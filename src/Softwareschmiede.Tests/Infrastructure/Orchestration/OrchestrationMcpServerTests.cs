@@ -205,6 +205,94 @@ public sealed class OrchestrationMcpServerTests
         body.Should().Contain("TOKEN_REVOKED");
     }
 
+    /// <summary>Harter Serververlust: Ein nicht widerrufener Token einer früheren Servergeneration
+    /// (z. B. nach Absturz/Kill des Hosts ohne kooperativen Teardown) authentifiziert an einem neu
+    /// aufgebauten Server niemals — er wird mit UNAUTHORIZED statt mit einem Handshake-Erfolg beantwortet,
+    /// obwohl sein persistierter Datensatz weiterhin nicht widerrufen ist.</summary>
+    [Fact]
+    public async Task PersistedToken_FromPreviousServerGeneration_IsNotAuthenticatedAfterHardLoss()
+    {
+        using var harness = new ServerHarness();
+        using var client = new HttpClient();
+        var ct = TestContext.Current.CancellationToken;
+        var access = await harness.Server.StartSessionAsync(harness.ProjectId, "session-absturz", ct);
+
+        // Simulierter harter Host-Verlust: Der Server der ersten Generation endet ohne jeden
+        // kooperativen Session-Teardown — der persistierte Token-Datensatz bleibt unrevoked.
+        harness.Server.Dispose();
+        using (var scope = harness.Provider.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<SoftwareschmiedeDbContext>();
+            db.OrchestrationMcpTokens.Single().RevokedUtc.Should().BeNull("der harte Verlust lässt den persistierten Token-Datensatz unberührt");
+        }
+
+        using var secondGeneration = new OrchestrationMcpServer(
+            harness.Provider.GetRequiredService<IServiceScopeFactory>(),
+            NullLogger<OrchestrationMcpServer>.Instance);
+
+        var (status, body) = await PostRawAsync(client, secondGeneration.EndpointUrl, access.BearerToken, """{"jsonrpc":"2.0","id":1,"method":"server/discover"}""");
+
+        status.Should().Be(HttpStatusCode.Unauthorized, "ein Token einer früheren Prozessgeneration wird niemals wieder in die Authentifizierung übernommen");
+        body.Should().Contain("UNAUTHORIZED");
+        body.Should().NotContain("TOKEN_REVOKED", "der Token wurde nie widerrufen — die Ablehnung ist die Generationenbindung, kein Widerruf");
+        body.Should().NotContain(access.BearerToken, "das Geheimnis selbst taucht in keiner Antwort auf");
+    }
+
+    /// <summary>Ein neuer Ersatz-/Neu-Zugang desselben Projekts widerruft alle bisher aktiven Tokens
+    /// dieses Projekts: Das Vorgängertoken wird mit dem spezifischen Code TOKEN_REVOKED abgelehnt,
+    /// während der neue Zugang denselben Handshake erfolgreich bedient. Tokens fremder Projekte
+    /// bleiben unberührt.</summary>
+    [Fact]
+    public async Task ReplacementSessionAccess_RevokesPredecessorTokenOfSameProject()
+    {
+        using var harness = new ServerHarness();
+        using var client = new HttpClient();
+        var ct = TestContext.Current.CancellationToken;
+        var first = await harness.Server.StartSessionAsync(harness.ProjectId, "session-1", ct);
+
+        var discoverBefore = await PostAsync(client, first.EndpointUrl, first.BearerToken, "server/discover");
+        discoverBefore.RootElement.GetProperty("result").GetProperty("resultType").GetString().Should().Be("complete",
+            "vor dem Ersatzzugang ist der erste Token gültig");
+
+        var replacement = await harness.Server.StartSessionAsync(harness.ProjectId, "session-2", ct);
+
+        var (status, body) = await PostRawAsync(client, first.EndpointUrl, first.BearerToken, """{"jsonrpc":"2.0","id":1,"method":"server/discover"}""");
+        status.Should().Be(HttpStatusCode.Unauthorized, "der Vorgängertoken verliert mit dem Ersatzzugang seine Wirksamkeit");
+        body.Should().Contain("TOKEN_REVOKED", "der projektweite Ersatzwiderruf ist spezifisch als Widerruf erkennbar");
+
+        var discoverAfter = await PostAsync(client, replacement.EndpointUrl, replacement.BearerToken, "server/discover");
+        discoverAfter.RootElement.GetProperty("result").GetProperty("resultType").GetString().Should().Be("complete",
+            "der neue Ersatzzugang ist voll wirksam");
+    }
+
+    /// <summary>Der projektweite Ersatzwiderruf betrifft ausschließlich dasselbe Projekt: Der aktive
+    /// Zugang eines anderen Projekts bleibt voll wirksam.</summary>
+    [Fact]
+    public async Task ReplacementSessionAccess_LeavesForeignProjectTokenActive()
+    {
+        using var harness = new ServerHarness();
+        using var client = new HttpClient();
+        var ct = TestContext.Current.CancellationToken;
+        Guid foreignProjectId;
+        using (var scope = harness.Provider.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<SoftwareschmiedeDbContext>();
+            foreignProjectId = Guid.NewGuid();
+            db.Projects.Add(new Project { Id = foreignProjectId, Name = "Fremd-Projekt", CreatedAt = DateTimeOffset.UtcNow });
+            await db.SaveChangesAsync(ct);
+        }
+
+        var foreign = await harness.Server.StartSessionAsync(foreignProjectId, "session-fremd", ct);
+        var first = await harness.Server.StartSessionAsync(harness.ProjectId, "session-1", ct);
+        await harness.Server.StartSessionAsync(harness.ProjectId, "session-2", ct);
+
+        var discoverForeign = await PostAsync(client, foreign.EndpointUrl, foreign.BearerToken, "server/discover");
+        discoverForeign.RootElement.GetProperty("result").GetProperty("resultType").GetString().Should().Be("complete",
+            "der Ersatzzugang eines anderen Projekts widerruft keine fremden Tokens");
+        var (status, _) = await PostRawAsync(client, first.EndpointUrl, first.BearerToken, """{"jsonrpc":"2.0","id":1,"method":"server/discover"}""");
+        status.Should().Be(HttpStatusCode.Unauthorized, "nur das Vorgängertoken desselben Projekts ist widerrufen");
+    }
+
     /// <summary>Ein Werkzeugaufruf über den vollen HTTP-Pfad liefert das vertragliche Ergebnisformat
     /// und schreibt einen Audit-Datensatz mit serverseitiger Batch-Korrelation.</summary>
     [Fact]
