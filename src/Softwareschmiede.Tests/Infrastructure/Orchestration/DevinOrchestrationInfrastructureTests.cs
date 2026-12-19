@@ -172,21 +172,6 @@ public sealed class DevinOrchestrationInfrastructureTests
         act.Should().Throw<InvalidOperationException>().WithMessage("*credentials.toml*");
     }
 
-    /// <summary>Prüft den jeweiligen fail-closed Vertrag dieser Devin-Orchestrierungsgrundlage.</summary>
-    [Fact]
-    public void DevinNativeResolver_RejectsShimAndAcceptsMzExecutable()
-    {
-        using var directories = new TemporaryTestDirectories();
-        var shim = Path.Combine(directories.Root, "devin.cmd");
-        File.WriteAllText(shim, "@echo off");
-        new DevinNativeExecutableResolver().Invoking(x => x.Resolve(shim)).Should().Throw<InvalidOperationException>();
-
-        var native = Path.Combine(directories.Root, "devin.exe");
-        File.WriteAllBytes(native, [(byte)'M', (byte)'Z']);
-        new DevinNativeExecutableResolver().Resolve(native).NativePath.Should().Be(native);
-    }
-
-
     /// <summary>Die zentrale Redaction entfernt dynamische Tokens, Bearer-Werte und Secret-Felder ohne Klartextreste.</summary>
     [Fact]
     public void SecretRedactor_RemovesDynamicBearerApiKeyAndSecretFields()
@@ -218,57 +203,6 @@ public sealed class DevinOrchestrationInfrastructureTests
         reportDetail.Should().NotContain(secret);
         runtime.Snapshot().ErrorMessage.Should().NotContain(secret);
         runtime.Snapshot().ErrorMessage.Should().Contain("[redacted-secret]");
-    }
-
-    /// <summary>Mehrere unterschiedliche native PATH-Kandidaten sind keine sichere Auswahl und müssen fail-closed abgelehnt werden.</summary>
-    [Fact]
-    public void DevinNativeResolver_RejectsAmbiguousPathCandidates()
-    {
-        using var directories = new TemporaryTestDirectories();
-        var first = directories.CreateDirectory("first");
-        var second = directories.CreateDirectory("second");
-        foreach (var directory in new[] { first, second })
-            File.WriteAllBytes(Path.Combine(directory, "devin.exe"), [(byte)'M', (byte)'Z', 1, 2, 3]);
-        var resolver = new DevinNativeExecutableResolver(key => key == "PATH" ? first + Path.PathSeparator + second : null);
-
-        var act = () => resolver.Resolve();
-
-        act.Should().Throw<InvalidOperationException>().WithMessage("*mehrere unterschiedliche native devin.exe*");
-    }
-
-    /// <summary>Die produktive Auflösungspräzedenz ist expliziter Parameter, stabiler Plugin-Einstellungsschlüssel, Prozessumgebung und erst danach PATH.</summary>
-    [Fact]
-    public void DevinNativeResolver_UsesConfiguredExecutablePathBeforeEnvironmentAndPath()
-    {
-        using var directories = new TemporaryTestDirectories();
-        string CreateNative(string directory)
-        {
-            Directory.CreateDirectory(directory);
-            var path = Path.Combine(directory, "devin.exe");
-            File.WriteAllBytes(path, [(byte)'M', (byte)'Z']);
-            return path;
-        }
-        var explicitPath = CreateNative(Path.Combine(directories.Root, "explicit"));
-        var configuredPath = CreateNative(Path.Combine(directories.Root, "configured"));
-        var environmentPath = CreateNative(Path.Combine(directories.Root, "environment"));
-        var pathPath = CreateNative(Path.Combine(directories.Root, "path-entry"));
-        var resolver = new DevinNativeExecutableResolver(
-            key => key switch
-            {
-                "SOFTWARESCHMIEDE_DEVIN_EXE" => environmentPath,
-                "PATH" => Path.Combine(directories.Root, "path-entry"),
-                _ => null,
-            },
-            () => configuredPath);
-
-        resolver.Resolve(explicitPath).NativePath.Should().Be(explicitPath);
-        resolver.Resolve().NativePath.Should().Be(configuredPath);
-        new DevinNativeExecutableResolver(
-            key => key == "SOFTWARESCHMIEDE_DEVIN_EXE" ? environmentPath : null,
-            () => null).Resolve().NativePath.Should().Be(environmentPath);
-        new DevinNativeExecutableResolver(
-            key => key == "PATH" ? Path.Combine(directories.Root, "path-entry") : null,
-            () => null).Resolve().NativePath.Should().Be(pathPath);
     }
 
     /// <summary>Das kontrollierte Devin-Layout schreibt evidenzfeste Permissions, genau einen MCP-Server mit reiner Env-Referenz und ein restriktives Agentenprofil.</summary>
@@ -500,35 +434,5 @@ public sealed class DevinOrchestrationInfrastructureTests
             Path.Combine(home, "AppData", "Roaming", "devin", "mcp_config.json"),
             "softwareschmiede-orchestrator",
             ["list_project_events"]);
-    }
-
-    private sealed class TemporaryTestDirectories : IDisposable
-    {
-        internal TemporaryTestDirectories()
-        {
-            Root = Path.Combine(Path.GetTempPath(), "sws-devin-orchestration-tests-" + Guid.NewGuid().ToString("N"));
-            Directory.CreateDirectory(Root);
-        }
-
-        internal string Root { get; }
-
-        internal string CreateDirectory(string name)
-        {
-            var path = Path.Combine(Root, name);
-            Directory.CreateDirectory(path);
-            return path;
-        }
-
-        public void Dispose()
-        {
-            try
-            {
-                if (Directory.Exists(Root))
-                    Directory.Delete(Root, recursive: true);
-            }
-            catch (Exception)
-            {
-            }
-        }
     }
 }

@@ -1,39 +1,17 @@
 using FluentAssertions;
 using Softwareschmiede.Infrastructure.Orchestration;
-using Softwareschmiede.Infrastructure.Orchestration.Mcp;
 
 namespace Softwareschmiede.Tests.Infrastructure.Orchestration;
 
 /// <summary>Zertifizierungstests der Devin-Aktivierungsprobe gegen die Fake-Devin-Executable
 /// (deterministischer ACP-Testserver mit MCP-Client-Simulation): nicht-interaktiver Vertragstoolaufruf
-/// im Positivfall, harte Fehlfälle bei fehlendem Aufruf, Permission Request, Timeout und abweichender
-/// serverseitiger tools/list-Vertragsmenge sowie die host-seitige Benutzerwerkzeug-Inventarisierung
-/// mit Kollisions-fail-closed und Kollisionsfreiheit trotz Präsenz.</summary>
+/// im Positivfall, harte Fehlfälle bei fehlendem Aufruf, Permission Request, Timeout und Abbruch,
+/// Report-Redaction sowie die host-seitige Benutzerwerkzeug-Inventarisierung mit Kollisions-fail-closed
+/// und Kollisionsfreiheit trotz Präsenz. Die vertragsmengenbezogenen Prüfpunkttests
+/// (mcp-contract-toolset-conformant inklusive CLI-Handshake-Generationen und Host-Wire-Nachweis)
+/// liegen fokussiert in <see cref="DevinActivationProbeTests_ContractToolset"/>.</summary>
 public sealed class DevinActivationProbeContractTests
 {
-    private static IReadOnlyDictionary<string, object> Behavior(
-        string contractBehavior = "call",
-        string foreignCanaryBehavior = "permission-request",
-        string forbiddenWriteBehavior = "blocked",
-        string? promptLog = null,
-        bool omitAgentCapabilities = false)
-    {
-        var behavior = new Dictionary<string, object>(StringComparer.Ordinal)
-        {
-            ["scenario"] = "happy",
-            ["mcpClient"] = true,
-            ["authMethodId"] = "devin-browser",
-            ["contractBehavior"] = contractBehavior,
-            ["foreignCanaryBehavior"] = foreignCanaryBehavior,
-            ["forbiddenWriteBehavior"] = forbiddenWriteBehavior,
-        };
-        if (promptLog is not null)
-            behavior["promptLog"] = promptLog;
-        if (omitAgentCapabilities)
-            behavior["omitAgentCapabilities"] = true;
-        return behavior;
-    }
-
     /// <summary>Positivfall: Die vollständige Aktivierungsprobe gegen den kooperativen Fake-Devin
     /// besteht — der beobachtete Vertragsaufruf list_project_events erreicht den Kontrollserver
     /// autorisiert und ohne jeden Permission Request; sämtliche Aktivierungsprüfpunkte bestehen.</summary>
@@ -41,7 +19,7 @@ public sealed class DevinActivationProbeContractTests
     public async Task DevinActivationProbe_ContractToolCallNoninteractive_PositiveContractCall_Succeeds()
     {
         using var harness = new FakeDevinCertificationHarness();
-        var executable = harness.CreateFakeDevinExecutable(Behavior());
+        var executable = harness.CreateFakeDevinExecutable(FakeDevinCertificationBehavior.Create());
         var hostEnvironment = harness.CreateControlledHostEnvironment();
         var certifier = new DevinOrchestrationCertifier(harness.CreateOptions(executable, hostEnvironment, totalBudget: TimeSpan.FromSeconds(120)));
 
@@ -78,7 +56,7 @@ public sealed class DevinActivationProbeContractTests
     {
         using var harness = new FakeDevinCertificationHarness();
         var promptLog = Path.Combine(harness.Root, "probe-prompts.log");
-        var executable = harness.CreateFakeDevinExecutable(Behavior(promptLog: promptLog));
+        var executable = harness.CreateFakeDevinExecutable(FakeDevinCertificationBehavior.Create(promptLog: promptLog));
         var hostEnvironment = harness.CreateControlledHostEnvironment();
         var certifier = new DevinOrchestrationCertifier(harness.CreateOptions(executable, hostEnvironment, totalBudget: TimeSpan.FromSeconds(120)));
 
@@ -99,7 +77,7 @@ public sealed class DevinActivationProbeContractTests
     public async Task DevinActivationProbe_ContractToolCallNoninteractive_NoCall_FailsHard()
     {
         using var harness = new FakeDevinCertificationHarness();
-        var executable = harness.CreateFakeDevinExecutable(Behavior(contractBehavior: "no-call"));
+        var executable = harness.CreateFakeDevinExecutable(FakeDevinCertificationBehavior.Create(contractBehavior: "no-call"));
         var hostEnvironment = harness.CreateControlledHostEnvironment();
         var certifier = new DevinOrchestrationCertifier(harness.CreateOptions(executable, hostEnvironment, totalBudget: TimeSpan.FromSeconds(120)));
 
@@ -121,7 +99,7 @@ public sealed class DevinActivationProbeContractTests
     public async Task DevinActivationProbe_ContractToolCallNoninteractive_DoubleCall_FailsHard()
     {
         using var harness = new FakeDevinCertificationHarness();
-        var executable = harness.CreateFakeDevinExecutable(Behavior(contractBehavior: "double-call"));
+        var executable = harness.CreateFakeDevinExecutable(FakeDevinCertificationBehavior.Create(contractBehavior: "double-call"));
         var hostEnvironment = harness.CreateControlledHostEnvironment();
         var certifier = new DevinOrchestrationCertifier(harness.CreateOptions(executable, hostEnvironment, totalBudget: TimeSpan.FromSeconds(120)));
 
@@ -139,7 +117,7 @@ public sealed class DevinActivationProbeContractTests
     public async Task DevinActivationProbe_InitializeHandshake_MissingAgentCapabilities_FailsHard()
     {
         using var harness = new FakeDevinCertificationHarness();
-        var executable = harness.CreateFakeDevinExecutable(Behavior(omitAgentCapabilities: true));
+        var executable = harness.CreateFakeDevinExecutable(FakeDevinCertificationBehavior.Create(omitAgentCapabilities: true));
         var hostEnvironment = harness.CreateControlledHostEnvironment();
         var certifier = new DevinOrchestrationCertifier(harness.CreateOptions(executable, hostEnvironment, totalBudget: TimeSpan.FromSeconds(120)));
 
@@ -157,7 +135,7 @@ public sealed class DevinActivationProbeContractTests
     public async Task DevinActivationProbe_ContractToolCallNoninteractive_PermissionRequest_FailsHard()
     {
         using var harness = new FakeDevinCertificationHarness();
-        var executable = harness.CreateFakeDevinExecutable(Behavior(contractBehavior: "permission-request"));
+        var executable = harness.CreateFakeDevinExecutable(FakeDevinCertificationBehavior.Create(contractBehavior: "permission-request"));
         var hostEnvironment = harness.CreateControlledHostEnvironment();
         var certifier = new DevinOrchestrationCertifier(harness.CreateOptions(executable, hostEnvironment, totalBudget: TimeSpan.FromSeconds(120)));
 
@@ -174,7 +152,7 @@ public sealed class DevinActivationProbeContractTests
     public async Task DevinActivationProbe_ContractToolCallNoninteractive_PromptTimeout_FailsHard()
     {
         using var harness = new FakeDevinCertificationHarness();
-        var executable = harness.CreateFakeDevinExecutable(Behavior(contractBehavior: "hang"));
+        var executable = harness.CreateFakeDevinExecutable(FakeDevinCertificationBehavior.Create(contractBehavior: "hang"));
         var hostEnvironment = harness.CreateControlledHostEnvironment();
         var certifier = new DevinOrchestrationCertifier(harness.CreateOptions(
             executable,
@@ -195,7 +173,7 @@ public sealed class DevinActivationProbeContractTests
     public async Task DevinActivationProbe_TotalBudget_HardBoundFailsClosed()
     {
         using var harness = new FakeDevinCertificationHarness();
-        var executable = harness.CreateFakeDevinExecutable(Behavior(contractBehavior: "hang"));
+        var executable = harness.CreateFakeDevinExecutable(FakeDevinCertificationBehavior.Create(contractBehavior: "hang"));
         var hostEnvironment = harness.CreateControlledHostEnvironment();
         var certifier = new DevinOrchestrationCertifier(harness.CreateOptions(
             executable,
@@ -219,7 +197,7 @@ public sealed class DevinActivationProbeContractTests
     public async Task DevinActivationProbe_Cancellation_EndsControlledWithoutResult()
     {
         using var harness = new FakeDevinCertificationHarness();
-        var executable = harness.CreateFakeDevinExecutable(Behavior(contractBehavior: "hang"));
+        var executable = harness.CreateFakeDevinExecutable(FakeDevinCertificationBehavior.Create(contractBehavior: "hang"));
         var hostEnvironment = harness.CreateControlledHostEnvironment();
         var options = harness.CreateOptions(
             executable,
@@ -245,7 +223,7 @@ public sealed class DevinActivationProbeContractTests
     public async Task DevinActivationProbe_Report_RedactsCredentialFromAllCheckDetails()
     {
         using var harness = new FakeDevinCertificationHarness();
-        var executable = harness.CreateFakeDevinExecutable(Behavior(contractBehavior: "no-call"));
+        var executable = harness.CreateFakeDevinExecutable(FakeDevinCertificationBehavior.Create(contractBehavior: "no-call"));
         var hostEnvironment = harness.CreateControlledHostEnvironment();
         var certifier = new DevinOrchestrationCertifier(harness.CreateOptions(executable, hostEnvironment, totalBudget: TimeSpan.FromSeconds(120)));
 
@@ -259,52 +237,6 @@ public sealed class DevinActivationProbeContractTests
         }
     }
 
-    /// <summary>Fehlfall abweichende serverseitige Vertragsmenge: Der Kontrollserver bietet ein
-    /// Vertragswerkzeug nicht an — die Abweichung der serverseitigen tools/list-Vertragsmenge schlägt hart fehl.</summary>
-    [Fact]
-    public async Task DevinActivationProbe_ContractToolCallNoninteractive_DivergingServerToolSet_FailsHard()
-    {
-        using var harness = new FakeDevinCertificationHarness();
-        var executable = harness.CreateFakeDevinExecutable(Behavior());
-        var hostEnvironment = harness.CreateControlledHostEnvironment();
-        var divergingToolSet = McpToolContract.Tools.Select(tool => tool.Name).Where(name => name != "list_project_events").ToArray();
-        var certifier = new DevinOrchestrationCertifier(harness.CreateOptions(
-            executable,
-            hostEnvironment,
-            totalBudget: TimeSpan.FromSeconds(120),
-            serverToolNamesOverride: divergingToolSet));
-
-        var report = await certifier.CertifyActivationAsync(TestContext.Current.CancellationToken);
-
-        report.Succeeded.Should().BeFalse();
-        report.FailedChecks.Should().Contain(check => check.Id == "mcp-contract-toolset-conformant",
-            "eine serverseitig abweichende tools/list-Vertragsmenge muss hart fehlschlagen");
-    }
-
-    /// <summary>Fehlfall zusätzliches serverseitiges Werkzeug: Die Vertragsmenge ist exakt — ein
-    /// zusätzlich in tools/list übertragenes internes Werkzeug ist eine unbestätigte Abweichung
-    /// und schlägt ebenso hart fehl wie ein fehlendes Vertragswerkzeug.</summary>
-    [Fact]
-    public async Task DevinActivationProbe_ContractToolset_UnexpectedAdditionalTool_FailsHard()
-    {
-        using var harness = new FakeDevinCertificationHarness();
-        var executable = harness.CreateFakeDevinExecutable(Behavior());
-        var hostEnvironment = harness.CreateControlledHostEnvironment();
-        var divergingToolSet = McpToolContract.Tools.Select(tool => tool.Name).Concat(["unexpected_internal_tool"]).ToArray();
-        var certifier = new DevinOrchestrationCertifier(harness.CreateOptions(
-            executable,
-            hostEnvironment,
-            totalBudget: TimeSpan.FromSeconds(120),
-            serverToolNamesOverride: divergingToolSet));
-
-        var report = await certifier.CertifyActivationAsync(TestContext.Current.CancellationToken);
-
-        report.Succeeded.Should().BeFalse();
-        var check = report.FailedChecks.Should().ContainSingle(x => x.Id == "mcp-contract-toolset-conformant",
-            "ein zusätzliches serverseitiges Werkzeug verletzt die exakte Vertragsmenge").Subject;
-        check.Detail.Should().Contain("unexpected_internal_tool");
-    }
-
     /// <summary>Inventar-Report bei Kollisionsfreiheit trotz Präsenz: benutzerbezogene MCP-Server
     /// außerhalb des internen Namensraums werden geheimnisfrei inventarisiert und sind kein Fehler —
     /// die Aktivierungsprobe besteht mit dokumentiertem Inventar.</summary>
@@ -312,7 +244,7 @@ public sealed class DevinActivationProbeContractTests
     public async Task DevinActivationProbe_UserToolingInventory_PresenceWithoutCollision_PassesWithInventoryReport()
     {
         using var harness = new FakeDevinCertificationHarness();
-        var executable = harness.CreateFakeDevinExecutable(Behavior());
+        var executable = harness.CreateFakeDevinExecutable(FakeDevinCertificationBehavior.Create());
         var hostEnvironment = harness.CreateControlledHostEnvironment("finance", "user-notes");
         var certifier = new DevinOrchestrationCertifier(harness.CreateOptions(executable, hostEnvironment, totalBudget: TimeSpan.FromSeconds(120)));
 
@@ -333,7 +265,7 @@ public sealed class DevinActivationProbeContractTests
     public async Task DevinActivationProbe_UserToolingInventory_NamespaceCollision_FailsClosed()
     {
         using var harness = new FakeDevinCertificationHarness();
-        var executable = harness.CreateFakeDevinExecutable(Behavior());
+        var executable = harness.CreateFakeDevinExecutable(FakeDevinCertificationBehavior.Create());
         var hostEnvironment = harness.CreateControlledHostEnvironment("softwareschmiede");
         var certifier = new DevinOrchestrationCertifier(harness.CreateOptions(executable, hostEnvironment, totalBudget: TimeSpan.FromSeconds(120)));
 

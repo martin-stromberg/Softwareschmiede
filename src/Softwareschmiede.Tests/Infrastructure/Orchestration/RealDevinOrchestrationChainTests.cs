@@ -15,6 +15,7 @@ using Softwareschmiede.Domain.Interfaces;
 using Softwareschmiede.Infrastructure.Data;
 using Softwareschmiede.Infrastructure.Orchestration;
 using Softwareschmiede.Infrastructure.Orchestration.Mcp;
+using Softwareschmiede.Infrastructure.Services;
 
 namespace Softwareschmiede.Tests.Infrastructure.Orchestration;
 
@@ -145,10 +146,15 @@ public sealed class RealDevinOrchestrationChainTests
         // Aktivierter realer Lauf: Fehlende native Executable oder fehlende Anmeldung ist ein
         // Setup-Fehler und schlägt den Test — kein stiller Skip, weil der Aufrufer den realen
         // Nachweis ausdrücklich angefordert hat.
-        string devinExecutable;
+        // Produktive Auflösung wie in App.xaml.cs: Der reale WindowsCredentialStore wird hier
+        // ausschließlich lesend verwendet (persistierte Executable-Konfiguration); der Test
+        // schreibt, verändert oder löscht keine Credentials.
+        var credentialStore = new WindowsCredentialStore();
         try
         {
-            devinExecutable = new DevinNativeExecutableResolver().Resolve().NativePath;
+            // Dieselbe Produktivsemantik wie die geprüfte Kette: CredentialStore-gestützter Resolver.
+            DevinNativeExecutableResolver.CreateProduction(credentialStore).Resolve().NativePath.Should().NotBeNullOrWhiteSpace(
+                "der reale Devin-Nachweis wurde angefordert — die native Executable muss auflösbar sein");
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -174,6 +180,7 @@ public sealed class RealDevinOrchestrationChainTests
         var services = new ServiceCollection();
         services.AddDbContext<SoftwareschmiedeDbContext>(o => o.UseSqlite($"Data Source={databasePath}"));
         services.AddLogging(b => b.AddProvider(NullLoggerProvider.Instance));
+        services.AddSingleton<ICredentialStore>(credentialStore);
         services.AddSingleton<IPluginManager, ChainPluginManager>();
         services.AddSingleton<IOrchestrationExecutionGateway, ChainExecutionGateway>();
         services.AddSingleton(TimeProvider.System);
@@ -212,6 +219,7 @@ public sealed class RealDevinOrchestrationChainTests
             credentialProvider: new DevinCredentialProvider(),
             inventoryScanner: new DevinUserToolingInventoryScanner(),
             additionalEnvironmentVariables: null,
+            credentialStore: credentialStore,
             mcpConfigMutationBeforeStart: path => InjectForeignCanaryServer(path, canaryServer.McpUrl));
         var recordingBackend = new RecordingDevinBackend(devinBackend);
         var backendFactory = new OrchestrationAgentBackendFactory(
@@ -254,7 +262,8 @@ public sealed class RealDevinOrchestrationChainTests
             // einem Probe-Modellturn). Die GitHub-App-Gate-Seite wird mit einer migrierten
             // Testdouble-Anbindung versorgt — sie ist orthogonal und separat testbelegt.
             var productionCertification = new OrchestrationPluginCertificationService(
-                NullLogger<OrchestrationPluginCertificationService>.Instance);
+                NullLogger<OrchestrationPluginCertificationService>.Instance,
+                new DevinOrchestrationActivationProbe(credentialStore));
             var countingCertification = new CountingCertificationService(productionCertification);
             var admin = new Mock<IGitHubAppAdminService>();
             admin.Setup(x => x.GetStatusAsync(It.IsAny<CancellationToken>()))

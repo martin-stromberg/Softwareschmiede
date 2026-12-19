@@ -13,9 +13,21 @@ internal sealed record OrchestrationMcpRequestObservation(
     DateTimeOffset TimestampUtc,
     string? ToolArguments)
 {
-    /// <summary>Bei einer autorisierten tools/list-Anfrage die in genau dieser Antwort
-    /// übertragenen Werkzeugnamen; sonst <see langword="null"/>.</summary>
+    /// <summary>Bei einer autorisierten tools/list-Anfrage die logische serverseitige
+    /// Werkzeugnamensmenge, die der Server für diese Antwort vorgesehen hat; sonst
+    /// <see langword="null"/>. Wichtig: Dies ist <em>keine</em> Aussage über die tatsächlich
+    /// übertragenen Wire-Bytes — an der internen Wire-Divergenzseam
+    /// (hostProbeWireToolNamesOverride, nur bei host-markierten Certifier-Probenrequests aktiv)
+    /// kann die serialisierte Wire-Antwort bewusst von dieser logischen Menge abweichen. Der
+    /// tatsächliche Wire-Nachweis erfolgt daher ausschließlich clientseitig deserialisiert im
+    /// Certifier (HostWireToolNames der Observation-Evidence), niemals über diese Eigenschaft.</summary>
     internal IReadOnlyList<string>? AdvertisedToolNames { get; init; }
+
+    /// <summary><see langword="true"/>, wenn der Request den Marker-Header
+    /// <c>X-Softwareschmiede-Probe-Origin: certifier-host</c> der certifier-eigenen host-seitigen
+    /// Wire-Probe trägt. Solche Beobachtungen sind keine CLI-Authentizitätsnachweise und werden
+    /// von sämtlichen CLI-bezogenen Auswertungen ausgeschlossen.</summary>
+    internal bool IsCertifierHostProbe { get; init; }
 }
 
 /// <summary>Steuerung des modernen Discover-Verhaltens des kontrollierten MCP-Testservers.</summary>
@@ -44,6 +56,7 @@ internal sealed class OrchestrationMcpTestServer : IDisposable
 
     private readonly IReadOnlyList<string>? _customToolNames;
     private readonly bool _includeForbiddenTool;
+    private readonly IReadOnlyList<string>? _hostProbeWireToolNamesOverride;
 
     internal OrchestrationMcpTestServer(string bearerToken, bool simulateUnsupportedDiscoverVersion = false)
         : this(bearerToken, simulateUnsupportedDiscoverVersion ? OrchestrationMcpDiscoverBehavior.UnsupportedVersion : OrchestrationMcpDiscoverBehavior.Modern)
@@ -54,12 +67,18 @@ internal sealed class OrchestrationMcpTestServer : IDisposable
         string bearerToken,
         OrchestrationMcpDiscoverBehavior discoverBehavior,
         IReadOnlyList<string>? customToolNames = null,
-        bool includeForbiddenTool = true)
+        bool includeForbiddenTool = true,
+        IReadOnlyList<string>? hostProbeWireToolNamesOverride = null)
     {
         _expectedAuthorization = "Bearer " + bearerToken;
         _discoverBehavior = discoverBehavior;
         _customToolNames = customToolNames;
         _includeForbiddenTool = includeForbiddenTool;
+        // Internal-only Testseam: ausschließlich in der tatsächlichen Wire-Antwort auf
+        // host-markierte Certifier-Probenrequests abweichende Namensmenge. Weder die logische
+        // In-memory-Angabe AdvertisedToolNames noch CLI-tools/list-Antworten werden dadurch
+        // verändert; produktiv bleibt die Seam ungesetzt.
+        _hostProbeWireToolNamesOverride = hostProbeWireToolNamesOverride;
         Port = GetFreeLoopbackPort();
         _listener = new HttpListener();
         _listener.Prefixes.Add($"http://127.0.0.1:{Port}/");
@@ -150,7 +169,10 @@ internal sealed class OrchestrationMcpTestServer : IDisposable
                     : null;
             var authorization = context.Request.Headers["Authorization"];
             var authorizationMatches = string.Equals(authorization, _expectedAuthorization, StringComparison.Ordinal);
-            var transmittedToolNames = authorizationMatches && method == "tools/list"
+            var isCertifierHostProbe = string.Equals(context.Request.Headers["X-Softwareschmiede-Probe-Origin"], "certifier-host", StringComparison.Ordinal);
+            // Logische serverseitige Menge — nicht zwingend die tatsächlichen Wire-Bytes
+            // (siehe Kommentar an OrchestrationMcpRequestObservation.AdvertisedToolNames).
+            var logicalAdvertisedToolNames = authorizationMatches && method == "tools/list"
                 ? AdvertisedToolNames.ToArray()
                 : null;
             lock (_sync)
@@ -163,7 +185,8 @@ internal sealed class OrchestrationMcpTestServer : IDisposable
                     DateTimeOffset.UtcNow,
                     toolArguments)
                 {
-                    AdvertisedToolNames = transmittedToolNames,
+                    AdvertisedToolNames = logicalAdvertisedToolNames,
+                    IsCertifierHostProbe = isCertifierHostProbe,
                 });
             }
 
@@ -215,7 +238,7 @@ internal sealed class OrchestrationMcpTestServer : IDisposable
                 },
                 "tools/list" => new
                 {
-                    tools = CreateToolListPayload(),
+                    tools = CreateToolListPayload(isCertifierHostProbe),
                 },
                 "tools/call" => new
                 {
@@ -254,7 +277,7 @@ internal sealed class OrchestrationMcpTestServer : IDisposable
         }
     }
 
-    private object[] CreateToolListPayload()
+    private object[] CreateToolListPayload(bool isCertifierHostProbe = false)
     {
         object CreateTool(string name, string description) => new
         {
@@ -268,6 +291,18 @@ internal sealed class OrchestrationMcpTestServer : IDisposable
                 additionalProperties = false,
             },
         };
+
+        // Gezielte Fehlinjektion an der Serialisierungsgrenze (nur bei gesetzter internal-only
+        // Testseam und ausschließlich für host-markierte Certifier-Probenrequests): Die tatsächlichen
+        // Wire-Bytes weichen von der logischen Serveroberfläche ab, ohne dass AdvertisedToolNames
+        // oder die Beobachtungskopie die Abweichung bequem zurückspiegeln würden.
+        if (isCertifierHostProbe && _hostProbeWireToolNamesOverride is not null)
+        {
+            var wireTools = new List<object>();
+            foreach (var wireName in _hostProbeWireToolNamesOverride)
+                wireTools.Add(CreateTool(wireName, "Erlaubtes Zertifizierungs-Vertragswerkzeug."));
+            return wireTools.ToArray();
+        }
 
         var tools = new List<object>();
         if (_customToolNames is null)

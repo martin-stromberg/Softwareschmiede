@@ -311,7 +311,7 @@ Tokens werden nicht in Dateien gespeichert, sondern über den **Windows Credenti
 | `Softwareschmiede.ClaudeCli.Token` | Anthropic API Key für Claude CLI |
 | `Softwareschmiede.Codex.ExecutablePath` | Optionaler absoluter Pfad zur Codex-CLI |
 | `Softwareschmiede.Codex.CommandLineParameters` | Zusätzliche Codex-CLI-Argumente |
-| `Softwareschmiede.Devin.ExecutablePath` | Optionaler absoluter Pfad zur Devin-CLI |
+| `Softwareschmiede.Devin.ExecutablePath` | Optionaler absoluter Pfad zur Devin-CLI; blanke Kommandonamen (`devin`, `devin.exe`) werden über den PATH aufgelöst |
 | `Softwareschmiede.Devin.CommandLineParameters` | Zusätzliche Devin-CLI-Argumente |
 
 Beispiel für GitHub:

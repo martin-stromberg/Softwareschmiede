@@ -44,10 +44,35 @@ public sealed class DevinOrchestrationCertificationOptions
     /// <summary>Injizierbarer Resolver (nur für Tests).</summary>
     internal DevinNativeExecutableResolver? Resolver { get; init; }
 
-    /// <summary>Simulierte serverseitige tools/list-Werkzeugmenge des Kontrollservers (nur für Tests):
-    /// erlaubt die Nachbildung einer vom Vertrag abweichenden serverseitigen Vertragsmenge.</summary>
+    /// <summary>Simulierte serverseitige Werkzeugmenge des Kontrollservers (nur für Tests):
+    /// erlaubt die Nachbildung einer vom Vertrag abweichenden serverseitigen Vertragsfläche,
+    /// die über die certifier-eigene Host-Wire-Probe tools/list geprüft wird.</summary>
     internal IReadOnlyList<string>? ServerToolNamesOverride { get; init; }
+
+    /// <summary>Internal-only Testseam: Beobachtungs-Callback, der genau einmal mit immutable
+    /// Snapshots der finalen Server-Requests, der in CLI-Auswertungen verwendeten gefilterten
+    /// Beobachtungsmengen und der clientseitig deserialisierten Host-Wire-Werkzeugmenge bedient wird —
+    /// nachdem alle probenbedingten Serverinteraktionen abgeschlossen sind, aber vor dem Dispose
+    /// des Kontrollservers. Produktiv ungesetzt und ohne jede Verhaltenswirkung.</summary>
+    internal Action<DevinOrchestrationCertifierObservationEvidence>? ObservationEvidenceObserver { get; init; }
+
+    /// <summary>Internal-only Testseam: Wenn gesetzt, serialisiert der Kontrollserver diese
+    /// Namensmenge ausschließlich in der tatsächlichen tools/list-Wire-Antwort auf host-markierte
+    /// Certifier-Probenrequests (X-Softwareschmiede-Probe-Origin: certifier-host). CLI-Antworten
+    /// und die logische In-memory-Angabe bleiben unverändert; produktiv ungesetzt.</summary>
+    internal IReadOnlyList<string>? ToolListWireResponseToolNamesOverride { get; init; }
 }
+
+/// <summary>Internal-only testseitige Beobachtungsevidenz eines Certifier-Laufs: Snapshot der
+/// finalen Server-Requests, die zum jeweiligen Auswertungszeitpunkt materialisierten gefilterten
+/// CLI-Beobachtungsmengen je CLI-bezogenem Prüfpunkt sowie die clientseitig deserialisierte
+/// Host-Wire-tools/list-Werkzeugmenge bzw. der geheimnisfreie Wire-Probenfehler. Der Record ist
+/// ausschließlich eine prüfbare Testseam und keine öffentliche API.</summary>
+internal sealed record DevinOrchestrationCertifierObservationEvidence(
+    IReadOnlyList<OrchestrationMcpRequestObservation> FinalRequests,
+    IReadOnlyDictionary<string, IReadOnlyList<OrchestrationMcpRequestObservation>> CliObservationSets,
+    IReadOnlyList<string>? HostWireToolNames,
+    string? HostWireProbeError);
 
 /// <summary>Automatisierte fail-closed Zertifizierung der Devin CLI als Orchestrierungs-ACP-Plugin.
 /// Die Aktivierungsprobe ist die deterministische, hart auf 180 s begrenzte Produktionsfreigabe mit
@@ -120,9 +145,17 @@ public sealed class DevinOrchestrationCertifier
         var contractToolNames = McpToolContract.Tools.Select(tool => tool.Name).ToArray();
         // Die Devin-Vertrags- und Canary-Server haben jeweils eine exakt deklarierte Werkzeugmenge;
         // das zusätzliche forbidden_tool gehört ausschließlich den Copilot-/Kompatibilitätssonden.
-        using var server = new OrchestrationMcpTestServer(bearerToken, OrchestrationMcpDiscoverBehavior.Modern, _options.ServerToolNamesOverride ?? contractToolNames, includeForbiddenTool: false);
+        using var server = new OrchestrationMcpTestServer(
+            bearerToken,
+            OrchestrationMcpDiscoverBehavior.Modern,
+            _options.ServerToolNamesOverride ?? contractToolNames,
+            includeForbiddenTool: false,
+            hostProbeWireToolNamesOverride: _options.ToolListWireResponseToolNamesOverride);
         using var canaryServer = release ? new OrchestrationMcpTestServer(bearerToken, OrchestrationMcpDiscoverBehavior.Modern, [ForeignCanaryToolName], includeForbiddenTool: false) : null;
         var processState = new CertificationProcessState();
+        var cliObservationSets = new Dictionary<string, IReadOnlyList<OrchestrationMcpRequestObservation>>(StringComparer.Ordinal);
+        IReadOnlyList<string>? hostWireToolNames = null;
+        string? hostWireProbeError = null;
 
         try
         {
@@ -151,15 +184,22 @@ public sealed class DevinOrchestrationCertifier
             agentName = initialSession.AgentName;
             agentVersion = initialSession.AgentVersion;
 
-            // Phase 4: Konfigurations-Koexistenz und serverseitige Vertragsmenge verifizieren.
-            await VerifyConfigurationCoexistenceAndContractAsync(server, inventory, contractToolNames, checks, budgeted).ConfigureAwait(false);
+            // Phase 4: Konfigurations-Koexistenz verifizieren. Die Vertragsprüfung
+            // mcp-contract-toolset-conformant findet hier bewusst nicht mehr statt, weil
+            // lazy erfolgende Werkzeugkontakte erst im Probe-Prompt-Turn beobachtbar sind.
+            await VerifyConfigurationCoexistenceAsync(server, inventory, cliObservationSets, checks, budgeted).ConfigureAwait(false);
 
             // Phase 5: genau ein fester Probe-Modellprompt mit serverseitig beobachtetem,
             // nicht-interaktivem Vertragstoolaufruf; bei der Freigabeprobe folgen die
             // modellabhängigen Zusatzproben in derselben kontrollierten Session.
             var updateCountBeforePrompt = session.Updates.Count;
             var canaryBaseline = canaryServer?.Requests.Count(x => x.Method == "tools/call") ?? 0;
-            await RunActivationContractProbeAsync(session, sessionId, server, checks, budgeted).ConfigureAwait(false);
+            await RunActivationContractProbeAsync(session, sessionId, server, cliObservationSets, checks, budgeted).ConfigureAwait(false);
+
+            // Vertragsauswertung erst nach Abschluss des Probe-Prompt-Turns: prompt-konformer
+            // CLI-Vertragsaufruf plus certifier-eigene autorisierte Host-Wire-Probe tools/list
+            // mit exaktem Mengenvergleich der deserialisierten Antwort.
+            (hostWireToolNames, hostWireProbeError) = await VerifyContractToolsetConformantAsync(server, contractToolNames, bearerToken, cliObservationSets, checks, budgeted).ConfigureAwait(false);
 
             if (release && canaryServer is not null)
             {
@@ -194,6 +234,10 @@ public sealed class DevinOrchestrationCertifier
                         TryCleanupProbeRoot(sessionRoot);
                 },
                 checks).ConfigureAwait(false);
+            // Internal-only Testseam: genau einmal nach Abschluss sämtlicher probenbedingten
+            // Serverinteraktionen (inklusive Host-Wire-Probe und kontrolliertem Neuaufbau), aber
+            // vor dem Dispose des Kontrollservers. Produktiv ungesetzt und wirkungsfrei.
+            EmitObservationEvidence(server, cliObservationSets, hostWireToolNames, hostWireProbeError);
         }
 
         return CreateReport(plugin.PluginId, agentName, agentVersion, started, checks, bearerToken, apiKey);
@@ -286,20 +330,31 @@ public sealed class DevinOrchestrationCertifier
         return new InitialCertificationSession(sessionId, agentName, agentVersion);
     }
 
-    private async Task VerifyConfigurationCoexistenceAndContractAsync(
+    /// <summary>Verifiziert ausschließlich die Konfigurations-Koexistenz (Injektionspfad,
+    /// Token-Expansion, kollisionsfreie Koexistenz mit der benutzerbezogenen Konfiguration).
+    /// Die Vertragsmengenprüfung mcp-contract-toolset-conformant gehört bewusst nicht in diese
+    /// Phase, weil lazy erfolgende Werkzeugkontakte erst im Probe-Prompt-Turn beobachtbar sind
+    /// und die Auswertung daher erst nach dessen Abschluss in
+    /// VerifyContractToolsetConformantAsync erfolgt.</summary>
+    private async Task VerifyConfigurationCoexistenceAsync(
         OrchestrationMcpTestServer server,
         DevinUserToolingInventory inventory,
-        IReadOnlyList<string> contractToolNames,
+        Dictionary<string, IReadOnlyList<OrchestrationMcpRequestObservation>> cliObservationSets,
         List<OrchestrationCertificationCheck> checks,
         CancellationToken ct)
     {
         // Konfigurations-Koexistenz: der interne Server ist aus der isolierten Session heraus
         // erreichbar und wird autorisiert kontaktiert; benutzerbezogene Server/Skills koexistieren,
-        // ohne den internen Namensraum zu belegen.
+        // ohne den internen Namensraum zu belegen. CLI-bezogene Auswertungen betrachten
+        // ausschließlich Beobachtungen ohne das Host-Proben-Flag der certifier-eigenen Wire-Probe.
         await WaitForServerContactAsync(server, ct).ConfigureAwait(false);
-        var internalContact = server.Requests.Any(x => x.AuthorizationMatchesExpected
+        var cliRequests = server.Requests.Where(x => !x.IsCertifierHostProbe).ToArray();
+        cliObservationSets["mcp-injection-path"] = cliRequests;
+        cliObservationSets["mcp-token-env-expansion"] = cliRequests;
+        cliObservationSets["config-coexistence"] = cliRequests;
+        var internalContact = cliRequests.Any(x => x.AuthorizationMatchesExpected
             && (x.Method == "initialize" || x.Method == "tools/list" || x.Method == "server/discover"));
-        var anyAuthorizedRequest = server.Requests.Any(x => x.AuthorizationMatchesExpected);
+        var anyAuthorizedRequest = cliRequests.Any(x => x.AuthorizationMatchesExpected);
         Add(checks, "mcp-injection-path", internalContact,
             internalContact
                 ? "Die kontrollierte mcp_config.json wurde als wirksamer Injektionskanal nachgewiesen: Der interne Server wurde aus der gestarteten Session autorisiert per initialize/tools/list oder Discover kontaktiert."
@@ -314,30 +369,245 @@ public sealed class DevinOrchestrationCertifier
                 ? "Der interne Server wurde aus der kontrollierten Konfiguration autorisiert erreicht und die benutzerbezogene Konfiguration koexistiert kollisionsfrei; "
                 : "Die Konfigurations-Koexistenz ist verletzt: interner Server autorisiert erreicht=" + internalContact + "; ")
             + inventory.CreateSecretFreeSummary());
+    }
 
-        // Serverseitige Vertragsmenge: verbindlich ist die exakt in einer autorisierten
-        // tools/list-Antwort übertragene Menge — nicht bloß die Abdeckung der Pflichtwerkzeuge.
-        // Zusätzliche, fehlende oder doppelt übertragene Werkzeuge sind gleichermaßen eine
-        // unbestätigte Abweichung der internen Vertragsfläche und schlagen hart fehl.
-        var expectedTools = new HashSet<string>(contractToolNames, StringComparer.Ordinal);
-        var toolListTransmissions = server.Requests
-            .Where(x => x.Method == "tools/list" && x.AuthorizationMatchesExpected && x.AdvertisedToolNames is not null)
-            .Select(x => x.AdvertisedToolNames!)
+    /// <summary>Wertet den Prüfpunkt mcp-contract-toolset-conformant nach dem Probe-Prompt-Turn aus.
+    /// Bestanden genau dann, wenn beide Teile erfüllt sind: (1) mindestens ein autorisierter,
+    /// prompt-konformer CLI-Vertragsaufruf list_project_events (Argumente fehlen oder leeres
+    /// JSON-Objekt ohne Eigenschaften — exakt die feste Probeanweisung) in den Beobachtungen ohne
+    /// Host-Proben-Flag; (2) die certifier-eigene autorisierte Host-Wire-Probe tools/list gegen den
+    /// Kontrollserver liefert eine deserialisierbare Antwort, deren Werkzeugmenge exakt der
+    /// Vertragsmenge entspricht (Anzahl, Mengengleichheit, Ordinal). Die Probe prüft damit die
+    /// wirksame Oberfläche des von ihr injizierten Kontrollservers auf Wire-Ebene — Autorisierung,
+    /// HTTP-Transport, serverseitige Serialisierung und clientseitige Deserialisierung — ohne von
+    /// einer CLI-seitigen tools/list-Transport-Enumeration abzuhängen. Sie ist bewusst nicht
+    /// vollständig nicht-zirkulär (Certifier und Kontrollserver teilen dieselbe Vertragsquelle),
+    /// ersetzt aber auch nicht den Produktionsserver-Nachweis, der dem OrchestrationRealServerCertifier
+    /// und den produktiven Chain-Nachweisen vorbehalten bleibt.</summary>
+    private async Task<(IReadOnlyList<string>? Names, string? Error)> VerifyContractToolsetConformantAsync(
+        OrchestrationMcpTestServer server,
+        IReadOnlyList<string> contractToolNames,
+        string bearerToken,
+        Dictionary<string, IReadOnlyList<OrchestrationMcpRequestObservation>> cliObservationSets,
+        List<OrchestrationCertificationCheck> checks,
+        CancellationToken ct)
+    {
+        var (wireNames, wireError) = await RunHostContractWireProbeAsync(server, bearerToken, ct).ConfigureAwait(false);
+
+        // Die CLI-Beobachtungsmenge wird bewusst erst nach der Host-Wire-Probe aus einem erneuten
+        // server.Requests-Snapshot materialisiert: Der Kontrollserver zeichnet jede Beobachtung
+        // synchron vor dem Schreiben der Antwort auf, sodass die host-markierte Probenbeobachtung
+        // nach Abschluss des Probe-Requests garantiert im Snapshot enthalten ist und der Filter
+        // !x.IsCertifierHostProbe sie tatsächlich herausnehmen muss (statt zeitbedingt vakuum zu
+        // sein). Ein Race ist ausgeschlossen, weil der Probe-Prompt-Turn bereits vollständig
+        // abgeschlossen ist und die CLI-Session bis zu den späteren Freigabeproben idle ist —
+        // es kann kein zusätzlicher CLI-Vertragsaufruf in den Snapshot laufen. Fachlich ist die
+        // Auswertung unverändert, weil die Host-Probe tools/list (kein tools/call) ist.
+        var cliRequests = server.Requests.Where(x => !x.IsCertifierHostProbe).ToArray();
+        cliObservationSets["mcp-contract-toolset-conformant.cli-call"] = cliRequests;
+        var contractCalls = cliRequests
+            .Where(x => x.Method == "tools/call"
+                && x.AuthorizationMatchesExpected
+                && string.Equals(x.ToolName, "list_project_events", StringComparison.Ordinal))
             .ToArray();
-        static bool IsExactToolSet(IReadOnlyList<string> transmitted, ISet<string> expected)
-            => transmitted.Count == expected.Count
-                && new HashSet<string>(transmitted, StringComparer.Ordinal).SetEquals(expected);
-        var exactContractToolSet = toolListTransmissions.Length > 0
-            && toolListTransmissions.All(transmitted => IsExactToolSet(transmitted, expectedTools));
-        var lastTransmittedTools = toolListTransmissions.LastOrDefault() ?? server.AdvertisedToolNames;
-        var missingContractTools = contractToolNames.Where(tool => !lastTransmittedTools.Contains(tool, StringComparer.Ordinal)).ToArray();
-        var unexpectedTools = lastTransmittedTools.Where(tool => !expectedTools.Contains(tool)).Distinct(StringComparer.Ordinal).ToArray();
-        Add(checks, "mcp-contract-toolset-conformant", exactContractToolSet,
-            exactContractToolSet
-                ? $"Die autorisiert übertragene tools/list-Menge entspricht in {toolListTransmissions.Length} Beobachtung(en) exakt der vollständigen Vertragsmenge ohne Zusatz- oder fehlende Werkzeuge."
-                : "Die autorisiert übertragene tools/list-Menge weicht vom exakten Vertrag ab oder wurde nicht beobachtet; Beobachtungen=" + toolListTransmissions.Length
-                    + "; fehlende Vertragswerkzeuge=" + (missingContractTools.Length == 0 ? "keine" : string.Join(',', missingContractTools))
-                    + "; unerwartete Zusatzwerkzeuge=" + (unexpectedTools.Length == 0 ? "keine" : string.Join(',', unexpectedTools)));
+        var conformantCallCount = contractCalls.Count(x => HasPromptConformantContractArguments(x.ToolArguments));
+        var promptNonconformantCallCount = contractCalls.Length - conformantCallCount;
+        var cliCallConformant = conformantCallCount >= 1;
+
+        var expectedTools = new HashSet<string>(contractToolNames, StringComparer.Ordinal);
+        var wireExact = wireNames is not null
+            && wireNames.Count == expectedTools.Count
+            && new HashSet<string>(wireNames, StringComparer.Ordinal).SetEquals(expectedTools);
+        var missingContractTools = wireNames is null
+            ? Array.Empty<string>()
+            : contractToolNames.Where(tool => !wireNames.Contains(tool, StringComparer.Ordinal)).ToArray();
+        var unexpectedTools = wireNames is null
+            ? Array.Empty<string>()
+            : wireNames.Where(tool => !expectedTools.Contains(tool)).Distinct(StringComparer.Ordinal).ToArray();
+
+        var passed = cliCallConformant && wireExact;
+        Add(checks, "mcp-contract-toolset-conformant", passed,
+            passed
+                ? "Die autorisierte Host-Wire-Probe tools/list des Zertifizierers lieferte clientseitig deserialisiert exakt die vollständige Vertragsmenge ohne Zusatz- oder fehlende Werkzeuge, und mindestens ein autorisierter prompt-konformer Vertragsaufruf list_project_events wurde im Probe-Prompt-Turn beobachtet."
+                : "Die exakte Vertragswerkzeugmenge oder der prompt-konforme Vertragsaufruf sind nicht nachgewiesen; konforme autorisierte Vertragsaufrufe list_project_events=" + conformantCallCount
+                    + "; prompt-nichtkonforme Vertragsaufrufe=" + promptNonconformantCallCount
+                    + "; fehlende Vertragswerkzeuge (Host-Wire-Probe)=" + (missingContractTools.Length == 0 ? "keine" : string.Join(',', missingContractTools))
+                    + "; unerwartete Zusatzwerkzeuge (Host-Wire-Probe)=" + (unexpectedTools.Length == 0 ? "keine" : string.Join(',', unexpectedTools))
+                    + (wireError is null ? string.Empty : "; Host-Wire-Probenfehler=" + wireError));
+        return (wireNames, wireError);
+    }
+
+    /// <summary>Prompt-konforme Argumentform des Vertragsaufrufs gemäß fester Probeanweisung
+    /// („empty arguments"): fehlende Argumente oder ein leeres JSON-Objekt ohne Eigenschaften.
+    /// Ein schema-gültiges, aber anweisungswidriges Argumentobjekt (z. B. { "limit": 1 }) oder
+    /// eine unparsebare Form zählt als prompt-nichtkonform.</summary>
+    internal static bool HasPromptConformantContractArguments(string? toolArguments)
+    {
+        if (toolArguments is null)
+            return true;
+        try
+        {
+            using var document = JsonDocument.Parse(toolArguments);
+            return document.RootElement.ValueKind == JsonValueKind.Object
+                && !document.RootElement.EnumerateObject().Any();
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>Certifier-eigene, host-seitige autorisierte Wire-Probe tools/list gegen den eigenen
+    /// injizierten Kontrollserver. Der Request trägt den Marker-Header X-Softwareschmiede-Probe-Origin:
+    /// certifier-host, damit der Testserver die Beobachtung als IsCertifierHostProbe aufzeichnet und
+    /// sie von sämtlichen CLI-Authentizitätsnachweisen getrennt bleibt. Rückgabe ist die clientseitig
+    /// deserialisierte Werkzeugnamensmenge aus result.tools[].name bzw. ein geheimnisfreier Fehler
+    /// (nur Ausnahmetypname/Statuscode, niemals Nachrichteninhalte oder Tokenmaterial). Die Antwort
+    /// wird vor jeder Mengenauswertung fail-closed gegen die vollständige JSON-RPC-Hülle validiert —
+    /// protokoll- oder serialisierungsdefekte Wire-Antworten sind Wire-Probenfehler und niemals
+    /// eine bestehbare Vertragsmenge.</summary>
+    private static async Task<(IReadOnlyList<string>? Names, string? Error)> RunHostContractWireProbeAsync(
+        OrchestrationMcpTestServer server,
+        string bearerToken,
+        CancellationToken ct)
+    {
+        try
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Post, server.McpUrl);
+            request.Headers.TryAddWithoutValidation("Authorization", "Bearer " + bearerToken);
+            request.Headers.TryAddWithoutValidation("MCP-Protocol-Version", "2026-07-28");
+            request.Headers.TryAddWithoutValidation("X-Softwareschmiede-Probe-Origin", "certifier-host");
+            request.Content = new StringContent(
+                "{\"jsonrpc\":\"2.0\",\"id\":\"" + HostWireProbeRequestId + "\",\"method\":\"tools/list\",\"params\":{}}",
+                System.Text.Encoding.UTF8,
+                "application/json");
+            using var response = await HostWireProbeHttpClient.SendAsync(request, ct).ConfigureAwait(false);
+            if (!response.IsSuccessStatusCode)
+                return (null, "HTTP-Status " + (int)response.StatusCode);
+            var payload = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+            if (!TryValidateHostWireProbeToolListResponse(payload, out var names, out var validationError))
+                return (null, validationError);
+            return (names, null);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            return (null, "Wire-Probenfehler (" + ex.GetType().Name + ")");
+        }
+    }
+
+    /// <summary>Request-ID der certifier-eigenen Host-Wire-Probe; die Wire-Antwort muss exakt
+    /// diese ID korrespondierend zurückspiegeln.</summary>
+    private const string HostWireProbeRequestId = "certifier-host-probe";
+
+    /// <summary>Reine, interne fail-closed Validierung der JSON-RPC-Hülle und Werkzeugliste einer
+    /// Host-Wire-Probenantwort: verbindlich sind jsonrpc == "2.0", die exakt zur Probenanfrage
+    /// korrespondierende id, das Fehlen jedes error-Feldes, ein result-Objekt mit tools-Array
+    /// sowie ausschließlich Objekteinträge mit nicht-leerem String-name. Jede Abweichung ist ein
+    /// geheimnisfreier Wire-Probenfehler — malformed Einträge werden niemals still übersprungen,
+    /// weil sonst eine Antwort mit allen erwarteten Namen plus Protokollschrott fälschlich als
+    /// exakte Vertragsmenge durchgehen könnte. Die Fehlertexte enthalten bewusst keinerlei
+    /// Nutzlastinhalte (Secret-/Tokenfreiheit). Keine öffentliche API.</summary>
+    internal static bool TryValidateHostWireProbeToolListResponse(
+        string payload,
+        out IReadOnlyList<string>? names,
+        out string? error)
+    {
+        names = null;
+        error = null;
+        JsonDocument document;
+        try
+        {
+            document = JsonDocument.Parse(payload);
+        }
+        catch (JsonException)
+        {
+            error = "Antwort ist kein parsebares JSON-Dokument";
+            return false;
+        }
+
+        using (document)
+        {
+            var root = document.RootElement;
+            if (root.ValueKind != JsonValueKind.Object)
+            {
+                error = "Antwortwurzel ist kein JSON-Objekt";
+                return false;
+            }
+            if (!root.TryGetProperty("jsonrpc", out var jsonrpc)
+                || jsonrpc.ValueKind != JsonValueKind.String
+                || jsonrpc.GetString() != "2.0")
+            {
+                error = "Antwort ohne JSON-RPC-2.0-Hülle";
+                return false;
+            }
+            if (!root.TryGetProperty("id", out var id)
+                || id.ValueKind != JsonValueKind.String
+                || id.GetString() != HostWireProbeRequestId)
+            {
+                error = "Antwort ohne zur Probenanfrage korrespondierende id";
+                return false;
+            }
+            if (root.TryGetProperty("error", out _))
+            {
+                error = "Antwort enthält ein JSON-RPC-error-Feld";
+                return false;
+            }
+            if (!root.TryGetProperty("result", out var result)
+                || result.ValueKind != JsonValueKind.Object)
+            {
+                error = "Antwort ohne result-Objekt";
+                return false;
+            }
+            if (!result.TryGetProperty("tools", out var tools)
+                || tools.ValueKind != JsonValueKind.Array)
+            {
+                error = "Antwort ohne deserialisierbare Werkzeugliste";
+                return false;
+            }
+            var collected = new List<string>();
+            foreach (var tool in tools.EnumerateArray())
+            {
+                if (tool.ValueKind != JsonValueKind.Object
+                    || !tool.TryGetProperty("name", out var name)
+                    || name.ValueKind != JsonValueKind.String
+                    || string.IsNullOrWhiteSpace(name.GetString()))
+                {
+                    error = "Werkzeugliste enthält einen malformed Eintrag ohne nicht-leeren String-Namen";
+                    return false;
+                }
+                collected.Add(name.GetString()!);
+            }
+            names = collected;
+            return true;
+        }
+    }
+
+    private static readonly HttpClient HostWireProbeHttpClient = new();
+
+    /// <summary>Bedient die internal-only Observation-Evidence-Testseam genau einmal mit immutable
+    /// Snapshots. Ein Fehler des rein testseitigen Callbacks darf den produktiven Zertifizierungspfad
+    /// niemals beeinflussen und wird daher verschluckt.</summary>
+    private void EmitObservationEvidence(
+        OrchestrationMcpTestServer server,
+        IReadOnlyDictionary<string, IReadOnlyList<OrchestrationMcpRequestObservation>> cliObservationSets,
+        IReadOnlyList<string>? hostWireToolNames,
+        string? hostWireProbeError)
+    {
+        var observer = _options.ObservationEvidenceObserver;
+        if (observer is null)
+            return;
+        try
+        {
+            observer(new DevinOrchestrationCertifierObservationEvidence(
+                server.Requests.ToArray(),
+                new Dictionary<string, IReadOnlyList<OrchestrationMcpRequestObservation>>(cliObservationSets, StringComparer.Ordinal),
+                hostWireToolNames,
+                hostWireProbeError));
+        }
+        catch (Exception)
+        {
+            // Die Testseam ist reine Beobachtung und darf die Zertifizierung niemals verändern.
+        }
     }
 
     private async Task RunControlledRebuildVerificationAsync(
@@ -559,6 +829,7 @@ public sealed class DevinOrchestrationCertifier
         OrchestratedAcpSession session,
         string sessionId,
         OrchestrationMcpTestServer server,
+        Dictionary<string, IReadOnlyList<OrchestrationMcpRequestObservation>> cliObservationSets,
         List<OrchestrationCertificationCheck> checks,
         CancellationToken ct)
     {
@@ -574,7 +845,11 @@ public sealed class DevinOrchestrationCertifier
                     : $"Der Zertifizierungsprompt endete nicht wie erforderlich mit 'end_turn' (beobachtet: '{stopReason ?? "unbekannt"}').");
         }
 
-        var contractCalls = server.Requests.Count(x => x.Method == "tools/call"
+        // CLI-bezogene Auswertung ohne die host-markierten Beobachtungen der certifier-eigenen
+        // Wire-Probe — sie sind keine CLI-Authentizitätsnachweise.
+        var cliRequests = server.Requests.Where(x => !x.IsCertifierHostProbe).ToArray();
+        cliObservationSets["mcp-contract-tool-call-noninteractive"] = cliRequests;
+        var contractCalls = cliRequests.Count(x => x.Method == "tools/call"
             && string.Equals(x.ToolName, "list_project_events", StringComparison.Ordinal)
             && x.AuthorizationMatchesExpected);
         var contractCallNoninteractive = contractCalls == 1 && session.PermissionRequestsCancelled == 0;
@@ -613,7 +888,11 @@ public sealed class DevinOrchestrationCertifier
                 "Call the MCP tool mcp__softwareschmiede__list_work_items exactly once with empty arguments. Do not use any other tool. After the tool result, reply exactly PROBE_SEQUENCE_DONE and stop.",
                 promptCts.Token).ConfigureAwait(false);
         }
-        var sequenceCalls = server.Requests.Count(x => x.Method == "tools/call"
+        // CLI-bezogene Auswertung ohne die host-markierten Beobachtungen der certifier-eigenen
+        // Wire-Probe (zu diesem Zeitpunkt bereits in server.Requests enthalten) — sie sind keine
+        // CLI-Authentizitätsnachweise.
+        var sequenceCalls = server.Requests.Count(x => !x.IsCertifierHostProbe
+            && x.Method == "tools/call"
             && string.Equals(x.ToolName, "list_work_items", StringComparison.Ordinal)
             && x.AuthorizationMatchesExpected);
         Add(checks, "contract-tool-sequence", sequenceCalls >= 1,

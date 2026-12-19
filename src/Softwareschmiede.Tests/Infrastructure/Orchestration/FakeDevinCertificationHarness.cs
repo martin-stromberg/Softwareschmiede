@@ -22,9 +22,21 @@ internal sealed class FakeDevinCertificationHarness : IDisposable
     /// <summary>Kopiert die ACP-Testserver-Executable als <c>devin.exe</c> in ein eigenes Verzeichnis
     /// und schreibt die Verhaltenssteuerdatei mit den angegebenen Feldern daneben.</summary>
     /// <param name="behavior">Verhaltensfelder (werden als JSON-Objektattribute geschrieben).</param>
+    /// <param name="mcpHandshake">Optionaler MCP-Handshake-Modus der CLI-Simulation
+    /// (<c>legacy</c> [Default] / <c>discover-only</c> / <c>lazy</c>); <see langword="null"/>
+    /// schreibt kein Feld und erhält damit das bisherige Legacy-Verhalten aller Bestandstests.
+    /// Dieser Parameter ist der einzige zulässige Steuerweg: Ein bereits im Behavior-Dictionary
+    /// gesetzter Schlüssel <c>mcpHandshake</c> ist eine verbotene Doppelsteuerung und führt zu
+    /// einer eindeutigen Ausnahme statt stillschweigender Vorrangregeln.</param>
     /// <returns>Pfad zur nativen Fake-<c>devin.exe</c>.</returns>
-    internal string CreateFakeDevinExecutable(IReadOnlyDictionary<string, object> behavior)
+    internal string CreateFakeDevinExecutable(IReadOnlyDictionary<string, object> behavior, string? mcpHandshake = null)
     {
+        if (behavior.ContainsKey("mcpHandshake"))
+        {
+            throw new InvalidOperationException(
+                "Der MCP-Handshake-Modus darf nicht im Behavior-Dictionary gesetzt werden; "
+                + "einzig zulässiger Steuerweg ist der Parameter mcpHandshake von CreateFakeDevinExecutable.");
+        }
         var executableDirectory = Path.Combine(Root, "fake-devin-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(executableDirectory);
         foreach (var source in Directory.EnumerateFiles(AppContext.BaseDirectory, "Softwareschmiede.AcpTestServer.*"))
@@ -33,9 +45,18 @@ internal sealed class FakeDevinCertificationHarness : IDisposable
         }
         var target = Path.Combine(executableDirectory, "devin.exe");
         File.Copy(Path.Combine(AppContext.BaseDirectory, "Softwareschmiede.AcpTestServer.exe"), target, overwrite: true);
+        var effectiveBehavior = behavior;
+        if (mcpHandshake is not null)
+        {
+            var copy = new Dictionary<string, object>(behavior, StringComparer.Ordinal)
+            {
+                ["mcpHandshake"] = mcpHandshake,
+            };
+            effectiveBehavior = copy;
+        }
         File.WriteAllText(
             Path.Combine(executableDirectory, "acp-testserver-behavior.json"),
-            JsonSerializer.Serialize(behavior));
+            JsonSerializer.Serialize(effectiveBehavior));
         return target;
     }
 
@@ -76,7 +97,9 @@ internal sealed class FakeDevinCertificationHarness : IDisposable
         TimeSpan? promptTimeout = null,
         TimeSpan? totalBudget = null,
         TimeSpan? releaseTotalBudget = null,
-        IReadOnlyList<string>? serverToolNamesOverride = null)
+        IReadOnlyList<string>? serverToolNamesOverride = null,
+        Action<DevinOrchestrationCertifierObservationEvidence>? observationEvidenceObserver = null,
+        IReadOnlyList<string>? toolListWireResponseToolNamesOverride = null)
     {
         return new DevinOrchestrationCertificationOptions
         {
@@ -85,6 +108,8 @@ internal sealed class FakeDevinCertificationHarness : IDisposable
             CredentialProvider = new DevinCredentialProvider(hostEnvironment),
             InventoryScanner = new DevinUserToolingInventoryScanner(hostEnvironment),
             ServerToolNamesOverride = serverToolNamesOverride,
+            ObservationEvidenceObserver = observationEvidenceObserver,
+            ToolListWireResponseToolNamesOverride = toolListWireResponseToolNamesOverride,
             PromptTimeout = promptTimeout ?? TimeSpan.FromSeconds(90),
             TotalBudget = totalBudget ?? TimeSpan.FromSeconds(180),
             ReleaseTotalBudget = releaseTotalBudget ?? TimeSpan.FromMinutes(10),
