@@ -1,0 +1,27 @@
+  Wiederherzustellende Projekte werden ermittelt...
+  Alle Projekte sind für die Wiederherstellung auf dem neuesten Stand.
+  Softwareschmiede.Plugin.Contracts -> D:\Repositories\softwareschmiede\a09d0916-688a-466e-9831-a40b85da8791\src\Softwareschmiede.Plugin.Contracts\bin\Debug\net11.0\Softwareschmiede.Plugin.Contracts.dll
+  Softwareschmiede.AcpTestServer -> D:\Repositories\softwareschmiede\a09d0916-688a-466e-9831-a40b85da8791\src\Softwareschmiede.AcpTestServer\bin\Debug\net11.0\Softwareschmiede.AcpTestServer.dll
+  Softwareschmiede.StatusContracts -> D:\Repositories\softwareschmiede\a09d0916-688a-466e-9831-a40b85da8791\src\Softwareschmiede.StatusContracts\bin\Debug\net11.0\Softwareschmiede.StatusContracts.dll
+  Softwareschmiede.Plugin.Devin -> D:\Repositories\softwareschmiede\a09d0916-688a-466e-9831-a40b85da8791\plugins\Softwareschmiede.Plugin.Devin\bin\Debug\net11.0\Softwareschmiede.Plugin.Devin.dll
+  Softwareschmiede.Plugin.BitBucket -> D:\Repositories\softwareschmiede\a09d0916-688a-466e-9831-a40b85da8791\plugins\Softwareschmiede.Plugin.BitBucket\bin\Debug\net11.0\Softwareschmiede.Plugin.BitBucket.dll
+  Softwareschmiede.Plugin.KiSimulator -> D:\Repositories\softwareschmiede\a09d0916-688a-466e-9831-a40b85da8791\plugins\Softwareschmiede.Plugin.KiSimulator\bin\Debug\net11.0\Softwareschmiede.Plugin.KiSimulator.dll
+  Softwareschmiede.Plugin.GitHub -> D:\Repositories\softwareschmiede\a09d0916-688a-466e-9831-a40b85da8791\plugins\Softwareschmiede.Plugin.GitHub\bin\Debug\net11.0\Softwareschmiede.Plugin.GitHub.dll
+  Softwareschmiede.Plugin.LocalDirectory -> D:\Repositories\softwareschmiede\a09d0916-688a-466e-9831-a40b85da8791\plugins\Softwareschmiede.Plugin.LocalDirectory\bin\Debug\net11.0\Softwareschmiede.Plugin.LocalDirectory.dll
+  Softwareschmiede.Plugin.Codex -> D:\Repositories\softwareschmiede\a09d0916-688a-466e-9831-a40b85da8791\plugins\Softwareschmiede.Plugin.Codex\bin\Debug\net11.0\Softwareschmiede.Plugin.Codex.dll
+  Softwareschmiede.Plugin.GitHubCopilot -> D:\Repositories\softwareschmiede\a09d0916-688a-466e-9831-a40b85da8791\plugins\Softwareschmiede.Plugin.GitHubCopilot\bin\Debug\net11.0\Softwareschmiede.Plugin.GitHubCopilot.dll
+  Softwareschmiede.Plugin.ClaudeCli -> D:\Repositories\softwareschmiede\a09d0916-688a-466e-9831-a40b85da8791\plugins\Softwareschmiede.Plugin.ClaudeCli\bin\Debug\net11.0\Softwareschmiede.Plugin.ClaudeCli.dll
+  Softwareschmiede -> D:\Repositories\softwareschmiede\a09d0916-688a-466e-9831-a40b85da8791\src\Softwareschmiede\bin\Debug\net11.0\Softwareschmiede.dll
+  Softwareschmiede.App -> D:\Repositories\softwareschmiede\a09d0916-688a-466e-9831-a40b85da8791\src\Softwareschmiede.App\bin\Debug\net11.0-windows10.0.17763.0\Softwareschmiede.App.dll
+  Softwareschmiede.Tests -> D:\Repositories\softwareschmiede\a09d0916-688a-466e-9831-a40b85da8791\src\Softwareschmiede.Tests\bin\Debug\net11.0-windows10.0.17763.0\Softwareschmiede.Tests.dll
+Testlauf für "D:\Repositories\softwareschmiede\a09d0916-688a-466e-9831-a40b85da8791\src\Softwareschmiede.Tests\bin\Debug\net11.0-windows10.0.17763.0\Softwareschmiede.Tests.dll" (.NETCoreApp,Version=v11.0)
+Insgesamt 1 Testdateien stimmten mit dem angegebenen Muster überein.
+[xUnit.net 00:05:27.91]     Softwareschmiede.Tests.Application.Services.WorkingDirectoryOpenServiceTests.Open_OnNotWindows_ThrowsPlatformNotSupportedException [SKIP]
+  Übersprungen Softwareschmiede.Tests.Application.Services.WorkingDirectoryOpenServiceTests.Open_OnNotWindows_ThrowsPlatformNotSupportedException [1 ms]
+[xUnit.net 00:06:09.89]     Softwareschmiede.Tests.Infrastructure.Services.SystemShutdownServiceTests.ResolveShutdownCommand_MacOS_RemainsUnchanged [SKIP]
+[xUnit.net 00:06:09.89]     Softwareschmiede.Tests.Infrastructure.Services.SystemShutdownServiceTests.ResolveShutdownCommand_Linux_RemainsUnchanged [SKIP]
+  Übersprungen Softwareschmiede.Tests.Infrastructure.Services.SystemShutdownServiceTests.ResolveShutdownCommand_MacOS_RemainsUnchanged [1 ms]
+  Übersprungen Softwareschmiede.Tests.Infrastructure.Services.SystemShutdownServiceTests.ResolveShutdownCommand_Linux_RemainsUnchanged [1 ms]
+Ergebnisdatei: D:\Repositories\softwareschmiede\a09d0916-688a-466e-9831-a40b85da8791\docs\features\task\issue-581-a09d0916688a466e9831a40b85da8791-devin-aktivierungsprobe-scheit\inventory\test-results\inventory-baseline-nonosinterface.trx
+
+Bestanden!   : Fehler:     0, erfolgreich:  3756, übersprungen:     3, gesamt:  3759, Dauer: 6 m 7 s - Softwareschmiede.Tests.dll (net11.0)
