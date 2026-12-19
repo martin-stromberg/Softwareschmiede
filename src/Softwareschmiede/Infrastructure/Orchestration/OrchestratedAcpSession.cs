@@ -75,6 +75,11 @@ internal sealed class OrchestratedAcpSession : IAsyncDisposable
 
     internal Process Process => _process;
 
+    /// <summary>Beim Start eingefrorene Startzeit des Wurzelprozesses (UTC); dient als
+    /// Kausalitätsfilter der Descendant-Enumeration gegen Fehladoption durch
+    /// Parent-PID-Wiederverwendung.</summary>
+    internal DateTime? RootProcessStartTimeUtc => _rootProcessStartTimeUtc;
+
     /// <summary>Nachweis, dass der Wurzelprozess und die beim Beenden beobachteten Kindprozesse nicht mehr existieren.
     /// Nach dem Dispose ist die Prüfung dynamisch: Ein zunächst nicht nachweisbares Ende kann nachträglich
     /// anhand der gespeicherten Root-/Kind-PIDs erkannt werden (transiente Nachweisfehler sind damit
@@ -418,29 +423,55 @@ internal sealed class OrchestratedAcpSession : IAsyncDisposable
     {
         try
         {
-            var descendants = WindowsProcessTree.GetDescendantProcessIds(_process.Id);
+            // Der gespeicherte Root-Startzeitpunkt ist der Kausalitätsfilter gegen
+            // Fehladoption: Verwaiste Fremdprozesse, deren toter Elternprozess früher
+            // dieselbe numerische PID trug, erscheinen nach der PID-Wiederverwendung als
+            // scheinbare Kinder der Wurzel; ihre Startzeit liegt aber nachweislich vor
+            // dem Root-Start und schließt sie samt Teilbaum aus der Enumeration aus.
+            // Auf tieferen Ebenen wirkt ergänzend die kantenbasierte Kausalitätsprüfung
+            // der Auswahl gegen PID-Wiederverwendung bei Zwischenprozessen.
+            return GetCurrentDescendantProcessIdentities()
+                .Select(identity => identity.ProcessId)
+                .ToArray();
+        }
+        catch (Exception)
+        {
+            return [];
+        }
+    }
+
+    /// <summary>Identitätsbewusste Variante von <see cref="GetCurrentDescendantProcessIds"/>:
+    /// Liefert zu jedem aktuellen Descendant die Startzeit aus demselben Prozess-Snapshot.
+    /// Descendants mit unlesbarer Startzeit bleiben als Identität mit
+    /// <see langword="null"/>-Startzeit enthalten, damit Aufrufer sie fail-closed
+    /// weiterprüfen können, statt sie still aus dem Nachweis zu verlieren.</summary>
+    internal IReadOnlyList<(int ProcessId, DateTime? StartTimeUtc)> GetCurrentDescendantProcessIdentities()
+    {
+        try
+        {
+            var descendants = WindowsProcessTree.GetDescendantProcessIdentities(_process.Id, _rootProcessStartTimeUtc);
             lock (_sync)
             {
-                foreach (var processId in descendants)
+                foreach (var (processId, snapshotStartTimeUtc) in descendants)
                 {
                     // Die Startzeit wird zum Erfassungszeitpunkt mit eingefroren: Sie ist das
                     // einzige verfügbare Identitätsmerkmal gegen spätere PID-Reuse. Ohne lesbare
-                    // Startzeit wird gar nicht aufgezeichnet: Ein bereits beendeter Prozess kann
-                    // definitionsgemäß kein Überlebender sein, und die leere Identität würde jeden
-                    // späteren, zufällig dieselbe PID recyclenden fremden Prozess fail-closed als
-                    // Überlebenden werten und dessen fremde Kindprozesse in den Nachweis adoptieren
-                    // (beobachtet als parallellaufabhängiger Fehlnachweis mit Überlebenden außerhalb
-                    // des leeren Jobs). Die Abfrage ist bewusst ein einziger Aufruf — eine
-                    // Existenz-/Startzeit-Sequenz hätte dazwischen eine Mikro-Race, in der ein
-                    // sterbender Prozess erneut identitätslos einläuft. Der theoretische Restfall
-                    // eines lebenden Prozesses mit unlesbarer Startzeit bleibt unverfolgt; das
-                    // trägt das Job-Object als primärer Nachweis.
-                    if (!_observedDescendantProcessIdentities.ContainsKey(processId))
-                    {
-                        var startTimeUtc = WindowsProcessTree.TryGetProcessStartTime(processId)?.ToUniversalTime();
-                        if (startTimeUtc is not null)
-                            _observedDescendantProcessIdentities[processId] = startTimeUtc;
-                    }
+                    // Startzeit wird in die dauerhafte Beobachtungsmenge gar nicht aufgezeichnet:
+                    // Ein bereits beendeter Prozess kann definitionsgemäß kein Überlebender sein,
+                    // und die leere Identität würde jeden späteren, zufällig dieselbe PID
+                    // recyclenden fremden Prozess fail-closed als Überlebenden werten und dessen
+                    // fremde Kindprozesse in den Nachweis adoptieren (beobachtet als
+                    // parallellaufabhängiger Fehlnachweis mit Überlebenden außerhalb des leeren
+                    // Jobs). Die Startzeit stammt aus demselben Snapshot wie die Enumeration
+                    // selbst — eine separate Existenz-/Startzeit-Sequenz hätte dazwischen eine
+                    // Mikro-Race, in der ein sterbender Prozess erneut identitätslos einläuft.
+                    // Der theoretische Restfall eines lebenden Prozesses mit unlesbarer Startzeit
+                    // bleibt in der Beobachtungsmenge unverfolgt; das trägt das Job-Object als
+                    // primärer Nachweis. Für den Aufrufer bleibt er dennoch als null-Identität
+                    // in der Rückgabe sichtbar.
+                    if (!_observedDescendantProcessIdentities.ContainsKey(processId)
+                        && snapshotStartTimeUtc is not null)
+                        _observedDescendantProcessIdentities[processId] = snapshotStartTimeUtc;
                 }
             }
             return descendants;
@@ -451,8 +482,12 @@ internal sealed class OrchestratedAcpSession : IAsyncDisposable
         }
     }
 
+    // Direkt die Identitätsmethode: Die Aufzeichnung der Beobachtungsmenge liegt dort;
+    // die IDs-Projektion ist nur die schmale Sicht für Aufrufer, die keine Startzeiten
+    // benötigen. Beide Aufrufe wären funktional gleichwertig, aber nur dieser Pfad
+    // drückt aus, dass der Nebenzweck die identitätsbewusste Beobachtung ist.
     private void CaptureCurrentDescendants()
-        => _ = GetCurrentDescendantProcessIds();
+        => _ = GetCurrentDescendantProcessIdentities();
 
     /// <summary>Erweitert die beobachtete Nachkommenmenge über alle bereits beobachteten,
     /// noch lebenden Mitglieder. Ohne OS-Prozessgruppierung ist das die strengste noch mögliche
@@ -478,10 +513,10 @@ internal sealed class OrchestratedAcpSession : IAsyncDisposable
                 continue;
             if (!WindowsProcessTree.ProcessExists(member.Key, member.Value))
                 continue;
-            IReadOnlyList<int> descendants;
+            IReadOnlyList<(int ProcessId, DateTime? StartTimeUtc)> descendants;
             try
             {
-                descendants = WindowsProcessTree.GetDescendantProcessIds(member.Key);
+                descendants = WindowsProcessTree.GetDescendantProcessIdentities(member.Key, member.Value);
             }
             catch (Exception)
             {
@@ -495,16 +530,16 @@ internal sealed class OrchestratedAcpSession : IAsyncDisposable
                 continue;
             lock (_sync)
             {
-                foreach (var processId in descendants)
+                foreach (var (processId, snapshotStartTimeUtc) in descendants)
                 {
                     // Wie bei der Wurzel-Expansion: Ohne lesbare Startzeit wird nichts
                     // aufgezeichnet — die leere Identität wäre eine PID-Reuse-Falle.
-                    if (!_observedDescendantProcessIdentities.ContainsKey(processId))
-                    {
-                        var startTimeUtc = WindowsProcessTree.TryGetProcessStartTime(processId)?.ToUniversalTime();
-                        if (startTimeUtc is not null)
-                            _observedDescendantProcessIdentities[processId] = startTimeUtc;
-                    }
+                    // Die Startzeit stammt aus demselben Snapshot wie die Enumeration;
+                    // eine erneute Einzelabfrage hätte die Mikro-Race, in der der Prozess
+                    // zwischen Snapshot und Abfrage stirbt oder seine PID recycelt wird.
+                    if (!_observedDescendantProcessIdentities.ContainsKey(processId)
+                        && snapshotStartTimeUtc is not null)
+                        _observedDescendantProcessIdentities[processId] = snapshotStartTimeUtc;
                 }
             }
         }

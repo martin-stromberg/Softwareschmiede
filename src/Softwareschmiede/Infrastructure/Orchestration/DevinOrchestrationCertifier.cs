@@ -626,10 +626,11 @@ public sealed class DevinOrchestrationCertifier
         // verbindlichen Modus. session/load ist nur eine dokumentarische Optimierung und darf
         // die Aktivierungsfreigabe niemals fail-closed bestimmen.
         var firstSession = processState.Session ?? throw new InvalidOperationException("Ohne erste Session ist kein kontrollierter Neuaufbau möglich.");
-        var firstDescendants = firstSession.GetCurrentDescendantProcessIds();
+        var firstDescendants = firstSession.GetCurrentDescendantProcessIdentities();
         var firstRootPid = firstSession.Process.Id;
+        var firstRootStartTimeUtc = firstSession.RootProcessStartTimeUtc;
         await firstSession.TerminateAsync(CancellationToken.None).ConfigureAwait(false);
-        var firstShutdownClean = VerifyProcessTreeEnded(firstRootPid, firstDescendants, checks, "process-tree-first");
+        var firstShutdownClean = VerifyProcessTreeEnded(firstRootPid, firstRootStartTimeUtc, firstDescendants, checks, "process-tree-first");
 
         processState.SecondSession = await factory.StartAsync(IsolatedAcpProcessFactory.Create(launchSpec), plugin.AuthSpec, apiKey, null, ct).ConfigureAwait(false);
         var secondSession = processState.SecondSession;
@@ -655,12 +656,13 @@ public sealed class DevinOrchestrationCertifier
                 : "Nach dem kontrollierten Prozessneustart lieferte session/new keine verwertbare Session-ID — der verbindliche Neuaufbau ist fehlgeschlagen; ")
             + loadObservation + ".");
 
-        var secondDescendants = secondSession.GetCurrentDescendantProcessIds();
+        var secondDescendants = secondSession.GetCurrentDescendantProcessIdentities();
         var secondRootPid = secondSession.Process.Id;
+        var secondRootStartTimeUtc = secondSession.RootProcessStartTimeUtc;
         await secondSession.TerminateAsync(CancellationToken.None).ConfigureAwait(false);
         processState.Session = null;
         processState.SecondSession = null;
-        var secondShutdownClean = VerifyProcessTreeEnded(secondRootPid, secondDescendants, checks, "process-tree-final");
+        var secondShutdownClean = VerifyProcessTreeEnded(secondRootPid, secondRootStartTimeUtc, secondDescendants, checks, "process-tree-final");
         var controlledShutdown = firstShutdownClean && secondShutdownClean;
         Add(checks, "controlled-shutdown", controlledShutdown,
             controlledShutdown
@@ -1057,15 +1059,19 @@ public sealed class DevinOrchestrationCertifier
                 : "Die kontrollierte Permission-Konfiguration deklariert den Modus smart oder die allow-gelisteten Vertragswerkzeuge nicht vollständig.");
     }
 
-    private bool VerifyProcessTreeEnded(int rootPid, IReadOnlyList<int> descendants, List<OrchestrationCertificationCheck> checks, string checkId)
+    private bool VerifyProcessTreeEnded(int rootPid, DateTime? rootProcessStartTimeUtc, IReadOnlyList<(int ProcessId, DateTime? StartTimeUtc)> descendants, List<OrchestrationCertificationCheck> checks, string checkId)
     {
         Thread.Sleep(250);
+        // Identitätsbewusst aus derselben Snapshot-Enumeration: Dieselbe PID kann vor und
+        // nach dem Kill mit verschiedenen Startzeiten auftauchen; Distinct normalisiert
+        // solche Paare bewusst nicht weg — beide Identitäten werden geprüft, was nur
+        // konservativ zusätzliche Existenzprüfungen erzeugt.
         var survivors = descendants
-            .Concat(WindowsProcessTree.GetDescendantProcessIds(rootPid))
+            .Concat(WindowsProcessTree.GetDescendantProcessIdentities(rootPid, rootProcessStartTimeUtc))
             .Distinct()
-            .Where(WindowsProcessTree.ProcessExists)
+            .Where(identity => WindowsProcessTree.ProcessExists(identity.ProcessId, identity.StartTimeUtc))
             .ToArray();
-        var rootExists = WindowsProcessTree.ProcessExists(rootPid);
+        var rootExists = WindowsProcessTree.ProcessExists(rootPid, rootProcessStartTimeUtc);
         var clean = !rootExists && survivors.Length == 0;
         Add(checks, checkId, clean,
             clean
