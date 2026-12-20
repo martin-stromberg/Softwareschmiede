@@ -160,3 +160,39 @@ Geprüft: der neue Schritt 9 (Modernisierter Redesign der Orchestrierungs-Oberfl
 ### Ergebnis der Delta-Verifikation
 
 **Status:** Projektplan vollständig
+
+---
+
+## Delta-Verifikation Schritt 8 / FA-9 (2026-12-21)
+
+Geprüft: der neue Schritt 8 (Erstellung des Event-Behandlungs-Skills im Nutzerinterview) gegen FA-9, die Umnummerierung der bisherigen Schritte 8/9 zu 9/10 im gesamten Dokument sowie die Abhängigkeitsstruktur.
+
+### 1. FA-9-Abdeckung durch Schritt 8
+
+**Vollständig.** Alle Elemente von FA-9 sind abgedeckt:
+
+- **Zwingendes Nutzerinterview:** Herzstück des Schritts („Zweitens — das Nutzerinterview"), ausdrücklich nicht durch Agenten-Ableitung ersetzbar, mit konkretem Themenumfang (Verhaltensregeln je Event-Art, Sonderfälle, Kommentar-Semantik, Eskalationswege, Umgang mit gebündelten Ereignissen). AK1 verlangt das dokumentierte Interview als `[externe Verifikation — Nutzerbeteiligung zwingend]` — die nicht delegierbare Nutzeranforderung ist korrekt als externe Verifikation registriert; der Schritt deklariert sich selbst als Gate-Schritt, der nicht autonom abschließbar ist.
+- **Nutzerhoheit/Abnahme:** AK3 (Nutzerabnahme des Skill-Inhalts, externe Verifikation) — Abnahme zusätzlich zum Interview, nicht nur implizit.
+- **Ablage im Benutzerverzeichnis:** AK2 inkl. ehrlicher Behandlung der Nachweisproblematik (Datei liegt außerhalb des Repos — Nachweis per dokumentiertem Kopie-/Referenz-Protokoll im Lifecycle); Format SKILL.md mit Frontmatter, deutsch, DF-Trennung gewahrt.
+- **Positionsvorgabe „vor dem End-to-End-Nachweis":** umgesetzt — Abhängigkeiten 6,7; Schritt 9 hängt von 8 ab; Sequenzierungsbegründung in Vorgehensentscheidung (Z. 70) nachvollziehbar (Mechanik aus 5–7 muss final sein, damit das Interview belastbar ist; Nachweis ohne Skill nicht im Zielbild führbar).
+- **Klärungsbedarf „kein appseitiges Skill-Authoring" vs. Erstellung im Projekt:** sauber aufgelöst — Entscheidung 14 präzisiert explizit Entscheidung 4 (einmaliger Erstellungsprozess im Projekt ≠ Skill-Verwaltungsfeature im Produkt); die Nicht-Ziel-Formulierung (Z. 20) ist entsprechend aktualisiert.
+
+### 2. Konsistenz der Umnummerierung
+
+**Keine verwaisten Nummernreferenzen gefunden.** Stichproben-/Volltextprüfung aller Vorkommnisse:
+
+- Nicht-Ziele (Z. 20): Schritt 10/Schritt 9 korrekt. Reihenfolge-Logik (Z. 70–72): alle drei Bullets korrekt umnummeriert inkl. neuer Sequenzierungsbegründung für Schritt 8. Vorgehensentscheidung 8/M6 (Z. 61): „externe Verifikation der Schritte 6 und 9" — korrekt aktualisiert (war zuvor Schritt 8=E2E). Übersichtstabelle: Zeilen 8/9/10 mit korrekten Abhängigkeiten; Kette aktualisiert auf **1 → 2 → 3 → {4,5} → 6 → 7 → 8 → 9 → 10**. Kreuzverhör-Tabelle: SignalR-Nebenpunkt verweist korrekt auf Schritt 9. Entscheidungsdokumentation: Punkte 6/13 aktualisiert (Schritt 9/Schritt 10), Punkt 14 neu und korrekt zugeordnet. Schritt-interne Verweise (z. B. „Schalter aus Schritt 1", „Skill-Brücke aus Schritt 6" in Schritt 8 AK4) unverändert korrekt.
+
+### 3. Abhängigkeiten
+
+**Korrekt und zyklenfrei:** Schritt 8 abhängig von 6, 7 — konsistent mit der Begründung (Mechanik aus Batching/Verankerung/Ablagekonvention muss final sein); Schritt 5 ist transitiv über 6 erreicht. Schritt 9 abhängig von 6, 7, 8 (transitiv 1–5) — die neue Abhängigkeit von 8 ist genau die geforderte Gate-Wirkung (kein E2E-Nachweis ohne Skill). Schritt 10 abhängig von 9 (transitiv alle). Alle Verweise rückwärtsgerichtet.
+
+### 4. Hinweise (redaktionell, nicht statusrelevant)
+
+1. **Plankopf (Z. 4):** „FA-1 bis FA-8" — müsste seit der FA-9-Ergänzung „FA-1 bis FA-9" lauten. Redaktionell.
+2. **„Selbst erstellt"-Formulierungen:** Gesamtziel (Z. 12), Vorgehensentscheidung 5 (Z. 46) und Schritt 6 (Z. 198) sprechen weiterhin vom „vom Nutzer selbst erstellten Skill". Nach FA-9/Entscheidung 14 wird die Skill-Datei vom Projektagenten auf Basis des Interviews erstellt und im Benutzerverzeichnis abgelegt. Die Präzisierung ist in Entscheidung 14 ausdrücklich dokumentiert (inkl. Verweis auf Entscheidung 4), sodass ein Auflösungspfad existiert und die operative Ausführung von Schritt 6 unberührt bleibt (Skill-Erstellung ist dort ohnehin kein Inhalt); die wörtlichen Altformulierungen sind aber redaktionell unehrlich geworden und sollten angepasst werden. Ebenso ist Entscheidung 4 in der Klärungsrunde-Liste selbst nicht annotiert — der Verweis existiert nur umgekehrt (14 → 4).
+3. **Anforderungsseitig (requirement.md, kein Plan-Mangel):** Abschnitt 7 enthält kein AK-8 aus FA-9 (AK-7 für FA-8 wurde ergänzt, FA-9 blieb ohne Kriterium); die Einleitungen in Z. 14 und Z. 137 sprechen weiter von „sechs Zielen"; die FA-4-Klarstellung beschreibt den Skill unverändert als „vom Nutzer selbst erstellte Datei" ohne Verweis auf die FA-9-Präzisierung. Für den Plan nicht lückenhaft, da Schritt 8 seine Akzeptanzkriterien vollständig eigenständig trägt.
+
+### Ergebnis der Delta-Verifikation
+
+**Status:** Projektplan vollständig

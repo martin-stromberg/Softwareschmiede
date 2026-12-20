@@ -11,5 +11,6 @@ Branch: `projekt-ereignisverarbeitung`
 | 5 | Korrekte Projektzuordnung, deterministische Worker-Ausführung, Ende des NotApplicable-Loops | 3 | `projekt-ereignisverarbeitung-schritt-5-zuordnung-plugins` | Offen | ungeprüft |
 | 6 | Generischer Prompt-Vertrag — verankerter Ergänzungsprompt, Orchestrierer-Skill-Brücke, Kennzeichnung | 3, 4, 5 | `projekt-ereignisverarbeitung-schritt-6-prompt-vertrag` | Offen | ungeprüft |
 | 7 | Orchestrierer-Batching — gesammelte Zustellung anstehender Ereignisse | 6 | `projekt-ereignisverarbeitung-schritt-7-batching` | Offen | ungeprüft |
-| 8 | End-to-End-Nachweis im Sample-Calculator-Repository | 6, 7 | `projekt-ereignisverarbeitung-schritt-8-end-to-end` | Offen | ungeprüft |
-| 9 | Modernisierter Redesign der Orchestrierungs-Oberflächen (Google Stitch) | 8 | `projekt-ereignisverarbeitung-schritt-9-ui-redesign` | Offen | ungeprüft |
+| 8 | Erstellung des Event-Behandlungs-Skills im Nutzerinterview | 6, 7 | `projekt-ereignisverarbeitung-schritt-8-skill-erstellung` | Offen | ungeprüft |
+| 9 | End-to-End-Nachweis im Sample-Calculator-Repository | 6, 7, 8 | `projekt-ereignisverarbeitung-schritt-9-end-to-end` | Offen | ungeprüft |
+| 10 | Modernisierter Redesign der Orchestrierungs-Oberflächen (Google Stitch) | 9 | `projekt-ereignisverarbeitung-schritt-10-ui-redesign` | Offen | ungeprüft |

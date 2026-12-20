@@ -11,11 +11,11 @@ Hinweis zur Lesart: Aussagen, die sich unmittelbar auf Nutzeräußerungen stütz
 
 **Vorgabe:** Die Ereignisverarbeitung der Softwareschmiede — vom Eintreffen der Ereignismeldungen im Status-Server über deren Zwischenspeicherung und Abruf durch die WPF-Anwendung bis zur automatisierten Aufgabenumsetzung durch die smarte Orchestrierung — soll zuverlässig funktionieren. Der Nachweis erfolgt End-to-End: Eine Beispielaufgabe wird auf diesem Weg automatisiert umgesetzt und endet in einem Pull Request mit Pre-Release.
 
-**Vorgabe:** Das Projekt wird unabhängig von der Neubeginn-Vision (Issue #583, ACP-zentrischer Neubeginn) vollwertig gebaut; die sechs Ziele gelten in beiden Zukünften als Kerninfrastruktur.
+**Vorgabe:** Das Projekt wird unabhängig von der Neubeginn-Vision (Issue #583, ACP-zentrischer Neubeginn) vollwertig gebaut; die ursprünglichen sechs Ziele gelten in beiden Zukünften als Kerninfrastruktur.
 
 ## 2. Fachliche Anforderungen
 
-Die Anforderungen FA-1 bis FA-6 entsprechen eins zu eins den sechs nummerierten Zielen des Nutzers; FA-7 und FA-8 sind spätere Nutzerergänzungen.
+Die Anforderungen FA-1 bis FA-6 entsprechen eins zu eins den sechs nummerierten Zielen des Nutzers; FA-7, FA-8 und FA-9 sind spätere Nutzerergänzungen vom selben Tag.
 
 ### FA-1: Zuverlässiger Eingang und Zwischenspeicherung im Status-Server
 
@@ -33,7 +33,7 @@ Die Anforderungen FA-1 bis FA-6 entsprechen eins zu eins den sechs nummerierten 
 
 **Vorgabe:** Die Anweisung (an den Worker/die Orchestrierung) muss generisch sein. Die Ergänzungen des Nutzers verweisen auf einen neuen Skill, der den Umgang mit den Events erklärt.
 
-**Klarstellung (2026-12-20, Nutzer, wörtlich):** „Das war nur eine Erklärung, wie ich die Anwendung nutzen möchte. Ich erstelle einen Skill in meinem Benutzerverzeichnis. In den Einstellungen gebe ich dann wie bereits umgesetzt einen Ergänzungsprompt an, in welchem ich auf den Skill verweise." — Der Skill ist eine **vom Nutzer selbst erstellte Datei in seinem Benutzerverzeichnis**; die Anwendung soll **kein** eigenes Skill-Authoring/-Management bauen. Die Anwendung muss stattdessen sicherstellen, dass (a) der konfigurierte Ergänzungsprompt (mit dem Skill-Verweis) im smarten Orchestrierungspfad tatsächlich wirksam wird und (b) die Agenten-Sessions den Skill im Benutzerverzeichnis entdecken bzw. nutzen können.
+**Klarstellung (2026-12-20, Nutzer, wörtlich):** „Das war nur eine Erklärung, wie ich die Anwendung nutzen möchte. Ich erstelle einen Skill in meinem Benutzerverzeichnis. In den Einstellungen gebe ich dann wie bereits umgesetzt einen Ergänzungsprompt an, in welchem ich auf den Skill verweise." — Der Skill ist eine Datei **im Benutzerverzeichnis des Nutzers**; die Anwendung soll **kein** eigenes Skill-Authoring/-Management als Produktfeature bauen. **Präzisierung durch FA-9 (2026-12-20):** Die Erstellung des Skill-Inhalts erfolgt im Projektsschritt 8 durch den Projektagenten auf Basis eines Nutzerinterviews — die Ablage bleibt das Benutzerverzeichnis, die Hoheit über den Inhalt bleibt beim Nutzer. Die Anwendung muss stattdessen sicherstellen, dass (a) der konfigurierte Ergänzungsprompt (mit dem Skill-Verweis) im smarten Orchestrierungspfad tatsächlich wirksam wird und (b) die Agenten-Sessions den Skill im Benutzerverzeichnis entdecken bzw. nutzen können.
 
 Die vom Nutzer genannten Event-Behandlungsweisen sind:
 
@@ -62,6 +62,12 @@ Die vom Nutzer genannten Event-Behandlungsweisen sind:
 **Vorgabe (2026-12-20, Nutzer):** „schau mal, dass du die entwickelten uis von stitch nochmal modern gestalten lässt und mit einfacher ux. entscheide selbst, wann dieses design entsprechend umzusetzen ist" — präzisiert: „ich dachte eher daran, dass dies ein neuer projektschritt ist". Die im Zusammenhang der smarten Orchestrierung entstandenen Oberflächen der WPF-Anwendung sollen mit Google Stitch als modernes Redesign mit einfacher UX entworfen und anschließend umgesetzt werden. Die Position in der Schrittfolge bestimmt der Projektleiter.
 
 **Randbedingung:** Der Entwurf darf nur Features/Daten enthalten, die existieren oder im Plan vorgesehen sind — keine erfundenen Extras.
+
+### FA-9: Erstellung des Event-Behandlungs-Skills im Nutzerinterview
+
+**Vorgabe (2026-12-20, Nutzer, wörtlich):** „und am ende brauchen wir noch die erstellung eines skills. in dem projektschritt wirst du mit mir ein interview führen müssen, um zu ermitteln, was der skill enthalten soll." — Der in FA-4 referenzierte Skill (Umgang mit den Events: Issue-Neuanlage ⇒ Aufbereitung, Issue-Zuweisung ⇒ Umsetzung mit PR, Issue-Beendigung ⇒ Aufgabe schließen) wird in einem eigenen Projektsschritt erstellt. Die Inhaltsermittlung erfolgt zwingend durch ein **Interview mit dem Nutzer** — der Skill ist Nutzerhoheit, das Interview ist nicht durch Agenten-Ableitung ersetzbar. Ablage im Benutzerverzeichnis des Nutzers (siehe FA-4-Klarstellung).
+
+**Positionsbegründung (Projektleiter):** Der Schritt liegt am Ende der funktionalen Kette, aber **vor** dem End-to-End-Nachweis, weil der produktive Ablauf des Nachweises den Skill über den Ergänzungsprompt referenziert — ohne ihn ist der Nachweis nicht im Zielbild führbar.
 
 ## 3. Verbindliche Designfestlegungen
 
@@ -115,6 +121,7 @@ Aus den Zielen abgeleitet (**Vorgabe** in der Zuordnung, Formulierung als Kriter
 5. **AK-5 (aus FA-5):** Liegen mehrere Ereignismeldungen vor, werden sie zusammengefasst gemeldet.
 6. **AK-6 (aus FA-6, End-to-End-Nachweis):** Eine Beispielaufgabe wird vollständig automatisiert über die Kette Webhook → Status-Server → Abruf → Orchestrierung → Worker umgesetzt; der Nachweis gilt als erbracht, wenn die Aufgabe in einem Pull Request mit Pre-Release endet.
 7. **AK-7 (aus FA-8):** Die Orchestrierungs-Oberflächen der WPF-Anwendung sind nach einem mit Google Stitch entworfenen, vom Nutzer abgenommenen modernen Redesign mit einfacher UX umgesetzt.
+8. **AK-8 (aus FA-9):** Der Event-Behandlungs-Skill ist im Nutzerinterview ermittelt, erstellt und vom Nutzer abgenommen; er liegt im Benutzerverzeichnis des Nutzers und ist mit der Orchestrierer-Skill-Brücke kompatibel.
 
 ## 8. Explizite Nicht-Ziele
 

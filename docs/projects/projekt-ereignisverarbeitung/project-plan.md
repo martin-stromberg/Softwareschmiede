@@ -1,7 +1,7 @@
 # Projektplan: Zuverlässige Ereignisverarbeitung und smarte Orchestrierung
 
 Stand: 2026-12-21, Branch `projekt-ereignisverarbeitung` (überarbeitet nach dem unabhängigen Kreuzverhör `plan-review.md` und den Nutzerentscheidungen vom 2026-12-20/21)
-Eingaben: `requirement.md` in der verbindlichen Fassung (FA-1 bis FA-8, DF-1 bis DF-4), `inventory.md` mit Detaildateien, Kontext-Issues #583/#584/#586/#587/#588, `plan-review.md` (codeverifizierte Befunde K1/K2, M1–M6)
+Eingaben: `requirement.md` in der verbindlichen Fassung (FA-1 bis FA-9, DF-1 bis DF-4), `inventory.md` mit Detaildateien, Kontext-Issues #583/#584/#586/#587/#588, `plan-review.md` (codeverifizierte Befunde K1/K2, M1–M6)
 
 ---
 
@@ -9,7 +9,7 @@ Eingaben: `requirement.md` in der verbindlichen Fassung (FA-1 bis FA-8, DF-1 bis
 
 **Projekttitel:** Zuverlässige Ereignisverarbeitung und smarte Orchestrierung
 
-**Gesamtziel:** Die Ereignisverarbeitung der Softwareschmiede — vom Eintreffen der Webhook-Ereignisse im Status-Server über deren Zwischenspeicherung und Abruf durch die WPF-Anwendung bis zur automatisierten Aufgabenumsetzung durch die smarte Orchestrierung — funktioniert zuverlässig und ohne lautlosen Verlust. Das Verhalten im Umgang mit Ereignissen ist nicht fest verdrahtet, sondern entsteht aus einem generischen Systemprompt (nur Host-Interaktionsmechanismus) plus dem anwenderseitigen Ergänzungsprompt, der auf einen vom Nutzer selbst in seinem Benutzerverzeichnis erstellten Skill verweist. Der End-to-End-Nachweis erfolgt an einer Beispielaufgabe im Repository „Sample-Calculator", die automatisiert umgesetzt wird und in einem Pull Request mit Pre-Release endet. Ein per-Projekt-Schalter sorgt dafür, dass bei den Tests nur dieses Repository verarbeitet wird (FA-7) — er wird als allererster Schritt umgesetzt, damit alle späteren externen Verifikationen kontrolliert ablaufen.
+**Gesamtziel:** Die Ereignisverarbeitung der Softwareschmiede — vom Eintreffen der Webhook-Ereignisse im Status-Server über deren Zwischenspeicherung und Abruf durch die WPF-Anwendung bis zur automatisierten Aufgabenumsetzung durch die smarte Orchestrierung — funktioniert zuverlässig und ohne lautlosen Verlust. Das Verhalten im Umgang mit Ereignissen ist nicht fest verdrahtet, sondern entsteht aus einem generischen Systemprompt (nur Host-Interaktionsmechanismus) plus dem anwenderseitigen Ergänzungsprompt, der auf einen in seinem Benutzerverzeichnis abgelegten Skill (Erstellung im Nutzerinterview, Schritt 8) verweist. Der End-to-End-Nachweis erfolgt an einer Beispielaufgabe im Repository „Sample-Calculator", die automatisiert umgesetzt wird und in einem Pull Request mit Pre-Release endet. Ein per-Projekt-Schalter sorgt dafür, dass bei den Tests nur dieses Repository verarbeitet wird (FA-7) — er wird als allererster Schritt umgesetzt, damit alle späteren externen Verifikationen kontrolliert ablaufen.
 
 **Betroffene Bereiche:**
 
@@ -17,7 +17,7 @@ Eingaben: `requirement.md` in der verbindlichen Fassung (FA-1 bis FA-8, DF-1 bis
 - **Status-Server** (`server/Softwareschmiede.StatusServer`): Webhook-Eingang, Fanout-Nachrüstung mit Backfill-Horizont, Token-/Consumer-Art-Verwaltung (FA-1), Update-/Deployment-Trigger-Infrastruktur, Sichtbarkeit dauerhafter Fehlerzustände.
 - **Extern:** produktiver Status-Server (`mstromberg.ddns.net`), GitHub/Sample-Calculator-Repository, produktive Testinstallation des Nutzers (FA-6).
 
-**Nicht-Ziele:** Genereller UI/UX-Umbau der übrigen Anwendung (UI/UX ist vorerst zweitrangig — Ausnahme: der ausdrücklich angeforderte Redesign der Orchestrierungs-Oberflächen als eigener spät positionierter Schritt 9 nach FA-8, sowie die geforderte ehrliche *Kennzeichnung* der Prompt-Anhänge), inhaltliche Vorarbeit für die Neubeginn-Vision #583, **kein appseitiges Skill-Authoring/-Management** (der Skill wird vom Nutzer selbst erstellt), **keine Worker-Skill-Brücke** (der Skill wirkt ausschließlich für den Orchestrierer — Nutzerentscheidung 2026-12-20/21), keine automatische Plugin-Fallback-Funktion für den Fall instabiler Devin-ACP-Nutzung (bewusste Konfigurationsentscheidung des Nutzers, siehe Vorgehensentscheidung 8). Die SignalR-Reconnect-Flut der Remote-Übersicht bleibt ausgespart, wird aber als Nebenrisiko der Nachweisführung benannt (siehe Schritt 8). Die Befund-Issues #586/#587 werden nur insoweit bearbeitet, als sie den Anforderungen im Weg stehen — das trifft auf ihre Kernmängel vollständig zu.
+**Nicht-Ziele:** Genereller UI/UX-Umbau der übrigen Anwendung (UI/UX ist vorerst zweitrangig — Ausnahme: der ausdrücklich angeforderte Redesign der Orchestrierungs-Oberflächen als eigener spät positionierter Schritt 10 nach FA-8, sowie die geforderte ehrliche *Kennzeichnung* der Prompt-Anhänge), inhaltliche Vorarbeit für die Neubeginn-Vision #583, **kein appseitiges Skill-Authoring/-Management** (der Skill wird im Nutzerinterview in Schritt 8 erstellt; die Anwendung selbst enthält keine Skill-Verwaltungsfunktion), **keine Worker-Skill-Brücke** (der Skill wirkt ausschließlich für den Orchestrierer — Nutzerentscheidung 2026-12-20/21), keine automatische Plugin-Fallback-Funktion für den Fall instabiler Devin-ACP-Nutzung (bewusste Konfigurationsentscheidung des Nutzers, siehe Vorgehensentscheidung 8). Die SignalR-Reconnect-Flut der Remote-Übersicht bleibt ausgespart, wird aber als Nebenrisiko der Nachweisführung benannt (siehe Schritt 9). Die Befund-Issues #586/#587 werden nur insoweit bearbeitet, als sie den Anforderungen im Weg stehen — das trifft auf ihre Kernmängel vollständig zu.
 
 **Ausgangslage der Testinstallation (2026-12-20/21, vom Nutzer bestätigt):** Die smarte Orchestrierung ist in der Testinstallation aktuell **deaktiviert** (`scm.processing.mode = 0`). Das entschärft die akute Gefährdung, ändert aber nichts an der Schrittfolge: Schritt 3 verlangt die Aktivierung, und alle serverseitigen Änderungen ab Schritt 2 erzeugen nachrüstete Smart-Aufträge, die bei Aktivierung verarbeitungswirksam würden — der Schalter (Schritt 1) muss daher vorher existieren.
 
@@ -43,7 +43,7 @@ Unverändert die projektweite Kernregel: Jede dauerhafte Unterbrechung der Kette
 
 ### 5. Designfestlegung DF mit nutzerseitigem Skill — korrigierte Diagnose (M2)
 
-Systemprompts werden generisch (nur Host-Interaktionsmechanismus); das Ereignisverhalten kommt aus dem Ergänzungsprompt des Nutzers, der auf seinen selbst erstellten Skill im Benutzerverzeichnis verweist. **Korrektur der Plandiagnose nach plan-review.md 2.1:** Der Ergänzungsprompt geht bei Session-Wiederaufnahme/Neuaufbau **nicht** verloren — er wird bei jedem `EnsureSessionAsync` erneut zugestellt (`ProjectOrchestrationSessionHost.cs:913-918`). Der echte Gap ist die **Verankerung**: Er steht weder im Systemprompt noch im AGENTS.md-Profil noch in den Batch-Prompts, sondern ist nur eine einmalige User-Turn-Nachricht je Sessionstart, deren Steuerungswirkung über langlebige Sessions und viele Turns abnimmt. Der Lösungshebel von Schritt 6 zielt daher auf Verankerung (Systemprompt/AGENTS.md-Profil/Batch-Prompts), nicht auf Zustellhäufigkeit. Der Skill wirkt nur für den **Orchestrierer** (Nutzerentscheidung — Worker erhalten ihre Anweisungen als konkrete, vom Orchestrierer formulierte `send_prompt`-Aufträge und sehen nie ein Ereignis; eine Worker-Brücke wäre unbegründeter Scope). Aus DF-4 folgt unverändert: Ein fehlender/leerer Ergänzungsprompt ist ein blockierender Aktivierungszustand.
+Systemprompts werden generisch (nur Host-Interaktionsmechanismus); das Ereignisverhalten kommt aus dem Ergänzungsprompt des Nutzers, der auf seinen Skill im Benutzerverzeichnis verweist (Erstellung im Nutzerinterview, Schritt 8). **Korrektur der Plandiagnose nach plan-review.md 2.1:** Der Ergänzungsprompt geht bei Session-Wiederaufnahme/Neuaufbau **nicht** verloren — er wird bei jedem `EnsureSessionAsync` erneut zugestellt (`ProjectOrchestrationSessionHost.cs:913-918`). Der echte Gap ist die **Verankerung**: Er steht weder im Systemprompt noch im AGENTS.md-Profil noch in den Batch-Prompts, sondern ist nur eine einmalige User-Turn-Nachricht je Sessionstart, deren Steuerungswirkung über langlebige Sessions und viele Turns abnimmt. Der Lösungshebel von Schritt 6 zielt daher auf Verankerung (Systemprompt/AGENTS.md-Profil/Batch-Prompts), nicht auf Zustellhäufigkeit. Der Skill wirkt nur für den **Orchestrierer** (Nutzerentscheidung — Worker erhalten ihre Anweisungen als konkrete, vom Orchestrierer formulierte `send_prompt`-Aufträge und sehen nie ein Ereignis; eine Worker-Brücke wäre unbegründeter Scope). Aus DF-4 folgt unverändert: Ein fehlender/leerer Ergänzungsprompt ist ein blockierender Aktivierungszustand.
 
 ### 6. Serverseitige Endverluste und der NotApplicable-Loop werden behoben, nicht als Fundament akzeptiert (M4)
 
@@ -58,7 +58,7 @@ Nutzerentscheidung 2026-12-20/21: Auto-Update aus Pre-Releases ist gewünscht, a
 
 ### 8. Devin-ACP-Kontingenz (M6) — dokumentiert, ohne Code-Fallback
 
-Der Protokoll-Erstbefund („Devin bekam den Start wegen eines falschen Protokolls nicht hin") ist bereits durch Issue #585 in `staging` gefixt — das ist der Ausgangspunkt des Projektbranches. Verbleibendes Risiko: Devin-ACP, das ACP-Verhalten und die Skill-Ablagekonventionen von Devin/Copilot sind externe, sich bewegende Ziele. Kontingenzfestlegung: Erweist sich Devin-ACP in der Erprobung als instabil, ist der Wechsel des Orchestrierungs-/Worker-Plugins eine **bewusste Konfigurationsentscheidung des Nutzers** (die Plugin-Auswahl ist ohnehin konfigurierbar); das Projekt baut keinen automatischen Code-Fallback. Ebenfalls dokumentiert: Der Protokoll-Bypass-Befund aus #584 (Agent schrieb selbst per `gh`) entstand durch den imperativen, fest verdrahteten klassischen Aufbereitungs-Prompt — im smarten Pfad entfällt dieser; ob das Regelwerk des Nutzers den Bypass verhindert, wird in der externen Verifikation der Schritte 6 und 8 beobachtet, ist aber kein eigenes Akzeptanzkriterium (das Regelwerk ist bewusst Hoheit des Nutzers).
+Der Protokoll-Erstbefund („Devin bekam den Start wegen eines falschen Protokolls nicht hin") ist bereits durch Issue #585 in `staging` gefixt — das ist der Ausgangspunkt des Projektbranches. Verbleibendes Risiko: Devin-ACP, das ACP-Verhalten und die Skill-Ablagekonventionen von Devin/Copilot sind externe, sich bewegende Ziele. Kontingenzfestlegung: Erweist sich Devin-ACP in der Erprobung als instabil, ist der Wechsel des Orchestrierungs-/Worker-Plugins eine **bewusste Konfigurationsentscheidung des Nutzers** (die Plugin-Auswahl ist ohnehin konfigurierbar); das Projekt baut keinen automatischen Code-Fallback. Ebenfalls dokumentiert: Der Protokoll-Bypass-Befund aus #584 (Agent schrieb selbst per `gh`) entstand durch den imperativen, fest verdrahteten klassischen Aufbereitungs-Prompt — im smarten Pfad entfällt dieser; ob das Regelwerk des Nutzers den Bypass verhindert, wird in der externen Verifikation der Schritte 6 und 9 beobachtet, ist aber kein eigenes Akzeptanzkriterium (das Regelwerk ist bewusst Hoheit des Nutzers).
 
 ### 9. Reihenfolge-Logik
 
@@ -67,8 +67,9 @@ Der Protokoll-Erstbefund („Devin bekam den Start wegen eines falschen Protokol
 - **Schritt 4 (Host-Kontinuität inkl. Turn-Überwachung) und Schritt 5 (Zuordnung/Plugins/NotApplicable) nach Schritt 3:** Beides betrifft die Verarbeitung nach dem Abruf und baut auf der ehrlich gemeldeten Abrufkette auf. Sie hängen beide nur von Schritt 3 ab und sind untereinander unabhängig (parallel durchführbar); die Nummerierung spiegelt keine zwingende Reihenfolge, wohl aber die sachliche Dringlichkeit: Ein toter oder turn-blockierter Host macht jede Korrektheit der Ausführung wirkungslos, deshalb ist Schritt 4 als erster der beiden gelistet.
 - **Schritt 6 (Prompt/Skill) erst nach der Pipeline-Stabilisierung:** Der Vertrag kann praktisch nur validiert werden, wenn Ereignisse zuverlässig ankommen und kontrolliert verarbeitet werden.
 - **Schritt 7 (Batching) bewusst klein gehalten und nicht zusammengelegt:** Die Ursachenanalyse ist weitgehend schon durch die Bestandsaufnahme beantwortet (verfügbarkeitsgetriebene Batchbildung — im Normalbetrieb Batch der Größe 1, weil der minütliche Pull einzeln ingestiert und sofort zustellt, siehe inventory `client-pull-orchestrierung.md`). Eine Zusammenlegung mit Schritt 6 wurde erwogen und verworfen: Das Batching ist eine eigenständig testbare Zustell-Verhaltensänderung mit eigenem Regressionsschutz (Dedupe/Sequenz/Boundary), die inhaltlich nichts mit dem Prompt-Vertrag zu tun hat — als kleiner separater Schritt bleibt er sauber lifecycle-fähig und unabhängig rückführbar. Er folgt auf Schritt 6, weil die Batch-Prompts das verankerte Regelwerk tragen müssen und die praktische Wirkung erst mit dem finalen Vertrag beurteilbar ist.
-- **Schritt 8 (End-to-End-Nachweis inkl. Sample-Calculator-Vorbereitung) zwingend letzter *funktionaler* Schritt** — er schließt die funktionale Nachweisführung ab; nur noch der UI-Redesign-Schritt 9 folgt danach.
-- **Schritt 9 (Redesign der Orchestrierungs-Oberflächen, FA-8) nach Schritt 8 — Projektleiter-Festlegung zur Sequenzierung:** Erst nach Abschluss aller funktionalen Schritte existieren alle UI-relevanten Elemente in finaler Form (per-Projekt-Schalter aus Schritt 1, Fehlersichtbarkeit aus den Schritten 2/3, Zuordnungs-/NotApplicable-Sichtbarkeit aus Schritt 5, Prompt-Vertrag-Konfiguration aus Schritt 6), sodass das Redesign alle Elemente in einem Zug abbildet statt mehrfach nachzuziehen. Zudem läuft die End-to-End-Nachweisführung in Schritt 8 (inkl. der strukturell UI-abhängigen FlaUI-E2E-Tests) dann nicht auf einem sich bewegenden UI-Ziel. Und UI/UX ist laut Nutzer zweitrangig gegenüber der Funktionszuverlässigkeit — die funktionale Kette wird nicht durch den Redesign-Schritt verzögert. Die Abhängigkeit von Schritt 8 ist damit sowohl technisch (alle UI-Elemente final) als auch eine bewusste Sequenzierungsentscheidung.
+- **Schritt 8 (Erstellung des Event-Behandlungs-Skills im Nutzerinterview, FA-9) vor dem End-to-End-Nachweis — Projektleiter-Festlegung zur Sequenzierung:** Erstens referenziert der produktive Ablauf des End-to-End-Nachweises den Skill über den Ergänzungsprompt — ohne den Skill ist der Nachweis nicht im Zielbild führbar (DF-3/DF-4: kein Regelwerk, keine funktionierende Bearbeitung). Zweitens ist erst nach den Schritten 5–7 die Mechanik final bekannt, die das Interview belastbar macht: wie Ereignisse gebündelt zugestellt werden (Schritt 7), welche Vertragswerkzeuge der Orchestrierer hat, wie der Ergänzungsprompt verankert ist und welche Ablagekonvention die Skill-Brücke erwartet (Schritt 6). Der Schritt steht damit am Ende der funktionalen Kette, aber zwingend vor dem Nachweis.
+- **Schritt 9 (End-to-End-Nachweis inkl. Sample-Calculator-Vorbereitung) zwingend letzter *funktionaler* Schritt** — er schließt die funktionale Nachweisführung ab; nur noch der UI-Redesign-Schritt 10 folgt danach.
+- **Schritt 10 (Redesign der Orchestrierungs-Oberflächen, FA-8) nach Schritt 9 — Projektleiter-Festlegung zur Sequenzierung:** Erst nach Abschluss aller funktionalen Schritte existieren alle UI-relevanten Elemente in finaler Form (per-Projekt-Schalter aus Schritt 1, Fehlersichtbarkeit aus den Schritten 2/3, Zuordnungs-/NotApplicable-Sichtbarkeit aus Schritt 5, Prompt-Vertrag-Konfiguration aus Schritt 6), sodass das Redesign alle Elemente in einem Zug abbildet statt mehrfach nachzuziehen. Zudem läuft die End-to-End-Nachweisführung in Schritt 9 (inkl. der strukturell UI-abhängigen FlaUI-E2E-Tests) dann nicht auf einem sich bewegenden UI-Ziel. Und UI/UX ist laut Nutzer zweitrangig gegenüber der Funktionszuverlässigkeit — die funktionale Kette wird nicht durch den Redesign-Schritt verzögert. Die Abhängigkeit von Schritt 9 ist damit sowohl technisch (alle UI-Elemente final) als auch eine bewusste Sequenzierungsentscheidung.
 
 ### 10. Verifikationsstrategie
 
@@ -194,7 +195,7 @@ Ereignismeldungen werden dem richtigen Projekt zugeordnet, die Ausführung erfol
 ### Schritt 6: Generischer Prompt-Vertrag — verankerter Ergänzungsprompt, Orchestrierer-Skill-Brücke, ehrliche Kennzeichnung der Anhänge
 
 **Fachliche Beschreibung:**
-Die Anweisungen an die Orchestrierung werden den Designfestlegungen DF-1 bis DF-4 und den Nutzerklarstellungen gemäß umgestellt. Der Skill wird vom Nutzer selbst in seinem Benutzerverzeichnis erstellt — die Anwendung baut **kein** appseitiges Skill-Authoring und (Nutzerentscheidung) **keine** Worker-Skill-Brücke. Fünf Teilziele:
+Die Anweisungen an die Orchestrierung werden den Designfestlegungen DF-1 bis DF-4 und den Nutzerklarstellungen gemäß umgestellt. Der Skill liegt im Benutzerverzeichnis des Nutzers (Erstellung im Nutzerinterview, Schritt 8) — die Anwendung baut **kein** appseitiges Skill-Authoring und (Nutzerentscheidung) **keine** Worker-Skill-Brücke. Fünf Teilziele:
 
 **Erstens — generischer Systemprompt (DF-1/DF-2):** Der Orchestrierer-Systemprompt beschreibt ausschließlich die Interaktion mit der Hostanwendung (MCP-Werkzeuge, Nichtinteraktivität, Umgang mit Unsicherheit, Injection-Schutz); die heute in `OrchestrationPromptComposer.BuildSystemPrompt` enthaltene Verhaltenspolitik entfällt.
 
@@ -239,7 +240,34 @@ Die Anweisungen an die Orchestrierung werden den Designfestlegungen DF-1 bis DF-
 
 ---
 
-### Schritt 8: End-to-End-Nachweis an einer Beispielaufgabe im Sample-Calculator-Repository
+### Schritt 8: Erstellung des Event-Behandlungs-Skills im Nutzerinterview
+
+**Fachliche Beschreibung:**
+Der in FA-4 referenzierte Skill — der den Umgang mit den Events erklärt — wird in diesem Schritt tatsächlich erstellt (FA-9, Nutzerwortlaut: „und am ende brauchen wir noch die erstellung eines skills. in dem projektschritt wirst du mit mir ein interview führen müssen, um zu ermitteln, was der skill enthalten soll."). Der Skill ist Nutzerhoheit: Seine Inhalte werden **nicht** durch Agenten-Ableitung bestimmt, sondern zwingend durch ein strukturiertes Interview des Projektagenten mit dem Nutzer. **Dieser Schritt ist ein Gate-Schritt mit zwingender Nutzerbeteiligung (Interview und Abnahme) — er kann nicht autonom abgeschlossen werden.**
+
+**Erstens — Interviewvorbereitung:** Der Projektagent bereitet das Interview auf Basis der finalen Mechanik aus den Schritten 5–7 vor: Wie werden Ereignisse gebündelt zugestellt (Batch-Verhalten), welche Vertragswerkzeuge stehen dem Orchestrierer zur Verfügung (die elf MCP-Werkzeuge), wie ist der Ergänzungsprompt verankert, was muss der Skill technisch erklären, damit der Nutzer ihn wirksam referenzieren kann. Nur auf dieser Grundlage sind die Interviewfragen belastbar.
+
+**Zweitens — das Nutzerinterview (Herzstück):** Das strukturierte Interview ermittelt, was der Skill enthalten soll: die konkreten Verhaltensregeln je Event-Art (Issue-Neuanlage ⇒ Aufbereitung — was genau, mit welchen Qualitätsanforderungen; Issue-Zuweisung ⇒ Umsetzung mit PR — welche Merge-Regeln, welche PR-Qualität; Issue-Beendigung ⇒ Aufgabe schließen — wann und wie), die Granularität der Regeln, den Umgang mit Sonderfällen (Kommentare, PR-Reviews, Konflikte, deaktivierte Projekte), die Kommentar-Semantik (was darf der Agent kommentieren/verändern), Eskalationswege an den Nutzer sowie den Umgang mit gebündelten Ereignissen. Das Interview und seine Ergebnisse werden dokumentiert.
+
+**Drittens — Erstellung der Skill-Datei:** Auf Basis der interviewten Inhalte wird die Skill-Datei im Benutzerverzeichnis des Nutzers erstellt — gemäß der Ablagekonvention, deren Dokumentation Schritt 6 schuldet. Format kompatibel mit den Skill-Mechanismen der Agenten-CLIs (SKILL.md mit Frontmatter), in deutscher Sprache. Der Skill erklärt ausschließlich den fachlichen Umgang mit den Events; die Host-Interaktionsmechanik bleibt Sache des generischen Systemprompts (DF-1/DF-2). Der Entwurf wird dem Nutzer zur Abnahme vorgelegt; Änderungsanmerkungen werden eingearbeitet.
+
+**Viertens — Verdrahtungsnachweis:** Die Ergänzungsprompt-Konfiguration mit dem Verweis auf den Skill ist dokumentiert; die Konfiguration selbst ist Nutzerhandlung in der Testinstallation.
+
+**Akzeptanzkriterien:**
+
+1. Das Nutzerinterview wurde durchgeführt und ist dokumentiert — Inhaltsermittlung nachweislich durch den Nutzer, nicht durch Agenten-Ableitung. — Verifikation: `[externe Verifikation — Nutzerbeteiligung zwingend]`
+2. Die Skill-Datei existiert im Benutzerverzeichnis des Nutzers (SKILL.md-Format mit Frontmatter, deutsch) mit interview-konformem Inhalt: Verhaltensregeln je Event-Art, Sonderfälle, gebündelte Ereignisse, Eskalationswege; keine Host-Interaktionsmechanik im Skill (DF-Trennung gewahrt). Da die Datei außerhalb des Repos liegt, wird der Nachweis im Lifecycle dokumentiert (Kopie/Referenz-Protokoll). — Verifikation: `[lokal verifizierbar]` (Format, Frontmatter, DF-Trennung, Interview-Konformität gegen das dokumentierte Interview), ergänzend `[externe Verifikation — Ablage im Benutzerverzeichnis des Nutzers]`
+3. Der Nutzer hat den Skill-Inhalt abgenommen; Änderungsanmerkungen sind eingearbeitet. — Verifikation: `[externe Verifikation — Nutzerabnahme]`
+4. Die Skill-Datei ist mit der Skill-Brücke aus Schritt 6 kompatibel (Ablagekonvention eingehalten, Format für die Orchestrierer-Layouts von Devin und Copilot nutzbar). — Verifikation: `[lokal verifizierbar]` (sobald Schritt 6 fertig)
+5. Die Ergänzungsprompt-Konfiguration mit Verweis auf den Skill ist dokumentiert (Konfiguration selbst: Nutzerhandlung in der Testinstallation). — Verifikation: `[lokal verifizierbar]` (Dokumentation), ergänzend `[externe Verifikation — produktive Testinstallation des Nutzers]`
+
+**Abhängigkeiten:** 6, 7
+
+**Betroffene fachliche Bereiche:** Skills (Benutzerverzeichnis des Nutzers), Ergänzungsprompt-Konfiguration, Nutzerinterview/-abnahme
+
+---
+
+### Schritt 9: End-to-End-Nachweis an einer Beispielaufgabe im Sample-Calculator-Repository
 
 **Fachliche Beschreibung:**
 Der Gesamtnachweis des Projekts im vom Nutzer benannten Repository **„Sample-Calculator"**, in zwei Teilen:
@@ -257,13 +285,13 @@ Der Gesamtnachweis des Projekts im vom Nutzer benannten Repository **„Sample-C
 5. Die Aufgabe wurde mit dem projektkonfigurierten, aktivierten Plugin und dem richtigen Projektbezug umgesetzt; bei Mehrfachereignissen erreichten diese den Orchestrierer gesammelt. — Verifikation: `[externe Verifikation — wie oben]`
 6. Vor der externen Nachweisführung ist die Kette lokal probehalber durchlaufen (Webhook-Simulation gegen lokalen Server-Testhost, Pull, Orchestrierung mit Testserver/CLI). — Verifikation: `[lokal verifizierbar]`
 
-**Abhängigkeiten:** 6, 7 (transitiv 1–5)
+**Abhängigkeiten:** 6, 7, 8 (transitiv 1–5)
 
 **Betroffene fachliche Bereiche:** alle (gesamte Kette), extern: Sample-Calculator-Repository, produktiver Status-Server, GitHub, Testinstallation
 
 ---
 
-### Schritt 9: Modernisierter Redesign der Orchestrierungs-Oberflächen (Google Stitch)
+### Schritt 10: Modernisierter Redesign der Orchestrierungs-Oberflächen (Google Stitch)
 
 **Fachliche Beschreibung:**
 Die im Zusammenhang der smarten Orchestrierung entstandenen Oberflächen der WPF-Anwendung erhalten ein modernes Redesign mit einfacher, klarer UX (FA-8, Nutzerwortlaut: „die entwickelten uis von stitch nochmal modern gestalten lassen und mit einfacher ux"). Ausgangspunkt ist die Nutzerkritik aus der Erprobung: Die neuen Funktionalitäten seien „einfach nur eingefügt worden, wo immer es gerade passte, ohne dass die UX in Ordnung ist". Ziel ist eine konsistente, verständliche Anordnung der Orchestrierungs-Funktionen — kein genereller UI/UX-Umbau der übrigen Anwendung (bleibt Nicht-Ziel). Der Schritt hat zwei Phasen mit einem expliziten Gate dazwischen:
@@ -283,7 +311,7 @@ Die im Zusammenhang der smarten Orchestrierung entstandenen Oberflächen der WPF
 5. Die FlaUI-E2E-Tests sind an die neue Oberflächenstruktur angepasst und laufen grün; der volle reguläre Testlauf bleibt grün. — Verifikation: `[lokal verifizierbar]`
 6. Dark- und Light-Theme-Darstellung der neu gestalteten Oberflächen ist geprüft (Umsetzung der Theme-Variante gemäß der in der Entwurfsphase getroffenen Entscheidung). — Verifikation: `[lokal verifizierbar]`
 
-**Abhängigkeiten:** 8 (transitiv alle)
+**Abhängigkeiten:** 9 (transitiv alle)
 
 **Betroffene fachliche Bereiche:** WPF-App (Views, Themes, Ressourcen), Google-Stitch-Entwurf
 
@@ -300,10 +328,11 @@ Die im Zusammenhang der smarten Orchestrierung entstandenen Oberflächen der WPF
 | 5 | Korrekte Projektzuordnung, deterministische Worker-Ausführung, Ende des NotApplicable-Loops | 3 | Orchestrierung (Plugin-Auflösung, Ingestion, Sichtbarkeit) |
 | 6 | Generischer Prompt-Vertrag — verankerter Ergänzungsprompt, Orchestrierer-Skill-Brücke, Kennzeichnung | 3, 4, 5 | Prompt-System, Session-Layouts, Aktivierung, UI-Kennzeichnung |
 | 7 | Orchestrierer-Batching — gesammelte Zustellung anstehender Ereignisse | 6 | Orchestrierung (Batch-Zustellung) |
-| 8 | End-to-End-Nachweis im Sample-Calculator-Repository | 6, 7 (transitiv 1–5) | Gesamte Kette, Sample-Calculator-Repo, externe Systeme |
-| 9 | Modernisierter Redesign der Orchestrierungs-Oberflächen (Google Stitch) | 8 (transitiv alle) | WPF-App (Views, Themes, Ressourcen), Google-Stitch-Entwurf |
+| 8 | Erstellung des Event-Behandlungs-Skills im Nutzerinterview | 6, 7 | Skills (Benutzerverzeichnis), Ergänzungsprompt-Konfiguration, Nutzerinterview |
+| 9 | End-to-End-Nachweis im Sample-Calculator-Repository | 6, 7, 8 (transitiv 1–5) | Gesamte Kette, Sample-Calculator-Repo, externe Systeme |
+| 10 | Modernisierter Redesign der Orchestrierungs-Oberflächen (Google Stitch) | 9 (transitiv alle) | WPF-App (Views, Themes, Ressourcen), Google-Stitch-Entwurf |
 
-Abhängigkeitskette: **1 → 2 → 3 → {4, 5} → 6 → 7 → 8 → 9** (4 und 5 parallel zueinander, beide nach 3).
+Abhängigkeitskette: **1 → 2 → 3 → {4, 5} → 6 → 7 → 8 → 9 → 10** (4 und 5 parallel zueinander, beide nach 3).
 
 ---
 
@@ -321,7 +350,7 @@ Abhängigkeitskette: **1 → 2 → 3 → {4, 5} → 6 → 7 → 8 → 9** (4 und
 | **M6** (Devin-ACP-Kontingenz) | Protokoll-Erstbefund als bereits durch #585 in staging gefixt dokumentiert; verbleibendes Risiko als Kontingenz in Vorgehensentscheidung 8: Plugin-Wechsel wäre bewusste Konfigurationsentscheidung des Nutzers, kein Code-Fallback; Protokoll-Bypass-Beobachtung in externer Verifikation benannt, aber bewusst kein Kriterium (Regelwerk ist Nutzerhoheit). |
 | Nebenpunkt: Klassisch/Smart-Koexistenz | Neues AK5 in **Schritt 3**: Nachweis, dass klassischer Push und smarter Pull mit der gewählten Token-Lösung gleichzeitig funktionieren. |
 | Nebenpunkt: Webhook-Eingang 4xx-Verlust (Secret/Signatur) | Als konkretes Sichtbarkeitskriterium in **Schritt 2** AK5 aufgenommen (je Anbindung gezählte/angezeigte Signatur-Fehlschläge in der Server-Administration, Eingangspfad unverändert; bewusst kein eigener Schritt). |
-| Nebenpunkt: SignalR-Lograuschen | Bleibt Nicht-Ziel; als benanntes Nebenrisiko der Nachweisführung in **Schritt 8** dokumentiert (Kompensation durch gezielte Signalfilterung). |
+| Nebenpunkt: SignalR-Lograuschen | Bleibt Nicht-Ziel; als benanntes Nebenrisiko der Nachweisführung in **Schritt 9** dokumentiert (Kompensation durch gezielte Signalfilterung). |
 | Nebenpunkt: Schritt-Batching klein/zusammenlegen? | Ursachenanalyse als bereits weitgehend durch die Bestandsaufnahme beantwortet vermerkt (verfügbarkeitsgetriebene Batchbildung, Batch der Größe 1); Schritt entsprechend verschlankt (3 statt 4 Kriterien). Zusammenlegung erwogen und verworfen — Begründung in Vorgehensentscheidung 9 (eigenständig testbare Zustell-Verhaltensänderung, inhaltlich unabhängig vom Prompt-Vertrag, sauber rückführbar). |
 
 ---
@@ -337,7 +366,7 @@ Abhängigkeitskette: **1 → 2 → 3 → {4, 5} → 6 → 7 → 8 → 9** (4 und
 3. **Aufbereitung klassisch vs. smart:** Im smarten Pfad orchestrierte Aufgabe nach dem Regelwerk des Nutzers; keine fest verdrahtete Aufbereitungslogik; klassischer Pfad unverändert.
 4. **Skill-Mechanismus:** Nutzer erstellt den Skill selbst im Benutzerverzeichnis; kein appseitiges Skill-Authoring; die Anwendung sichert Ergänzungsprompt-Wirksamkeit und Orchestrierer-Skill-Entdeckbarkeit. Umsetzung in Schritt 6.
 5. **Projektzuordnung „richtig":** Kriterium bleibt die bestehende Repository-Identität; ergänzt anwenderseitige Sichtbarkeit. Umsetzung in Schritt 5.
-6. **Beispielaufgabe/„Pre-Release":** Repository „Sample-Calculator"; staging-Branch und minimaler Pre-Release-Workflow einzurichten; Test-Issues erlaubt. Umsetzung in Schritt 8.
+6. **Beispielaufgabe/„Pre-Release":** Repository „Sample-Calculator"; staging-Branch und minimaler Pre-Release-Workflow einzurichten; Test-Issues erlaubt. Umsetzung in Schritt 9.
 7. **„Zuverlässig":** Keine quantitativen Latenzgarantien; kein lautloser Verlust + jede dauerhafte Unterbrechung heilt automatisch oder meldet konkret und handlungsleitend.
 8. **FA-7 per-Projekt-Schalter:** Projekte einzeln aktivier-/deaktivierbar; deaktivierte werden nicht verarbeitet. Umsetzung in Schritt 1. **Ergänzende Projektleiter-Festlegung auf Planebene (2026-12-21, nutzerentscheidungskonform):** Bestands- und Neuprojekte starten mit deaktiviertem Schalter; die Aktivierung ist bewusster Opt-in des Anwenders je Projekt — sicherer Default, von dem die K1-Schutzarchitektur abhängt und der der Nutzerintention („so dass bei den Tests nur dieses Repo verarbeitet wird") entspricht.
 
@@ -347,4 +376,5 @@ Abhängigkeitskette: **1 → 2 → 3 → {4, 5} → 6 → 7 → 8 → 9** (4 und
 10. **Backfill-Horizont:** Nur Ereignisse ab Bereitstellung — konkret nach Smart-Token-Registrierung bzw. Bereitstellung des neuen Serverstands; historische Ereignisse werden nicht orchestriert; die verwaisten Erprobungsereignisse bleiben unverarbeitet (Erprobung manuell abgeschlossen). Verbindlicher Cutoff in Schritt 2 inkl. Reconciliation-Härtung (Start-Watermark statt `RepositoryLinkedUtc`).
 11. **Skill-Reichweite:** Nur Orchestrierer — keine Worker-Skill-Brücke (Worker erhalten ihre Anweisungen als konkrete `send_prompt`-Aufträge und sehen nie ein Ereignis). Schritt 6 entsprechend verschlankt.
 12. **Bestätigter Ist-Zustand:** Die smarte Orchestrierung ist in der Testinstallation aktuell deaktiviert (`scm.processing.mode = 0`) — als Ausgangslage im Plan vermerkt.
-13. **FA-8 UI-Redesign (neue Nutzeranforderung 2026-12-20):** „schau mal, dass du die entwickelten uis von stitch nochmal modern gestalten lässt und mit einfacher ux. entscheide selbst, wann dieses design entsprechend umzusetzen ist" — präzisiert: „ich dachte eher daran, dass dies ein neuer projektschritt ist". Randbedingung: Der Entwurf darf nur Features/Daten enthalten, die existieren oder im Plan vorgesehen sind — keine erfundenen Extras. Umsetzung in Schritt 9. **Projektleiter-Festlegung zur Positionierung (2026-12-21, bereits entschieden):** Schritt 9 steht nach dem End-to-End-Nachweis (Schritt 8) — Begründung in den Vorgehensentscheidungen (Reihenfolge-Logik): alle UI-relevanten Elemente erst nach den funktionalen Schritten final vorhanden; die Nachweisführung inkl. FlaUI-E2E-Tests läuft nicht auf einem sich bewegenden UI-Ziel; UI/UX zweitrangig gegenüber Funktionszuverlässigkeit. Zusätzlich festgelegt: Die Nutzerabnahme des Stitch-Entwurfs ist ein expliziter Gate-Punkt vor der Umsetzung.
+13. **FA-8 UI-Redesign (neue Nutzeranforderung 2026-12-20):** „schau mal, dass du die entwickelten uis von stitch nochmal modern gestalten lässt und mit einfacher ux. entscheide selbst, wann dieses design entsprechend umzusetzen ist" — präzisiert: „ich dachte eher daran, dass dies ein neuer projektschritt ist". Randbedingung: Der Entwurf darf nur Features/Daten enthalten, die existieren oder im Plan vorgesehen sind — keine erfundenen Extras. Umsetzung in Schritt 10. **Projektleiter-Festlegung zur Positionierung (2026-12-21, bereits entschieden):** Schritt 10 steht nach dem End-to-End-Nachweis (Schritt 9) — Begründung in den Vorgehensentscheidungen (Reihenfolge-Logik): alle UI-relevanten Elemente erst nach den funktionalen Schritten final vorhanden; die Nachweisführung inkl. FlaUI-E2E-Tests läuft nicht auf einem sich bewegenden UI-Ziel; UI/UX zweitrangig gegenüber Funktionszuverlässigkeit. Zusätzlich festgelegt: Die Nutzerabnahme des Stitch-Entwurfs ist ein expliziter Gate-Punkt vor der Umsetzung.
+14. **FA-9 Skill-Erstellung im Nutzerinterview (neue Nutzeranforderung 2026-12-20):** „und am ende brauchen wir noch die erstellung eines skills. in dem projektschritt wirst du mit mir ein interview führen müssen, um zu ermitteln, was der skill enthalten soll." — Die Inhaltsermittlung erfolgt zwingend im Interview mit dem Nutzer (nicht durch Agenten-Ableitung); der Skill ist Nutzerhoheit. Diese Entscheidung präzisiert Entscheidung 4: Die Skill-*Datei* wird im Projektschritt auf Basis des interviewten Nutzerinhalts erstellt und im Benutzerverzeichnis abgelegt — „kein appseitiges Skill-Authoring" bezieht sich weiterhin auf die Anwendung (kein Skill-Verwaltungsfeature im Produkt), nicht auf den einmaligen Erstellungsprozess im Projekt. Umsetzung in Schritt 8. **Projektleiter-Festlegung zur Positionierung:** vor dem End-to-End-Nachweis, weil der produktive Ablauf den Skill über den Ergänzungsprompt referenziert; erst nach den Schritten 5–7 ist die Mechanik final bekannt, die das Interview belastbar macht. Der Schritt ist ein Gate-Schritt mit zwingender Nutzerbeteiligung (Interview + Abnahme) — nicht autonom abschließbar.
