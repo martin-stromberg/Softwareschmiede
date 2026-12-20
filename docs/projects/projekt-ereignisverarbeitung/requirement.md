@@ -31,7 +31,11 @@ Die folgenden sechs Anforderungen entsprechen eins zu eins den sechs nummerierte
 
 ### FA-4: Generische Anweisung mit Skill-Verweis
 
-**Vorgabe:** Die Anweisung (an den Worker/die Orchestrierung) muss generisch sein. Die Ergänzungen des Nutzers verweisen auf einen neuen Skill, der den Umgang mit den Events erklärt. Die vom Nutzer genannten Event-Behandlungsweisen sind:
+**Vorgabe:** Die Anweisung (an den Worker/die Orchestrierung) muss generisch sein. Die Ergänzungen des Nutzers verweisen auf einen neuen Skill, der den Umgang mit den Events erklärt.
+
+**Klarstellung (2026-12-20, Nutzer, wörtlich):** „Das war nur eine Erklärung, wie ich die Anwendung nutzen möchte. Ich erstelle einen Skill in meinem Benutzerverzeichnis. In den Einstellungen gebe ich dann wie bereits umgesetzt einen Ergänzungsprompt an, in welchem ich auf den Skill verweise." — Der Skill ist eine **vom Nutzer selbst erstellte Datei in seinem Benutzerverzeichnis**; die Anwendung soll **kein** eigenes Skill-Authoring/-Management bauen. Die Anwendung muss stattdessen sicherstellen, dass (a) der konfigurierte Ergänzungsprompt (mit dem Skill-Verweis) im smarten Orchestrierungspfad tatsächlich wirksam wird und (b) die Agenten-Sessions den Skill im Benutzerverzeichnis entdecken bzw. nutzen können.
+
+Die vom Nutzer genannten Event-Behandlungsweisen sind:
 
 - Issue-Neuanlage => Aufbereitung
 - Issue-Zuweisung => Aufgabe umsetzen mit PR
@@ -41,9 +45,17 @@ Die folgenden sechs Anforderungen entsprechen eins zu eins den sechs nummerierte
 
 **Vorgabe:** Alle vorliegenden Ereignismeldungen müssen zusammengefasst gemeldet werden (statt einzeln/verstreut).
 
+**Klarstellung (2026-12-20, Nutzer):** „Zusammengefasst gemeldet" bezieht sich ausschließlich auf das **Orchestrierer-Batching** — alle anstehenden Ereignisse erreichen den Orchestrierer gesammelt in einer Meldung statt einzeln. Eine zusätzliche Anwendersicht in der UI ist **nicht** gefordert.
+
 ### FA-6: End-to-End-Nachweis an einer Beispielaufgabe
 
 **Vorgabe:** Eine Beispielaufgabe muss auf diese Weise automatisiert umgesetzt worden sein und in einem Pull Request mit Pre-Release geendet haben.
+
+**Klarstellung (2026-12-20, Nutzer):** Die Beispielaufgabe wird im neu erstellten Repository **„Sample-Calculator"** (Taschenrechner) umgesetzt. Ein staging-Branch fehlt dort noch und ist einzurichten; Test-Issues dürfen nach Belieben erstellt werden.
+
+### FA-7: Per-Projekt-Schalter für die smarte Orchestrierung
+
+**Vorgabe (2026-12-20, Nutzer):** „Sinnvollerweise bekommen die Projekte/Repositories einen Schalter zum Aktivieren/Deaktivieren der smarten Orchestrierung, so dass bei den Tests nur dieses Repo verarbeitet wird." — Die smarte Orchestrierung muss pro Projekt/Repository einzeln aktivier- und deaktivierbar sein; deaktivierte Projekte werden nicht verarbeitet.
 
 ## 3. Verbindliche Designfestlegungen
 
@@ -80,7 +92,9 @@ Daraus ergeben sich folgende verbindliche Festlegungen:
 
 **Vorgabe:** Das Verhalten im Umgang mit Ereignissen ist nicht fest verdrahtet, sondern wird über den vom Anwender eingerichteten Prompt (und den in FA-4 genannten Skill) gesteuert (siehe Abschnitt 3, DF-3/DF-4). Die Anweisung selbst ist generisch (FA-4).
 
-**Vorgabe (aus Kontext):** Es existieren konfigurierbare SCM-Prompt-Anhänge (`scm.prompt.append.general/issue/issuecomment/pr/prcomment`). Ob und wie diese im Zielbild wirken, ist vom Nutzer nicht weiter konkretisiert worden.
+**Vorgabe (aus Kontext):** Es existieren konfigurierbare SCM-Prompt-Anhänge (`scm.prompt.append.general/issue/issuecomment/pr/prcomment`).
+
+**Klarstellung (2026-12-20, Nutzer):** Für die Prompt-Anhänge gilt „**nur kennzeichnen**": keine Migration der Inhalte, aber eine ehrliche Kennzeichnung in der UI, dass sie ausschließlich im klassischen Modus wirken — nie wieder stiller Wirkungsverlust im smarten Modus.
 
 **Annahme:** Darüber hinaus wurden keine Konfigurierbarkeitsanforderungen genannt; konkrete Konfigurationsmechanismen (Ablageort, Format, Mehrfachprofile etc.) sind nicht spezifiziert.
 
@@ -105,13 +119,15 @@ Aus den sechs Zielen abgeleitet (**Vorgabe** in der Zuordnung, Formulierung als 
 
 ## 9. Offene Fragen
 
-1. **Umgang mit den offenen Befund-Issues #586 und #587:** Werden diese als Teil dieses Projekts bearbeitet oder parallel als eigenständige Issues? (Der Nutzer hat die sechs Ziele formuliert, ohne die bestehenden Issues explizit zuzuordnen.)
-2. **Prompt-Anhänge (`scm.prompt.append.*`):** Befund 3 zeigt, dass diese Anhänge im Orchestrierungspfad wirkungslos sind. Issue #588 wurde auf Nutzerwunsch geschlossen. Unklar ist, ob die Anhänge im Zielbild weiterhin eine Rolle spielen sollen oder ob das Konzept zugunsten des anwendereigenen Prompts/Skills entfällt.
-3. **„Zusammengefasst gemeldet" (FA-5):** An wen bzw. wohin erfolgt die zusammengefasste Meldung — an den Orchestrierer, den Worker, den Anwender in der UI? Welche Granularität (zeitlich, pro Projekt, pro Event-Art) ist gemeint?
-4. **„Zuverlässig" (FA-1/FA-2):** Der Nutzer nennt keine quantitativen Kriterien (z. B. Verlustfreiheit, Zustellgarantien, Wiederholungsverhalten). Unklar ist, welches Fehlerverhalten konkret als „zuverlässig" gilt — insbesondere ob eine verwertbare Fehlermeldung bei Nichtzustellung (vgl. Befund 1) Teil der Anforderung ist.
-5. **Projektzuordnung (FA-3):** Nach welchem Kriterium erfolgt die „richtige" Zuordnung zum Projekt — Repository, bestehende Projektdefinition in der Anwendung, anderes?
-6. **Beispielaufgabe (FA-6):** Wer bestimmt die Beispielaufgabe, und in welchem Repository soll sie umgesetzt werden? Was genau ist mit „Pre-Release" gemeint (GitHub Pre-Release, interner Pre-Release-Workflow des Projekts)?
-7. **Skill-Mechanismus (FA-4):** Was ist unter einem „Skill" in diesem Kontext technisch gemeint (Datei, Verzeichnis, bestehende Skill-Infrastruktur), und wie erfolgt der Verweis aus den Ergänzungen des Nutzers?
+**Stand 2026-12-20: geklärt.** Die ursprünglich offenen Fragen wurden in der Klärungsrunde mit dem Nutzer beantwortet:
+
+1. **#586/#587:** werden als Anforderungsinput der entsprechenden Entwicklungsschritte im Projekt behandelt (keine Parallelspuren) — Projektleiter-Ableitung aus den sechs Zielen; die Defekte stehen den Zielen unmittelbar im Weg.
+2. **Prompt-Anhänge:** „nur kennzeichnen" (siehe Abschnitt 6) — keine Migration, ehrliche UI-Kennzeichnung „nur klassischer Modus".
+3. **„Zusammengefasst gemeldet":** nur Orchestrierer-Batching (siehe FA-5).
+4. **„Zuverlässig":** keine quantitativen Latenzgarantien; operationalisiert als kein lautloser Ereignisverlust + jede dauerhafte Unterbrechung heilt automatisch oder meldet konkret und handlungsleitend an den Anwender (vom Nutzer nicht widersprochen bei der Klärung).
+5. **Projektzuordnung:** Kriterium bleibt die bestehende Repository-Identität; ergänzt wird die Sichtbarkeit nicht zuordenbarer Ereignisse (vom Nutzer nicht widersprochen bei der Klärung).
+6. **Beispielaufgabe:** Repository „Sample-Calculator" (siehe FA-6); „Pre-Release" = der PR wird nach Merge in den staging-Branch Bestandteil eines staging-basierten Pre-Releases (Staging-Workflow).
+7. **Skill:** vom Nutzer selbst im Benutzerverzeichnis erstellt (siehe FA-4-Klarstellung); die Anwendung muss Ergänzungsprompt-Wirksamkeit und Skill-Entdeckbarkeit in den Agenten-Sessions sicherstellen.
 
 ## 10. Kontext und Befundlage
 
