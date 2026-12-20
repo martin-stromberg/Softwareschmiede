@@ -15,7 +15,7 @@ Hinweis zur Lesart: Aussagen, die sich unmittelbar auf Nutzeräußerungen stütz
 
 ## 2. Fachliche Anforderungen
 
-Die folgenden sechs Anforderungen entsprechen eins zu eins den sechs nummerierten Zielen des Nutzers.
+Die Anforderungen FA-1 bis FA-6 entsprechen eins zu eins den sechs nummerierten Zielen des Nutzers; FA-7 und FA-8 sind spätere Nutzerergänzungen.
 
 ### FA-1: Zuverlässiger Eingang und Zwischenspeicherung im Status-Server
 
@@ -56,6 +56,12 @@ Die vom Nutzer genannten Event-Behandlungsweisen sind:
 ### FA-7: Per-Projekt-Schalter für die smarte Orchestrierung
 
 **Vorgabe (2026-12-20, Nutzer):** „Sinnvollerweise bekommen die Projekte/Repositories einen Schalter zum Aktivieren/Deaktivieren der smarten Orchestrierung, so dass bei den Tests nur dieses Repo verarbeitet wird." — Die smarte Orchestrierung muss pro Projekt/Repository einzeln aktivier- und deaktivierbar sein; deaktivierte Projekte werden nicht verarbeitet.
+
+### FA-8: Modernisierter UI/UX-Redesign der Orchestrierungs-Oberflächen (Stitch)
+
+**Vorgabe (2026-12-20, Nutzer):** „schau mal, dass du die entwickelten uis von stitch nochmal modern gestalten lässt und mit einfacher ux. entscheide selbst, wann dieses design entsprechend umzusetzen ist" — präzisiert: „ich dachte eher daran, dass dies ein neuer projektschritt ist". Die im Zusammenhang der smarten Orchestrierung entstandenen Oberflächen der WPF-Anwendung sollen mit Google Stitch als modernes Redesign mit einfacher UX entworfen und anschließend umgesetzt werden. Die Position in der Schrittfolge bestimmt der Projektleiter.
+
+**Randbedingung:** Der Entwurf darf nur Features/Daten enthalten, die existieren oder im Plan vorgesehen sind — keine erfundenen Extras.
 
 ## 3. Verbindliche Designfestlegungen
 
@@ -100,7 +106,7 @@ Daraus ergeben sich folgende verbindliche Festlegungen:
 
 ## 7. Akzeptanzkriterien
 
-Aus den sechs Zielen abgeleitet (**Vorgabe** in der Zuordnung, Formulierung als Kriterium ist **Annahme** in der jeweils konkreten Messbarkeit):
+Aus den Zielen abgeleitet (**Vorgabe** in der Zuordnung, Formulierung als Kriterium ist **Annahme** in der jeweils konkreten Messbarkeit):
 
 1. **AK-1 (aus FA-1):** Ereignismeldungen kommen nachweislich im Status-Server an und werden dort zwischengespeichert — ohne stillen Verlust.
 2. **AK-2 (aus FA-2):** Die WPF-Anwendung ruft die im Status-Server vorliegenden Ereignismeldungen zuverlässig ab.
@@ -108,10 +114,11 @@ Aus den sechs Zielen abgeleitet (**Vorgabe** in der Zuordnung, Formulierung als 
 4. **AK-4 (aus FA-4 + Abschnitt 3):** Die Anweisung ist generisch; der Umgang mit den drei Event-Arten (Neuanlage, Zuweisung, Beendigung) ist über den neuen Skill bzw. den anwendereigenen Prompt erklärt und wird in der Praxis befolgt; Systemprompts enthalten keine Ereignis-Behandlungsanweisungen.
 5. **AK-5 (aus FA-5):** Liegen mehrere Ereignismeldungen vor, werden sie zusammengefasst gemeldet.
 6. **AK-6 (aus FA-6, End-to-End-Nachweis):** Eine Beispielaufgabe wird vollständig automatisiert über die Kette Webhook → Status-Server → Abruf → Orchestrierung → Worker umgesetzt; der Nachweis gilt als erbracht, wenn die Aufgabe in einem Pull Request mit Pre-Release endet.
+7. **AK-7 (aus FA-8):** Die Orchestrierungs-Oberflächen der WPF-Anwendung sind nach einem mit Google Stitch entworfenen, vom Nutzer abgenommenen modernen Redesign mit einfacher UX umgesetzt.
 
 ## 8. Explizite Nicht-Ziele
 
-**Vorgabe (aus Nutzeräußerung):** UI/UX-Mängel („neue Funktionalitäten […] einfach nur eingefügt […] ohne dass die UX in Ordnung ist") sind **vorerst zweitrangig** — sie sind kein Bestandteil dieses Projekts.
+**Vorgabe (aus Nutzeräußerung):** UI/UX-Mängel („neue Funktionalitäten […] einfach nur eingefügt […] ohne dass die UX in Ordnung ist") sind **vorerst zweitrangig** — sie bestimmen nicht die funktionale Schrittfolge. **Präzisierung (2026-12-20):** Mit FA-8 wird der moderne Redesign der Orchestrierungs-Oberflächen dennoch als eigener, spät positionierter Projektsschritt Bestandteil des Projekts; nicht eingeschlossen bleibt ein genereller UI/UX-Umbau der übrigen Anwendung.
 
 **Vorgabe:** Das Projekt ist kein Vorprojekt der Neubeginn-Vision (Issue #583) und hängt nicht von ihr ab; es wird unabhängig davon vollwertig gebaut.
 

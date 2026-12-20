@@ -120,3 +120,43 @@ Keine. Die Verschärfung von AK6/AK7 (zwingender, authentifizierter Trigger) erh
 **Status:** Projektplan vollständig
 
 (mit zwei dokumentierten redaktionellen Verweisfehlern in der Behandlungstabelle — K1-Zeile: AK9 statt AK10; M1-Zeile: AK9 unzutreffend, AK8/AK10 fehlen —, die den Status nicht berühren, aber zeitnah korrigiert werden sollten)
+
+---
+
+## Delta-Verifikation Schritt 9 / FA-8 (2026-12-21)
+
+Geprüft: der neue Schritt 9 (Modernisierter Redesign der Orchestrierungs-Oberflächen via Google Stitch) gegen FA-8 der aktualisierten Anforderung sowie die Konsistenz des Gesamplans nach der Ergänzung.
+
+### 1. FA-8-Abdeckung durch Schritt 9
+
+**Vollständig.** Alle Elemente von FA-8 sind abgedeckt:
+
+- „UIs von Stitch nochmal modern gestalten lassen und mit einfacher UX": Phase 1 (Entwurf mit Google Stitch/MCP, designsystem-konsistent, deutsche Texte, Dark-/Light-Prüfung) + Phase 2 (Umsetzung in WPF/XAML auf vorhandene Projekt-Token) — Ziel „konsistente, verständliche Anordnung" in der Beschreibung und AK3 verankert.
+- „als neuer Projektschritt": Schritt 9 ist ein eigenständiger Schritt am Ende der Kette — exakt wie vom Nutzer präzisiert.
+- „entscheide selbst, wann umzusetzen": Die Positionierung ist als dokumentierte Projektleiter-Festlegung mit dreifach begründeter Sequenzierungslogik umgesetzt (Vorgehensentscheidung 9, neuer Bullet Z. 71; Offene Punkte Nr. 13) — alle UI-relevanten Elemente erst nach den funktionalen Schritten final, FlaUI-E2E-Nachweis in Schritt 8 läuft nicht auf beweglichem UI-Ziel, UI/UX zweitrangig gegenüber Funktionszuverlässigkeit. Nachvollziehbar und konsistent.
+- Randbedingung „keine erfundenen Extras": verbindlich in der Beschreibung (Z. 271) und als testbares AK1 („nachweislich nur existierende oder im Plan vorgesehene Features/Daten") verankert.
+- Nutzerkritik-Motivation („einfach nur eingefügt, UX nicht in Ordnung") ist als Ausgangspunkt benannt; der generelle UI/UX-Umbau der übrigen Anwendung bleibt explizit Nicht-Ziel — konform mit der präzisierten Nicht-Ziel-Fassung in requirement.md Abschnitt 8.
+
+### 2. Lifecycle-Tauglichkeit von Schritt 9
+
+**Gegeben.** Die Beschreibung ist eigenständig verständlich: zwei Phasen mit explizitem Gate, benannte Ziel-Oberflächen als Recherche-Grundlage, verbindliche Randbedingungen, Projektregeln (resx de/en, Themes, Guard-Tests, FlaUI) ausdrücklich in Geltung. Alle sechs Akzeptanzkriterien tragen Verifikationsangaben. Die Nutzerabnahme des Entwurfs ist als externe Verifikation registriert (AK1/AK2) und als harter Gate-Punkt vor Phase 2 formuliert; ergänzend ist die externe Sichtprüfung der umgesetzten Oberflächen in AK3 benannt — ein rein lokaler UX-Nachweis wird nicht behauptet, die nicht lokal nachweisbare Kernqualität (subjektive UX-Einfachheit) ist korrekt der externen Nutzerabnahme zugewiesen. Abhängigkeit „8 (transitiv alle)" verweist nur rückwärts, zyklenfrei.
+
+### 3. Konsistenz von Kette und Tabelle
+
+**Gegeben, keine Referenzfehler gefunden:**
+
+- Übersichtstabelle um Zeile 9 ergänzt, Abhängigkeitskette auf **1 → 2 → 3 → {4,5} → 6 → 7 → 8 → 9** aktualisiert (Z. 304/306) — konsistent mit der Schritt-9-Abhängigkeitsangabe.
+- Schritt-8-Bullet in der Reihenfolge-Logik präzisiert („zwingend letzter *funktionaler* Schritt", Z. 70) — kein Widerspruch zur neuen Endposition von Schritt 9.
+- Nicht-Ziel-Formulierung im Plan (Z. 20) korrekt präzisiert: Redesign der Orchestrierungs-Oberflächen als Ausnahme benannt, genereller Umbau bleibt ausgenommen — deckungsgleich mit der requirement.md-Präzisierung.
+- Offene Punkte um Nr. 13 mit Nutzerwortlaut, Randbedingung und Projektleiter-Festlegung inkl. Begründung erweitert — dokumentiert und dem Umsetzungsschritt zugeordnet.
+- **Nebenbefund:** Die zwei in der vorigen Delta-Verifikation beanstandeten Verweisfehler sind inzwischen korrigiert — die K1-Zeile verweist jetzt korrekt auf „Schritt 2 AK10", die M1-Zeile korrekt auf „AK6/AK7/AK8/AK10". Die Behandlungstabelle ist damit referenzfehlerfrei.
+
+### 4. Hinweise (redaktionell, nicht statusrelevant)
+
+1. Die Eingaben-Zeile des Plankopfs (Z. 4) nennt weiterhin „FA-1 bis FA-7" — seit der FA-8-Ergänzung müsste sie „FA-1 bis FA-8" lauten. Rein redaktionell, ohne Substanzwirkung.
+2. requirement.md selbst trägt zwei Folge-Inkonsistenzen der FA-8-Ergänzung: Abschnitt 7 wurde nicht um ein AK-7 (aus FA-8) erweitert und die Einleitung spricht weiter von „sechs Zielen". Das ist eine anforderungsseitige Redaktionsfrage — für den Plan nicht lückenhaft, da Schritt 9 seine Akzeptanzkriterien vollständig eigenständig trägt und die FA-8-Abdeckung nicht von der AK-Nummerierung der Anforderung abhängt.
+3. Die Bereichsliste „Betroffene Bereiche/WPF-Anwendung" in der Übersicht nennt den Redesign-Schritt nicht in der Aufzählung; der Verweis erfolgt über die Nicht-Ziel-Präzisierung und die Schritt-Tabelle. Kosmetisch.
+
+### Ergebnis der Delta-Verifikation
+
+**Status:** Projektplan vollständig

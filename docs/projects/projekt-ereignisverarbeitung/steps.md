@@ -12,3 +12,4 @@ Branch: `projekt-ereignisverarbeitung`
 | 6 | Generischer Prompt-Vertrag — verankerter Ergänzungsprompt, Orchestrierer-Skill-Brücke, Kennzeichnung | 3, 4, 5 | `projekt-ereignisverarbeitung-schritt-6-prompt-vertrag` | Offen | ungeprüft |
 | 7 | Orchestrierer-Batching — gesammelte Zustellung anstehender Ereignisse | 6 | `projekt-ereignisverarbeitung-schritt-7-batching` | Offen | ungeprüft |
 | 8 | End-to-End-Nachweis im Sample-Calculator-Repository | 6, 7 | `projekt-ereignisverarbeitung-schritt-8-end-to-end` | Offen | ungeprüft |
+| 9 | Modernisierter Redesign der Orchestrierungs-Oberflächen (Google Stitch) | 8 | `projekt-ereignisverarbeitung-schritt-9-ui-redesign` | Offen | ungeprüft |

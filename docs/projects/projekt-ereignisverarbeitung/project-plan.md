@@ -1,7 +1,7 @@
 # Projektplan: Zuverlässige Ereignisverarbeitung und smarte Orchestrierung
 
 Stand: 2026-12-21, Branch `projekt-ereignisverarbeitung` (überarbeitet nach dem unabhängigen Kreuzverhör `plan-review.md` und den Nutzerentscheidungen vom 2026-12-20/21)
-Eingaben: `requirement.md` in der verbindlichen Fassung (FA-1 bis FA-7, DF-1 bis DF-4), `inventory.md` mit Detaildateien, Kontext-Issues #583/#584/#586/#587/#588, `plan-review.md` (codeverifizierte Befunde K1/K2, M1–M6)
+Eingaben: `requirement.md` in der verbindlichen Fassung (FA-1 bis FA-8, DF-1 bis DF-4), `inventory.md` mit Detaildateien, Kontext-Issues #583/#584/#586/#587/#588, `plan-review.md` (codeverifizierte Befunde K1/K2, M1–M6)
 
 ---
 
@@ -17,7 +17,7 @@ Eingaben: `requirement.md` in der verbindlichen Fassung (FA-1 bis FA-7, DF-1 bis
 - **Status-Server** (`server/Softwareschmiede.StatusServer`): Webhook-Eingang, Fanout-Nachrüstung mit Backfill-Horizont, Token-/Consumer-Art-Verwaltung (FA-1), Update-/Deployment-Trigger-Infrastruktur, Sichtbarkeit dauerhafter Fehlerzustände.
 - **Extern:** produktiver Status-Server (`mstromberg.ddns.net`), GitHub/Sample-Calculator-Repository, produktive Testinstallation des Nutzers (FA-6).
 
-**Nicht-Ziele:** UI/UX-Überarbeitung der neuen Funktionalitäten (vorerst zweitrangig — die geforderte ehrliche *Kennzeichnung* der Prompt-Anhänge ist davon unberührt, da ausdrücklich angefordert), inhaltliche Vorarbeit für die Neubeginn-Vision #583, **kein appseitiges Skill-Authoring/-Management** (der Skill wird vom Nutzer selbst erstellt), **keine Worker-Skill-Brücke** (der Skill wirkt ausschließlich für den Orchestrierer — Nutzerentscheidung 2026-12-20/21), keine automatische Plugin-Fallback-Funktion für den Fall instabiler Devin-ACP-Nutzung (bewusste Konfigurationsentscheidung des Nutzers, siehe Vorgehensentscheidung 8). Die SignalR-Reconnect-Flut der Remote-Übersicht bleibt ausgespart, wird aber als Nebenrisiko der Nachweisführung benannt (siehe Schritt 8). Die Befund-Issues #586/#587 werden nur insoweit bearbeitet, als sie den Anforderungen im Weg stehen — das trifft auf ihre Kernmängel vollständig zu.
+**Nicht-Ziele:** Genereller UI/UX-Umbau der übrigen Anwendung (UI/UX ist vorerst zweitrangig — Ausnahme: der ausdrücklich angeforderte Redesign der Orchestrierungs-Oberflächen als eigener spät positionierter Schritt 9 nach FA-8, sowie die geforderte ehrliche *Kennzeichnung* der Prompt-Anhänge), inhaltliche Vorarbeit für die Neubeginn-Vision #583, **kein appseitiges Skill-Authoring/-Management** (der Skill wird vom Nutzer selbst erstellt), **keine Worker-Skill-Brücke** (der Skill wirkt ausschließlich für den Orchestrierer — Nutzerentscheidung 2026-12-20/21), keine automatische Plugin-Fallback-Funktion für den Fall instabiler Devin-ACP-Nutzung (bewusste Konfigurationsentscheidung des Nutzers, siehe Vorgehensentscheidung 8). Die SignalR-Reconnect-Flut der Remote-Übersicht bleibt ausgespart, wird aber als Nebenrisiko der Nachweisführung benannt (siehe Schritt 8). Die Befund-Issues #586/#587 werden nur insoweit bearbeitet, als sie den Anforderungen im Weg stehen — das trifft auf ihre Kernmängel vollständig zu.
 
 **Ausgangslage der Testinstallation (2026-12-20/21, vom Nutzer bestätigt):** Die smarte Orchestrierung ist in der Testinstallation aktuell **deaktiviert** (`scm.processing.mode = 0`). Das entschärft die akute Gefährdung, ändert aber nichts an der Schrittfolge: Schritt 3 verlangt die Aktivierung, und alle serverseitigen Änderungen ab Schritt 2 erzeugen nachrüstete Smart-Aufträge, die bei Aktivierung verarbeitungswirksam würden — der Schalter (Schritt 1) muss daher vorher existieren.
 
@@ -67,7 +67,8 @@ Der Protokoll-Erstbefund („Devin bekam den Start wegen eines falschen Protokol
 - **Schritt 4 (Host-Kontinuität inkl. Turn-Überwachung) und Schritt 5 (Zuordnung/Plugins/NotApplicable) nach Schritt 3:** Beides betrifft die Verarbeitung nach dem Abruf und baut auf der ehrlich gemeldeten Abrufkette auf. Sie hängen beide nur von Schritt 3 ab und sind untereinander unabhängig (parallel durchführbar); die Nummerierung spiegelt keine zwingende Reihenfolge, wohl aber die sachliche Dringlichkeit: Ein toter oder turn-blockierter Host macht jede Korrektheit der Ausführung wirkungslos, deshalb ist Schritt 4 als erster der beiden gelistet.
 - **Schritt 6 (Prompt/Skill) erst nach der Pipeline-Stabilisierung:** Der Vertrag kann praktisch nur validiert werden, wenn Ereignisse zuverlässig ankommen und kontrolliert verarbeitet werden.
 - **Schritt 7 (Batching) bewusst klein gehalten und nicht zusammengelegt:** Die Ursachenanalyse ist weitgehend schon durch die Bestandsaufnahme beantwortet (verfügbarkeitsgetriebene Batchbildung — im Normalbetrieb Batch der Größe 1, weil der minütliche Pull einzeln ingestiert und sofort zustellt, siehe inventory `client-pull-orchestrierung.md`). Eine Zusammenlegung mit Schritt 6 wurde erwogen und verworfen: Das Batching ist eine eigenständig testbare Zustell-Verhaltensänderung mit eigenem Regressionsschutz (Dedupe/Sequenz/Boundary), die inhaltlich nichts mit dem Prompt-Vertrag zu tun hat — als kleiner separater Schritt bleibt er sauber lifecycle-fähig und unabhängig rückführbar. Er folgt auf Schritt 6, weil die Batch-Prompts das verankerte Regelwerk tragen müssen und die praktische Wirkung erst mit dem finalen Vertrag beurteilbar ist.
-- **Schritt 8 (End-to-End-Nachweis inkl. Sample-Calculator-Vorbereitung) zwingend letzter Schritt.**
+- **Schritt 8 (End-to-End-Nachweis inkl. Sample-Calculator-Vorbereitung) zwingend letzter *funktionaler* Schritt** — er schließt die funktionale Nachweisführung ab; nur noch der UI-Redesign-Schritt 9 folgt danach.
+- **Schritt 9 (Redesign der Orchestrierungs-Oberflächen, FA-8) nach Schritt 8 — Projektleiter-Festlegung zur Sequenzierung:** Erst nach Abschluss aller funktionalen Schritte existieren alle UI-relevanten Elemente in finaler Form (per-Projekt-Schalter aus Schritt 1, Fehlersichtbarkeit aus den Schritten 2/3, Zuordnungs-/NotApplicable-Sichtbarkeit aus Schritt 5, Prompt-Vertrag-Konfiguration aus Schritt 6), sodass das Redesign alle Elemente in einem Zug abbildet statt mehrfach nachzuziehen. Zudem läuft die End-to-End-Nachweisführung in Schritt 8 (inkl. der strukturell UI-abhängigen FlaUI-E2E-Tests) dann nicht auf einem sich bewegenden UI-Ziel. Und UI/UX ist laut Nutzer zweitrangig gegenüber der Funktionszuverlässigkeit — die funktionale Kette wird nicht durch den Redesign-Schritt verzögert. Die Abhängigkeit von Schritt 8 ist damit sowohl technisch (alle UI-Elemente final) als auch eine bewusste Sequenzierungsentscheidung.
 
 ### 10. Verifikationsstrategie
 
@@ -262,6 +263,32 @@ Der Gesamtnachweis des Projekts im vom Nutzer benannten Repository **„Sample-C
 
 ---
 
+### Schritt 9: Modernisierter Redesign der Orchestrierungs-Oberflächen (Google Stitch)
+
+**Fachliche Beschreibung:**
+Die im Zusammenhang der smarten Orchestrierung entstandenen Oberflächen der WPF-Anwendung erhalten ein modernes Redesign mit einfacher, klarer UX (FA-8, Nutzerwortlaut: „die entwickelten uis von stitch nochmal modern gestalten lassen und mit einfacher ux"). Ausgangspunkt ist die Nutzerkritik aus der Erprobung: Die neuen Funktionalitäten seien „einfach nur eingefügt worden, wo immer es gerade passte, ohne dass die UX in Ordnung ist". Ziel ist eine konsistente, verständliche Anordnung der Orchestrierungs-Funktionen — kein genereller UI/UX-Umbau der übrigen Anwendung (bleibt Nicht-Ziel). Der Schritt hat zwei Phasen mit einem expliziten Gate dazwischen:
+
+**Phase 1 — Entwurf mit Google Stitch (MCP):** Modernes Redesign der betroffenen Ist-Oberflächen (Recherche-Grundlage im Lifecycle: `src/Softwareschmiede.App/Views` — DashboardView, ScmEventQueueView, SettingsView in den SCM-/Orchestrierungs-/Prompt-Bereichen, ProjectDetailView inkl. des Schalters aus Schritt 1, TaskDetailView/ActiveTasksListControl, ggf. MainWindow-Navigation). Verbindliche Randbedingungen: Der Entwurf darf ausschließlich Features und Daten enthalten, die existieren oder in diesem Plan vorgesehen sind (per-Projekt-Schalter aus Schritt 1, Fehlersichtbarkeit aus den Schritten 2/3, Zuordnungs-/NotApplicable-Sichtbarkeit aus Schritt 5, Prompt-Vertrag-Konfiguration aus Schritt 6) — keine erfundenen Extras, da Stitch zu plausiblen Erfindungen neigt. Designsystem-Konsistenz über alle Screens (Stitch-`designSystem`-Parameter), deutsche UI-Texte, Prüfung der Dark-/Light-Theme-Variante (die App besitzt `Themes/DarkTheme.xaml` und `LightTheme.xaml`).
+
+**Gate — Nutzerabnahme des Entwurfs:** Vor jeder Umsetzung werden die Stitch-Entwürfe dem Nutzer vorgelegt und von ihm abgenommen. Ohne diese Abnahme beginnt Phase 2 nicht.
+
+**Phase 2 — Umsetzung in WPF:** Überführung des abgenommenen Entwurfs in die WPF-Oberflächen. Stitch-HTML ist dabei statische Referenz, kein Template — das Design wird auf WPF/XAML und die vorhandenen Projekt-Token (Themes, Styles, Farben) abgebildet. Die Projektregeln gelten vollumfänglich: UI-Texte in resx-Ressourcen für de/en, keine hartkodierten Strings, vorhandene Themes/Styles nutzen, bestehende Guard-Tests beachten, FlaUI-E2E-Tests werden angepasst und bleiben grün.
+
+**Akzeptanzkriterien:**
+
+1. Stitch-Entwürfe für die benannten Orchestrierungs-Oberflächen existieren, sind designsystem-konsistent, in deutscher Sprache und enthalten nachweislich nur existierende oder im Plan vorgesehene Features/Daten — keine erfundenen Extras. — Verifikation: `[lokal verifizierbar]` (Abgleich Entwurf gegen Plan/Anforderung), für die Abnahme `[externe Verifikation — Nutzerabnahme des Designs]`
+2. **Gate eingehalten:** Der Nutzer hat die Entwürfe vor Beginn der Umsetzung gesehen und abgenommen; Änderungsanmerkungen sind eingearbeitet. — Verifikation: `[externe Verifikation — Nutzerabnahme des Designs]`
+3. Die abgenommenen Entwürfe sind in den WPF-Oberflächen umgesetzt: konsistente, verständliche Anordnung der Orchestrierungs-Funktionen gemäß Entwurf; kein Feature-Umbau — die Funktionen bleiben fachlich dieselben. — Verifikation: `[lokal verifizierbar]`, ergänzend `[externe Verifikation — Sichtprüfung durch den Nutzer in seiner Installation]`
+4. Projektregeln eingehalten: UI-Texte in resx-Ressourcen (de/en), keine hartkodierten Strings, vorhandene Themes/Styles genutzt, Guard-Tests grün. — Verifikation: `[lokal verifizierbar]`
+5. Die FlaUI-E2E-Tests sind an die neue Oberflächenstruktur angepasst und laufen grün; der volle reguläre Testlauf bleibt grün. — Verifikation: `[lokal verifizierbar]`
+6. Dark- und Light-Theme-Darstellung der neu gestalteten Oberflächen ist geprüft (Umsetzung der Theme-Variante gemäß der in der Entwurfsphase getroffenen Entscheidung). — Verifikation: `[lokal verifizierbar]`
+
+**Abhängigkeiten:** 8 (transitiv alle)
+
+**Betroffene fachliche Bereiche:** WPF-App (Views, Themes, Ressourcen), Google-Stitch-Entwurf
+
+---
+
 ## Übersichtstabelle
 
 | # | Titel | Abhängigkeiten | Betroffene Bereiche |
@@ -274,8 +301,9 @@ Der Gesamtnachweis des Projekts im vom Nutzer benannten Repository **„Sample-C
 | 6 | Generischer Prompt-Vertrag — verankerter Ergänzungsprompt, Orchestrierer-Skill-Brücke, Kennzeichnung | 3, 4, 5 | Prompt-System, Session-Layouts, Aktivierung, UI-Kennzeichnung |
 | 7 | Orchestrierer-Batching — gesammelte Zustellung anstehender Ereignisse | 6 | Orchestrierung (Batch-Zustellung) |
 | 8 | End-to-End-Nachweis im Sample-Calculator-Repository | 6, 7 (transitiv 1–5) | Gesamte Kette, Sample-Calculator-Repo, externe Systeme |
+| 9 | Modernisierter Redesign der Orchestrierungs-Oberflächen (Google Stitch) | 8 (transitiv alle) | WPF-App (Views, Themes, Ressourcen), Google-Stitch-Entwurf |
 
-Abhängigkeitskette: **1 → 2 → 3 → {4, 5} → 6 → 7 → 8** (4 und 5 parallel zueinander, beide nach 3).
+Abhängigkeitskette: **1 → 2 → 3 → {4, 5} → 6 → 7 → 8 → 9** (4 und 5 parallel zueinander, beide nach 3).
 
 ---
 
@@ -319,3 +347,4 @@ Abhängigkeitskette: **1 → 2 → 3 → {4, 5} → 6 → 7 → 8** (4 und 5 par
 10. **Backfill-Horizont:** Nur Ereignisse ab Bereitstellung — konkret nach Smart-Token-Registrierung bzw. Bereitstellung des neuen Serverstands; historische Ereignisse werden nicht orchestriert; die verwaisten Erprobungsereignisse bleiben unverarbeitet (Erprobung manuell abgeschlossen). Verbindlicher Cutoff in Schritt 2 inkl. Reconciliation-Härtung (Start-Watermark statt `RepositoryLinkedUtc`).
 11. **Skill-Reichweite:** Nur Orchestrierer — keine Worker-Skill-Brücke (Worker erhalten ihre Anweisungen als konkrete `send_prompt`-Aufträge und sehen nie ein Ereignis). Schritt 6 entsprechend verschlankt.
 12. **Bestätigter Ist-Zustand:** Die smarte Orchestrierung ist in der Testinstallation aktuell deaktiviert (`scm.processing.mode = 0`) — als Ausgangslage im Plan vermerkt.
+13. **FA-8 UI-Redesign (neue Nutzeranforderung 2026-12-20):** „schau mal, dass du die entwickelten uis von stitch nochmal modern gestalten lässt und mit einfacher ux. entscheide selbst, wann dieses design entsprechend umzusetzen ist" — präzisiert: „ich dachte eher daran, dass dies ein neuer projektschritt ist". Randbedingung: Der Entwurf darf nur Features/Daten enthalten, die existieren oder im Plan vorgesehen sind — keine erfundenen Extras. Umsetzung in Schritt 9. **Projektleiter-Festlegung zur Positionierung (2026-12-21, bereits entschieden):** Schritt 9 steht nach dem End-to-End-Nachweis (Schritt 8) — Begründung in den Vorgehensentscheidungen (Reihenfolge-Logik): alle UI-relevanten Elemente erst nach den funktionalen Schritten final vorhanden; die Nachweisführung inkl. FlaUI-E2E-Tests läuft nicht auf einem sich bewegenden UI-Ziel; UI/UX zweitrangig gegenüber Funktionszuverlässigkeit. Zusätzlich festgelegt: Die Nutzerabnahme des Stitch-Entwurfs ist ein expliziter Gate-Punkt vor der Umsetzung.
