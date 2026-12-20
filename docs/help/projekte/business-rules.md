@@ -129,6 +129,24 @@
 
 **Umsetzung:** `ProjectDetailView.xaml.cs` im `Loaded` Event-Handler wird `ProjectNameTextBox.Focus()` aufgerufen
 
+## Projektbezogener Schalter der smarten Orchestrierung
+
+**Beschreibung:** Die smarte Orchestrierung ist je Projekt einzeln freizugeben. Der Schalter ist bewusster Opt-in und verhindert, dass allein der globale Smart-Modus sämtliche Projekte automatisch verarbeitet.
+
+**Bedingungen:**
+- `Project.SmartOrchestrationEnabled` ist ein persistiertes Pflichtfeld mit sicherem Default `false`.
+- Bestandsprojekte erhalten `false` durch die Migration `20261220190810_AddProjectSmartOrchestrationEnabled`; neu angelegte Projekte nutzen ebenfalls den CLR-/Datenbank-Default `false`.
+- Der Schalter ist in der Oberfläche nur im Orchestrierungsbereich sichtbar, der ausschließlich im globalen Verarbeitungsmodus `SmartOrchestration` existiert.
+
+**Verhalten:**
+- Bei `false` lehnt `SmartOrchestrationIngestionService.IngestAsync` ein neu eingehendes Ereignis nach eindeutiger Projektzuordnung und nach der retention-festen Idempotenzmarke, aber vor der Absender-Policy und durable Aufnahme ab: Es entstehen kein `ProjectOrchestrationEvent`, kein Stream-Watermark, keine Session-Benachrichtigung und kein Aufgabenstart.
+- Die Ablehnung wird als Audit-Eintrag `ingestion_project_disabled` mit `Outcome = "rejected"` und handlungsanweisendem Fehlercode sichtbar; das Ingestion-Ergebnis ist transportseitig `Completed` mit `ProjectDisabled = true` und vermeidet dadurch eine Endlos-Wiederholung.
+- Bei `true` bleibt die Aufnahme unverändert und durchläuft Absender-Policy, durable Speicherung und Host-Benachrichtigung.
+- Der Schalter wirkt ohne Neustart, weil die Ingestion ihn je Ereignis frisch aus der Datenbank liest. Bereits vorgehaltene Ereignisse werden nicht rückwirkend verworfen; ihre Zustellung bleibt der projektbezogenen Pause (`OrchestrationPaused`) vorbehalten.
+- Ein fehlender Projekt-Datensatz wird fail-safe wie `false` behandelt; `ProjectOrchestrationService.SetSmartOrchestrationEnabledAsync` wirft bei unbekannter Projekt-Id eine `InvalidOperationException`.
+
+**Umsetzung:** `ProjectOrchestrationService.SetSmartOrchestrationEnabledAsync` persistiert den Schalter; `ProjectOrchestrationInsightService` projiziert ihn für die Anzeige; `SmartOrchestrationIngestionService.IngestAsync` ist die einzige verarbeitende Filterstelle. Der gemeinsame Ablehnungspfad liegt in `SmartOrchestrationIngestionService.RejectDeterministicAsync`; `ScmSmartWorkOrderPullService` unterdrückt die Host-Benachrichtigung über `result.ProjectDisabled`.
+
 ## Repository-Eindeutigkeit
 
 **Beschreibung:** Ein Repository kann nur einem einzigen Projekt zugeordnet sein — geprüft über die kanonisierte Adresse, nicht die rohe Eingabe.

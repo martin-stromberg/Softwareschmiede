@@ -216,6 +216,26 @@ Die Zeitangaben werden relativ zur aktuellen Zeit angezeigt:
 
 Die Liste ist absteigend nach Änderungsdatum sortiert, sodass die aktivsten Repositories oben angezeigt werden.
 
+## Smarte Orchestrierung für ein Projekt aktivieren oder deaktivieren
+
+### Voraussetzungen
+- Der globale Verarbeitungsmodus **Smarte Orchestrierung** ist aktiv.
+- Sie haben ein Projekt geöffnet; die Orchestrierungs-Kachel ist sichtbar.
+
+### Schritte
+
+1. Suchen Sie in der Orchestrierungs-Kachel den obersten Block **„Smarte Orchestrierung für dieses Projekt"**.
+2. Prüfen Sie den Statustext:
+   - **„Deaktiviert — neue Ereignisse dieses Projekts werden nicht verarbeitet und nachvollziehbar in der Audit-Einsicht ausgewiesen."**
+   - **„Aktiviert — neue Ereignisse dieses Projekts werden orchestriert."**
+3. Wählen Sie **„Aktivieren"**, wenn neue Ereignisse dieses Projekts verarbeitet werden sollen, oder **„Deaktivieren"**, wenn neue Ereignisse nicht mehr verarbeitet werden sollen.
+
+### Ergebnis
+
+Eine verständliche Erfolgsmeldung bestätigt die Umstellung. Der Schalter gilt sofort und erfordert keinen Neustart der Anwendung. Bei deaktiviertem Projekt werden neue Ereignisse nicht orchestriert und keine Aufgaben daraus gestartet; sie werden stattdessen in der Audit-Einsicht als abgelehnt ausgewiesen. Bereits vorgehaltene Ereignisse werden nicht rückwirkend verworfen.
+
+> **Hinweis:** Bestehende und neu angelegte Projekte starten aus Sicherheitsgründen immer deaktiviert. Die Aktivierung ist daher je Projekt eine bewusste Entscheidung.
+
 ## Navigation
 
 ### Zurück zur Projektübersicht

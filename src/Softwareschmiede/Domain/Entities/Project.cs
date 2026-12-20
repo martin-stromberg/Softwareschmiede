@@ -35,6 +35,14 @@ public sealed class Project
     /// <see langword="null"/> oder leer bedeutet „kein zusätzlicher Prompt".</summary>
     public string? OrchestrationPrompt { get; set; }
 
+    /// <summary>Projektbezogener Schalter der smarten Orchestrierung: Nur bei aktiviertem Schalter
+    /// werden neue eingehende Ereignisse dieses Projekts an der Ingestion aufgenommen und der
+    /// Orchestrierung zugeführt; bei deaktiviertem Schalter werden sie nachvollziehbar ausgewiesen
+    /// abgelehnt, ohne Orchestrierung oder Aufgabenstart auszulösen. Der sichere Default ist
+    /// <see langword="false"/> — Bestands- und Neuprojekte starten deaktiviert; die Aktivierung
+    /// ist ein bewusster Opt-in des Anwenders je Projekt.</summary>
+    public bool SmartOrchestrationEnabled { get; set; }
+
     /// <summary>Projektbezogene Pause der Orchestrierung: unterbindet neue Orchestrierungsschritte,
     /// ohne laufende Verarbeitung zu zerstören.</summary>
     public bool OrchestrationPaused { get; set; }

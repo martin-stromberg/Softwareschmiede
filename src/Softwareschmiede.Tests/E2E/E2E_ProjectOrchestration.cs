@@ -36,6 +36,14 @@ public partial class End2EndTest
             Assert.Null(mainWindow.FindFirstDescendant(cf => cf.ByName("OrchestrationSection")));
             CaptureEvidence(mainWindow, "orch-01-hidden-classic.png");
 
+            // Sicherer Default: Ein neu angelegtes Projekt startet mit deaktiviertem Schalter
+            // der smarten Orchestrierung — die Aktivierung ist bewusster Opt-in des Anwenders.
+            await using (var verifyDb = OpenTestDbContext())
+            {
+                var created = await verifyDb.Projects.SingleAsync(x => x.Name == projectName, TestContext.Current.CancellationToken);
+                Assert.False(created.SmartOrchestrationEnabled, "neu angelegte Projekte starten mit deaktivierter smarter Orchestrierung (sicherer Default)");
+            }
+
             var projectId = await SeedOrchestrationFixtureAsync(projectName);
 
             // Der Neustart simuliert zugleich die Wiederherstellung durable vorgehaltener Arbeit.
@@ -47,6 +55,23 @@ public partial class End2EndTest
 
             var section = WaitForElement(mainWindow, cf => cf.ByName("OrchestrationSection"), Medium);
             AssertWithinWindow(mainWindow, section, "Orchestrierungsbereich im smarten Modus");
+
+            // Projektschalter: Der deaktivierte sichere Default ist sichtbar und verständlich
+            // beschriftet; die Aktivierung erfolgt als bewusster Opt-in über die UI und wird
+            // ohne Neustart persistent wirksam.
+            var toggleSection = WaitForElement(mainWindow, cf => cf.ByName("SmartOrchestrationEnabledSection"), Medium);
+            AssertWithinWindow(mainWindow, toggleSection, "Schalter der smarten Orchestrierung");
+            Assert.Contains("nicht verarbeitet", WaitForTextValue(mainWindow, "SmartOrchestrationEnabledStatus", "nicht verarbeitet"), StringComparison.Ordinal);
+            ClickButton(mainWindow, "ToggleSmartOrchestrationEnabled");
+            Assert.Contains("werden orchestriert", WaitForTextValue(mainWindow, "SmartOrchestrationEnabledStatus", "werden orchestriert"), StringComparison.Ordinal);
+            Assert.Contains("Projekt aktiviert", WaitForTextValue(mainWindow, "OrchestrationOperationMessage", "Projekt aktiviert"), StringComparison.Ordinal);
+            await using (var verifyDb = OpenTestDbContext())
+            {
+                Assert.True((await verifyDb.Projects.SingleAsync(x => x.Id == projectId, TestContext.Current.CancellationToken)).SmartOrchestrationEnabled,
+                    "die Aktivierung über die UI wird ohne Neustart persistent wirksam");
+            }
+
+            CaptureEvidence(mainWindow, "orch-02b-smart-toggle-active.png");
             Assert.Equal("Aktiv", WaitForTextValue(mainWindow, "OrchestrationStatus", "Aktiv"));
             Assert.Contains("e2e-", ReadElementText(mainWindow, "OrchestrationSessionId"), StringComparison.Ordinal);
             Assert.Contains("vorgehaltene Ereignisse", ReadElementText(mainWindow, "OrchestrationActivity"), StringComparison.Ordinal);
@@ -159,6 +184,20 @@ public partial class End2EndTest
             Assert.Contains("e2e/repo", filteredAudit, StringComparison.Ordinal);
             Assert.Contains("Batch", filteredAudit, StringComparison.Ordinal);
             CaptureEvidence(mainWindow, "orch-07-audit-filter.png");
+
+            // Deaktivierung: Der Schalter wirkt in beide Richtungen ohne Neustart; der
+            // deaktivierte Zustand ist verständlich ausgewiesen und persistent.
+            WaitForElement(mainWindow, cf => cf.ByName("OrchestrationAuditFilter"), Short).AsTextBox().Text = string.Empty;
+            ClickButton(mainWindow, "ToggleSmartOrchestrationEnabled");
+            Assert.Contains("nicht verarbeitet", WaitForTextValue(mainWindow, "SmartOrchestrationEnabledStatus", "nicht verarbeitet"), StringComparison.Ordinal);
+            Assert.Contains("Projekt deaktiviert", WaitForTextValue(mainWindow, "OrchestrationOperationMessage", "Projekt deaktiviert"), StringComparison.Ordinal);
+            await using (var verifyDb = OpenTestDbContext())
+            {
+                Assert.False((await verifyDb.Projects.SingleAsync(x => x.Id == projectId, TestContext.Current.CancellationToken)).SmartOrchestrationEnabled,
+                    "die Deaktivierung über die UI wird ohne Neustart persistent wirksam");
+            }
+
+            CaptureEvidence(mainWindow, "orch-08-smart-toggle-disabled.png");
         }
         finally
         {

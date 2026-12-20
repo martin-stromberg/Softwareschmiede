@@ -28,7 +28,8 @@ Als Datenhaltungsgrundlage der projektbezogenen Orchestrierung verwaltet jedes P
 
 - **SessionId** — die Kennung der zugehörigen Orchestrierungssession (maximal 128 Zeichen),
 - **Orchestrierungs-Prompt** — der projektbezogene Prompt-Text als eigene Spalte am Projekt,
-- **Pause** — ein projektbezogener Pausenschalter.
+- **Pause** — ein projektbezogener Pausenschalter,
+- **Schalter der smarten Orchestrierung** — ein projektbezogener Opt-in-Schalter (`SmartOrchestrationEnabled`) mit sicherem Default `false`; Bestands- und Neuprojekte starten deaktiviert.
 
 Der **globale Orchestrierungs-Prompt** wird als eigene Entität (nach dem Muster der Prompt-Vorlagen) mit SHA-256-Texthash und Änderungszeitpunkt geführt — **niemals** in den allgemeinen Anwendungseinstellungen (`AppSetting.Value`).
 
@@ -37,6 +38,8 @@ Der **globale Orchestrierungs-Prompt** wird als eigene Entität (nach dem Muster
 Globale und projektbezogene Prompts sind auf **64 KiB UTF-8** begrenzt. Übergroße Texte werden mit einer verständlichen Meldung **abgelehnt statt trunkiert** — es entsteht kein stillschweigend verkürzter Datensatz, und der bisherige Wert bleibt erhalten. Die Grenze misst Bytes, nicht Zeichen: Multibyte-Zeichen (z. B. Umlaute) zählen entsprechend mehrfach. Leere Prompts sind zulässig und bedeuten „kein zusätzlicher Prompt".
 
 ## Durabler projektbezogener Ereignisspeicher
+
+Neue smarte Ereignisse erreichen diesen Speicher nur bei aktiviertem projektbezogenem Schalter. Bei deaktiviertem Schalter wird das Ereignis an der Aufnahme abgelehnt: Es entsteht kein durables Ereignis und keine Sequenzmarke; stattdessen zeichnet die Anwendung die vollständig geprüfte Filterentscheidung im projektbezogenen Audit auf und schließt den Transportauftrag ohne Endlos-Wiederholung ab. Bereits zuvor durable aufgenommene Ereignisse bleiben von einem späteren Deaktivieren unberührt.
 
 Orchestrierungsereignisse werden projektbezogen **verlustfrei** vorgehalten:
 
@@ -51,13 +54,14 @@ Die Rohpayload eines Ereignisses wird auf **256 KiB UTF-8** begrenzt. Übergroß
 
 ## Projektbezogenes Audit
 
-Audit-Einträge orchestrierter Werkzeugaufrufe sind projektbezogen abfragbar und enthalten als Pflichtfelder:
+Audit-Einträge orchestrierter Werkzeugaufrufe sowie nachvollziehbarer Eingangsablehnungen der smarten Ingestion sind projektbezogen abfragbar. Pflichtfelder sind:
 
-- die **normalisierte Repository-Korrelation** (kanonische Adresse) und optional die Repository-Knotenkennung,
-- SessionId, CLI-Laufkennung und Batch-Bezug (jeweils maximal 128 Zeichen),
-- Werkzeugname, RequestId, redigierte Parameter, Ergebnis und Korrelations-ID samt Zeitstempel.
+- die Projektzuordnung und die **normalisierte Repository-Korrelation** (kanonische Adresse),
+- Werkzeugname, Ergebnis, technische Korrelations-ID und Zeitstempel.
 
-Einträge fehlender Pflichtfelder oder überlanger Kennungen werden abgelehnt statt trunkiert gespeichert.
+Je nach Eintragsart kommen optionale Diagnose- und Korrelationsfelder hinzu: Repository-Knotenkennung, SessionId, CLI-Laufkennung, Batch- oder Einzelereignisbezug, RequestId, redigierte Parameter, Bestätigungsfelder sowie der stabile Fehlercode. Eingangsablehnungen der Ingestion besitzen bewusst keinen Session- oder Batch-Bezug, weil sie vor jeder durable Aufnahme und vor einem Agentenstart entschieden werden.
+
+Einträge mit fehlenden Pflichtfeldern werden abgelehnt; Request-, Session-, CLI-, Bestätigungs- und Korrelationskennungen werden bei Überschreitung ihrer Längengrenze ebenfalls abgelehnt statt trunkiert.
 
 ## Technischer Hintergrund
 

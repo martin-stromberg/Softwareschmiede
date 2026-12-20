@@ -6,13 +6,15 @@ Diese Seite ergänzt die [Orchestrierungs-Kachel](orchestrierung-ui.md) um den k
 
 ## Kontrollierter Lebenszyklus
 
-1. **Aktivierung:** Der smarte Modus wird nur aktiviert, wenn die GitHub-App vollständig eingerichtet und migriert ist, alle Repository-Zuordnungen eindeutig sind und die native Copilot CLI exakt in der zertifizierten Version 1.0.125 verfügbar ist. Bei Verweigerung bleibt der bisherige Modus wirksam.
-2. **Start je Projekt:** Das erste durable aufgenommene Ereignis startet höchstens eine Orchestrierungs-Session je Projekt. Weitere Ereignisse werden zunächst im projektbezogenen Speicher vorgehalten.
-3. **Zustellung:** Ereignisse werden streng in lokaler Sequenzreihenfolge als Batch zugestellt. „Zugestellt" gilt erst nach dem quittierten Ende des Prompt-Turns; vorher geht keine Bestätigung an den Status-Server.
-4. **Recovery:** Nach einem Anwendungsneustart lädt die Anwendung die persistierte Session über `session/load`. Ist sie nicht ladbar, wird kontrolliert eine neue Session mit ausdrücklichem Wiederherstellungs-Prompt aufgebaut. Nicht quittiert zugestellte Ereignisse werden mit Unsicherheits-/Recovery-Hinweis erneut zugestellt; niemals zugestellte Ereignisse bleiben unverändert vorgehalten.
-5. **Fehler ohne Datenverlust:** Serverausfälle, widerrufene Relay-Zugangsdaten, ein entferntes oder nicht mehr zertifizierungsfähiges Copilot-Plugin sowie Kommunikationsfehler des Agenten erzeugen einen sichtbaren Fehlerzustand bzw. Wiederholungen. Sie aktivieren niemals den klassischen Verarbeitungsweg und löschen keine vorgehaltenen Ereignisse.
-6. **Pause:** Eine projektbezogene Pause hält neue Batch- und Zwischenprompt-Zustellungen an. Bereits vorgehaltene Ereignisse und wartende Zwischenprompts bleiben durable erhalten.
-7. **Rückwechsel nach klassisch:** Der klassische Modus und der Resume-Watermark werden zuerst dauerhaft gespeichert. Danach werden bereits laufende bzw. rückgestellte Orchestrierungsarbeiten kontrolliert abgeschlossen. Neue, noch nie zugestellte Pending-Ereignisse werden im Abschluss nicht mehr gestartet und werden durch den Watermark nicht erneut klassisch verarbeitet.
+1. **Globale Aktivierung:** Der smarte Modus wird nur aktiviert, wenn die GitHub-App vollständig eingerichtet und migriert ist, alle Repository-Zuordnungen eindeutig sind und das ausgewählte Orchestrierungs-Plugin seine jeweilige Zertifizierungs- oder Kompatibilitätsprüfung besteht. Bei Verweigerung bleibt der bisherige Modus wirksam.
+2. **Projektbezogener Opt-in:** Jedes Projekt besitzt zusätzlich den Schalter „Smarte Orchestrierung für dieses Projekt" mit sicherem Default **deaktiviert**. Bestandsprojekte und neu angelegte Projekte müssen einzeln bewusst aktiviert werden; auch im global aktivierten Smart-Modus wird ein deaktiviertes Projekt niemals verarbeitet.
+3. **Aufnahme oder nachvollziehbare Ablehnung:** Bei aktiviertem Projekt wird ein neues Ereignis durable aufgenommen. Bei deaktiviertem Projekt wird es nicht aufgenommen, sondern im projektbezogenen Audit als vollständig geprüfte Ablehnung ausgewiesen; der Transportauftrag endet kontrolliert ohne Endlos-Wiederholung, ohne Session-Benachrichtigung und ohne Aufgabenstart.
+4. **Start je Projekt:** Das erste durable aufgenommene Ereignis startet höchstens eine Orchestrierungs-Session je Projekt. Weitere Ereignisse werden zunächst im projektbezogenen Speicher vorgehalten.
+5. **Zustellung:** Ereignisse werden streng in lokaler Sequenzreihenfolge als Batch zugestellt. „Zugestellt" gilt erst nach dem quittierten Ende des Prompt-Turns; vorher geht keine Bestätigung an den Status-Server.
+6. **Recovery:** Nach einem Anwendungsneustart lädt die Anwendung die persistierte Session über `session/load`. Ist sie nicht ladbar, wird kontrolliert eine neue Session mit ausdrücklichem Wiederherstellungs-Prompt aufgebaut. Nicht quittiert zugestellte Ereignisse werden mit Unsicherheits-/Recovery-Hinweis erneut zugestellt; niemals zugestellte Ereignisse bleiben unverändert vorgehalten.
+7. **Fehler ohne Datenverlust:** Serverausfälle, widerrufene Relay-Zugangsdaten, ein entferntes oder nicht mehr zertifizierungsfähiges Orchestrierungs-Plugin sowie Kommunikationsfehler des Agenten erzeugen einen sichtbaren Fehlerzustand bzw. Wiederholungen. Sie aktivieren niemals den klassischen Verarbeitungsweg und löschen keine vorgehaltenen Ereignisse.
+8. **Pause und Schalter:** Eine projektbezogene Pause hält neue Batch- und Zwischenprompt-Zustellungen bereits aufgenommener Arbeit an; vorgehaltene Ereignisse und wartende Zwischenprompts bleiben durable erhalten. Der Schalter „Smarte Orchestrierung für dieses Projekt" wirkt dagegen schon bei der Aufnahme und nur auf neu eingehende Ereignisse — er verwirft bereits vorgehaltene Arbeit nicht.
+9. **Rückwechsel nach klassisch:** Der klassische Modus und der Resume-Watermark werden zuerst dauerhaft gespeichert. Danach werden bereits laufende bzw. rückgestellte Orchestrierungsarbeiten kontrolliert abgeschlossen. Neue, noch nie zugestellte Pending-Ereignisse werden im Abschluss nicht mehr gestartet und werden durch den Watermark nicht erneut klassisch verarbeitet.
 
 ## Manuelle Eingriffe und Verantwortlichkeiten
 
@@ -23,6 +25,7 @@ Die Orchestrierung darf Aufgaben über die kontrollierte MCP-Schnittstelle start
 - eine Aufgabe manuell abschließen,
 - eine Aufgabe löschen,
 - einen Repository-Konflikt in der Projektdetailansicht auflösen,
+- die smarte Orchestrierung eines Projekts in der Orchestrierungs-Kachel aktivieren oder deaktivieren,
 - eine projektbezogene Pause in der Orchestrierungs-Kachel starten oder beenden,
 - einen Zwischenprompt an die laufende Orchestrierungs-Session senden.
 
@@ -32,6 +35,7 @@ Gegenseitige Sperrungen werden eindeutig gemeldet: Offene Todos oder laufende Au
 
 | Bereich | Grenze/Verhalten |
 |---|---|
+| Projektbezogener Schalter | sicherer Default deaktiviert; wirkt zusätzlich zum globalen Smart-Modus nur auf neue Ereignisse an der Aufnahme, sofort ohne Neustart |
 | Globaler und projektbezogener Orchestrierungs-Prompt | höchstens 64 KiB UTF-8; Überschreitung wird verständlich abgelehnt, niemals trunkiert |
 | Zwischenprompt an eine Session | höchstens 64 KiB UTF-8, nicht leer |
 | Rohpayload je Orchestrierungsereignis | durable höchstens 256 KiB UTF-8; bei Trunkierung bleiben Flag und SHA-256 der vollständigen Originalpayload erhalten |

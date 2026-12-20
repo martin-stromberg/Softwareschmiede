@@ -82,6 +82,7 @@ public sealed class ProjectDetailViewModel : ViewModelBase, IDisposable
     private string? _intermediatePromptAvailabilityText;
     private string _intermediatePromptText = string.Empty;
     private bool _isOrchestrationPaused;
+    private bool _isSmartOrchestrationEnabled;
     private readonly DispatcherTimer _orchestrationRefreshTimer;
     private readonly CancellationTokenSource _orchestrationRefreshCts = new();
     private bool _orchestrationRefreshInProgress;
@@ -377,6 +378,28 @@ public sealed class ProjectDetailViewModel : ViewModelBase, IDisposable
     /// <summary>Beschriftung der manuellen Pausensteuerung.</summary>
     public string OrchestrationPauseButtonText => IsOrchestrationPaused ? "Pause beenden" : "Pause starten";
 
+    /// <summary>Ob die smarte Orchestrierung für dieses Projekt aktiviert ist.</summary>
+    public bool IsSmartOrchestrationEnabled
+    {
+        get => _isSmartOrchestrationEnabled;
+        private set
+        {
+            if (SetProperty(ref _isSmartOrchestrationEnabled, value))
+            {
+                OnPropertyChanged(nameof(SmartOrchestrationEnabledText));
+                OnPropertyChanged(nameof(SmartOrchestrationToggleButtonText));
+            }
+        }
+    }
+
+    /// <summary>Anzeigetext des aktuellen Schalterzustands der smarten Orchestrierung.</summary>
+    public string SmartOrchestrationEnabledText => IsSmartOrchestrationEnabled
+        ? "Aktiviert — neue Ereignisse dieses Projekts werden orchestriert."
+        : "Deaktiviert — neue Ereignisse dieses Projekts werden nicht verarbeitet und nachvollziehbar in der Audit-Einsicht ausgewiesen.";
+
+    /// <summary>Beschriftung der Umschaltung der smarten Orchestrierung.</summary>
+    public string SmartOrchestrationToggleButtonText => IsSmartOrchestrationEnabled ? "Deaktivieren" : "Aktivieren";
+
     /// <summary>Freitextfilter für Repository-, Werkzeug-, Batch- und Korrelationsbezüge im Audit.</summary>
     public string? OrchestrationAuditFilterText
     {
@@ -411,6 +434,9 @@ public sealed class ProjectDetailViewModel : ViewModelBase, IDisposable
 
     /// <summary>Startet oder beendet die projektbezogene unbefristete Orchestrierungspause.</summary>
     public ICommand ToggleOrchestrationPauseCommand { get; private set; } = null!;
+
+    /// <summary>Aktiviert oder deaktiviert die smarte Orchestrierung für dieses Projekt.</summary>
+    public ICommand ToggleSmartOrchestrationEnabledCommand { get; private set; } = null!;
 
     /// <summary>Aktualisiert den Orchestrierungsbereich vollständig.</summary>
     public ICommand RefreshOrchestrationCommand { get; private set; } = null!;
@@ -583,6 +609,7 @@ public sealed class ProjectDetailViewModel : ViewModelBase, IDisposable
         SendIntermediatePromptCommand = new AsyncRelayCommand(SendIntermediatePromptAsync,
             () => IsOrchestrationSectionVisible && !string.IsNullOrWhiteSpace(IntermediatePromptText) && _intermediatePromptDeliverable);
         ToggleOrchestrationPauseCommand = new AsyncRelayCommand(ToggleOrchestrationPauseAsync, () => IsOrchestrationSectionVisible);
+        ToggleSmartOrchestrationEnabledCommand = new AsyncRelayCommand(ToggleSmartOrchestrationEnabledAsync, () => IsOrchestrationSectionVisible);
         RefreshOrchestrationCommand = new AsyncRelayCommand(RefreshOrchestrationAsync, () => IsOrchestrationSectionVisible);
 
         // Der Orchestrierungszustand ändert sich durch den Hintergrund-Host ohne eine
@@ -808,6 +835,7 @@ public sealed class ProjectDetailViewModel : ViewModelBase, IDisposable
         OrchestrationActivityText = $"{insight.RuntimeActivity} — vorgehaltene Ereignisse: {insight.PendingEventCount}, wartende Zwischenprompts: {insight.PendingUserPromptCount}, in Verarbeitung: {insight.ProcessingUserPromptCount}";
         OrchestrationErrorText = BuildOpenOrchestrationErrorText(insight);
         IsOrchestrationPaused = insight.IsPaused;
+        IsSmartOrchestrationEnabled = insight.SmartOrchestrationEnabled;
         OrchestrationPauseText = insight.IsPaused
             ? insight.PausedUntilUtc.HasValue
                 ? $"Pausiert bis {insight.PausedUntilUtc.Value.ToLocalTime():dd.MM.yyyy HH:mm:ss}"
@@ -944,6 +972,30 @@ public sealed class ProjectDetailViewModel : ViewModelBase, IDisposable
         catch (Exception ex)
         {
             _logger.LogWarning(ex, "Orchestrierungspause für Projekt {ProjektId} konnte nicht geändert werden.", _projectId);
+            OrchestrationOperationMessage = ex.Message;
+        }
+    }
+
+    private async Task ToggleSmartOrchestrationEnabledAsync(CancellationToken ct)
+    {
+        try
+        {
+            using var scope = _serviceProvider.CreateScope();
+            var service = scope.ServiceProvider.GetRequiredService<ProjectOrchestrationService>();
+            var targetEnabled = !IsSmartOrchestrationEnabled;
+            await service.SetSmartOrchestrationEnabledAsync(_projectId, targetEnabled, ct);
+            OrchestrationOperationMessage = targetEnabled
+                ? "Die smarte Orchestrierung wurde für dieses Projekt aktiviert. Neue Ereignisse werden nun verarbeitet."
+                : "Die smarte Orchestrierung wurde für dieses Projekt deaktiviert. Neue Ereignisse werden ab sofort nachvollziehbar abgelehnt und nicht verarbeitet.";
+            await LoadOrchestrationDataAsync(ct);
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Schalter der smarten Orchestrierung für Projekt {ProjektId} konnte nicht geändert werden.", _projectId);
             OrchestrationOperationMessage = ex.Message;
         }
     }

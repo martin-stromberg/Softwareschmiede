@@ -23,6 +23,7 @@ public static class ProjectOrchestrationAuditDisplayNames
         ("send_prompt", "Prompt an die Session senden"),
         ("orchestration_session", "Orchestrierungs-Session"),
         ("ingestion_sender_policy", "Ereignis-Absenderprüfung"),
+        ("ingestion_project_disabled", "Ereignis bei deaktivierter Projekt-Orchestrierung"),
     ];
 
     private static readonly (string RawValue, string DisplayName)[] Outcomes =

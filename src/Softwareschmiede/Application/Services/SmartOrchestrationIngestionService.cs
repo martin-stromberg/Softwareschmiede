@@ -34,7 +34,10 @@ public enum SmartIngestionOutcome
 /// <param name="Error">Geheimnisfreie, redigierte Diagnose bei <see cref="SmartIngestionOutcome.Failed"/>.</param>
 /// <param name="PolicyRejected"><see langword="true"/>, wenn die Aufnahme eine protokollierte
 /// deterministische Absender-Policy-Verwerfung war (transportseitig dennoch Completed).</param>
-public sealed record SmartIngestionResult(SmartIngestionOutcome Outcome, Guid? ProjectId, string? Error = null, bool PolicyRejected = false);
+/// <param name="ProjectDisabled"><see langword="true"/>, wenn die Aufnahme eine protokollierte
+/// deterministische Ablehnung wegen deaktivierter projektbezogener smarter Orchestrierung war
+/// (transportseitig dennoch Completed — kein Endlos-Retry).</param>
+public sealed record SmartIngestionResult(SmartIngestionOutcome Outcome, Guid? ProjectId, string? Error = null, bool PolicyRejected = false, bool ProjectDisabled = false);
 
 /// <summary>Überführt serverseitige SCM-Arbeitsaufträge der Consumer-Art
 /// <see cref="ScmWorkOrderConsumerKind.SmartOrchestration"/> in den durable projektbezogenen
@@ -164,6 +167,36 @@ public sealed class SmartOrchestrationIngestionService(
             return new SmartIngestionResult(SmartIngestionOutcome.Completed, projectId);
         }
 
+        // Projektbezogener Schalter der smarten Orchestrierung: Die Prüfung steht hinter der
+        // eindeutigen Zuordnung inklusive Verifikations-Fallback (die NotApplicable-Semantik bei
+        // lokaler Nichtzuständigkeit bleibt erhalten) und hinter der retention-festen Marke
+        // (bereits verarbeitete Ereignisse werden weiterhin still idempotent bestätigt), aber vor
+        // jeder durable Aufnahme. Das Flag wird je Ereignis aus der Datenbank gelesen — ein
+        // Schalterwechsel wirkt daher ohne Neustart der Anwendung. Fehlt der Projektatensatz,
+        // gilt fail-safe „deaktiviert".
+        var projectEnabled = await db.Projects.AsNoTracking()
+            .Where(x => x.Id == projectId)
+            .Select(x => x.SmartOrchestrationEnabled)
+            .FirstOrDefaultAsync(ct);
+        if (!projectEnabled)
+        {
+            // Deterministische projektbedingte Ablehnung nach dem Präzedenzfall der
+            // Absender-Policy-Verwerfung: nicht zustellen, aber als vollständig geprüfte
+            // Filterentscheidung nachvollziehbar protokollieren und transportseitig abschließen
+            // (kein Endlos-Retry). Die endgültige transportseitige Endbehandlung abgelehnter
+            // Ereignisse wird projektweit in einem späteren Schritt konsistent geklärt.
+            logger.LogInformation("Das Ereignis {EventKey} des smarten SCM-Arbeitsauftrags {OrderId} wurde abgelehnt, weil die smarte Orchestrierung für Projekt {ProjektId} deaktiviert ist. Aktivieren Sie die smarte Orchestrierung in der Projektansicht, um künftige Ereignisse zu verarbeiten.",
+                normalized.EventKey, order.OrderId, projectId);
+            // Der ErrorCode folgt dem Format „<stabiler-code>: <handlungsanweisung>" — der
+            // stabile Kurzcode vor dem Doppelpunkt bleibt maschinell auswertbar, die kompakte
+            // deutsche Handlungsanweisung dahinter macht den Audit-Vermerk für die Anwenderin
+            // verständlich. Die Gesamtlänge ist hart auf 100 Zeichen begrenzt (Spaltenlimit).
+            return await RejectDeterministicAsync(projectId, canonicalAddress, normalized.Repository.NodeId,
+                "ingestion_project_disabled",
+                "project-smart-orchestration-disabled: Smarte Orchestrierung in der Projektansicht aktivieren",
+                new SmartIngestionResult(SmartIngestionOutcome.Completed, projectId, null, ProjectDisabled: true), ct);
+        }
+
         // Verbindliche Absenderprüfung vor jeder Aufnahme. Die Webhook-Authentizität (HMAC)
         // ist davon getrennt und bleibt dem Server vorbehalten.
         var verificationContext = new OrchestrationSenderVerificationContext(
@@ -173,20 +206,14 @@ public sealed class SmartOrchestrationIngestionService(
         {
             // Deterministische Policy-Verwerfung: nicht zustellen, aber als vollständig geprüfte
             // Filterentscheidung nachvollziehbar protokollieren und transportseitig abschließen
-            // (kein Endlos-Retry).
-            await auditService.RecordAsync(new ProjectOrchestrationAuditEntry
-            {
-                ProjectId = projectId,
-                CanonicalRepositoryAddress = canonicalAddress,
-                RepositoryNodeId = normalized.Repository.NodeId,
-                ToolName = "ingestion_sender_policy",
-                Outcome = "rejected",
-                ErrorCode = verdict.Reason.Length > 200 ? verdict.Reason[..200] : verdict.Reason,
-                CorrelationId = Guid.NewGuid().ToString("N"),
-            }, ct);
+            // (kein Endlos-Retry). Der Policy-Grund ist als „<stabiler-code>: <erläuterung>"
+            // aufgebaut — in die schmale ErrorCode-Spalte gehört ausschließlich der stabile Code,
+            // die Langbegründung bleibt dem Log vorbehalten.
             logger.LogInformation("Das Ereignis {EventKey} des smarten SCM-Arbeitsauftrags {OrderId} wurde von der Absenderprüfung verworfen: {Grund}",
                 normalized.EventKey, order.OrderId, verdict.Reason);
-            return new SmartIngestionResult(SmartIngestionOutcome.Completed, projectId, null, PolicyRejected: true);
+            return await RejectDeterministicAsync(projectId, canonicalAddress, normalized.Repository.NodeId,
+                "ingestion_sender_policy", StableRejectionCode(verdict.Reason),
+                new SmartIngestionResult(SmartIngestionOutcome.Completed, projectId, null, PolicyRejected: true), ct);
         }
 
         // Durable atomare Aufnahme: Der Transportauftrag endet hier — nicht erst bei
@@ -216,6 +243,43 @@ public sealed class SmartOrchestrationIngestionService(
             return new SmartIngestionResult(SmartIngestionOutcome.Failed, projectId,
                 "Die durable Aufnahme in den projektbezogenen Ereignisspeicher ist fehlgeschlagen: " + ex.GetType().Name);
         }
+    }
+
+    /// <summary>Protokolliert eine deterministische Ablehnung (projektbedingt deaktiviert oder
+    /// Absender-Policy-Verwerfung) als vollständig geprüfte Filterentscheidung im Audit und gibt
+    /// das jeweilige abgeschlossene Ergebnis zurück. <paramref name="errorCode"/> ist ein stabiler
+    /// maschinenlesbarer Kurzcode — die Spalte <c>ErrorCode</c> ist auf 100 Zeichen begrenzt;
+    /// Langbegründungen gehören ausschließlich ins Log, niemals in diese Spalte.</summary>
+    private async Task<SmartIngestionResult> RejectDeterministicAsync(
+        Guid projectId,
+        string canonicalAddress,
+        string? repositoryNodeId,
+        string toolName,
+        string errorCode,
+        SmartIngestionResult result,
+        CancellationToken ct)
+    {
+        await auditService.RecordAsync(new ProjectOrchestrationAuditEntry
+        {
+            ProjectId = projectId,
+            CanonicalRepositoryAddress = canonicalAddress,
+            RepositoryNodeId = repositoryNodeId,
+            ToolName = toolName,
+            Outcome = "rejected",
+            ErrorCode = errorCode.Length > 100 ? errorCode[..100] : errorCode,
+            CorrelationId = Guid.NewGuid().ToString("N"),
+        }, ct);
+        return result;
+    }
+
+    /// <summary>Extrahiert den stabilen maschinenlesbaren Kurzcode eines Policy-Grunds der Form
+    /// „<c>&lt;code&gt;: &lt;erläuterung&gt;</c>" — die verständliche Langbegründung hinter dem
+    /// Doppelpunkt ist dem Log vorbehalten und überschreitet den Vertrag der schmalen
+    /// <c>ErrorCode</c>-Spalte (100 Zeichen).</summary>
+    private static string StableRejectionCode(string reason)
+    {
+        var separator = reason.IndexOf(':', StringComparison.Ordinal);
+        return separator > 0 ? reason[..separator] : reason;
     }
 
     /// <summary>Führt die durable monotone Verarbeitungsmarke des logischen serverseitigen

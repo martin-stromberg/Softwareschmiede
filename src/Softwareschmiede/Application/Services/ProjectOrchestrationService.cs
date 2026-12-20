@@ -129,4 +129,16 @@ public sealed class ProjectOrchestrationService(SoftwareschmiedeDbContext db, IL
         await db.SaveChangesAsync(ct);
         logger.LogInformation("Projektbezogene Orchestrierungs-Pause für Projekt {ProjektId} auf {Pausiert} gesetzt (bis {Ende}).", projectId, paused, pausedUntilUtc);
     }
+
+    /// <summary>Setzt den projektbezogenen Schalter der smarten Orchestrierung. Die Aktivierung
+    /// ist ein bewusster Opt-in des Anwenders je Projekt; der Wechsel wirkt ohne Neustart der
+    /// Anwendung, weil die Ingestion den Schalter je eingehendem Ereignis aus der Datenbank liest.</summary>
+    public async Task SetSmartOrchestrationEnabledAsync(Guid projectId, bool enabled, CancellationToken ct = default)
+    {
+        var project = await db.Projects.FindAsync([projectId], ct)
+            ?? throw new InvalidOperationException($"Projekt {projectId} nicht gefunden.");
+        project.SmartOrchestrationEnabled = enabled;
+        await db.SaveChangesAsync(ct);
+        logger.LogInformation("Smarte Orchestrierung für Projekt {ProjektId} auf {Aktiviert} gesetzt.", projectId, enabled);
+    }
 }

@@ -211,6 +211,38 @@
                                     VerticalAlignment="Top" />
                         </Grid>
 
+                        <!-- Schalter: Smarte Orchestrierung für dieses Projekt -->
+                        <Border Background="{DynamicResource BackgroundBrush}"
+                                BorderBrush="{DynamicResource BorderBrush}"
+                                BorderThickness="1"
+                                CornerRadius="8"
+                                Padding="12"
+                                Margin="0,0,0,12">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Grid.Column="0">
+                                    <TextBlock Text="Smarte Orchestrierung für dieses Projekt"
+                                               AutomationProperties.Name="SmartOrchestrationEnabledSection"
+                                               FontWeight="SemiBold"
+                                               Foreground="{DynamicResource PrimaryTextBrush}" />
+                                    <TextBlock Text="{Binding SmartOrchestrationEnabledText}"
+                                               AutomationProperties.AutomationId="SmartOrchestrationEnabledStatus"
+                                               Foreground="{DynamicResource SecondaryTextBrush}"
+                                               TextWrapping="Wrap"
+                                               Margin="0,4,0,0" />
+                                </StackPanel>
+                                <Button Grid.Column="1"
+                                        Content="{Binding SmartOrchestrationToggleButtonText}"
+                                        AutomationProperties.Name="ToggleSmartOrchestrationEnabled"
+                                        Command="{Binding ToggleSmartOrchestrationEnabledCommand}"
+                                        Padding="10,4"
+                                        VerticalAlignment="Center" />
+                            </Grid>
+                        </Border>
+
                         <!-- Sessionstatus -->
                         <Border Background="{DynamicResource BackgroundBrush}"
                                 BorderBrush="{DynamicResource BorderBrush}"
