@@ -1,0 +1,137 @@
+# Anforderungen: Zuverlässige Ereignisverarbeitung und smarte Orchestrierung
+
+Stand: 2026-12-20
+Quelle: Nutzeranforderung vom 2026-12-20 (wörtlich zitiert, siehe Abschnitt 10)
+
+Hinweis zur Lesart: Aussagen, die sich unmittelbar auf Nutzeräußerungen stützen, sind als **Vorgabe** gekennzeichnet. Ergänzende Interpretationen sind als **Annahme** ausgewiesen und bedürfen der Bestätigung.
+
+---
+
+## 1. Ziel
+
+**Vorgabe:** Die Ereignisverarbeitung der Softwareschmiede — vom Eintreffen der Ereignismeldungen im Status-Server über deren Zwischenspeicherung und Abruf durch die WPF-Anwendung bis zur automatisierten Aufgabenumsetzung durch die smarte Orchestrierung — soll zuverlässig funktionieren. Der Nachweis erfolgt End-to-End: Eine Beispielaufgabe wird auf diesem Weg automatisiert umgesetzt und endet in einem Pull Request mit Pre-Release.
+
+**Vorgabe:** Das Projekt wird unabhängig von der Neubeginn-Vision (Issue #583, ACP-zentrischer Neubeginn) vollwertig gebaut; die sechs Ziele gelten in beiden Zukünften als Kerninfrastruktur.
+
+## 2. Fachliche Anforderungen
+
+Die folgenden sechs Anforderungen entsprechen eins zu eins den sechs nummerierten Zielen des Nutzers.
+
+### FA-1: Zuverlässiger Eingang und Zwischenspeicherung im Status-Server
+
+**Vorgabe:** Die Ereignismeldungen müssen in der Status-Anwendung zuverlässig ankommen und zwischengespeichert werden.
+
+### FA-2: Zuverlässiger Abruf durch die WPF-Anwendung
+
+**Vorgabe:** Die Ereignismeldungen müssen zuverlässig von der WPF-Anwendung abgerufen werden.
+
+### FA-3: Korrekte Projektzuordnung
+
+**Vorgabe:** Die Zuordnung der Ereignismeldungen zum Projekt muss richtig funktionieren.
+
+### FA-4: Generische Anweisung mit Skill-Verweis
+
+**Vorgabe:** Die Anweisung (an den Worker/die Orchestrierung) muss generisch sein. Die Ergänzungen des Nutzers verweisen auf einen neuen Skill, der den Umgang mit den Events erklärt. Die vom Nutzer genannten Event-Behandlungsweisen sind:
+
+- Issue-Neuanlage => Aufbereitung
+- Issue-Zuweisung => Aufgabe umsetzen mit PR
+- Issue-Beendigung => Aufgabe schließen
+
+### FA-5: Zusammengefasste Meldung aller vorliegenden Ereignisse
+
+**Vorgabe:** Alle vorliegenden Ereignismeldungen müssen zusammengefasst gemeldet werden (statt einzeln/verstreut).
+
+### FA-6: End-to-End-Nachweis an einer Beispielaufgabe
+
+**Vorgabe:** Eine Beispielaufgabe muss auf diese Weise automatisiert umgesetzt worden sein und in einem Pull Request mit Pre-Release geendet haben.
+
+## 3. Verbindliche Designfestlegungen
+
+**Vorgabe (wörtlich, 2026-12-20):** „Die Systemprompts sollen generisch sein. Sie sollen keine Anweisungen enthalten, wie mit den Ereignissen umzugehen ist. Nur die Interaktion mit der Hostanwendung muss beschrieben werden. In dem vom Anwender eingerichteten Prompt sollen dann die Verhaltensweisen im Umgang mit den Ereignissen erklärt werden. Ohne das Regelwerk des Anwenders wird eine Bearbeitung nicht funktionieren."
+
+Daraus ergeben sich folgende verbindliche Festlegungen:
+
+- **DF-1:** Systemprompts sind generisch und enthalten **keine** Anweisungen zum Umgang mit Ereignissen.
+- **DF-2:** Systemprompts beschreiben ausschließlich die Interaktion mit der Hostanwendung.
+- **DF-3:** Das Verhalten im Umgang mit Ereignissen wird ausschließlich im vom Anwender eingerichteten Prompt (bzw. dem in FA-4 genannten Skill) erklärt.
+- **DF-4:** Ohne das Regelwerk des Anwenders ist keine funktionierende Bearbeitung vorgesehen — das System zielt nicht darauf ab, ohne anwenderseitige Regelwerke sinnvoll zu arbeiten.
+
+## 4. Betroffene Bereiche
+
+**Annahme** (abgeleitet aus den Anforderungen und dem diagnostischen Kontext, nicht eigenständig vom Nutzer spezifiziert):
+
+- **Status-Server** (Annahme): Eingang, Persistenz/Zwischenspeicherung und Bereitstellung der Ereignismeldungen (FA-1); hierzu zählt der diagnostisch belegte Fanout-/Consumer-Mechanismus.
+- **WPF-Anwendung** (Vorgabe, da explizit in FA-2 genannt): Abruf der Ereignismeldungen.
+- **Orchestrierung** (Annahme): Verarbeitung der Ereignisse, Aufgabenstart, Plugin-Auswahl, Zuordnung zum Projekt (FA-3).
+- **Prompt-System** (Vorgabe, ergibt sich aus FA-4 und Abschnitt 3): Systemprompts, anwendereigene Prompts, Prompt-Anhänge.
+- **Skills** (Vorgabe, explizit in FA-4 genannt): Neuer Skill, der den Umgang mit Events erklärt.
+
+## 5. Abläufe
+
+**Vorgabe:** Die vom Nutzer genannten Event-Behandlungsabläufe (Bestandteil von FA-4, im neuen Skill zu erklären):
+
+1. **Issue-Neuanlage** => das Issue wird aufbereitet.
+2. **Issue-Zuweisung** => die Aufgabe wird umgesetzt, Ergebnis ist ein Pull Request.
+3. **Issue-Beendigung** => die Aufgabe wird geschlossen.
+
+**Annahme:** Der Gesamtablauf entspricht der bereits diagnostisch beobachteten Grundkette: Webhook → Status-Server → Zwischenspeicherung/Stream → Abruf durch die WPF-Anwendung → Orchestrierungs-Host → Worker-Session (ACP) → automatisierte Umsetzung → PR mit Pre-Release. Diese Kette ist aus dem Kontext abgeleitet und nicht als eigenständige Nutzervorgabe formuliert.
+
+## 6. Konfiguration
+
+**Vorgabe:** Das Verhalten im Umgang mit Ereignissen ist nicht fest verdrahtet, sondern wird über den vom Anwender eingerichteten Prompt (und den in FA-4 genannten Skill) gesteuert (siehe Abschnitt 3, DF-3/DF-4). Die Anweisung selbst ist generisch (FA-4).
+
+**Vorgabe (aus Kontext):** Es existieren konfigurierbare SCM-Prompt-Anhänge (`scm.prompt.append.general/issue/issuecomment/pr/prcomment`). Ob und wie diese im Zielbild wirken, ist vom Nutzer nicht weiter konkretisiert worden.
+
+**Annahme:** Darüber hinaus wurden keine Konfigurierbarkeitsanforderungen genannt; konkrete Konfigurationsmechanismen (Ablageort, Format, Mehrfachprofile etc.) sind nicht spezifiziert.
+
+## 7. Akzeptanzkriterien
+
+Aus den sechs Zielen abgeleitet (**Vorgabe** in der Zuordnung, Formulierung als Kriterium ist **Annahme** in der jeweils konkreten Messbarkeit):
+
+1. **AK-1 (aus FA-1):** Ereignismeldungen kommen nachweislich im Status-Server an und werden dort zwischengespeichert — ohne stillen Verlust.
+2. **AK-2 (aus FA-2):** Die WPF-Anwendung ruft die im Status-Server vorliegenden Ereignismeldungen zuverlässig ab.
+3. **AK-3 (aus FA-3):** Ereignismeldungen werden dem richtigen Projekt zugeordnet.
+4. **AK-4 (aus FA-4 + Abschnitt 3):** Die Anweisung ist generisch; der Umgang mit den drei Event-Arten (Neuanlage, Zuweisung, Beendigung) ist über den neuen Skill bzw. den anwendereigenen Prompt erklärt und wird in der Praxis befolgt; Systemprompts enthalten keine Ereignis-Behandlungsanweisungen.
+5. **AK-5 (aus FA-5):** Liegen mehrere Ereignismeldungen vor, werden sie zusammengefasst gemeldet.
+6. **AK-6 (aus FA-6, End-to-End-Nachweis):** Eine Beispielaufgabe wird vollständig automatisiert über die Kette Webhook → Status-Server → Abruf → Orchestrierung → Worker umgesetzt; der Nachweis gilt als erbracht, wenn die Aufgabe in einem Pull Request mit Pre-Release endet.
+
+## 8. Explizite Nicht-Ziele
+
+**Vorgabe (aus Nutzeräußerung):** UI/UX-Mängel („neue Funktionalitäten […] einfach nur eingefügt […] ohne dass die UX in Ordnung ist") sind **vorerst zweitrangig** — sie sind kein Bestandteil dieses Projekts.
+
+**Vorgabe:** Das Projekt ist kein Vorprojekt der Neubeginn-Vision (Issue #583) und hängt nicht von ihr ab; es wird unabhängig davon vollwertig gebaut.
+
+**Annahme:** Weitere Nicht-Ziele wurden vom Nutzer nicht genannt; insbesondere ist nicht entschieden, ob die diagnostischen Einzelbefunde (z. B. SQLite-Locking, SignalR-Reconnect-Flut) als eigenständige Arbeitspakete dieses Projekts oder als separate Issues behandelt werden.
+
+## 9. Offene Fragen
+
+1. **Umgang mit den offenen Befund-Issues #586 und #587:** Werden diese als Teil dieses Projekts bearbeitet oder parallel als eigenständige Issues? (Der Nutzer hat die sechs Ziele formuliert, ohne die bestehenden Issues explizit zuzuordnen.)
+2. **Prompt-Anhänge (`scm.prompt.append.*`):** Befund 3 zeigt, dass diese Anhänge im Orchestrierungspfad wirkungslos sind. Issue #588 wurde auf Nutzerwunsch geschlossen. Unklar ist, ob die Anhänge im Zielbild weiterhin eine Rolle spielen sollen oder ob das Konzept zugunsten des anwendereigenen Prompts/Skills entfällt.
+3. **„Zusammengefasst gemeldet" (FA-5):** An wen bzw. wohin erfolgt die zusammengefasste Meldung — an den Orchestrierer, den Worker, den Anwender in der UI? Welche Granularität (zeitlich, pro Projekt, pro Event-Art) ist gemeint?
+4. **„Zuverlässig" (FA-1/FA-2):** Der Nutzer nennt keine quantitativen Kriterien (z. B. Verlustfreiheit, Zustellgarantien, Wiederholungsverhalten). Unklar ist, welches Fehlerverhalten konkret als „zuverlässig" gilt — insbesondere ob eine verwertbare Fehlermeldung bei Nichtzustellung (vgl. Befund 1) Teil der Anforderung ist.
+5. **Projektzuordnung (FA-3):** Nach welchem Kriterium erfolgt die „richtige" Zuordnung zum Projekt — Repository, bestehende Projektdefinition in der Anwendung, anderes?
+6. **Beispielaufgabe (FA-6):** Wer bestimmt die Beispielaufgabe, und in welchem Repository soll sie umgesetzt werden? Was genau ist mit „Pre-Release" gemeint (GitHub Pre-Release, interner Pre-Release-Workflow des Projekts)?
+7. **Skill-Mechanismus (FA-4):** Was ist unter einem „Skill" in diesem Kontext technisch gemeint (Datei, Verzeichnis, bestehende Skill-Infrastruktur), und wie erfolgt der Verweis aus den Ergänzungen des Nutzers?
+
+## 10. Kontext und Befundlage
+
+Die folgenden diagnostischen Vorbefunde vom 2026-12-20 entstanden bei der ersten produktiven Erprobung der smarten Orchestrierung. Sie **motivieren** diese Anforderung, sind aber **keine eigenständigen Anforderungen** und erweitern den Scope nicht.
+
+### 10.1 Nutzerbewertung (wörtlich)
+
+„Ich bin unzufrieden. Mit all den Unzulänglichkeiten, die nach und nach festgestellt werden, wirkt die Anwendung komplett durcheinander und unbrauchbar. Weder werden die Anweisungen zuverlässig weitergegeben, noch kann ich Aufgaben in meinen Repositories auf klassische Weise umsetzen und Fehlerbehebungen vornehmen. Dass die neuen Funktionalitäten in der UI einfach nur eingefügt wurden, wo immer es gerade passte ohne dass die UX in Ordnung ist, ist zwar vorerst zweitrangig, unterstreicht aber den Eindruck, dass wir hier keine gute Umsetzung haben."
+
+„Dass Devin den Start wegen eines falschen Protokolls nicht hinbekommen hat, hat von Anfang an einen Schatten auf die smarte Orchestrierung geworfen."
+
+### 10.2 Diagnostische Einzelbefunde
+
+1. **#586 (offen) — Pull permanent abgelehnt, Erfolg dennoch gemeldet:** Der Smart-Orchestration-Pull wurde vom Status-Server permanent abgelehnt, weil der Relay-Token als „Classic"-Consumer registriert war (serverseitiges Fail-Closed). Die Aktivierung meldete dennoch Erfolg — die Orchestrierung war funktional tot ohne verwertbare Fehlermeldung. Zusatzbefund: Ereignisse werden serverseitig per Fanout nur in die Streams der zum Ereigniszeitpunkt existierenden Token-Consumer-Arten verteilt (`ListEnabledConsumerKindsAsync`); ein Assignment vor der Token-Umstellung war im Smart-Stream unsichtbar und verwaist — Ereignisverlust ohne Fehlermeldung.
+2. **#587 (offen) — Plugin-Auswahl aktivierungs- und projektblind:** Der automatische Aufgabenstart der Orchestrierung wählte das Entwicklungs-Plugin aktivierungs- und projektblind: Projekt-Default (Devin) ignoriert, Deaktivierung von Copilot ignoriert, Fallback-Sortierung im Code bevorzugt explizit Copilot (`GetAiFallbackSortKey`). Der korrekte Resolver `ResolveEnabledDevelopmentAutomationPluginWithProjectScopeAsync` existiert, wird aber nur im klassischen Pfad genutzt.
+3. **Prompt-Anhänge wirkungslos:** Die fünf konfigurierbaren SCM-Prompt-Anhänge (`scm.prompt.append.general/issue/issuecomment/pr/prcomment`) greifen nur im klassischen Pfad (`ScmEventOrchestrator`/`ScmPromptAppendix`). Im Orchestrierungspfad formuliert der Orchestrierer (ein LLM) die Worker-Prompts selbst; `send_prompt` reicht Text wörtlich durch — die Anhänge verlieren vollständig ihre Wirkung, ohne dass jemand davon erfährt. (Issue #588 war dafür angelegt und auf Nutzerwunsch wieder geschlossen worden — Befund bleibt dokumentiert.)
+4. **Orchestrator-Crash ohne automatische Wiederbelebung:** Die Orchestrierungs-Session starb an `SQLite Error 5: database is locked`; das Log kündigte „kontrollierter Neustart" an, der nie erfolgte. Erst ein neues externes Ereignis (Reassignment) weckte den Host — die Wiederbelebung ist ereignisgetriggert, nicht automatisch. Folge: Eine bereits laufende Worker-ACP-Session erhielt über 19 Minuten keinen einzigen Prompt.
+5. **SQLite-Schreibkonkurrenz endogen:** Wiederholte `database is locked`-Fehler auch ohne externe Zugriffe.
+6. **Remote-Übersicht SignalR-Reconnect-Flut:** Zeitweise ca. 50 Verbindungsversuche pro Sekunde, fehlgeschlagene Snapshot-Pushes in Hot-Loops, ca. 100 MB Logvolumen pro Tag.
+7. **Protokoll-Bypass (Erstbefund, in #584 kommentiert):** Ein Agent umging das Austauschprotokoll und schrieb selbst per `gh` — verursacht durch imperative Formulierung im fest verdrahteten Aufbereitungs-Prompt (`ScmIssuePreparationPrompt.Build`, deterministisch by design für bit-identische request.json-Rekonstruktion).
+8. **Zertifizierungslücke:** Die Aktivierungszertifizierung prüft Prozessmodell und MCP-Vertrag, aber nicht die End-to-End-Abholfähigkeit der Ereignisse.
+9. **Positivbefund:** Die Grundkette funktionierte nach dem Token-Fix erstmals End-to-End (Webhook → Status-Server → Smart-Stream → Pull → Orchestrierungs-Host → Devin-ACP-Session → automatische Aufgabenerstellung → Klon).
+10. **Technischer Kontext:** Die smarte Orchestrierung nutzt Devin über ACP; der Orchestrierer-Systemprompt ist hartcodiert in `OrchestrationPromptComposer.BuildSystemPrompt` plus AGENTS.md-Profil.
