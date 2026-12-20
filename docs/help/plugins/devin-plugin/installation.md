@@ -48,7 +48,7 @@ Oeffne in der Softwareschmiede **Einstellungen -> Plugins** und waehle **Devin C
 
 | Feld | Credential-Key | Beschreibung |
 |------|----------------|--------------|
-| Devin CLI Pfad | `Softwareschmiede.Devin.ExecutablePath` | Optionaler absoluter Pfad zur `devin`-Executable. Leer bedeutet: `devin` wird ueber `PATH` aufgeloest. |
+| Devin CLI Pfad | `Softwareschmiede.Devin.ExecutablePath` | Optionaler Startwert fuer die `devin`-Executable, ueblicherweise ein absoluter Pfad. Auch nur der Kommandoname ohne Verzeichnisangabe (`devin` oder `devin.exe`) ist zulaessig, wenn er ueber `PATH` auffindbar ist. Leer bedeutet: `devin` wird ueber `PATH` aufgeloest. |
 | Kommandozeilenparameter | `Softwareschmiede.Devin.CommandLineParameters` | Optionale Zusatzparameter fuer jeden Devin-Aufruf. |
 | Session-Modus | `Softwareschmiede.Devin.SessionMode` | Auswahl `Konsole` (Standard) oder `ACP`. ACP zeigt die Arbeit von Devin als strukturierten Chat mit Nachrichten, Werkzeugen und Rueckfragen statt als Terminal. Wirkt beim naechsten Start der KI; bei Startproblemen mit ACP jederzeit auf `Konsole` zurueckstellbar. |
 
@@ -62,6 +62,8 @@ Das Devin-Plugin kann die CLI auf zwei Arten hosten:
 Voraussetzung fuer den ACP-Modus ist eine aktuelle Devin-Version, die das `acp`-Subkommando beherrscht. Schlaegt der Start fehl, erscheint eine verstaendliche Fehlermeldung mit dem Hinweis auf die Installation bzw. den Rueckfall auf `Konsole`; die Aufgabe wird nicht als laufend markiert. Details zur Bedienung der ACP-Ansicht stehen in der [Terminal-Integration](../../terminal/index.md).
 
 Der `ExecutablePath` ist nur noetig, wenn `devin` nicht ueber `PATH` gefunden wird oder bewusst eine bestimmte Installation verwendet werden soll.
+
+Fuer die smarte Orchestrierung gilt zusaetzlich: Ein dort verwendeter Kommandoname ohne Verzeichnisangabe wird ueber `PATH` aufgeloest und muss eine native, shim-freie und eindeutig bestimmbare `devin.exe` ergeben. Shims, nicht ausfuehrbare Dateien oder mehrere unterschiedliche native Treffer werden fuer die Orchestrierung nicht akzeptiert; die interaktive Nutzung bleibt davon unveraendert.
 
 ## CLI-Parameter
 

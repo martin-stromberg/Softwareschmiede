@@ -107,7 +107,20 @@ internal sealed class DevinNativeExecutableResolver
         var configuredSetting = _configuredPathProvider?.Invoke();
         if (!string.IsNullOrWhiteSpace(configuredSetting))
         {
-            yield return (Environment.ExpandEnvironmentVariables(configuredSetting), ConfiguredExecutablePathSettingKey);
+            var expandedConfigured = Environment.ExpandEnvironmentVariables(configuredSetting);
+            // Blanker Kommandoname (kein Verzeichnisanteil, nicht rooted — z. B. "devin" oder
+            // "devin.exe"): Für das klassische Plugin ein funktionsfähiger Wert, weil Process.Start
+            // ihn über den PATH auflöst. Er wird daher nicht als Dateipfad geprüft, sondern als
+            // PATH-Suchbegriff behandelt; Native-Prüfung, Shim-Ablehnung und Eindeutigkeits-fail-closed
+            // bleiben unverändert. Die Kandidatenkette endet anschließend wie bei jedem konfigurierten
+            // Wert — kein Fallback auf Umgebungsvariable oder allgemeine PATH-Suche.
+            if (IsBareCommandName(expandedConfigured))
+            {
+                foreach (var candidate in EnumeratePathSearchCandidates(expandedConfigured))
+                    yield return (candidate, ConfiguredExecutablePathSettingKey + " (PATH-Suche)");
+                yield break;
+            }
+            yield return (expandedConfigured, ConfiguredExecutablePathSettingKey);
             yield break;
         }
 
@@ -118,21 +131,40 @@ internal sealed class DevinNativeExecutableResolver
             yield break;
         }
 
+        foreach (var candidate in EnumeratePathSearchCandidates("devin.exe"))
+            yield return (candidate, "PATH");
+    }
+
+    /// <summary><see langword="true"/>, wenn der Wert ein blanker Kommandoname ohne jeden
+    /// Verzeichnisanteil ist (kein Verzeichnistrenner, nicht rooted) — also genau die Form, die
+    /// eine PATH-Auflösung erfordert statt einer direkten Dateipfadprüfung.</summary>
+    private static bool IsBareCommandName(string value)
+        => !Path.IsPathRooted(value)
+            && !value.Contains(Path.DirectorySeparatorChar)
+            && !value.Contains(Path.AltDirectorySeparatorChar);
+
+    /// <summary>Enumerate die PATH-Kandidaten für einen Suchbegriff: Bei fehlender Erweiterung wird
+    /// <c>.exe</c> ergänzt; ungültige Verzeichniseinträge werden best-effort übersprungen.</summary>
+    private IEnumerable<string> EnumeratePathSearchCandidates(string searchName)
+    {
         var pathValue = _environment("PATH");
         if (string.IsNullOrWhiteSpace(pathValue))
             yield break;
+        var fileName = string.IsNullOrWhiteSpace(Path.GetExtension(searchName))
+            ? searchName + ".exe"
+            : searchName;
         foreach (var directory in pathValue.Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Distinct(StringComparer.OrdinalIgnoreCase))
         {
             string candidate;
             try
             {
-                candidate = Path.Combine(directory, "devin.exe");
+                candidate = Path.Combine(directory, fileName);
             }
             catch (ArgumentException)
             {
                 continue;
             }
-            yield return (candidate, "PATH");
+            yield return candidate;
         }
     }
 }

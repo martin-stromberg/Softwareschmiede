@@ -154,10 +154,11 @@ public sealed class OrchestrationRealServerCertifier
                 await VerifyServerSideAuditAsync(scopeFactory, projectId, sessionId, checks, ct).ConfigureAwait(false);
 
                 var rootPid = session.Process.Id;
-                var descendants = session.GetCurrentDescendantProcessIds();
+                var rootStartTimeUtc = session.RootProcessStartTimeUtc;
+                var descendants = session.GetCurrentDescendantProcessIdentities();
                 await session.TerminateAsync(ct).ConfigureAwait(false);
                 session = null;
-                VerifyProcessTreeEnded(rootPid, descendants, checks);
+                VerifyProcessTreeEnded(rootPid, rootStartTimeUtc, descendants, checks);
                 VerifyTokenAbsentFromSessionFiles(layout.SessionRoot, bearerToken, checks);
             }
             finally
@@ -278,10 +279,11 @@ public sealed class OrchestrationRealServerCertifier
                 await VerifyServerSideAuditAsync(scopeFactory, projectId, sessionId, checks, ct).ConfigureAwait(false);
 
                 var rootPid = session.Process.Id;
-                var descendants = session.GetCurrentDescendantProcessIds();
+                var rootStartTimeUtc = session.RootProcessStartTimeUtc;
+                var descendants = session.GetCurrentDescendantProcessIdentities();
                 await session.TerminateAsync(ct).ConfigureAwait(false);
                 session = null;
-                VerifyProcessTreeEnded(rootPid, descendants, checks);
+                VerifyProcessTreeEnded(rootPid, rootStartTimeUtc, descendants, checks);
                 VerifyTokenAbsentFromSessionFiles(layout.SessionRoot, bearerToken, checks);
             }
             finally
@@ -444,15 +446,19 @@ public sealed class OrchestrationRealServerCertifier
                 : "Tokenfund im Sessionroot: " + string.Join(',', offenders.Distinct(StringComparer.Ordinal)));
     }
 
-    private static void VerifyProcessTreeEnded(int rootPid, IReadOnlyList<int> descendants, List<OrchestrationCertificationCheck> checks)
+    private static void VerifyProcessTreeEnded(int rootPid, DateTime? rootProcessStartTimeUtc, IReadOnlyList<(int ProcessId, DateTime? StartTimeUtc)> descendants, List<OrchestrationCertificationCheck> checks)
     {
         Thread.Sleep(250);
+        // Identitätsbewusst aus derselben Snapshot-Enumeration: Dieselbe PID kann vor und
+        // nach dem Kill mit verschiedenen Startzeiten auftauchen; Distinct normalisiert
+        // solche Paare bewusst nicht weg — beide Identitäten werden geprüft, was nur
+        // konservativ zusätzliche Existenzprüfungen erzeugt.
         var survivors = descendants
-            .Concat(WindowsProcessTree.GetDescendantProcessIds(rootPid))
+            .Concat(WindowsProcessTree.GetDescendantProcessIdentities(rootPid, rootProcessStartTimeUtc))
             .Distinct()
-            .Where(WindowsProcessTree.ProcessExists)
+            .Where(identity => WindowsProcessTree.ProcessExists(identity.ProcessId, identity.StartTimeUtc))
             .ToArray();
-        var rootExists = WindowsProcessTree.ProcessExists(rootPid);
+        var rootExists = WindowsProcessTree.ProcessExists(rootPid, rootProcessStartTimeUtc);
         Add(checks, "process-tree-ended", !rootExists && survivors.Length == 0,
             !rootExists && survivors.Length == 0
                 ? "Wurzelprozess und beobachtete Kindprozesse sind vollständig beendet."

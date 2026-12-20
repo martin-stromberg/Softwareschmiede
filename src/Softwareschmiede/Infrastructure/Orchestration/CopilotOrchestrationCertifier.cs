@@ -149,10 +149,11 @@ public sealed class CopilotOrchestrationCertifier
 
             foreach (var update in firstSession.Updates.Where(IsReplayRelevantKind))
                 replayProcessor.Process(update.RawUpdate, isReplay: false);
-            var firstDescendants = firstSession.GetCurrentDescendantProcessIds();
+            var firstDescendants = firstSession.GetCurrentDescendantProcessIdentities();
             var firstRootPid = firstSession.Process.Id;
+            var firstRootStartTimeUtc = firstSession.RootProcessStartTimeUtc;
             await firstSession.TerminateAsync(ct).ConfigureAwait(false);
-            VerifyProcessTreeEnded(firstRootPid, firstDescendants, checks, "process-tree-first");
+            VerifyProcessTreeEnded(firstRootPid, firstRootStartTimeUtc, firstDescendants, checks, "process-tree-first");
 
             secondSession = await factory.StartAsync(processStart, ct).ConfigureAwait(false);
             var loadResult = await secondSession.LoadSessionAsync(sessionId, launchSpec.WorkingDirectory, ct).ConfigureAwait(false);
@@ -162,12 +163,13 @@ public sealed class CopilotOrchestrationCertifier
                 $"configOptions agent.currentValue nach session/load ist '{GetAgentConfigValue(loadResult) ?? "nicht vorhanden"}'.");
             VerifyReplayIdempotency(secondSession, replayProcessor, checks);
 
-            var secondDescendants = secondSession.GetCurrentDescendantProcessIds();
+            var secondDescendants = secondSession.GetCurrentDescendantProcessIdentities();
             var secondRootPid = secondSession.Process.Id;
+            var secondRootStartTimeUtc = secondSession.RootProcessStartTimeUtc;
             await secondSession.TerminateAsync(ct).ConfigureAwait(false);
             firstSession = null;
             secondSession = null;
-            VerifyProcessTreeEnded(secondRootPid, secondDescendants, checks, "process-tree-final");
+            VerifyProcessTreeEnded(secondRootPid, secondRootStartTimeUtc, secondDescendants, checks, "process-tree-final");
             VerifyTokenAbsentFromSessionFiles(layout.SessionRoot, bearerToken, checks);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
@@ -754,15 +756,19 @@ public sealed class CopilotOrchestrationCertifier
             $"Erneut eingetroffene historische Message-Updates wurden als Replay/Duplikat erkannt und lösen keine erneute Verlaufs-/Auditwirkung aus (ausgewertet: {relevantMessageReplays.Length}; {messageDiagnostics}).");
     }
 
-    private static void VerifyProcessTreeEnded(int rootPid, IReadOnlyList<int> descendants, List<OrchestrationCertificationCheck> checks, string checkId)
+    private static void VerifyProcessTreeEnded(int rootPid, DateTime? rootProcessStartTimeUtc, IReadOnlyList<(int ProcessId, DateTime? StartTimeUtc)> descendants, List<OrchestrationCertificationCheck> checks, string checkId)
     {
         Thread.Sleep(250);
+        // Identitätsbewusst aus derselben Snapshot-Enumeration: Dieselbe PID kann vor und
+        // nach dem Kill mit verschiedenen Startzeiten auftauchen; Distinct normalisiert
+        // solche Paare bewusst nicht weg — beide Identitäten werden geprüft, was nur
+        // konservativ zusätzliche Existenzprüfungen erzeugt.
         var survivors = descendants
-            .Concat(WindowsProcessTree.GetDescendantProcessIds(rootPid))
+            .Concat(WindowsProcessTree.GetDescendantProcessIdentities(rootPid, rootProcessStartTimeUtc))
             .Distinct()
-            .Where(WindowsProcessTree.ProcessExists)
+            .Where(identity => WindowsProcessTree.ProcessExists(identity.ProcessId, identity.StartTimeUtc))
             .ToArray();
-        var rootExists = WindowsProcessTree.ProcessExists(rootPid);
+        var rootExists = WindowsProcessTree.ProcessExists(rootPid, rootProcessStartTimeUtc);
         Add(checks, checkId, !rootExists && survivors.Length == 0,
             !rootExists && survivors.Length == 0
                 ? "Wurzelprozess und beobachtete Kindprozesse sind vollständig beendet; es wurde nur der gestartete Prozessbaum adressiert."

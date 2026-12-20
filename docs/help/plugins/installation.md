@@ -76,7 +76,7 @@ Für detaillierte Anleitung siehe [BitBucket-Plugin — Installation & Konfigura
 
 | Feld | Beschreibung |
 |------|--------------|
-| ExecutablePath | Optionaler absoluter Pfad zur `devin`-Executable. Leer bedeutet: `devin` wird ueber `PATH` aufgeloest. |
+| ExecutablePath | Optionaler absoluter Pfad zur `devin`-Executable oder nur der Kommandoname ohne Verzeichnisangabe (`devin`/`devin.exe`), sofern ueber `PATH` auffindbar. Leer bedeutet: `devin` wird ueber `PATH` aufgeloest. |
 | CommandLineParameters | Optionale zusaetzliche Argumente fuer die Devin CLI, z. B. `--continue`, `--resume <SESSION_ID>`, `--print`, `--prompt-file <FILE>`, `--model <MODEL>` oder `--permission-mode <MODE>`. |
 
 Devin-Zugangsdaten werden nicht in der Softwareschmiede konfiguriert. Die Anmeldung bleibt vollstaendig bei der Devin CLI:

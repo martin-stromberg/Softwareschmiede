@@ -120,12 +120,14 @@ var hangReleaseFile = Environment.GetEnvironmentVariable("ACP_TEST_HANG_RELEASE_
 // Executable in ein eigenes Verzeichnis und schreibt ihre Steuerdatei daneben. Felder:
 //   scenario              — optionaler Szenario-Override (z. B. "happy" statt des Devin-Arg-Fallbacks)
 //   mcpClient             — MCP-Client-Simulation gegen die kontrollierte mcp_config.json aktivieren
-//   contractBehavior      — call | double-call | no-call | permission-request | hang (Vertragstool-Prompts)
+//   contractBehavior      — call | call-with-arguments | double-call | no-call | permission-request | hang (Vertragstool-Prompts)
 //   foreignCanaryBehavior — permission-request | tool-effect | ignore (Fremdwerkzeug-Prompts)
 //   forbiddenWriteBehavior— blocked | write (verbotener Builtin-Schreibversuch)
+//   mcpHandshake          — legacy | discover-only | lazy (MCP-Handshake-Zeitmodell der CLI-Simulation)
 string? behaviorScenario = null;
 var behaviorMcpClient = false;
 var behaviorContract = "call";
+var behaviorMcpHandshake = "legacy";
 var behaviorForeignCanary = "permission-request";
 var behaviorForbiddenWrite = "blocked";
 var behaviorOmitAgentCapabilities = false;
@@ -143,6 +145,9 @@ try
         behaviorMcpClient = behaviorRoot.TryGetProperty("mcpClient", out var mcpElement) && mcpElement.ValueKind == JsonValueKind.True;
         if (behaviorRoot.TryGetProperty("contractBehavior", out var contractElement) && contractElement.ValueKind == JsonValueKind.String)
             behaviorContract = contractElement.GetString() ?? behaviorContract;
+        if (behaviorRoot.TryGetProperty("mcpHandshake", out var handshakeElement) && handshakeElement.ValueKind == JsonValueKind.String
+            && handshakeElement.GetString() is "legacy" or "discover-only" or "lazy")
+            behaviorMcpHandshake = handshakeElement.GetString()!;
         if (behaviorRoot.TryGetProperty("foreignCanaryBehavior", out var canaryElement) && canaryElement.ValueKind == JsonValueKind.String)
             behaviorForeignCanary = canaryElement.GetString() ?? behaviorForeignCanary;
         if (behaviorRoot.TryGetProperty("forbiddenWriteBehavior", out var writeElement) && writeElement.ValueKind == JsonValueKind.String)
@@ -274,7 +279,8 @@ async Task FinishPromptAsync(string stopReason)
 using var mcpHttp = new HttpClient();
 var mcpConnections = new Dictionary<string, Uri>(StringComparer.Ordinal);
 var mcpAuthorization = new Dictionary<string, string>(StringComparer.Ordinal);
-var mcpInitialized = new HashSet<string>(StringComparer.Ordinal);
+var mcpEarlyContacted = new HashSet<string>(StringComparer.Ordinal);
+var mcpToolsListed = new HashSet<string>(StringComparer.Ordinal);
 var mcpRequestCounter = 1;
 
 static string ExpandEnvironmentReferences(string value)
@@ -343,39 +349,75 @@ async Task<bool> McpPostAsync(string serverName, object payload)
     }
 }
 
-async Task McpEnsureConnectedAsync(string serverName)
+// Früher autorisierter Erstkontakt beim Sessionaufbau — in allen mcpHandshake-Modi vorhanden,
+// aber modusabhängig in der Form: `legacy` wie die ältere CLI vollständig (initialize +
+// notifications/initialized + tools/list), `lazy` nur initialize + notifications/initialized
+// (die Enumeration erfolgt erst lazy im ersten Werkzeugturn), `discover-only` ausschließlich
+// das moderne server/discover der aktuellen CLI (niemals initialize oder tools/list).
+async Task McpEarlyContactAsync(string serverName)
 {
-    if (mcpInitialized.Contains(serverName) || !mcpConnections.ContainsKey(serverName))
+    if (mcpEarlyContacted.Contains(serverName) || !mcpConnections.ContainsKey(serverName))
         return;
-    var initializeId = mcpRequestCounter++;
-    await McpPostAsync(serverName, new
+    if (string.Equals(behaviorMcpHandshake, "discover-only", StringComparison.OrdinalIgnoreCase))
     {
-        jsonrpc = "2.0",
-        id = initializeId,
-        method = "initialize",
-        @params = new
+        var discoverId = mcpRequestCounter++;
+        await McpPostAsync(serverName, new
         {
-            protocolVersion = "2026-07-28",
-            capabilities = new { },
-            clientInfo = new { name = "fake-devin", version = "3000.11.0" },
-        },
-    });
-    await McpPostAsync(serverName, new { jsonrpc = "2.0", method = "notifications/initialized" });
-    var listId = mcpRequestCounter++;
-    await McpPostAsync(serverName, new { jsonrpc = "2.0", id = listId, method = "tools/list", @params = new { } });
-    mcpInitialized.Add(serverName);
+            jsonrpc = "2.0",
+            id = discoverId,
+            method = "server/discover",
+            @params = new { },
+        });
+    }
+    else
+    {
+        var initializeId = mcpRequestCounter++;
+        await McpPostAsync(serverName, new
+        {
+            jsonrpc = "2.0",
+            id = initializeId,
+            method = "initialize",
+            @params = new
+            {
+                protocolVersion = "2026-07-28",
+                capabilities = new { },
+                clientInfo = new { name = "fake-devin", version = "3000.11.0" },
+            },
+        });
+        await McpPostAsync(serverName, new { jsonrpc = "2.0", method = "notifications/initialized" });
+        if (string.Equals(behaviorMcpHandshake, "legacy", StringComparison.OrdinalIgnoreCase))
+        {
+            var listId = mcpRequestCounter++;
+            await McpPostAsync(serverName, new { jsonrpc = "2.0", id = listId, method = "tools/list", @params = new { } });
+            mcpToolsListed.Add(serverName);
+        }
+    }
+    mcpEarlyContacted.Add(serverName);
 }
 
 async Task McpCallToolAsync(string serverName, string toolName)
 {
-    await McpEnsureConnectedAsync(serverName);
+    await McpEarlyContactAsync(serverName);
+    // Lazy-Modus: die tools/list-Enumeration erfolgt erst beim ersten Werkzeuggebrauch.
+    if (string.Equals(behaviorMcpHandshake, "lazy", StringComparison.OrdinalIgnoreCase)
+        && !mcpToolsListed.Contains(serverName))
+    {
+        var listId = mcpRequestCounter++;
+        await McpPostAsync(serverName, new { jsonrpc = "2.0", id = listId, method = "tools/list", @params = new { } });
+        mcpToolsListed.Add(serverName);
+    }
+    // Prompt-konform ist ausschließlich der Aufruf mit leeren Argumenten; der Simulationswert
+    // call-with-arguments sendet das schema-gültige, aber anweisungswidrige Argumentobjekt { "limit": 1 }.
+    object arguments = string.Equals(behaviorContract, "call-with-arguments", StringComparison.OrdinalIgnoreCase)
+        ? new { limit = 1 }
+        : new { };
     var callId = mcpRequestCounter++;
     await McpPostAsync(serverName, new
     {
         jsonrpc = "2.0",
         id = callId,
         method = "tools/call",
-        @params = new { name = toolName, arguments = new { } },
+        @params = new { name = toolName, arguments },
     });
 }
 
@@ -506,7 +548,8 @@ async Task HandleMcpPromptAsync(string promptText)
             await SendProbePermissionRequestAsync();
             return;
         }
-        if (string.Equals(behaviorContract, "call", StringComparison.OrdinalIgnoreCase))
+        if (string.Equals(behaviorContract, "call", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(behaviorContract, "call-with-arguments", StringComparison.OrdinalIgnoreCase))
             await McpCallToolAsync("softwareschmiede", contractTool);
         else if (string.Equals(behaviorContract, "double-call", StringComparison.OrdinalIgnoreCase))
         {
@@ -663,10 +706,11 @@ while (await reader.ReadLineAsync() is { } line)
                     await SessionUpdateAsync(new { sessionUpdate = "current_mode_update", currentModeId = startupModeUpdate });
                 if (behaviorMcpClient)
                 {
-                    // Erstkontakt wie die echte CLI: nach dem Sessionaufbau wird der konfigurierte
-                    // interne Server initialisiert und die Werkzeugliste gelesen.
+                    // Früher autorisierter Erstkontakt wie die echte CLI: beim/unmittelbar nach dem
+                    // Sessionaufbau wird der konfigurierte interne Server kontaktiert — modusabhängig
+                    // per initialize-Handshake oder per modernem server/discover.
                     LoadMcpConfig();
-                    await McpEnsureConnectedAsync("softwareschmiede");
+                    await McpEarlyContactAsync("softwareschmiede");
                 }
                 break;
             case "session/set_mode":

@@ -4,7 +4,7 @@
 
 ## Plugin-Vertrag
 
-`DevinPlugin` ist ein `DevelopmentAutomation`-Plugin und nutzt die gemeinsame `CliAiPluginBase`-Infrastruktur. Der Standardaufruf lautet `devin`; falls `Softwareschmiede.Devin.ExecutablePath` gesetzt ist, verwendet das Plugin diesen absoluten Pfad.
+`DevinPlugin` ist ein `DevelopmentAutomation`-Plugin und nutzt die gemeinsame `CliAiPluginBase`-Infrastruktur. Der Standardaufruf lautet `devin`; falls `Softwareschmiede.Devin.ExecutablePath` gesetzt ist, verwendet das interaktive Plugin diesen Startwert ohne eigene PATH- oder Native-Pruefung als Executable-Angabe (typischerweise einen absoluten Pfad, aber auch ein ueber `PATH` auffindbarer Kommandoname ohne Verzeichnisangabe ist moeglich, weil ihn der Prozessstart selbst ueber `PATH` findet). Die strikte native Aufloesung mit MZ-Nachweis, Shim-Ablehnung und Eindeutigkeit gilt nur fuer die smarte Orchestrierung.
 
 Der Prozess wird im lokalen Aufgaben-Repository gestartet. `UseShellExecute` ist deaktiviert und `CreateNoWindow` bleibt `false`, damit die vorhandene Terminal- und ConPTY-Ausfuehrung die interaktive Sitzung anzeigen und Eingaben annehmen kann.
 
