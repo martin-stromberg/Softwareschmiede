@@ -1,0 +1,14 @@
+# Entwicklungsschritte – Projekt Zuverlässige Ereignisverarbeitung und smarte Orchestrierung
+
+Branch: `projekt-ereignisverarbeitung`
+
+| # | Titel | Abhängigkeiten | Branch | Status | Verifikation |
+|---|-------|----------------|--------|--------|--------------|
+| 1 | Per-Projekt-Schalter für die smarte Orchestrierung (Vorlauf) | Keine | `projekt-ereignisverarbeitung-schritt-1-projekt-schalter` | Offen | ungeprüft |
+| 2 | Serverseitige Ereignisbereitstellung ohne lautlosen Verlust — Backfill-Horizont und abgesichertes Deployment | 1 | `projekt-ereignisverarbeitung-schritt-2-server-ereignisbereitstellung` | Offen | ungeprüft |
+| 3 | Zuverlässiger Abruf und ehrliche Aktivierung der smarten Orchestrierung | 2 | `projekt-ereignisverarbeitung-schritt-3-zuverlaessiger-abruf` | Offen | ungeprüft |
+| 4 | Verarbeitungskontinuität des Orchestrierungs-Hosts — inklusive Turn-Überwachung | 3 | `projekt-ereignisverarbeitung-schritt-4-host-kontinuitaet` | Offen | ungeprüft |
+| 5 | Korrekte Projektzuordnung, deterministische Worker-Ausführung, Ende des NotApplicable-Loops | 3 | `projekt-ereignisverarbeitung-schritt-5-zuordnung-plugins` | Offen | ungeprüft |
+| 6 | Generischer Prompt-Vertrag — verankerter Ergänzungsprompt, Orchestrierer-Skill-Brücke, Kennzeichnung | 3, 4, 5 | `projekt-ereignisverarbeitung-schritt-6-prompt-vertrag` | Offen | ungeprüft |
+| 7 | Orchestrierer-Batching — gesammelte Zustellung anstehender Ereignisse | 6 | `projekt-ereignisverarbeitung-schritt-7-batching` | Offen | ungeprüft |
+| 8 | End-to-End-Nachweis im Sample-Calculator-Repository | 6, 7 | `projekt-ereignisverarbeitung-schritt-8-end-to-end` | Offen | ungeprüft |

@@ -8,14 +8,14 @@ Erstellt: 2026-12-20
 - [x] Branchprüfung (Projektbranch von origin/staging erstellt)
 - [x] Verzeichnis/Tracking angelegt
 - [x] Einstiegspunkt bestimmt (neues Projekt, Nutzerauftrag vom 2026-12-20)
-- [ ] Anforderung aufbereitet (`requirement.md`)
-- [ ] Bestandsaufnahme (`inventory.md`)
-- [ ] Projektplan (`project-plan.md`)
-- [ ] Offene Punkte geklärt
-- [ ] Planprüfung (`project-plan-check.md`, Status vollständig)
+- [x] Anforderung aufbereitet (`requirement.md`)
+- [x] Bestandsaufnahme (`inventory.md`)
+- [x] Projektplan (`project-plan.md`)
+- [x] Offene Punkte geklärt
+- [x] Planprüfung (`project-plan-check.md`, Status vollständig)
 - [ ] Planungscommit
-- [ ] Entwicklungsschritte-Tracking (`steps.md`, `pending-verification.md`)
-- [ ] Integrationsziel/Upstream-Abgleich (`integration.md`)
+- [x] Entwicklungsschritte-Tracking (`steps.md`, `pending-verification.md`)
+- [x] Integrationsziel/Upstream-Abgleich (`integration.md`)
 - [ ] Verifikationsregister geführt
 - [ ] Entwicklungsschleife abgeschlossen (alle Schritte Fertig)
 - [ ] Projektarchiv (`docs/projects/archiv/`)

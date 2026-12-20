@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Zuverlässige Ereignisverarbeitung und smarte Orchestrierung — Projektstatus</title>
+<style>
+  :root {
+    color-scheme: light;
+    --bg: #f7f7f8; --card: #ffffff; --text: #1a1a1a; --muted: #6b6b6b; --border: #e3e3e6;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; padding: 2.5rem 1.5rem; background: var(--bg); color: var(--text);
+    font-family: -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
+  }
+  .card {
+    max-width: 860px; margin: 0 auto; background: var(--card); border: 1px solid var(--border);
+    border-radius: 12px; padding: 2rem 2.25rem; box-shadow: 0 1px 3px rgba(0,0,0,.04);
+  }
+  h1 { margin: 0 0 .25rem; font-size: 1.6rem; }
+  .meta { color: var(--muted); font-size: .85rem; margin-bottom: 1.5rem; }
+  .overview { font-size: 1rem; line-height: 1.5; margin-bottom: 1.5rem; }
+  .progress-wrap { margin-bottom: 1.25rem; }
+  .progress-label { display: flex; justify-content: space-between; font-size: .85rem; color: var(--muted); margin-bottom: .35rem; }
+  .progress-bar { height: 10px; border-radius: 6px; background: #e9e9ec; overflow: hidden; }
+  .progress-fill { height: 100%; background: #2e7d32; border-radius: 6px; }
+  .badges { display: flex; flex-wrap: wrap; gap: .75rem 1.25rem; margin-bottom: 1.75rem; }
+  .badge { font-size: .85rem; color: var(--muted); display: flex; align-items: center; gap: .4rem; }
+  .dot { width: 9px; height: 9px; border-radius: 50%; display: inline-block; }
+  table { width: 100%; border-collapse: collapse; font-size: .9rem; }
+  th { text-align: left; font-size: .75rem; text-transform: uppercase; letter-spacing: .03em; color: var(--muted); padding: .5rem .6rem; border-bottom: 1px solid var(--border); }
+  td { padding: .65rem .6rem; border-bottom: 1px solid var(--border); vertical-align: top; }
+  td.num { color: var(--muted); width: 2rem; }
+  td.deps { color: var(--muted); }
+  .pill { color: #fff; padding: .15rem .6rem; border-radius: 999px; font-size: .78rem; white-space: nowrap; }
+  .alert { background: #fdecea; border: 1px solid #f5c6c2; color: #7a1a13; border-radius: 8px; padding: .85rem 1rem; margin-bottom: 1.5rem; font-size: .9rem; }
+  .alert p { margin: .3rem 0 0; }
+  .footer { margin-top: 1.75rem; font-size: .78rem; color: var(--muted); }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #16171a; --card: #1e1f23; --text: #e8e8ea; --muted: #9a9a9e; --border: #303136; }
+    .progress-bar { background: #2b2c30; }
+  }
+</style>
+</head>
+<body>
+  <div class="card">
+    <h1>Zuverlässige Ereignisverarbeitung und smarte Orchestrierung</h1>
+    <div class="meta">Branch <code>projekt-ereignisverarbeitung</code> · Stand 20.12.2026 19:25</div>
+    <p class="overview">**Projekttitel:** Zuverlässige Ereignisverarbeitung und smarte Orchestrierung
+
+**Gesamtziel:** Die Ereignisverarbeitung der Softwareschmiede — vom Eintreffen der Webhook-Ereignisse im Status-Server über deren Zwischenspeicherung und Abruf durch die WPF-Anwendung bis zur automatisierten Aufgabenumsetzung durch die smarte Orchestrierung — funktioniert zuverlässig und ohne lautlosen Verlust. Das Verhalten im Umgang mit Ereignissen ist nicht fest verdrahtet, sondern entsteht aus einem generischen Systemprompt (nur Host-Interaktionsmechanismus) plus dem anwenderseitigen Ergänzungsprompt, der auf einen vom Nutzer selbst in seinem Benutzerverzeichnis erstellten Skill verweist. Der End-to-End-Nachweis erfolgt an einer Beispielaufgabe im Repository „Sample-Calculator&quot;, die automatisiert umgesetzt wird und in einem Pull Request mit Pre-Release endet. Ein per-Projekt-Schalter sorgt dafür, dass bei den Tests nur dieses Repository verarbeitet wird (FA-7) — er wird als allererster Schritt umgesetzt, damit alle späteren externen Verifikationen kontrolliert ablaufen.
+
+**Betroffene Bereiche:**
+
+- **WPF-Anwendung** (`src/Softwareschmiede`, `src/Softwareschmiede.App`): per-Projekt-Schalter (FA-7), Pull-Dienst, Aktivierungszertifizierung, Fehlerklassifizierung und Anwender-Meldungen (FA-2), Host-Lebenszyklus/Turn-Überwachung, SQLite-Resilienz, Ingestion/Projektzuordnung (FA-3), Plugin-Auflösung (#587), Prompt-System und Skill-Brücke (FA-4), Orchestrierer-Batching (FA-5).
+- **Status-Server** (`server/Softwareschmiede.StatusServer`): Webhook-Eingang, Fanout-Nachrüstung mit Backfill-Horizont, Token-/Consumer-Art-Verwaltung (FA-1), Update-/Deployment-Trigger-Infrastruktur, Sichtbarkeit dauerhafter Fehlerzustände.
+- **Extern:** produktiver Status-Server (`mstromberg.ddns.net`), GitHub/Sample-Calculator-Repository, produktive Testinstallation des Nutzers (FA-6).
+
+**Nicht-Ziele:** UI/UX-Überarbeitung der neuen Funktionalitäten (vorerst zweitrangig — die geforderte ehrliche *Kennzeichnung* der Prompt-Anhänge ist davon unberührt, da ausdrücklich angefordert), inhaltliche Vorarbeit für die Neubeginn-Vision #583, **kein appseitiges Skill-Authoring/-Management** (der Skill wird vom Nutzer selbst erstellt), **keine Worker-Skill-Brücke** (der Skill wirkt ausschließlich für den Orchestrierer — Nutzerentscheidung 2026-12-20/21), keine automatische Plugin-Fallback-Funktion für den Fall instabiler Devin-ACP-Nutzung (bewusste Konfigurationsentscheidung des Nutzers, siehe Vorgehensentscheidung 8). Die SignalR-Reconnect-Flut der Remote-Übersicht bleibt ausgespart, wird aber als Nebenrisiko der Nachweisführung benannt (siehe Schritt 8). Die Befund-Issues #586/#587 werden nur insoweit bearbeitet, als sie den Anforderungen im Weg stehen — das trifft auf ihre Kernmängel vollständig zu.
+
+**Ausgangslage der Testinstallation (2026-12-20/21, vom Nutzer bestätigt):** Die smarte Orchestrierung ist in der Testinstallation aktuell **deaktiviert** (`scm.processing.mode = 0`). Das entschärft die akute Gefährdung, ändert aber nichts an der Schrittfolge: Schritt 3 verlangt die Aktivierung, und alle serverseitigen Änderungen ab Schritt 2 erzeugen nachrüstete Smart-Aufträge, die bei Aktivierung verarbeitungswirksam würden — der Schalter (Schritt 1) muss daher vorher existieren.
+
+---</p>
+    
+    <div class="progress-wrap">
+      <div class="progress-label"><span>Fortschritt</span><span>0/8 Schritte abgeschlossen (0%)</span></div>
+      <div class="progress-bar"><div class="progress-fill" style="width:0%"></div></div>
+    </div>
+    <div class="badges"><div class="badge"><span class="dot" style="background:#2e7d32"></span>Fertig: 0</div><div class="badge"><span class="dot" style="background:#1565c0"></span>In Arbeit: 0</div><div class="badge"><span class="dot" style="background:#616161"></span>Offen: 8</div><div class="badge"><span class="dot" style="background:#c62828"></span>Blockiert: 0</div><div class="badge"><span class="dot" style="background:#ef6c00"></span>Schritte mit ausstehender Verifikation: 0</div><div class="badge"><span class="dot" style="background:#ef6c00"></span>Offene externe Verifikationen: 4</div></div>
+    <table>
+      <thead><tr><th>#</th><th>Titel</th><th>Abhängigkeiten</th><th>Status</th><th>Verifikation</th></tr></thead>
+      <tbody><tr><td class="num">1</td><td>Per-Projekt-Schalter für die smarte Orchestrierung (Vorlauf)</td><td class="deps">Keine</td><td><span class="pill" style="background:#616161">Offen</span></td><td>ungeprüft</td></tr><tr><td class="num">2</td><td>Serverseitige Ereignisbereitstellung ohne lautlosen Verlust — Backfill-Horizont und abgesichertes Deployment</td><td class="deps">1</td><td><span class="pill" style="background:#616161">Offen</span></td><td>ungeprüft</td></tr><tr><td class="num">3</td><td>Zuverlässiger Abruf und ehrliche Aktivierung der smarten Orchestrierung</td><td class="deps">2</td><td><span class="pill" style="background:#616161">Offen</span></td><td>ungeprüft</td></tr><tr><td class="num">4</td><td>Verarbeitungskontinuität des Orchestrierungs-Hosts — inklusive Turn-Überwachung</td><td class="deps">3</td><td><span class="pill" style="background:#616161">Offen</span></td><td>ungeprüft</td></tr><tr><td class="num">5</td><td>Korrekte Projektzuordnung, deterministische Worker-Ausführung, Ende des NotApplicable-Loops</td><td class="deps">3</td><td><span class="pill" style="background:#616161">Offen</span></td><td>ungeprüft</td></tr><tr><td class="num">6</td><td>Generischer Prompt-Vertrag — verankerter Ergänzungsprompt, Orchestrierer-Skill-Brücke, Kennzeichnung</td><td class="deps">3, 4, 5</td><td><span class="pill" style="background:#616161">Offen</span></td><td>ungeprüft</td></tr><tr><td class="num">7</td><td>Orchestrierer-Batching — gesammelte Zustellung anstehender Ereignisse</td><td class="deps">6</td><td><span class="pill" style="background:#616161">Offen</span></td><td>ungeprüft</td></tr><tr><td class="num">8</td><td>End-to-End-Nachweis im Sample-Calculator-Repository</td><td class="deps">6, 7</td><td><span class="pill" style="background:#616161">Offen</span></td><td>ungeprüft</td></tr></tbody>
+    </table>
+    
+    <h2>Offene externe Verifikationen</h2>
+    <table>
+      <thead><tr><th>Schritt</th><th>Akzeptanzkriterium</th><th>Fehlende Voraussetzung</th><th>Verifikationsweg</th></tr></thead>
+      <tbody><tr><td class="num">2</td><td>Produktives Server-Deployment mit Fanout-Nachrüstungs-Probe (AK10)</td><td>Deployment-Zugang zu mstromberg.ddns.net; bis Fertigstellung des Update-Triggers: direkter Server-Zugang des Projektagenten (Übergang, Nutzerzusage „bis dahin hast du zugriff auf den server&quot; — Zugangsdaten noch nicht vorhanden)</td><td>Schritt 2, externer Verifikationsteil</td></tr><tr><td class="num">3</td><td>Aktivierung + Pull in der produktiven Testinstallation (AK6)</td><td>Schritt 2 produktiv deployed; Testinstallation des Nutzers; Schalter-Konfiguration aus Schritt 1</td><td>Schritt 3, externer Verifikationsteil</td></tr><tr><td class="num">6</td><td>Skill-Brücke mit nutzererstelltem Skill im Benutzerverzeichnis</td><td>Nutzer erstellt den Skill in seinem Benutzerverzeichnis (Eigenleistung des Nutzers); lokale Primärverifikation mit Test-Skill abgesichert</td><td>Schritt 6, externer Verifikationsteil</td></tr><tr><td class="num">8</td><td>End-to-End-Nachweis Sample-Calculator bis PR + Pre-Release</td><td>Alle Schritte 1–7 fertig; GitHub-App-Anbindung des Repos; produktive Testinstallation</td><td>Schritt 8 (ist selbst der Nachweisschritt)</td></tr></tbody>
+    </table>
+            
+    <div class="footer">Automatisch generiert aus steps.md — kein manuell zu pflegendes Dokument.</div>
+  </div>
+</body>
+</html>
