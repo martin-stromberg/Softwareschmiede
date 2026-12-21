@@ -79,6 +79,9 @@ builder.Services.AddHttpClient(StatusServerUpdateSourceFactory.HttpClientName, (
 builder.Services.AddSingleton<StatusServerUpdateSourceFactory>();
 builder.Services.AddSingleton<UpdateStatusMapper>();
 builder.Services.AddScoped<StatusServerUpdateService>();
+builder.Services.AddScoped<UpdateTriggerRateLimiter>();
+builder.Services.AddSingleton<McpAdminAccessValidator>();
+builder.Services.AddHttpContextAccessor();
 
 var databaseDirectory = Path.GetDirectoryName(databasePath);
 if (!string.IsNullOrEmpty(databaseDirectory))
@@ -270,11 +273,15 @@ await app.ApplyPersistedUpdateSettingsAsync().ConfigureAwait(false);
 
 app.UseForwardedHeaders();
 
-// MCP-Absicherung: Der /mcp-Pfad ist ausschließlich maschinell per Bearer-Relay-Token
-// erreichbar — dasselbe Verfahren wie die bestehende maschinelle Admin-API
-// (/api/admin/github-apps). Query-Tokens werden bewusst nicht akzeptiert, damit
-// hochwertige Token nicht in URLs/Proxy-Logs landen; Cookie-Admin-Sessions werden
-// für MCP nicht unterstützt (maschineller Endpunkt, dokumentierte Entscheidung).
+// MCP-Absicherung: Der /mcp-Pfad steuert den Code-Austausch und Neustart des Servers
+// und ist daher ausschließlich mit dem dedizierten Admin-Maschinentoken der
+// Server-Konfiguration (McpAdmin:Token) erreichbar — NIEMALS mit Consumer-Relay-Tokens:
+// Die Relay-Tokens werden flächendeckend an App-Installationen auf Anwender-Maschinen
+// ausgegeben und dürften den Update-Trigger nicht auslösen können (Berechtigungstrennung,
+// siehe docs/projects/projekt-ereignisverarbeitung/schritt-2-bedrohungsbetrachtung-update-trigger.md).
+// Query-Tokens werden nicht akzeptiert (kein Secret in URLs/Proxy-Logs); ohne
+// konfiguriertes Admin-Token ist der Trigger fail-closed deaktiviert.
+_ = app.Services.GetRequiredService<McpAdminAccessValidator>();
 app.UseWhen(
     context => context.Request.Path.StartsWithSegments("/mcp"),
     branch => branch.Use(async (context, next) =>
@@ -283,14 +290,17 @@ app.UseWhen(
         var token = authorization.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase)
             ? authorization["Bearer ".Length..].Trim()
             : null;
-        var validator = context.RequestServices.GetRequiredService<RelayTokenValidator>();
-        if (!await validator.IsValidAsync(token, context.RequestAborted).ConfigureAwait(false))
+        var validator = context.RequestServices.GetRequiredService<McpAdminAccessValidator>();
+        if (!validator.IsValid(token))
         {
             context.Response.Headers.WWWAuthenticate = "Bearer";
             context.Response.StatusCode = StatusCodes.Status401Unauthorized;
             return;
         }
 
+        // Audit-Identität für das Tool: Der nicht reversible Fingerabdruck des
+        // authentifizierten Tokens — die Token-Identität wird nicht verworfen.
+        context.Items[McpAdminAccessValidator.TokenFingerprintItemKey] = McpAdminAccessValidator.Fingerprint(token!);
         await next(context).ConfigureAwait(false);
     }));
 app.UseAuthentication();

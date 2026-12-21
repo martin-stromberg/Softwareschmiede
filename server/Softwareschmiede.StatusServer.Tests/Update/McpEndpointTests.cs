@@ -3,16 +3,20 @@ using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
 using FluentAssertions;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Softwareschmiede.StatusContracts;
+using Softwareschmiede.StatusServer.Data;
 using Softwareschmiede.StatusServer.Scm;
 using Softwareschmiede.StatusServer.Security;
 using Softwareschmiede.StatusServer.Tests.TestSupport;
+using Softwareschmiede.StatusServer.Update;
 
 namespace Softwareschmiede.StatusServer.Tests.Update;
 
-/// <summary>T8 (AK6/AK7): HTTP-Protokolltests des MCP-Endpunkts <c>/mcp</c> — Bearer-Absicherung
-/// über das Relay-Token-Verfahren und echte JSON-RPC-Aufrufe (Streamable HTTP) bis zum
+/// <summary>T8 (AK6/AK7): HTTP-Protokolltests des MCP-Endpunkts <c>/mcp</c> — Absicherung
+/// über das dedizierte Admin-Maschinentoken (Berechtigungstrennung: Consumer-Relay-Tokens
+/// haben bewusst keinen Zugang) und echte JSON-RPC-Aufrufe (Streamable HTTP) bis zum
 /// <c>trigger_update</c>-Tool mit hermetischem Update-Subsystem.</summary>
 public sealed class McpEndpointTests
 {
@@ -20,7 +24,7 @@ public sealed class McpEndpointTests
     /// <c>WWW-Authenticate: Bearer</c> abgelehnt, bevor irgendein MCP-Handling greift;
     /// Query-Tokens werden nicht akzeptiert.</summary>
     [Fact]
-    public async Task McpEndpointRequiresBearerRelayToken()
+    public async Task McpEndpointRejectsMissingInvalidAndQueryTokens()
     {
         await using var factory = new StatusWebApplicationFactory();
         using var client = factory.CreateClient();
@@ -41,14 +45,56 @@ public sealed class McpEndpointTests
         garbageResponse.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
 
         // Query-Token werden bewusst nicht akzeptiert (kein Token in URLs/Proxy-Logs).
-        var plaintext = await CreateRelayTokenAsync(factory, ct);
         using var queryToken = await client.PostAsync(
-            $"/mcp?access_token={plaintext}",
+            $"/mcp?access_token={factory.McpAdminToken}",
             JsonRpcContent("""{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"test","version":"1.0"}}}"""), ct);
         queryToken.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
     }
 
-    /// <summary>Mit gültigem Relay-Token laufen echte MCP-Protokollaufrufe:
+    /// <summary>AK7/K1-Berechtigungstrennung: Ein gültiges Consumer-Relay-Token —
+    /// klassisch wie smart — kann den Update-Trigger NICHT auslösen. Die Relay-Tokens
+    /// berechtigen ausschließlich zum Abruf der Arbeitsaufträge, niemals zur
+    /// Server-Update-Steuerung.</summary>
+    [Fact]
+    public async Task McpEndpointRejectsConsumerRelayTokens()
+    {
+        await using var factory = new StatusWebApplicationFactory();
+        using var client = factory.CreateClient();
+        var ct = TestContext.Current.CancellationToken;
+
+        foreach (var kind in new[] { ScmWorkOrderConsumerKind.Classic, ScmWorkOrderConsumerKind.SmartOrchestration })
+        {
+            var consumerToken = await CreateRelayTokenAsync(factory, kind, ct);
+            using var request = new HttpRequestMessage(HttpMethod.Post, "/mcp")
+            {
+                Content = JsonRpcContent("""{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"test","version":"1.0"}}}"""),
+            };
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", consumerToken);
+            using var response = await client.SendAsync(request, ct);
+            response.StatusCode.Should().Be(HttpStatusCode.Unauthorized,
+                $"ein Consumer-Relay-Token der Art {kind} darf den Update-Trigger nicht auslösen können");
+        }
+    }
+
+    /// <summary>Fail-closed: Ohne konfiguriertes Admin-Maschinentoken ist der Trigger
+    /// vollständig deaktiviert — kein Token der Welt erhält Zugang.</summary>
+    [Fact]
+    public async Task McpEndpointIsFailClosedWithoutConfiguredAdminToken()
+    {
+        await using var factory = new StatusWebApplicationFactory { McpAdminToken = null };
+        using var client = factory.CreateClient();
+        var ct = TestContext.Current.CancellationToken;
+
+        using var request = new HttpRequestMessage(HttpMethod.Post, "/mcp")
+        {
+            Content = JsonRpcContent("""{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"test","version":"1.0"}}}"""),
+        };
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", "test-admin-maschinentoken-0123456789abcdef");
+        using var response = await client.SendAsync(request, ct);
+        response.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+    }
+
+    /// <summary>Mit dem dedizierten Admin-Maschinentoken laufen echte MCP-Protokollaufrufe:
     /// <c>initialize</c> wird beantwortet, <c>tools/list</c> führt <c>trigger_update</c>,
     /// und <c>tools/call</c> liefert ein strukturiertes Ergebnis ohne Exception —
     /// bei fehlender Downtime-Bestätigung wird die Installation ausdrücklich abgelehnt.</summary>
@@ -58,8 +104,7 @@ public sealed class McpEndpointTests
         await using var factory = new StatusWebApplicationFactory();
         using var client = factory.CreateClient();
         var ct = TestContext.Current.CancellationToken;
-        var plaintext = await CreateRelayTokenAsync(factory, ct);
-        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", plaintext);
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", factory.McpAdminToken);
         client.DefaultRequestHeaders.Accept.ParseAdd("application/json");
         client.DefaultRequestHeaders.Accept.ParseAdd("text/event-stream");
 
@@ -112,18 +157,64 @@ public sealed class McpEndpointTests
         installText.Should().Contain("install=rejected");
     }
 
+    /// <summary>W3: Das persistente Installations-Rate-Limit greift im Tool selbst:
+    /// Sind bereits <see cref="UpdateTriggerRateLimiter.MaxInstallStartsPerHour"/>
+    /// Installationen der laufenden Stunde verzeichnet, wird eine weitere Auslösung
+    /// mit <c>rate_limit=exceeded</c> abgelehnt — noch bevor irgendein
+    /// Installationsanlauf erfolgt.</summary>
+    [Fact]
+    public async Task McpTriggerUpdateEnforcesInstallRateLimit()
+    {
+        await using var factory = new StatusWebApplicationFactory();
+        using var client = factory.CreateClient();
+        var ct = TestContext.Current.CancellationToken;
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", factory.McpAdminToken);
+        client.DefaultRequestHeaders.Accept.ParseAdd("application/json");
+        client.DefaultRequestHeaders.Accept.ParseAdd("text/event-stream");
+
+        // Drei Installationsauslösungen der laufenden Stunde vortäuschen.
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<StatusServerDbContext>();
+            var nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+            db.ServerSettings.Add(new ServerSetting
+            {
+                Key = UpdateTriggerRateLimiter.SettingsKey,
+                Value = string.Join(',', Enumerable.Repeat(nowMs, UpdateTriggerRateLimiter.MaxInstallStartsPerHour)),
+            });
+            await db.SaveChangesAsync(ct);
+        }
+
+        using var initializeResponse = await client.PostAsync("/mcp", JsonRpcContent(
+            """{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"test-client","version":"1.0"}}}"""), ct);
+        initializeResponse.StatusCode.Should().Be(HttpStatusCode.OK);
+        if (initializeResponse.Headers.TryGetValues("Mcp-Session-Id", out var sessionIds))
+            client.DefaultRequestHeaders.Add("Mcp-Session-Id", sessionIds.First());
+        using var initializedResponse = await client.PostAsync("/mcp", JsonRpcContent(
+            """{"jsonrpc":"2.0","method":"notifications/initialized"}"""), ct);
+
+        using var installResponse = await client.PostAsync("/mcp", JsonRpcContent(
+            """{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"trigger_update","arguments":{"install":true,"confirmDowntime":true}}}"""), ct);
+        installResponse.StatusCode.Should().Be(HttpStatusCode.OK);
+        var installJson = await ReadJsonRpcAsync(installResponse, ct);
+        var installText = installJson.GetProperty("result").GetProperty("content")[0].GetProperty("text").GetString();
+        installText.Should().Contain("install=rejected");
+        installText.Should().Contain("rate_limit=exceeded");
+    }
+
     private static async Task<string> CreateRelayTokenAsync(
         StatusWebApplicationFactory factory,
+        ScmWorkOrderConsumerKind consumerKind,
         CancellationToken cancellationToken)
     {
         await using var scope = factory.Services.CreateAsyncScope();
-        var db = scope.ServiceProvider.GetRequiredService<Softwareschmiede.StatusServer.Data.StatusServerDbContext>();
+        var db = scope.ServiceProvider.GetRequiredService<StatusServerDbContext>();
         var timeProvider = scope.ServiceProvider.GetRequiredService<TimeProvider>();
         var tokens = new RelayTokenService(
             db,
             timeProvider,
             new ScmConsumerKindWatermarkService(db, timeProvider));
-        var created = await tokens.CreateAsync("mcp-client", ScmWorkOrderConsumerKind.Classic, cancellationToken);
+        var created = await tokens.CreateAsync("consumer-client", consumerKind, cancellationToken);
         return created.Plaintext;
     }
 
