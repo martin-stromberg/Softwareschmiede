@@ -113,7 +113,7 @@ public sealed class ScmWorkOrderPullService(
                 // Auch eine abgelehnte Endmeldung entfernt den lokalen Zustand: Der Server hat die
                 // Lease dann bereits einer anderen Instanz gegeben oder den Auftrag abgeschlossen.
                 if (!completion.Accepted)
-                    logger.LogDebug("Die Endmeldung des SCM-Arbeitsauftrags {OrderId} wurde nicht angenommen: {Reason}", tracked.OrderId, completion.Reason);
+                    logger.LogDebug("Die Endmeldung des SCM-Arbeitsauftrags {OrderId} wurde nicht angenommen: {Reason}", tracked.OrderId, ScmWorkOrderPullClient.SanitizeServerControlledText(completion.Reason));
                 _tracked.Remove(tracked.OrderId);
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }

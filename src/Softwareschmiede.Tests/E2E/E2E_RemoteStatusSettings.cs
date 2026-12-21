@@ -231,34 +231,68 @@ public partial class End2EndTest
 
     /// <summary>Scrollt das benannte Element schrittweise in den sichtbaren Bereich des
     /// umgebenden ScrollViewers (WPF-Elemente implementieren kein ScrollItemPattern):
-    /// pro Schritt ein kleiner Inkrement des vertikalen Scroll-Prozentsatzes, bis das Element
-    /// nicht mehr <c>IsOffscreen</c> meldet. Elemente werden pro Iteration neu gesucht, da
-    /// UIA-Elemente beim Scrollen ersetzt werden können.</summary>
+    /// pro Schritt ein kleines Inkrement über das ScrollPattern des umgebenden ScrollViewers,
+    /// bis die Bounds des Elements vollständig innerhalb des ScrollViewer-Viewports liegen.
+    /// Der Erfolg wird hart verifiziert: Bleibt das Element unauffindbar oder unsichtbar,
+    /// scheitert der Test mit einer TimeoutException — ein „Nachweis"-Screenshot, der den
+    /// Bereich verfehlt, ist damit ausgeschlossen. Elemente werden pro Iteration neu gesucht,
+    /// da UIA-Elemente beim Scrollen ersetzt werden können.</summary>
+    /// <param name="window">Das Hauptfenster der Anwendung.</param>
+    /// <param name="automationName">Der <c>AutomationProperties.Name</c> des Zielelements —
+    /// die etablierte Locator-Konvention der E2E-Tests dieses Repos (<c>ByName</c>).</param>
+    /// <exception cref="TimeoutException">Das Element wurde nicht gefunden oder blieb nach
+    /// dem Scrollen nicht vollständig im sichtbaren Viewport des ScrollViewers.</exception>
     private static void ScrollElementIntoView(AutomationElement window, string automationName)
     {
-        // WPF-Elemente implementieren kein ScrollItemPattern und das programmatische Fokussieren
-        // löst in dieser Konstellation kein zuverlässiges BringIntoView aus — gescrollt wird daher
-        // über das Mausrad oberhalb des Einstellungsinhalts, das direkt auf den ScrollViewer unter
-        // dem Zeiger wirkt. Sichtbar gilt das Element, wenn seine Bounds vollständig innerhalb des
-        // Fenster-Inhaltsbereichs liegen; die Elemente werden pro Iteration neu gesucht, da
-        // UIA-Elemente beim Scrollen ersetzt werden können.
+        // Gescrollt wird programmatisch über das ScrollPattern des umgebenden ScrollViewers
+        // (derselbe Mechanismus wie in ScrollAutomationToBottom/ScrollWorkItemIntoView) — nicht
+        // über die physische Maus, deren Rad nur wirkt, wenn der Zeiger tatsächlich über dem
+        // ScrollViewer steht, und die parallele Nutzereingriffe anderer E2E-Läufe auf demselben
+        // Desktop ins Leere laufen lassen kann. Als Sichtbarkeitsgrenze dient der tatsächliche
+        // Viewport des ScrollViewers statt hartkodierter Fenster-Offsets: Ribbon-/Header-Höhen
+        // fließen damit automatisch korrekt ein.
         var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(15);
+        string? failureDetail = null;
         while (DateTime.UtcNow < deadline)
         {
             var element = window.FindFirstDescendant(cf => cf.ByName(automationName));
             if (element is null)
-                return;
+            {
+                failureDetail = $"Das Element '{automationName}' wurde im Fenster nicht gefunden.";
+                Thread.Sleep(250);
+                continue;
+            }
 
-            var windowBounds = window.BoundingRectangle;
+            var scrollViewer = FindAncestorScrollViewer(element);
+            if (scrollViewer is null)
+            {
+                failureDetail = $"Für das Element '{automationName}' wurde kein umgebender ScrollViewer gefunden.";
+                Thread.Sleep(250);
+                continue;
+            }
+
+            var viewport = scrollViewer.BoundingRectangle;
             var bounds = element.BoundingRectangle;
-            if (bounds.Width > 0 && bounds.Top > windowBounds.Top + 170 && bounds.Bottom < windowBounds.Bottom - 30)
+            var fullyVisible = !element.IsOffscreen
+                && bounds.Width > 0 && bounds.Height > 0
+                && bounds.Top >= viewport.Top && bounds.Bottom <= viewport.Bottom
+                && bounds.Left >= viewport.Left && bounds.Right <= viewport.Right;
+            if (fullyVisible)
                 return;
 
-            FlaUI.Core.Input.Mouse.MoveTo(
-                (int)(windowBounds.Left + (windowBounds.Width / 2)),
-                (int)(windowBounds.Top + (windowBounds.Height / 2)));
-            FlaUI.Core.Input.Mouse.Scroll(-2);
+            failureDetail = $"Das Element '{automationName}' (Bounds {bounds}, IsOffscreen={element.IsOffscreen}) "
+                + $"liegt nicht vollständig im Viewport des ScrollViewers ({viewport}).";
+
+            // Richtungsabhängig scrollen: Liegt die Elementmitte unterhalb der Viewport-Mitte,
+            // wird nach unten gescrollt, sonst nach oben.
+            var scrollDown = bounds.Top + (bounds.Height / 2) >= viewport.Top + (viewport.Height / 2);
+            scrollViewer.Patterns.Scroll.Pattern.Scroll(
+                FlaUI.Core.Definitions.ScrollAmount.NoAmount,
+                scrollDown ? FlaUI.Core.Definitions.ScrollAmount.SmallIncrement : FlaUI.Core.Definitions.ScrollAmount.SmallDecrement);
             Thread.Sleep(250);
         }
+
+        throw new TimeoutException(
+            $"ScrollElementIntoView: '{automationName}' konnte nicht in den sichtbaren Bereich gescrollt werden. {failureDetail}");
     }
 }

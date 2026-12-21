@@ -370,7 +370,7 @@ public sealed class ScmSmartWorkOrderPullService(
                                 result.Outcome == SmartIngestionOutcome.Completed ? ScmWorkOrderCompletionKind.Completed : ScmWorkOrderCompletionKind.Failed,
                                 result.Error, ScmWorkOrderConsumerKind.SmartOrchestration, ct);
                             if (!completion.Accepted)
-                                logger.LogDebug("Die Endmeldung des smarten SCM-Arbeitsauftrags {OrderId} wurde nicht angenommen: {Reason}", order.OrderId, completion.Reason);
+                                logger.LogDebug("Die Endmeldung des smarten SCM-Arbeitsauftrags {OrderId} wurde nicht angenommen: {Reason}", order.OrderId, ScmWorkOrderPullClient.SanitizeServerControlledText(completion.Reason));
                         }
                         catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
                         catch (Exception ex) when (ScmWorkOrderPullErrorClassification.IsPullCommunicationError(ex))

@@ -160,7 +160,7 @@ public sealed class ScmWorkOrderPullClient
                 return null;
             foreach (var property in new[] { "error", "detail", "title" })
                 if (document.RootElement.TryGetProperty(property, out var value) && value.ValueKind == JsonValueKind.String)
-                    return SanitizeServerErrorDetail(value.GetString());
+                    return SanitizeServerControlledText(value.GetString());
         }
         catch (JsonException)
         {
@@ -169,11 +169,14 @@ public sealed class ScmWorkOrderPullClient
         return null;
     }
 
-    /// <summary>Bereinigt den serverkontrollierten Fehlertext für die Übernahme in UI und
+    /// <summary>Bereinigt einen serverkontrollierten Freitext für die Übernahme in UI und
     /// Protokoll: Kontrollzeichen (außer Zeilenumbrüchen) werden entfernt und die Länge wird
     /// gekappt. So können weder Layout-/Protokollflut noch unsichtbare Steuersequenzen aus einer
-    /// kompromittierten Serverantwort in die Anwendung gelangen.</summary>
-    private static string? SanitizeServerErrorDetail(string? detail)
+    /// kompromittierten Serverantwort in die Anwendung gelangen. Gilt für Fehlerdetails
+    /// (über <c>ReadErrorDetailAsync</c>) ebenso wie für Freitexte erfolgreicher
+    /// Vertragsantworten (z. B. das Reason-Feld der Completion-Antwort, das die
+    /// Laufzeitdienste ins Protokoll übernehmen).</summary>
+    internal static string? SanitizeServerControlledText(string? detail)
     {
         if (string.IsNullOrWhiteSpace(detail))
             return null;
