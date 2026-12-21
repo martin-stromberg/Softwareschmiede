@@ -5,7 +5,7 @@ Branch: `projekt-ereignisverarbeitung`
 | # | Titel | Abhängigkeiten | Branch | Status | Verifikation |
 |---|-------|----------------|--------|--------|--------------|
 | 1 | Per-Projekt-Schalter für die smarte Orchestrierung (Vorlauf) | Keine | `projekt-ereignisverarbeitung-schritt-1-projekt-schalter` | Abgeschlossen | Abgenommen (`schritt-1-abnahme.md`) |
-| 2 | Serverseitige Ereignisbereitstellung ohne lautlosen Verlust — Backfill-Horizont und abgesichertes Deployment | 1 | `projekt-ereignisverarbeitung-schritt-2-server-ereignisbereitstellung` | Offen | ungeprüft |
+| 2 | Serverseitige Ereignisbereitstellung ohne lautlosen Verlust — Backfill-Horizont und abgesichertes Deployment | 1 | `projekt-ereignisverarbeitung-schritt-2-server-ereignisbereitstellung` | In Arbeit | ungeprüft |
 | 3 | Zuverlässiger Abruf und ehrliche Aktivierung der smarten Orchestrierung | 2 | `projekt-ereignisverarbeitung-schritt-3-zuverlaessiger-abruf` | Offen | ungeprüft |
 | 4 | Verarbeitungskontinuität des Orchestrierungs-Hosts — inklusive Turn-Überwachung | 3 | `projekt-ereignisverarbeitung-schritt-4-host-kontinuitaet` | Offen | ungeprüft |
 | 5 | Korrekte Projektzuordnung, deterministische Worker-Ausführung, Ende des NotApplicable-Loops | 3 | `projekt-ereignisverarbeitung-schritt-5-zuordnung-plugins` | Offen | ungeprüft |
