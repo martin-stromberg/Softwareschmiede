@@ -1,5 +1,8 @@
 using FluentAssertions;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 using Softwareschmiede.Domain.Enums;
+using Softwareschmiede.Infrastructure.Data;
 
 namespace Softwareschmiede.Tests.Infrastructure.Orchestration;
 
@@ -229,6 +232,174 @@ public sealed class ProjectOrchestrationHostContinuityTests
             () => !harness.RuntimeStatus.Snapshot().HasHostContinuity,
             "Löschung der Eskalation nach erfolgreicher Verarbeitung",
             timeoutMilliseconds: 15000);
+    }
+
+    /// <summary>Kritische Teardown-Serialisierung: Solange die Entsorgung des nach einem
+    /// Turn-Timeout verworfenen Alt-Agenten nicht nachweisbar abgeschlossen ist, entsteht kein
+    /// zweiter Launch. Erst nach dem nachträglich vollständigen Prozess-/Token-Nachweis wird der
+    /// Ersatz gestartet und die nicht quittierte Arbeit fortgesetzt.</summary>
+    [Fact]
+    public async Task TurnTimeout_ShouldNotLaunchReplacement_BeforePriorTeardownIsProven()
+    {
+        var disposeBarrier = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using var harness = new OrchestrationSessionHarness(
+            sessionDisposeTimeout: TimeSpan.FromMilliseconds(300),
+            turnTimeout: TimeSpan.FromSeconds(1));
+        harness.Manager.HostMinimumErrorBackoffOverride = TimeSpan.FromMilliseconds(150);
+        await harness.EnableSmartOrchestrationAsync();
+        harness.Backend.DisposeCompletionBarrier = disposeBarrier.Task;
+        var batchInvocations = 0;
+        harness.Backend.PromptHandler = async context =>
+        {
+            if (IsBatchPrompt(context.Prompt) && Interlocked.Increment(ref batchInvocations) == 1)
+                await Task.Delay(TimeSpan.FromSeconds(90));
+        };
+
+        await harness.IngestEventAsync("ev-timeout-teardown-gate");
+        await harness.Manager.NotifyEventIngestedAsync(harness.ProjectId, TestContext.Current.CancellationToken);
+        await OrchestrationSessionHarness.WaitForAsync(
+            () => harness.Backend.DisposeCallCount >= 1,
+            "Beginn des blockierten Alt-Teardowns nach dem Turn-Timeout",
+            timeoutMilliseconds: 10000);
+
+        // Mehrere Fehler-Backoffs vergehen: Der Host wiederholt zwar den Nachweis, darf aber
+        // keinen parallelen Ersatz-Agenten erzeugen, solange der Alt-Prozess nicht beendet ist.
+        await Task.Delay(1500, TestContext.Current.CancellationToken);
+        harness.Backend.Launches.Count.Should().Be(1,
+            "ohne nachgewiesenes Prozessende darf kein zweiter logischer Agent desselben Projekts starten");
+        harness.Backend.CancelActiveTurnCallCount.Should().BeGreaterThanOrEqualTo(1,
+            "der Timeout sendet vor dem Teardown die protokollkorrekte session/cancel-Vorstufe");
+
+        disposeBarrier.TrySetResult();
+        await OrchestrationSessionHarness.WaitForAsync(
+            async () => (await harness.GetProcessingStateAsync()).GetValueOrDefault(ProjectOrchestrationEventStatus.Completed) == 1,
+            "Fortsetzung erst nach dem vollständigen Alt-Teardown-Nachweis",
+            timeoutMilliseconds: 20000);
+        harness.Backend.Launches.Count.Should().BeGreaterThanOrEqualTo(2,
+            "nach dem Nachweis entsteht der kontrollierte Ersatzstart");
+    }
+
+    /// <summary>Timeout im Initialprompt: Der erste Turn einer neuen Session verwendet dieselbe
+    /// harte Frist und denselben evidenzgebundenen Neuaufbau wie spätere Batch-Turns.</summary>
+    [Fact]
+    public async Task TurnTimeout_InInitialPrompt_ShouldRebuildAndContinue()
+    {
+        await using var harness = new OrchestrationSessionHarness(turnTimeout: TimeSpan.FromSeconds(1));
+        harness.Manager.HostMinimumErrorBackoffOverride = TimeSpan.FromMilliseconds(150);
+        await harness.EnableSmartOrchestrationAsync();
+        var promptInvocations = 0;
+        harness.Backend.PromptHandler = async context =>
+        {
+            if (Interlocked.Increment(ref promptInvocations) == 1)
+                await Task.Delay(TimeSpan.FromSeconds(90));
+        };
+
+        await harness.IngestEventAsync("ev-initialprompt-timeout");
+        await harness.Manager.NotifyEventIngestedAsync(harness.ProjectId, TestContext.Current.CancellationToken);
+        await OrchestrationSessionHarness.WaitForAsync(
+            async () => (await harness.GetProcessingStateAsync()).GetValueOrDefault(ProjectOrchestrationEventStatus.Completed) == 1,
+            "Fortsetzung nach Timeout des Initialprompts",
+            timeoutMilliseconds: 20000);
+
+        harness.Backend.Launches.Count.Should().BeGreaterThanOrEqualTo(2,
+            "der Initialprompt-Timeout führt zum kontrollierten Session-Neuaufbau");
+        harness.Backend.CancelActiveTurnCallCount.Should().BeGreaterThanOrEqualTo(1,
+            "auch der Initialprompt erhält die protokollkorrekte Turn-Abbruchnotification");
+    }
+
+    /// <summary>Timeout im Benutzer-Zwischenprompt: Der unterbrochene Prompt wird über den
+    /// durable Unsicherheitspfad wieder vorgehalten und nach dem Neuaufbau abgeschlossen.</summary>
+    [Fact]
+    public async Task TurnTimeout_InUserPrompt_ShouldRedeliverAndComplete()
+    {
+        await using var harness = new OrchestrationSessionHarness(turnTimeout: TimeSpan.FromSeconds(1));
+        harness.Manager.HostMinimumErrorBackoffOverride = TimeSpan.FromMilliseconds(150);
+        await harness.EnableSmartOrchestrationAsync();
+        const string marker = "ZWISCHENPROMPT-TIMEOUT";
+        var userPromptInvocations = 0;
+        harness.Backend.PromptHandler = async context =>
+        {
+            if (!context.Prompt.Contains(marker, StringComparison.Ordinal))
+                return;
+            if (Interlocked.Increment(ref userPromptInvocations) == 1)
+                await Task.Delay(TimeSpan.FromSeconds(90));
+        };
+
+        await harness.IngestEventAsync("ev-vor-zwischenprompt-timeout");
+        await harness.Manager.NotifyEventIngestedAsync(harness.ProjectId, TestContext.Current.CancellationToken);
+        await OrchestrationSessionHarness.WaitForAsync(
+            async () => (await harness.GetProcessingStateAsync()).GetValueOrDefault(ProjectOrchestrationEventStatus.Completed) == 1,
+            "gesunde Ausgangssession vor dem Zwischenprompt");
+
+        var promptId = await harness.IngestUserPromptAsync(marker);
+        await OrchestrationSessionHarness.WaitForAsync(
+            async () =>
+            {
+                using var scope = harness.Provider.CreateScope();
+                var db = scope.ServiceProvider.GetRequiredService<SoftwareschmiedeDbContext>();
+                return await db.ProjectOrchestrationUserPrompts.AnyAsync(
+                    x => x.Id == promptId && x.Status == ProjectOrchestrationUserPromptStatus.Completed,
+                    TestContext.Current.CancellationToken);
+            },
+            "Abschluss des zunächst gehängten Zwischenprompts nach dem Neuaufbau",
+            timeoutMilliseconds: 20000);
+
+        harness.Backend.Prompts.Count(x => x.Prompt.Contains(marker, StringComparison.Ordinal)).Should().BeGreaterThanOrEqualTo(2,
+            "die nicht quittierte Zwischenprompt-Zustellung wird durable wiederholt");
+        harness.Backend.CancelActiveTurnCallCount.Should().BeGreaterThanOrEqualTo(1);
+    }
+
+    /// <summary>Harter Zeitdeckel der Session-Etablierung: Ein nicht-kooperativer
+    /// session/new-Hänger blockiert die Zustellkette nicht unbegrenzt, sondern wird als
+    /// Sessionfehler kontrolliert beendet und nach dem Neuaufbau fortgesetzt.</summary>
+    [Fact]
+    public async Task SessionEstablishmentHang_ShouldTimeOutAndRebuild()
+    {
+        await using var harness = new OrchestrationSessionHarness(turnTimeout: TimeSpan.FromSeconds(1));
+        harness.Manager.HostMinimumErrorBackoffOverride = TimeSpan.FromMilliseconds(150);
+        await harness.EnableSmartOrchestrationAsync();
+        harness.Backend.StartNewSessionHook = (invocation, _) => invocation == 1
+            ? Task.Delay(TimeSpan.FromSeconds(90))
+            : Task.CompletedTask;
+
+        await harness.IngestEventAsync("ev-sessionnew-haengt");
+        await harness.Manager.NotifyEventIngestedAsync(harness.ProjectId, TestContext.Current.CancellationToken);
+        await OrchestrationSessionHarness.WaitForAsync(
+            async () => (await harness.GetProcessingStateAsync()).GetValueOrDefault(ProjectOrchestrationEventStatus.Completed) == 1,
+            "Fortsetzung nach dem harten session/new-Zeitdeckel",
+            timeoutMilliseconds: 20000);
+
+        harness.Backend.NewSessionCount.Should().BeGreaterThanOrEqualTo(2,
+            "der erste session/new-Hänger wird verworfen und die Etablierung erneut versucht");
+        harness.Backend.Launches.Count.Should().BeGreaterThanOrEqualTo(2);
+    }
+
+    /// <summary>Pausenwirksamkeit bereits vor dem ersten Agentenstart: Ein pausiertes Projekt
+    /// erzeugt keinen Prozess/Token/Sessionbestand; erst das Pausenende lässt den durable
+    /// vorgehaltenen Bestand kontrolliert anlaufen.</summary>
+    [Fact]
+    public async Task PausedProject_ShouldNotStartAgentBeforeResume()
+    {
+        await using var harness = new OrchestrationSessionHarness(watchdogInterval: TimeSpan.FromMilliseconds(100));
+        await harness.EnableSmartOrchestrationAsync();
+        await harness.SetPausedAsync(true);
+
+        await harness.IngestEventAsync("ev-pause-vor-start");
+        await harness.Manager.NotifyEventIngestedAsync(harness.ProjectId, TestContext.Current.CancellationToken);
+        await Task.Delay(900, TestContext.Current.CancellationToken);
+        harness.Backend.Launches.Should().BeEmpty(
+            "die Pause verhindert bereits den ersten Agentenprozess und damit auch Token/Sessionroot");
+        (await harness.GetProcessingStateAsync()).GetValueOrDefault(ProjectOrchestrationEventStatus.Pending).Should().Be(1,
+            "die durable Arbeit bleibt während der Pause erhalten");
+        harness.RuntimeStatus.Snapshot().HasHostContinuity.Should().BeFalse(
+            "ein bewusst pausiertes Projekt ist kein dauerhaft erfolgloser Verarbeitungsfehler und eskaliert nicht");
+
+        await harness.SetPausedAsync(false);
+        await OrchestrationSessionHarness.WaitForAsync(
+            async () => (await harness.GetProcessingStateAsync()).GetValueOrDefault(ProjectOrchestrationEventStatus.Completed) == 1,
+            "kontrollierter Start und Abschluss nach dem Pausenende",
+            timeoutMilliseconds: 15000);
+        harness.Backend.Launches.Should().HaveCount(1);
     }
 
     /// <summary>AK4/Regression Schritt 1 — Schalter-Vorrang unter Watchdog-Bedienung: Ein

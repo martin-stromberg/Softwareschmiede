@@ -65,6 +65,15 @@ internal sealed class FakeOrchestrationAgentBackend : IOrchestrationAgentBackend
     /// fehlschlagen (z. B. simulierte verbindliche Mode-Fehler beim frischen Neuaufbau).</summary>
     public int FailNewSessionCount { get; set; }
 
+    /// <summary>Optionaler Hook vor dem eigentlichen session/new-Ergebnis. Der erste Parameter ist
+    /// die bereits erhöhte Aufrufnummer; damit lassen sich gezielt erste Etablierungs-Hänge und
+    /// spätere gesunde Versuche scripten.</summary>
+    public Func<int, CancellationToken, Task>? StartNewSessionHook { get; set; }
+
+    /// <summary>Optionaler Hook vor dem eigentlichen session/load-Ergebnis (Parameter wie bei
+    /// <see cref="StartNewSessionHook"/>).</summary>
+    public Func<int, CancellationToken, Task>? LoadSessionHook { get; set; }
+
     /// <summary>Steuerbarer simulierter Prozessbaum-Endenachweis des prozesslosen Fakes.
     /// Der Standard ist erfolgreich; Tests sicherheitskritischer Übergänge können den Nachweis
     /// gezielt verweigern oder nach einem späten simulierten Ende wieder zulassen.</summary>
@@ -91,6 +100,10 @@ internal sealed class FakeOrchestrationAgentBackend : IOrchestrationAgentBackend
     /// <summary>Anzahl aufgerufener Session-Entsorgungen.</summary>
     public int DisposeCallCount => _disposeCallCount;
     private int _disposeCallCount;
+
+    /// <summary>Anzahl protokollkorrekt gesendeter Turn-Abbrüche.</summary>
+    public int CancelActiveTurnCallCount => _cancelActiveTurnCallCount;
+    private int _cancelActiveTurnCallCount;
 
     private readonly ConcurrentQueue<OrchestratedAcpUpdateObservation> _updates = [];
 
@@ -138,10 +151,12 @@ internal sealed class FakeOrchestrationAgentBackend : IOrchestrationAgentBackend
 
         public bool Disposed => _disposed;
 
-        public Task<string> StartNewSessionAsync(CancellationToken ct)
+        public async Task<string> StartNewSessionAsync(CancellationToken ct)
         {
             ObjectDisposedException.ThrowIf(_disposed, this);
-            _backend._newSessionCount++;
+            var invocation = ++_backend._newSessionCount;
+            if (_backend.StartNewSessionHook is not null)
+                await _backend.StartNewSessionHook(invocation, ct).ConfigureAwait(false);
             if (_backend.FailNewSessionCount > 0)
             {
                 _backend.FailNewSessionCount--;
@@ -149,20 +164,21 @@ internal sealed class FakeOrchestrationAgentBackend : IOrchestrationAgentBackend
             }
             SessionId = "fake-acp-session-" + Guid.NewGuid().ToString("N");
             _backend._store.KnownSessionIds[SessionId] = 0;
-            return Task.FromResult(SessionId);
+            return SessionId;
         }
 
-        public Task LoadSessionAsync(string sessionId, CancellationToken ct)
+        public async Task LoadSessionAsync(string sessionId, CancellationToken ct)
         {
             ObjectDisposedException.ThrowIf(_disposed, this);
-            _backend._loadSessionCount++;
+            var invocation = ++_backend._loadSessionCount;
+            if (_backend.LoadSessionHook is not null)
+                await _backend.LoadSessionHook(invocation, ct).ConfigureAwait(false);
             if (_backend.UnloadableSessionIds.ContainsKey(sessionId) || !_backend._store.KnownSessionIds.ContainsKey(sessionId))
             {
                 throw new OrchestrationSessionLoadException($"Die Session '{sessionId}' ist dem gefälschten Agenten nicht bekannt.");
             }
 
             SessionId = sessionId;
-            return Task.CompletedTask;
         }
 
         public async Task SendPromptAndWaitTurnEndAsync(string prompt, CancellationToken ct)
@@ -185,6 +201,12 @@ internal sealed class FakeOrchestrationAgentBackend : IOrchestrationAgentBackend
                     IsReplay: false,
                     DateTimeOffset.UtcNow));
             }
+        }
+
+        public Task CancelActiveTurnAsync(CancellationToken ct)
+        {
+            Interlocked.Increment(ref _backend._cancelActiveTurnCallCount);
+            return Task.CompletedTask;
         }
 
         public IReadOnlyList<OrchestratedAcpUpdateObservation> DrainUpdates()

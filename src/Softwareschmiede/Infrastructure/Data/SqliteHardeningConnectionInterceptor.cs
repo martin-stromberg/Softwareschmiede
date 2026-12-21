@@ -87,12 +87,12 @@ public sealed class SqliteHardeningConnectionInterceptor : DbConnectionIntercept
         using var pragma = sqlite.CreateCommand();
         pragma.CommandText = "PRAGMA journal_mode=WAL;";
         using var reader = pragma.ExecuteReader();
-        while (reader.Read())
-        {
-            // Das Pragma liefert den wirksamen Modus als Ergebniszeile; ein Fehlschlag ist
-            // kein Ausnahmepfad, sondern zeigt sich als unveränderter Modus. Die Härtung ist
-            // best effort je Datei — das Busy-Timeout trägt die Lock-Resilienz unabhängig davon.
-        }
+        var effectiveMode = ReadJournalMode(reader);
+        if (string.Equals(effectiveMode, "wal", StringComparison.OrdinalIgnoreCase))
+            WalAppliedForFile.TryAdd(GetWalFileKey(sqlite)!, 0);
+        // Ist der zurückgemeldete Modus nicht WAL, bleibt die Datei bewusst unmarkiert: Eine
+        // spätere Verbindungsöffnung versucht die persistente Umstellung erneut, statt einen
+        // transienten Fehlschlag prozessweit zu verewigen.
     }
 
     private async Task ApplyWalOnceAsync(SqliteConnection sqlite, CancellationToken cancellationToken)
@@ -102,17 +102,63 @@ public sealed class SqliteHardeningConnectionInterceptor : DbConnectionIntercept
         await using var pragma = sqlite.CreateCommand();
         pragma.CommandText = "PRAGMA journal_mode=WAL;";
         await using var reader = await pragma.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+        string? effectiveMode = null;
         while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
         {
+            effectiveMode ??= reader.GetValue(0)?.ToString();
         }
+
+        if (string.Equals(effectiveMode, "wal", StringComparison.OrdinalIgnoreCase))
+            WalAppliedForFile.TryAdd(GetWalFileKey(sqlite)!, 0);
+    }
+
+    private static string? ReadJournalMode(System.Data.Common.DbDataReader reader)
+    {
+        string? effectiveMode = null;
+        while (reader.Read())
+            effectiveMode ??= reader.GetValue(0)?.ToString();
+        return effectiveMode;
     }
 
     private static bool ShouldApplyWal(SqliteConnection sqlite)
     {
-        var dataSource = sqlite.DataSource;
-        if (string.IsNullOrWhiteSpace(dataSource) || dataSource == ":memory:")
-            return false;
-        return WalAppliedForFile.TryAdd(dataSource, 0);
+        var fileKey = GetWalFileKey(sqlite);
+        return fileKey is not null && !WalAppliedForFile.ContainsKey(fileKey);
+    }
+
+    /// <summary>Ermittelt den kanonischen Dateipfad als WAL-Schlüssel. Die In-Memory-Erkennung
+    /// wertet den eigentlichen Verbindungsmodus aus und erfasst damit auch Shared-Cache-Memory
+    /// (<c>Mode=Memory;Cache=Shared</c>) statt nur den Sonderfall <c>:memory:</c>.</summary>
+    private static string? GetWalFileKey(SqliteConnection sqlite)
+    {
+        SqliteConnectionStringBuilder builder;
+        try
+        {
+            builder = new SqliteConnectionStringBuilder(sqlite.ConnectionString);
+        }
+        catch (ArgumentException)
+        {
+            return null;
+        }
+
+        if (builder.Mode == SqliteOpenMode.Memory)
+            return null;
+
+        var dataSource = builder.DataSource;
+        if (string.IsNullOrWhiteSpace(dataSource) || string.Equals(dataSource, ":memory:", StringComparison.Ordinal))
+            return null;
+
+        try
+        {
+            return Path.GetFullPath(dataSource);
+        }
+        catch (Exception) when (dataSource is not null)
+        {
+            // Ein nicht kanonisierbarer Pfad darf die Verbindungsöffnung nicht zusätzlich brechen;
+            // ohne belastbaren Dateischlüssel wird WAL dann sicherheitshalber nicht prozessweit
+            // wegmarkiert (und damit ggf. erneut versucht).
+            return null;
+        }
     }
 
     /// <summary>Test-Seam: setzt die prozessweite WAL-Einmalmarkierung zurück, damit Tests mit

@@ -476,6 +476,14 @@
                                        TextWrapping="Wrap"
                                        Margin="0,6,0,0" />
 
+                            <TextBlock Text="{Binding SmartOrchestrationRuntimeErrorText}"
+                                       AutomationProperties.Name="SmartOrchestrationRuntimeErrorText"
+                                       AutomationProperties.HelpText="{Binding SmartOrchestrationRuntimeErrorText}"
+                                       Foreground="{DynamicResource ErrorBrush}"
+                                       FontWeight="SemiBold"
+                                       TextWrapping="Wrap"
+                                       Margin="0,8,0,0" />
+
                             <StackPanel AutomationProperties.Name="SmartOrchestrationSettingsArea"
                                         Visibility="{Binding IsSmartOrchestrationSelected, Converter={StaticResource BoolToVisibilityConverter}}">
                                 <TextBlock Text="Orchestrierungs-Plugin"
@@ -538,13 +546,6 @@
                                                TextWrapping="Wrap"
                                                Margin="0,4,0,0" />
                                 </Expander>
-                                <TextBlock Text="{Binding SmartOrchestrationRuntimeErrorText}"
-                                           AutomationProperties.Name="SmartOrchestrationRuntimeErrorText"
-                                           AutomationProperties.HelpText="{Binding SmartOrchestrationRuntimeErrorText}"
-                                           Foreground="{DynamicResource ErrorBrush}"
-                                           FontWeight="SemiBold"
-                                           TextWrapping="Wrap"
-                                           Margin="0,8,0,0" />
                                 <TextBlock Text="Globaler Orchestrierungs-Prompt"
                                            FontWeight="SemiBold"
                                            Foreground="{DynamicResource PrimaryTextBrush}"

@@ -67,6 +67,7 @@ public sealed class ProjectOrchestrationSessionManager : IAsyncDisposable, IDisp
     private readonly Func<string, Task>? _hostCleanupFailureHook;
     private readonly SmartOrchestrationRuntimeStatus? _runtimeStatus;
     private readonly TimeSpan? _watchdogInterval;
+    private readonly Task? _watchdogTask;
     private readonly Dictionary<Guid, int> _watchdogUnhealthyTicks = [];
     private bool _disposed;
     private int _pendingWorkRescanInvocationCount;
@@ -212,7 +213,7 @@ public sealed class ProjectOrchestrationSessionManager : IAsyncDisposable, IDisp
         // vollständig fehlerkapselt; ob er etwas zu tun hat, entscheidet jeder Takt frisch
         // anhand des globalen Verarbeitungsmodus.
         if (_watchdogInterval is not null)
-            _ = Task.Run(RunWatchdogLoopAsync, CancellationToken.None);
+            _watchdogTask = Task.Run(RunWatchdogLoopAsync, CancellationToken.None);
     }
 
     /// <summary>Die Anzahl aktuell laufender Hosts (diagnostisch/testbar).</summary>
@@ -897,14 +898,30 @@ public sealed class ProjectOrchestrationSessionManager : IAsyncDisposable, IDisp
             if (pair.Value.RunTask.IsCompleted)
                 continue;
             var host = pair.Value.Host;
-            var turnStarted = host.CurrentTurnStartedUtc;
-            if (turnStarted is null)
-                continue;
             var hardCap = TimeSpan.FromTicks((long)(host.TurnTimeout.Ticks * WatchdogTurnHardCapFactor));
-            if (DateTimeOffset.UtcNow - turnStarted.Value <= hardCap)
+            var turnElapsed = host.CurrentTurnElapsed;
+            var establishmentElapsed = host.CurrentSessionEstablishmentElapsed;
+            TimeSpan? blockedElapsed = null;
+            string blockedPhase;
+            if (turnElapsed is not null && turnElapsed.Value > hardCap)
+            {
+                blockedElapsed = turnElapsed;
+                blockedPhase = "in einem Turn";
+            }
+            else if (establishmentElapsed is not null && establishmentElapsed.Value > hardCap)
+            {
+                blockedElapsed = establishmentElapsed;
+                blockedPhase = "in der Session-Etablierung";
+            }
+            else
+            {
                 continue;
+            }
 
-            _logger.LogError("Der Orchestrierungs-Host für Projekt {ProjektId} ist seit {Dauer} in einem Turn blockiert — das schleifeninterne Turn-Timeout hat nicht gegriffen; die Schleife wird watchdog-seitig kontrolliert abgebrochen und im Folgetakt neu belebt.", pair.Key, DateTimeOffset.UtcNow - turnStarted.Value);
+            // Die Alterswerte stammen aus Stopwatch-Zeitstempeln und damit aus einer monotonen
+            // Zeitquelle. Eine Wanduhr-Korrektur kann den Backstop weder vorzeitig auslösen noch
+            // eine echte Blockade verstecken.
+            _logger.LogError("Der Orchestrierungs-Host für Projekt {ProjektId} ist seit {Dauer} {Phase} blockiert — die schleifeninterne harte Zeitkappe hat nicht gegriffen; die Schleife wird watchdog-seitig kontrolliert abgebrochen und im Folgetakt neu belebt.", pair.Key, blockedElapsed.Value, blockedPhase);
             try
             {
                 host.RequestWatchdogAbort();
@@ -954,6 +971,36 @@ public sealed class ProjectOrchestrationSessionManager : IAsyncDisposable, IDisp
             // nur über die Zwischenprompt-Ausnahme (ausdrückliche Anwenderaktion) zur Kandidatur bei.
             var eventCandidates = withEvents.Where(x => enabledProjectIds.Contains(x));
             candidateIds = eventCandidates.Union(withUserPrompts).Distinct().ToList();
+
+            // Pausen-Vorrang der Eskalation: Eine aktive Pause ist eine ausdrückliche
+            // Anwenderentscheidung und unterbindet seit der Host-Korrektur auch neue automatische
+            // Sessionstarts. Bereits zuvor entstandene Fehlerzustände dürfen deshalb nicht weiter
+            // als dauerhaft erfolglose automatische Verarbeitung eskalieren — die Verarbeitung ist
+            // nicht gescheitert, sondern bewusst angehalten. Der kontrollierte Abschluss bleibt
+            // ausgenommen, weil er zuvor zugestellte Restverarbeitung auch während einer Pause
+            // verbindlich beenden muss.
+            if (candidateIds.Count > 0)
+            {
+                var now = DateTimeOffset.UtcNow;
+                var pauseStates = await db.Projects.AsNoTracking()
+                    .Where(x => candidateIds.Contains(x.Id))
+                    .Select(x => new
+                    {
+                        x.Id,
+                        x.OrchestrationPaused,
+                        x.OrchestrationPausedUntilUtc,
+                        Completing = x.OrchestrationTransitionState == ProjectOrchestrationTransitionState.Completing,
+                    })
+                    .ToListAsync(ct).ConfigureAwait(false);
+                var activelyPausedIds = pauseStates
+                    .Where(x => !x.Completing
+                        && x.OrchestrationPaused
+                        && (!x.OrchestrationPausedUntilUtc.HasValue || x.OrchestrationPausedUntilUtc.Value > now))
+                    .Select(x => x.Id)
+                    .ToHashSet();
+                if (activelyPausedIds.Count > 0)
+                    candidateIds = candidateIds.Where(x => !activelyPausedIds.Contains(x)).ToList();
+            }
         }
 
         var entries = _hostRegistry.GetEntrySnapshots().ToDictionary(x => x.Key, x => x.Value);
@@ -1006,9 +1053,12 @@ public sealed class ProjectOrchestrationSessionManager : IAsyncDisposable, IDisp
                 ? $"das Projekt „{projectNames[0]}“"
                 : $"die Projekte „{string.Join("“, „", projectNames)}“";
         _runtimeStatus?.ReportHostContinuity(
-            $"Die Verarbeitung für {projectPart} ist seit mehreren Minuten dauerhaft fehlgeschlagen; die automatische Wiederbelebung konnte sie bislang nicht fortsetzen. "
-            + "Die Ereignisse bleiben durable erhalten und gehen nicht verloren — es wird weiter automatisch versucht. Prüfen Sie die Orchestrierungs-Konfiguration des betroffenen Projekts "
-            + "(installiertes und aktiviertes Agenten-Plugin/CLI) oder pausieren Sie das Projekt, wenn die Verarbeitung vorerst nicht erwünscht ist.",
+            $"Die automatische Verarbeitung für {projectPart} ist seit mindestens fünf Minuten wiederholt fehlgeschlagen und derzeit unterbrochen. "
+            + "Ihre Ereignisse sind sicher gespeichert und gehen nicht verloren; die Anwendung versucht weiterhin automatisch, die Verarbeitung fortzusetzen. "
+            + "Öffnen Sie zuerst die Projektdetailansicht dieses Projekts und prüfen Sie den dort angezeigten Sessionfehler. Prüfen Sie danach unter „Einstellungen → Automatisierung → Aufgaben ausführen“, "
+            + "welches Orchestrierungs-Plugin ausgewählt ist, und ob die zugehörige Copilot- oder Devin-Installation auf diesem Rechner vorhanden und startbar ist. "
+            + "Wenn das Projekt vorerst nicht verarbeitet werden soll, pausieren Sie es in der Orchestrierungs-Kachel der Projektdetailansicht; die automatischen Startversuche werden dann ebenfalls angehalten. "
+            + "Bleibt die Meldung bestehen, sichern Sie das Anwendungsprotokoll und wenden Sie sich an den Support.",
             DateTimeOffset.UtcNow);
     }
 
@@ -1375,6 +1425,30 @@ public sealed class ProjectOrchestrationSessionManager : IAsyncDisposable, IDisp
         _disposed = true;
         try { _lifetimeCancellation.Cancel(); }
         catch (Exception) { }
+
+        if (_watchdogTask is not null)
+        {
+            // Der Watchdog darf nicht parallel zur weiteren Container-Auflösung weiter Datenbank-
+            // Scopes erzeugen. Er besitzt eine eigene Fehlerkapselung und wird daher nach dem
+            // Abbruch mit kleinem Budget abgeschlossen; ein pathologisch überzogener Restlauf wird
+            // beobachtet statt unbeobachtet im Hintergrund zu verbleiben.
+            var watchdogCompleted = await Task.WhenAny(_watchdogTask, Task.Delay(TimeSpan.FromSeconds(2))).ConfigureAwait(false);
+            if (watchdogCompleted == _watchdogTask)
+            {
+                try { await _watchdogTask.ConfigureAwait(false); }
+                catch (Exception) { }
+            }
+            else
+            {
+                _ = _watchdogTask.ContinueWith(
+                    static (faulted, _) => { _ = faulted.Exception; },
+                    null,
+                    CancellationToken.None,
+                    TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
+                    TaskScheduler.Default);
+            }
+        }
+
         List<ProjectOrchestrationHostEntry> entries;
         lock (Sync)
         {
