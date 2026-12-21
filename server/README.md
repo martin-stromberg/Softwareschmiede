@@ -460,7 +460,16 @@ nachgerüstet:
   Nach vollständigem Widerruf aller Tokens beginnt eine spätere Neuanlage eine neue
   Generation mit neuer Watermark — Ereignisse der tokenlosen Zwischenzeit sind nicht
   nachrüstungswürdig.
-- **Aktivierungsmenge der Arten:** Als aktiviert gelten alle Arten mit mindestens einem aktiven Token — zuzüglich `Klassische Überwachung`, die **immer** als aktiviert gilt, auch ohne jedes Token. Der Fallback verhindert, dass der Bestandspfad der ausgelieferten App-Generation lautlos Ereignisse verliert, wenn zeitweise kein Classic-Token existiert (Rotation, versehentlicher Widerruf); die smarte Art kennt diesen Fallback bewusst nicht — sie gilt nur mit aktivem Token als freigeschaltet. Entscheidung E3 in `docs/projects/projekt-ereignisverarbeitung/schritt-2-entscheidungen.md`.
+- **Aktivierungsmenge der Arten:** Als aktiviert gelten alle Arten mit mindestens
+  einem aktiven Token. Nur wenn **überhaupt kein aktives Token** existiert, gilt als
+  Kompatibilitätsfallback ausschließlich `Klassische Überwachung` als aktiviert — der
+  Fallback verhindert, dass der Bestandspfad der ausgelieferten App-Generation beim
+  vollständigen Token-Verlust (Rotation, versehentlicher Widerruf aller Tokens)
+  lautlos Ereignisse verliert. Existiert mindestens ein aktives Token — gleich welcher
+  Art —, gibt es keinen Classic-Zuschlag: Ein rein Smart-tokenisierter Betrieb ist
+  damit eine reine Smart-Aktivierung. Die smarte Art kennt den Fallback ohnehin nicht —
+  sie gilt nur mit aktivem Token als freigeschaltet. Entscheidung E3 in
+  `docs/projects/projekt-ereignisverarbeitung/schritt-2-entscheidungen.md`.
 - **Effektiver Horizont** ist das spätere der beiden Zeitpunkte. Der Filter gilt in
   der Datenbankabfrage und zusätzlich im Verarbeitungscode (Defense-in-Depth);
   insbesondere wird niemals bei `RepositoryLinkedUtc` begonnen. Payload-geleerte

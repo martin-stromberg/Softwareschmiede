@@ -4,7 +4,7 @@
 
 `SOFTWARESCHMIEDE_SKIP_CONPTY_TESTS=1 dotnet test server/Softwareschmiede.StatusServer.Tests` (nach vollständigem Build, synchron/foreground):
 
-**Bestanden! — Fehler: 0, erfolgreich: 604, übersprungen: 4, gesamt: 608** (Stand nach der Befundkorrektur der Re-Review-Iteration 1, Iteration 3)
+**Bestanden! — Fehler: 0, erfolgreich: 607, übersprungen: 4, gesamt: 611** (Stand nach der Befundkorrektur B1/B2 der unabhängigen Abnahme, Runde 1)
 
 Die 4 Übersprungenen sind die bekannten Live-Protokolltests (`GitHubDiscoveryLiveProtocolTests`, benötigen echte GitHub-Credentials — vorbestandenes, gewolltes Skip-Verhalten).
 
@@ -17,7 +17,7 @@ Format-Gate (`dotnet format Softwareschmiede.slnx --verify-no-changes`): **saube
 |------|----------|----------|
 | T1 (AK1) Backfill holt verpasste Aufträge nach | `GitHubWebhookBackfillServiceTests.BackfillNeverCrossesWatermarkAndIsIdempotent` (+ Abholbarkeit durch die bestehenden Pull-Endpoint-Tests über denselben Store) | ✅ |
 | T2 (AK2) Nur Nach-Watermark-Belege, exakte Zählung | `BackfillNeverCrossesWatermarkAndIsIdempotent` — 3 Belege (vor Bereitstellung / vor Erstregistrierung / danach), genau 1 Auftrag | ✅ |
-| T3 (AK2) Reconciliation-Scanfenster nicht vor Bereitstellung | `GitHubWorkOrderReconciliationServiceTests` (bestehende Suite, watermarked Service-Konstruktion, alle grün); Baseline-Floor durch Implementierung `max(RepositoryLinkedUtc, deploymentWatermark)` | ✅ |
+| T3 (AK2) Reconciliation-Scanfenster nicht vor Bereitstellung; keine Massenanlage | `GitHubWorkOrderReconciliationServiceTests`: `InitialScanWithoutCheckpointFloorsAtDeploymentWatermarkAndPreventsMassBackfill` (historischer Bestand mit 25 Alt-Ereignissen; assertiert den an die API gesendeten since-Wert 12:40 = Watermark minus Überlappung statt 11:55 = RepositoryLinkedUtc minus Überlappung; exakt 2 Aufträge, alle >= Watermark, keine Massenanlage), `ExistingCheckpointOverlapIsStillFilteredByDeploymentWatermark` (alter Checkpoint vor dem Watermark — das Fenster reicht nachweislich zurück (5 Kandidaten gesehen), der harte Kandidatenfilter lässt trotzdem nur die 2 Nach-Watermark-Kandidaten einstellen), `CandidateWatermarkFilterIsSharpPerConsumerKind` (consumer-art-scharf: Ereignis nach Classic-, aber vor Smart-Horizont wird nur für Classic eingestellt, nach beiden für beide, vor beiden für keine) | ✅ |
 | T4 (AK3) Erprobungsereignisse 2026-12-20 nie nachgerüstet | explizit in `BackfillNeverCrossesWatermarkAndIsIdempotent` als Beleg `delivery-alt-erprobung` vom 2026-12-20 | ✅ |
 | T5 (AK4) Token-Validierung ohne stillen Default + Änderungspfad | `AdminTokenTests` — fehlende/ungültige Art → Fehlerseite ohne Anlage; Bestätigungsseite, Checkbox-Pflicht, erfolgreiche Umhängung, widerrufene Tokens nicht änderbar | ✅ |
 | T6 (AK5) Failed-Aufträge nie gelöscht | `ScmWorkOrderStoreTests.CleanupRetainedRemovesOnlyTerminalOrdersOlderThanThirtyDays` — erweitert: Failed über 30+100 Tage hinaus erhalten, Completed-Kontrolle gelöscht | ✅ |

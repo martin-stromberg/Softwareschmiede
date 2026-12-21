@@ -42,22 +42,38 @@ selbst ist kanalagnostisch: Er installiert, was der konfigurierte Kanal als neue
 Version anbietet; die Kanalwahl bleibt vollständig in der Verwaltungshoheit der
 Administration.
 
-## E3 — „Classic ist immer aktiviert": Fallback-Semantik von `ListEnabledConsumerKindsAsync`
+## E3 — Fallback-Semantik von `ListEnabledConsumerKindsAsync` (Null-Token-Fall)
 
-**Festgehaltene Semantik:** `ListEnabledConsumerKindsAsync` liefert die Menge der
-Consumer-Arten, für die mindestens ein aktives (nicht widerrufenes) Relay-Token
-existiert. **Zusätzlich gilt `Classic` immer als aktiviert** — auch dann, wenn (noch)
-kein Classic-Token existiert.
+**Festgehaltene Semantik (Implementierungswirklichkeit, gegen
+`ScmWorkOrderStore.cs:205-216` verifiziert):** `ListEnabledConsumerKindsAsync`
+liefert die distincten Consumer-Arten, für die mindestens ein aktives (nicht
+widerrufenes) Relay-Token existiert. Nur wenn **überhaupt kein aktives Token**
+existiert (`kinds.Count == 0`), gilt als Kompatibilitätsfallback ausschließlich
+`Classic` als aktiviert. Existiert mindestens ein aktives Token — gleich welcher
+Art —, gibt es **keinen** Classic-Zuschlag: Ein Betreiber, der ausschließlich ein
+Smart-Token führt, hat damit eine reine Smart-Aktivierung; Classic ist in dieser
+Konstellation nicht zusätzlich aktiviert.
 
-**Begründung:** Die klassische Überwachung ist der Bestandspfad der ausgelieferten
-App-Generation: Sie darf durch die neue Art-Trennung niemals in einen Zustand fallen,
-in dem der Server die Nachrüstung (Backfill) klassischer Ereignisse einstellt, nur
-weil ein Betreiber zeitweise kein Classic-Token führt (z. B. während einer Rotation
-oder nach versehentlichem Widerruf aller Tokens). Der Fallback verhindert einen
-lautlosen Ereignisverlust im Bestandspfad; er erzeugt keinen neuen Datenfluss, weil
-ohnehin nur vorhandene Zustellungen nachgerüstet werden. Die Smart-Art kennt diesen
-Fallback bewusst **nicht** — sie existiert nur, solange ein Betreiber sie durch ein
-aktives Token ausdrücklich freischaltet.
+**Begründung:** Der Fallback deckt genau den Bestandspfad-Notfall ab, für den er
+gedacht ist: den vollständigen Token-Verlust (versehentlicher Widerruf aller Tokens,
+Rotation mit Zwischenzeit ohne jedes Token). In diesem Null-Token-Zustand würde der
+Server ohne Fallback gar keine Ereignisse mehr einstellen — der Bestandspfad der
+ausgelieferten App-Generation verlöre lautlos alles. Ein rein Smart-tokenisierter
+Betrieb ist dagegen eine ausdrückliche, bewusste Betreiberkonfiguration (die
+Consumer-Art-Wahl ist seit AK4 erzwungen und sichtbar); dort ist die fehlende
+Classic-Nachrüstung kein Unfall, sondern die konsequente Generationslogik —
+tokenlose Zeiträume einer Art werden bewusst nicht nachgerüstet, und eine Art ohne
+aktives Token gilt als nicht freigeschaltet. Die produktive Classic-Nutzung ist über
+die vorhandenen Classic-Tokens der realen Installationen abgesichert, nicht über
+einen pauschalen Zuschlag. Die Smart-Art kennt den Null-Token-Fallback ebenfalls
+nicht — der Fallback gilt ausschließlich `Classic` und ausschließlich im
+Null-Token-Zustand.
+
+**Korrekturhinweis (Abnahme Schritt 2, Befund B2):** Diese Entscheidung war
+zunächst ungenau als „`Classic` gilt **immer** als aktiviert — auch dann, wenn
+(noch) kein Classic-Token existiert" festgehalten worden. Das beschrieb eine
+weitreichendere Semantik als die implementierte; die Fassung oben beschreibt die
+tatsächliche und beabsichtigte Semantik.
 
 ## E4 — Audit-Trail und Ratenbegrenzung als Code-Eigenschaften statt Betreiberpflicht
 

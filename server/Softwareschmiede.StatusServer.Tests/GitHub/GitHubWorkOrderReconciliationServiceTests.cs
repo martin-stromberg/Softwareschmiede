@@ -21,6 +21,7 @@ public sealed class GitHubWorkOrderReconciliationServiceTests
     private const string MasterKey = "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=";
     private static readonly DateTimeOffset LinkedAt = new(2026, 12, 5, 12, 0, 0, TimeSpan.Zero);
     private static readonly DateTimeOffset ScanAt = new(2026, 12, 5, 13, 0, 0, TimeSpan.Zero);
+    private static readonly DateTimeOffset DeploymentAt = new(2026, 12, 5, 12, 45, 0, TimeSpan.Zero);
 
     /// <summary>Ein API-Scan nach Serverausfall erzeugt alle drei freigegebenen
     /// Ereignisarten als SCM-Arbeitsaufträge, unterscheidet Issue-/PR-Kommentare und
@@ -213,6 +214,169 @@ public sealed class GitHubWorkOrderReconciliationServiceTests
             sequences.Should().Equal(1, 2, 3, 4);
         }
     }
+
+    /// <summary>AK2-Kernnachweis mit historischem Datenbestand: Ohne je gesetzten
+    /// Scan-Fortschritt startet das initiale Scanfenster nicht bei RepositoryLinkedUtc,
+    /// sondern am Bereitstellungs-Watermark (abzüglich Überlappung). Die Repository-Historie
+    /// vor dem Watermark — hier über dreißig Alt-Ereignisse — erzeugt keinen einzigen Auftrag
+    /// (keine Massenanlage); exakt die Kandidaten nach dem Watermark werden nachgerüstet.
+    /// Der Kandidat innerhalb des Überlappungsfensters, aber vor dem Watermark, belegt
+    /// zusätzlich den harten Kandidatenfilter jenseits der reinen Fensterbegrenzung.</summary>
+    [Fact]
+    public async Task InitialScanWithoutCheckpointFloorsAtDeploymentWatermarkAndPreventsMassBackfill()
+    {
+        using var testDb = new StatusServerTestDb();
+        var ct = TestContext.Current.CancellationToken;
+        using var secretsDirectory = new TempDirectory();
+        var harness = await ReconciliationHarness.CreateAsync(testDb, secretsDirectory.Path, ct);
+
+        // Historischer Datenbestand: 25 Alt-Kommentare weit vor der Bereitstellung,
+        // ein Kandidat im späteren Scanfenster vor dem Watermark (12:42), einer danach (12:50).
+        for (var i = 0; i < 25; i++)
+            harness.Api.AdditionalIssueComments.Add(IssueCommentJson(100 + i, "2026-12-05T11:00:00Z"));
+        harness.Api.AdditionalIssueComments.Add(IssueCommentJson(742, "2026-12-05T12:42:00Z"));
+        harness.Api.AdditionalIssueComments.Add(IssueCommentJson(750, "2026-12-05T12:50:00Z"));
+
+        // Bereitstellungs-Watermark 12:45 — NACH der Repository-Verknüpfung (12:00);
+        // ohne den Bereitstellungs-Floor würde der Scan bei RepositoryLinkedUtc beginnen.
+        harness.Time.UtcNow = DeploymentAt;
+        await harness.Watermarks.EnsureDeploymentWatermarkAsync(ct);
+        harness.Time.UtcNow = ScanAt;
+
+        var result = await harness.Service.ReconcileConnectionAsync(harness.ConnectionId, ct);
+
+        result.Failures.Should().BeEmpty();
+        // Der an die API gesendete since-Wert ist 12:40 (Watermark 12:45 minus 5 Minuten
+        // Überlappung) — nicht 11:55 (RepositoryLinkedUtc minus Überlappung).
+        harness.Api.RequestedPathsAndQueries.Should().Contain(
+            p => p.Contains("since=2026-12-05T12%3A40", StringComparison.Ordinal));
+        harness.Api.RequestedPathsAndQueries.Should().NotContain(
+            p => p.Contains("11%3A55", StringComparison.Ordinal));
+
+        // Im Fenster liegen nur die Kandidaten 12:42, 12:50 und 12:58; die 25 Alt-Kommentare
+        // und die übrigen Vor-Watermark-Ereignisse erreichen nicht einmal das Scanfenster.
+        result.CandidatesSeen.Should().Be(3);
+        // Massenanlage-Nachweis: von über dreißig historischen Ereignissen wird kein einziges
+        // nachgerüstet — exakt die zwei Nach-Watermark-Kandidaten erzeugen Aufträge.
+        result.OrdersCreated.Should().Be(2);
+        var orders = testDb.Context.ScmWorkOrders.ToList();
+        orders.Should().HaveCount(2);
+        orders.Should().OnlyContain(o => o.EventTimestampUtc >= DeploymentAt);
+        orders.Select(o => o.EventTimestampUtc).Should().BeEquivalentTo(
+            new[]
+            {
+                new DateTimeOffset(2026, 12, 5, 12, 50, 0, TimeSpan.Zero),
+                new DateTimeOffset(2026, 12, 5, 12, 58, 0, TimeSpan.Zero),
+            });
+    }
+
+    /// <summary>Auch mit einem alten, weit zurückreichenden Scan-Fortschritt (lange
+    /// Unterbrechung) stellt die Reconciliation keine Vor-Watermark-Ereignisse ein:
+    /// Das überlappende Scanfenster reicht hier bewusst vor die Bereitstellung zurück,
+    /// sodass der consumer-art-scharfe Kandidatenfilter die alleinige Schutzgrenze ist —
+    /// und greifen muss.</summary>
+    [Fact]
+    public async Task ExistingCheckpointOverlapIsStillFilteredByDeploymentWatermark()
+    {
+        using var testDb = new StatusServerTestDb();
+        var ct = TestContext.Current.CancellationToken;
+        using var secretsDirectory = new TempDirectory();
+        var harness = await ReconciliationHarness.CreateAsync(testDb, secretsDirectory.Path, ct);
+        harness.Api.AdditionalIssueComments.Add(IssueCommentJson(742, "2026-12-05T12:42:00Z"));
+        harness.Api.AdditionalIssueComments.Add(IssueCommentJson(750, "2026-12-05T12:50:00Z"));
+
+        harness.Time.UtcNow = DeploymentAt;
+        await harness.Watermarks.EnsureDeploymentWatermarkAsync(ct);
+        harness.Time.UtcNow = ScanAt;
+
+        // Alter Checkpoint 12:20 — VOR dem Bereitstellungs-Watermark: since = 12:15,
+        // das Fenster überlappt die Vor-Watermark-Zeit erheblich.
+        var checkpoints = new GitHubReconciliationCheckpointStore(testDb.Context, harness.Time);
+        await checkpoints.MarkScanCompletedAsync(
+            harness.ConnectionId,
+            424242,
+            777001,
+            new DateTimeOffset(2026, 12, 5, 12, 20, 0, TimeSpan.Zero),
+            ct);
+
+        var result = await harness.Service.ReconcileConnectionAsync(harness.ConnectionId, ct);
+
+        result.Failures.Should().BeEmpty();
+        // Das Fenster reicht nachweislich vor den Watermark zurück: fünf Kandidaten werden
+        // gesehen (PR-Erstellung 12:20, Kommentare 12:30/12:42/12:50/12:58) — ohne den
+        // Kandidatenfilter wären alle fünf eingestellt worden.
+        result.CandidatesSeen.Should().Be(5);
+        result.OrdersCreated.Should().Be(2);
+        var orders = testDb.Context.ScmWorkOrders.ToList();
+        orders.Should().HaveCount(2);
+        orders.Should().OnlyContain(o => o.EventTimestampUtc >= DeploymentAt);
+        orders.Select(o => o.EventTimestampUtc).Should().BeEquivalentTo(
+            new[]
+            {
+                new DateTimeOffset(2026, 12, 5, 12, 50, 0, TimeSpan.Zero),
+                new DateTimeOffset(2026, 12, 5, 12, 58, 0, TimeSpan.Zero),
+            });
+    }
+
+    /// <summary>Der Kandidatenfilter gilt je Consumer-Art mit deren eigenem effektivem
+    /// Watermark: Ein Ereignis nach dem Classic-Horizont, aber vor dem späteren
+    /// Smart-Horizont (Erstregistrierung der Smart-Generation) wird ausschließlich für
+    /// Classic eingestellt; ein Ereignis nach beiden Horizonten für beide Arten; ein
+    /// Ereignis vor beiden Horizonten für keine.</summary>
+    [Fact]
+    public async Task CandidateWatermarkFilterIsSharpPerConsumerKind()
+    {
+        using var testDb = new StatusServerTestDb();
+        var ct = TestContext.Current.CancellationToken;
+        using var secretsDirectory = new TempDirectory();
+        var harness = await ReconciliationHarness.CreateAsync(testDb, secretsDirectory.Path, ct);
+        harness.Api.AdditionalIssueComments.Add(IssueCommentJson(742, "2026-12-05T12:42:00Z"));
+        harness.Api.AdditionalIssueComments.Add(IssueCommentJson(750, "2026-12-05T12:50:00Z"));
+
+        // Classic-Generation beginnt 12:05 (vor der Bereitstellung → effektiv gilt der
+        // Bereitstellungs-Watermark 12:45); die Smart-Generation beginnt erst 12:55
+        // (nach der Bereitstellung → effektiv gilt 12:55).
+        var tokens = new RelayTokenService(testDb.Context, harness.Time, harness.Watermarks);
+        harness.Time.UtcNow = new DateTimeOffset(2026, 12, 5, 12, 5, 0, TimeSpan.Zero);
+        await tokens.CreateAsync("classic", ScmWorkOrderConsumerKind.Classic, ct);
+        harness.Time.UtcNow = DeploymentAt;
+        await harness.Watermarks.EnsureDeploymentWatermarkAsync(ct);
+        harness.Time.UtcNow = new DateTimeOffset(2026, 12, 5, 12, 55, 0, TimeSpan.Zero);
+        await tokens.CreateAsync("smart", ScmWorkOrderConsumerKind.SmartOrchestration, ct);
+        harness.Time.UtcNow = ScanAt;
+
+        var result = await harness.Service.ReconcileConnectionAsync(harness.ConnectionId, ct);
+
+        result.Failures.Should().BeEmpty();
+        result.CandidatesSeen.Should().Be(3);
+        // 12:42 vor beiden Horizonten → nichts; 12:50 nur Classic; 12:58 beide Arten.
+        result.OrdersCreated.Should().Be(3);
+        var orders = testDb.Context.ScmWorkOrders.ToList();
+        var classic = orders.Where(o => o.ConsumerKind == ScmWorkOrderConsumerKind.Classic).ToList();
+        var smart = orders.Where(o => o.ConsumerKind == ScmWorkOrderConsumerKind.SmartOrchestration).ToList();
+        classic.Select(o => o.EventTimestampUtc).Should().BeEquivalentTo(
+            new[]
+            {
+                new DateTimeOffset(2026, 12, 5, 12, 50, 0, TimeSpan.Zero),
+                new DateTimeOffset(2026, 12, 5, 12, 58, 0, TimeSpan.Zero),
+            });
+        smart.Should().ContainSingle()
+            .Which.EventTimestampUtc.Should().Be(new DateTimeOffset(2026, 12, 5, 12, 58, 0, TimeSpan.Zero));
+        orders.Should().NotContain(o => o.EventTimestampUtc == new DateTimeOffset(2026, 12, 5, 12, 42, 0, TimeSpan.Zero));
+    }
+
+    private static string IssueCommentJson(int id, string createdAt) => $$"""
+        {
+          "id": {{id}},
+          "node_id": "IC_kwDOComment{{id}}",
+          "created_at": "{{createdAt}}",
+          "updated_at": "{{createdAt}}",
+          "body": "Kommentar {{id}}",
+          "html_url": "https://github.com/owner/repo/issues/17#issuecomment-{{id}}",
+          "issue_url": "https://api.github.com/repos/owner/repo/issues/17",
+          "user": { "id": 77, "node_id": "U_kwDOCommenter", "login": "commenter" }
+        }
+        """;
 
     /// <summary>Die neu entworfene Ressourcen-Reconciliation erkennt Zustandsübergänge
     /// innerhalb des Scanfensters auch dann, wenn die Ressource selbst zuvor erstellt
@@ -654,13 +818,17 @@ public sealed class GitHubWorkOrderReconciliationServiceTests
             GitHubWorkOrderReconciliationService service,
             GitHubWebhookEventTransformer transformer,
             ScmWorkOrderStore workOrders,
-            FakeGitHubApi api)
+            FakeGitHubApi api,
+            MutableTimeProvider time,
+            ScmConsumerKindWatermarkService watermarks)
         {
             ConnectionId = connectionId;
             Service = service;
             Transformer = transformer;
             WorkOrders = workOrders;
             Api = api;
+            Time = time;
+            Watermarks = watermarks;
         }
 
         public Guid ConnectionId { get; }
@@ -668,6 +836,8 @@ public sealed class GitHubWorkOrderReconciliationServiceTests
         public GitHubWebhookEventTransformer Transformer { get; }
         public ScmWorkOrderStore WorkOrders { get; }
         public FakeGitHubApi Api { get; }
+        public MutableTimeProvider Time { get; }
+        public ScmConsumerKindWatermarkService Watermarks { get; }
 
         public static async Task<ReconciliationHarness> CreateAsync(
             StatusServerTestDb testDb,
@@ -698,15 +868,16 @@ public sealed class GitHubWorkOrderReconciliationServiceTests
             var transformer = new GitHubWebhookEventTransformer(installationStore, time);
             var workOrders = new ScmWorkOrderStore(testDb.Context, time);
             var checkpoints = new GitHubReconciliationCheckpointStore(testDb.Context, time);
+            var watermarks = new ScmConsumerKindWatermarkService(testDb.Context, time);
             var service = new GitHubWorkOrderReconciliationService(
                 checkpoints,
                 reconciliationApi,
                 transformer,
                 workOrders,
-                new ScmConsumerKindWatermarkService(testDb.Context, time),
+                watermarks,
                 time,
                 NullLogger<GitHubWorkOrderReconciliationService>.Instance);
-            return new ReconciliationHarness(connection.Id, service, transformer, workOrders, api);
+            return new ReconciliationHarness(connection.Id, service, transformer, workOrders, api, time, watermarks);
         }
     }
 
@@ -719,6 +890,7 @@ public sealed class GitHubWorkOrderReconciliationServiceTests
         public bool PaginateComments { get; set; }
         public List<string> RequestedPathsAndQueries { get; } = [];
         public bool IncludePreLinkIssue { get; set; }
+        public List<string> AdditionalIssueComments { get; } = [];
         public string Issue17ResourceJson { get; set; } = DefaultIssue17Json;
         public string Issue17TimelineJson { get; set; } = "[]";
         public string PullRequest18TimelineJson { get; set; } = "[]";
@@ -774,7 +946,7 @@ public sealed class GitHubWorkOrderReconciliationServiceTests
             if (FailComments)
                 return Json(HttpStatusCode.InternalServerError, """{"message":"simulated outage"}""");
             if (!PaginateComments)
-                return Json(HttpStatusCode.OK, CommentsJson);
+                return Json(HttpStatusCode.OK, EffectiveCommentsJson);
 
             var page = System.Web.HttpUtility.ParseQueryString(request.RequestUri!.Query)["page"];
             if (page != "1")
@@ -800,6 +972,18 @@ public sealed class GitHubWorkOrderReconciliationServiceTests
             {
                 var ancient = IncludePreLinkIssue ? "," + AncientIssueJson : string.Empty;
                 return "[" + Issue17ResourceJson + ancient + "]";
+            }
+        }
+
+        private string EffectiveCommentsJson
+        {
+            get
+            {
+                if (AdditionalIssueComments.Count == 0)
+                    return CommentsJson;
+                var inner = CommentsJson.Trim();
+                inner = inner.Substring(1, inner.Length - 2);
+                return "[" + inner + "," + string.Join(",", AdditionalIssueComments) + "]";
             }
         }
 
