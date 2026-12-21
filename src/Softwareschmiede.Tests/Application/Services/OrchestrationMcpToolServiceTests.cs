@@ -119,7 +119,10 @@ public sealed class OrchestrationMcpToolServiceTests
 
         public async Task<Guid> AddProjectAsync(string name = "Projekt")
         {
-            var project = new Project { Id = Guid.NewGuid(), Name = name, CreatedAt = DateTimeOffset.UtcNow };
+            // Der Werkzeugvertrag wird im Kontext eines orchestrierten Projekts geprüft — der sichere
+            // CLR-Default false würde die Ereignisexposition des Schutzschalters auslösen; der
+            // deaktivierte Fall ist separat belegt.
+            var project = new Project { Id = Guid.NewGuid(), Name = name, CreatedAt = DateTimeOffset.UtcNow, SmartOrchestrationEnabled = true };
             Db.Projects.Add(project);
             await Db.SaveChangesAsync(TestContext.Current.CancellationToken);
             return project.Id;
@@ -524,6 +527,61 @@ public sealed class OrchestrationMcpToolServiceTests
         var entry = withRaw["result"]!["events"]![0]!;
         entry["rawPayloadTruncated"]!.GetValue<bool>().Should().BeTrue();
         entry["rawPayloadSha256"]!.GetValue<string>().Should().Be("abc123");
+    }
+
+    /// <summary>Der deterministische Schutzschalter des projektbezogenen Schalters: Bei
+    /// deaktivierter smarter Orchestrierung exponiert list_project_events keinerlei Ereignisdaten
+    /// (fail-closed, je Aufruf frisch geprüft) — eine unter der Zwischenprompt-Ausnahme gestartete
+    /// Session kann durable vorgehaltene Ereignisse damit nicht eigeninitiiert lesen und fachlich
+    /// verarbeiten. Nach der Reaktivierung sind sie ohne Neustart sofort wieder sichtbar. Der
+    /// Aufgabenstand (list_work_items) bleibt davon unberührt verfügbar, damit die
+    /// Zwischenprompt-Arbeit nicht beschädigt wird.</summary>
+    [Fact]
+    public async Task ListProjectEvents_DisabledProject_ExposesNoEventData_UntilReactivation()
+    {
+        using var harness = new Harness();
+        var projectId = await harness.AddProjectAsync();
+        var ct = TestContext.Current.CancellationToken;
+        var workItem = await harness.AddWorkItemAsync(projectId);
+        harness.Db.ProjectOrchestrationEvents.Add(new ProjectOrchestrationEvent
+        {
+            Id = Guid.NewGuid(),
+            ProjectId = projectId,
+            LocalSequence = 1,
+            EventKey = "geheimer-eventkey",
+            EventType = "test",
+            Kind = "test",
+            NormalizedPayload = """{"kind":"test","secretMarker":"darf-nicht-leaken"}""",
+            OccurredUtc = DateTimeOffset.UtcNow,
+            IngestedUtc = DateTimeOffset.UtcNow,
+            Status = ProjectOrchestrationEventStatus.Pending,
+        });
+        var project = await harness.Db.Projects.SingleAsync(x => x.Id == projectId, ct);
+        project.SmartOrchestrationEnabled = false;
+        await harness.Db.SaveChangesAsync(ct);
+
+        var denied = await harness.Service.ExecuteAsync(harness.Session(projectId), "list_project_events", new JsonObject(), null, ct);
+
+        denied["ok"]!.GetValue<bool>().Should().BeFalse("bei deaktiviertem Projekt wird die Ereignisexposition verweigert");
+        ErrorCode(denied).Should().Be("ORCHESTRATION_DISABLED");
+        denied.ToJsonString().Should().NotContain("geheimer-eventkey").And.NotContain("darf-nicht-leaken",
+            "keinerlei Ereignisdaten oder Nutzlastinhalte dürfen leaken");
+
+        // Der Aufgabenstand und damit die Zwischenprompt-Arbeit bleiben unbeeinträchtigt verfügbar.
+        var workItems = await harness.Service.ExecuteAsync(harness.Session(projectId), "list_work_items", new JsonObject(), null, ct);
+        workItems["ok"]!.GetValue<bool>().Should().BeTrue("nur die Ereignisexposition ist betroffen");
+        workItems["result"]!["workItems"]!.AsArray().Should().Contain(x => x!["workItemId"]!.GetValue<string>() == workItem.Id.ToString("N"));
+
+        // Ein nicht auffindbares Projekt gilt fail-closed ebenfalls als deaktiviert.
+        var unknown = await harness.Service.ExecuteAsync(harness.Session(Guid.NewGuid()), "list_project_events", new JsonObject(), null, ct);
+        ErrorCode(unknown).Should().Be("ORCHESTRATION_DISABLED", "fail-closed ohne Projekt-Nachweis");
+
+        // Reaktivierung: frischer Datenbankread je Aufruf — sofort wieder sichtbar, ohne Neustart.
+        project.SmartOrchestrationEnabled = true;
+        await harness.Db.SaveChangesAsync(ct);
+        var visible = await harness.Service.ExecuteAsync(harness.Session(projectId), "list_project_events", new JsonObject(), null, ct);
+        visible["ok"]!.GetValue<bool>().Should().BeTrue("nach der Reaktivierung ist der Bestand sofort wieder sichtbar");
+        visible["result"]!["events"]!.AsArray().Should().Contain(x => x!["eventKey"]!.GetValue<string>() == "geheimer-eventkey");
     }
 
     // ---------- Test-Doubles für die SCM-Plugin-Grenze ----------

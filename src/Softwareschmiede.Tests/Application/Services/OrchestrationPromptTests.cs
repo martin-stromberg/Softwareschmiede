@@ -135,6 +135,39 @@ public sealed class OrchestrationPromptTests
         persisted.OrchestrationPaused.Should().BeTrue();
     }
 
+    /// <summary>Der Schalter der smarten Orchestrierung startet bei Neuanlage deaktiviert (sicherer
+    /// Default) und ist persistiert in beide Richtungen umschaltbar.</summary>
+    [Fact]
+    public async Task SetSmartOrchestrationEnabledAsync_PersistsSecureDefaultAndRoundtrips()
+    {
+        await using var db = TestDbContextFactory.Create();
+        var project = await AddProjectAsync(db, "Orchestration");
+        var sut = new ProjectOrchestrationService(db, NullLogger<ProjectOrchestrationService>.Instance);
+
+        // Sicherer Default: Neu angelegte Projekte starten deaktiviert (Opt-in-Prinzip).
+        var initial = await db.Projects.AsNoTracking().SingleAsync(x => x.Id == project.Id, TestContext.Current.CancellationToken);
+        initial.SmartOrchestrationEnabled.Should().BeFalse("neu angelegte Projekte starten deaktiviert — der sichere Default");
+
+        await sut.SetSmartOrchestrationEnabledAsync(project.Id, true, TestContext.Current.CancellationToken);
+        (await db.Projects.AsNoTracking().SingleAsync(x => x.Id == project.Id, TestContext.Current.CancellationToken))
+            .SmartOrchestrationEnabled.Should().BeTrue("die Aktivierung wird persistent wirksam");
+
+        await sut.SetSmartOrchestrationEnabledAsync(project.Id, false, TestContext.Current.CancellationToken);
+        (await db.Projects.AsNoTracking().SingleAsync(x => x.Id == project.Id, TestContext.Current.CancellationToken))
+            .SmartOrchestrationEnabled.Should().BeFalse("die Deaktivierung wird persistent wirksam");
+    }
+
+    /// <summary>Der Schalterwechsel für ein unbekanntes Projekt wird verständlich gemeldet.</summary>
+    [Fact]
+    public async Task SetSmartOrchestrationEnabledAsync_Throws_WhenProjectUnknown()
+    {
+        await using var db = TestDbContextFactory.Create();
+        var sut = new ProjectOrchestrationService(db, NullLogger<ProjectOrchestrationService>.Instance);
+
+        var unknown = () => sut.SetSmartOrchestrationEnabledAsync(Guid.NewGuid(), true, TestContext.Current.CancellationToken);
+        await unknown.Should().ThrowAsync<InvalidOperationException>("unbekannte Projekte werden verständlich gemeldet");
+    }
+
     /// <summary>Der projektbezogene Prompt über der Grenze wird abgelehnt; der bisherige Wert bleibt erhalten.</summary>
     [Fact]
     public async Task ProjectPrompt_RejectsOversize_KeepingPreviousValue()

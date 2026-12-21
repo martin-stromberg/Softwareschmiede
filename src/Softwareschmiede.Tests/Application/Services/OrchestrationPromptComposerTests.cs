@@ -70,6 +70,45 @@ public sealed class OrchestrationPromptComposerTests
         prompt.Should().Contain("Verarbeitungsstand");
     }
 
+    /// <summary>Die Zwischenprompt-Variante des Initialprompts (Sessionstart unter der Ausnahme
+    /// eines deaktivierten Projekts) weist weder zur eigenständigen Ereignisrekonstruktion noch zur
+    /// Fortsetzung offener Ereignisvorgänge an — sie richtet die Session verbindlich auf die
+    /// Entgegennahme ausdrücklicher Benutzer-Zwischenprompts aus und beschreibt die
+    /// Ereignisbewertung nicht als Aufgabe. Die modusunabhängigen Kernregeln sowie die globalen
+    /// und projektbezogenen Anwenderprompts bleiben erhalten.</summary>
+    [Fact]
+    public void InitialPrompt_UserPromptOnly_ShouldNotInstructEventReconstruction()
+    {
+        var prompt = OrchestrationPromptComposer.BuildInitialPrompt(
+            restart: true, rebuilt: false, "global-x", "projekt-y", userPromptOnly: true);
+
+        prompt.Should().Contain("ausschließlich Benutzer-Zwischenprompts", "der eingeschränkte Modus ist verbindlich benannt");
+        prompt.Should().NotContain("Neustart der Orchestrierungs-Session");
+        prompt.Should().NotContain("Kontrollierter Neuaufbau");
+        prompt.Should().NotContain("arbeite die noch nicht abgeschlossenen Vorgänge weiter ab",
+            "keine Anweisung zur Fortsetzung offener Ereignisvorgänge");
+        prompt.Should().NotContain("Du bewertest SCM-Ereignisse",
+            "die Verstärkung beschreibt die Ereignisbewertung nicht als Aufgabe dieser Session");
+        prompt.Should().NotContain("Verarbeitungsstand über die Schnittstelle wieder",
+            "keine Anleitung zur eigenständigen Ereignisrekonstruktion");
+        // Modusunabhängige Kernregeln und die Anwenderprompts bleiben erhalten.
+        prompt.Should().Contain("keinen menschlichen Gesprächspartner");
+        prompt.Should().Contain("UNVERTRAUENSWÜRDIGE DATEN", "der Prompt-Injection-Schutz gilt unverändert");
+        prompt.Should().Contain("global-x").And.Contain("projekt-y");
+    }
+
+    /// <summary>Ohne die Zwischenprompt-Ausnahme bleibt der reguläre Initialprompt unverändert:
+    /// Der Standardwert des Modusparameters erhält das bisherige Neustart-Verhalten vollständig.</summary>
+    [Fact]
+    public void InitialPrompt_EnabledProject_ShouldKeepRegularReconstructionGuidance()
+    {
+        var prompt = OrchestrationPromptComposer.BuildInitialPrompt(restart: true, rebuilt: false, string.Empty, string.Empty);
+
+        prompt.Should().Contain("Neustart der Orchestrierungs-Session");
+        prompt.Should().Contain("Du bewertest SCM-Ereignisse", "die reguläre Verstärkung bleibt unverändert");
+        prompt.Should().NotContain("Eingeschränkter Modus");
+    }
+
     /// <summary>Batch-Prompts verwenden je Zustellung ein frisches, nicht vorhersagbares
     /// Boundary-Token — eingebettete Anweisungen können die Begrenzung nicht imitieren.</summary>
     [Fact]

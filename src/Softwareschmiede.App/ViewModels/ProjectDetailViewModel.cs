@@ -82,6 +82,7 @@ public sealed class ProjectDetailViewModel : ViewModelBase, IDisposable
     private string? _intermediatePromptAvailabilityText;
     private string _intermediatePromptText = string.Empty;
     private bool _isOrchestrationPaused;
+    private bool _isSmartOrchestrationEnabled;
     private readonly DispatcherTimer _orchestrationRefreshTimer;
     private readonly CancellationTokenSource _orchestrationRefreshCts = new();
     private bool _orchestrationRefreshInProgress;
@@ -377,6 +378,33 @@ public sealed class ProjectDetailViewModel : ViewModelBase, IDisposable
     /// <summary>Beschriftung der manuellen Pausensteuerung.</summary>
     public string OrchestrationPauseButtonText => IsOrchestrationPaused ? "Pause beenden" : "Pause starten";
 
+    /// <summary>Ob die smarte Orchestrierung für dieses Projekt aktiviert ist.</summary>
+    public bool IsSmartOrchestrationEnabled
+    {
+        get => _isSmartOrchestrationEnabled;
+        private set
+        {
+            if (SetProperty(ref _isSmartOrchestrationEnabled, value))
+            {
+                OnPropertyChanged(nameof(SmartOrchestrationEnabledText));
+                OnPropertyChanged(nameof(SmartOrchestrationToggleButtonText));
+            }
+        }
+    }
+
+    /// <summary>Anzeigetext des aktuellen Schalterzustands der smarten Orchestrierung. Der Schalter
+    /// schaltet die automatische Verarbeitung ein/aus und ist begrifflich strikt von der
+    /// projektbezogenen Pause getrennt (kein „pausiert"-Vokabular): Im Gegensatz zur Pause werden
+    /// während der Deaktivierung eingehende Ereignisse endgültig abgelehnt und nicht nachgeholt,
+    /// während bereits vorgehaltene erhalten bleiben und bei Aktivierung ohne Neustart fortgesetzt
+    /// werden.</summary>
+    public string SmartOrchestrationEnabledText => IsSmartOrchestrationEnabled
+        ? "Aktiviert — Ereignisse dieses Projekts werden orchestriert. Hinweis: Bei Deaktivierung werden neu eingehende Ereignisse endgültig abgelehnt und nicht nachgeholt; vorgehaltene Arbeit bleibt erhalten. Zum bloßen Vorhalten ohne Verluste steht die projektbezogene Pause bereit."
+        : "Deaktiviert — die automatische Verarbeitung ist für dieses Projekt ausgeschaltet: Neu eingehende Ereignisse werden nicht verarbeitet, sondern endgültig abgelehnt und auch nach einer erneuten Aktivierung nicht nachgeholt (im Audit nachvollziehbar). Bereits vorgehaltene Ereignisse bleiben dagegen erhalten und werden bei erneuter Aktivierung automatisch fortgesetzt — ein Neustart ist nicht erforderlich.";
+
+    /// <summary>Beschriftung der Umschaltung der smarten Orchestrierung.</summary>
+    public string SmartOrchestrationToggleButtonText => IsSmartOrchestrationEnabled ? "Deaktivieren" : "Aktivieren";
+
     /// <summary>Freitextfilter für Repository-, Werkzeug-, Batch- und Korrelationsbezüge im Audit.</summary>
     public string? OrchestrationAuditFilterText
     {
@@ -411,6 +439,9 @@ public sealed class ProjectDetailViewModel : ViewModelBase, IDisposable
 
     /// <summary>Startet oder beendet die projektbezogene unbefristete Orchestrierungspause.</summary>
     public ICommand ToggleOrchestrationPauseCommand { get; private set; } = null!;
+
+    /// <summary>Aktiviert oder deaktiviert die smarte Orchestrierung für dieses Projekt.</summary>
+    public ICommand ToggleSmartOrchestrationEnabledCommand { get; private set; } = null!;
 
     /// <summary>Aktualisiert den Orchestrierungsbereich vollständig.</summary>
     public ICommand RefreshOrchestrationCommand { get; private set; } = null!;
@@ -583,6 +614,7 @@ public sealed class ProjectDetailViewModel : ViewModelBase, IDisposable
         SendIntermediatePromptCommand = new AsyncRelayCommand(SendIntermediatePromptAsync,
             () => IsOrchestrationSectionVisible && !string.IsNullOrWhiteSpace(IntermediatePromptText) && _intermediatePromptDeliverable);
         ToggleOrchestrationPauseCommand = new AsyncRelayCommand(ToggleOrchestrationPauseAsync, () => IsOrchestrationSectionVisible);
+        ToggleSmartOrchestrationEnabledCommand = new AsyncRelayCommand(ToggleSmartOrchestrationEnabledAsync, () => IsOrchestrationSectionVisible);
         RefreshOrchestrationCommand = new AsyncRelayCommand(RefreshOrchestrationAsync, () => IsOrchestrationSectionVisible);
 
         // Der Orchestrierungszustand ändert sich durch den Hintergrund-Host ohne eine
@@ -808,6 +840,7 @@ public sealed class ProjectDetailViewModel : ViewModelBase, IDisposable
         OrchestrationActivityText = $"{insight.RuntimeActivity} — vorgehaltene Ereignisse: {insight.PendingEventCount}, wartende Zwischenprompts: {insight.PendingUserPromptCount}, in Verarbeitung: {insight.ProcessingUserPromptCount}";
         OrchestrationErrorText = BuildOpenOrchestrationErrorText(insight);
         IsOrchestrationPaused = insight.IsPaused;
+        IsSmartOrchestrationEnabled = insight.SmartOrchestrationEnabled;
         OrchestrationPauseText = insight.IsPaused
             ? insight.PausedUntilUtc.HasValue
                 ? $"Pausiert bis {insight.PausedUntilUtc.Value.ToLocalTime():dd.MM.yyyy HH:mm:ss}"
@@ -944,6 +977,55 @@ public sealed class ProjectDetailViewModel : ViewModelBase, IDisposable
         catch (Exception ex)
         {
             _logger.LogWarning(ex, "Orchestrierungspause für Projekt {ProjektId} konnte nicht geändert werden.", _projectId);
+            OrchestrationOperationMessage = ex.Message;
+        }
+    }
+
+    private async Task ToggleSmartOrchestrationEnabledAsync(CancellationToken ct)
+    {
+        try
+        {
+            using var scope = _serviceProvider.CreateScope();
+            var service = scope.ServiceProvider.GetRequiredService<ProjectOrchestrationService>();
+            var targetEnabled = !IsSmartOrchestrationEnabled;
+            await service.SetSmartOrchestrationEnabledAsync(_projectId, targetEnabled, ct);
+
+            // Der Reaktivierungs-Wiederanstoß ist bewusst vom persistierenden Umschalten getrennt:
+            // Schlägt nur er fehl, ist der Schalter dennoch wirksam geändert — die UI meldet dann
+            // die Aktivierung mit einem Hinweis statt einer irreführenden Fehlermeldung.
+            var continuationHint = string.Empty;
+            if (targetEnabled)
+            {
+                try
+                {
+                    // Fortsetzung ohne Neustart: Während der Deaktivierung wurde weder ein Host
+                    // erzeugt noch durable vorgehaltene Arbeit zugestellt; die Reaktivierung stößt
+                    // die Fortsetzung daher gezielt über den normalen Ingest-Wiederanstoß an.
+                    await _serviceProvider.GetRequiredService<ProjectOrchestrationSessionManager>().NotifyProjectReactivatedAsync(_projectId, ct);
+                }
+                catch (OperationCanceledException)
+                {
+                    throw;
+                }
+                catch (Exception reactivationException)
+                {
+                    _logger.LogWarning(reactivationException, "Der Wiederanstoß vorgehaltener Arbeit nach der Aktivierung der smarten Orchestrierung für Projekt {ProjektId} ist fehlgeschlagen; der Schalter selbst ist wirksam aktiviert.", _projectId);
+                    continuationHint = " Hinweis: Die Fortsetzung vorgehaltener Arbeit konnte nicht sofort angestoßen werden — sie erfolgt spätestens beim nächsten eingehenden Ereignis oder Anwendungsneustart; ein erneutes Aus- und Einschalten stößt sie ebenfalls an.";
+                }
+            }
+
+            OrchestrationOperationMessage = targetEnabled
+                ? "Die smarte Orchestrierung wurde für dieses Projekt aktiviert. Vorgehaltene und neue Ereignisse werden nun verarbeitet." + continuationHint
+                : "Die smarte Orchestrierung wurde für dieses Projekt deaktiviert. Die automatische Verarbeitung ist ausgeschaltet: Neu eingehende Ereignisse werden endgültig abgelehnt und nicht nachgeholt (im Audit nachvollziehbar); bereits vorgehaltene bleiben erhalten und werden erst nach einer erneuten Aktivierung fortgesetzt.";
+            await LoadOrchestrationDataAsync(ct);
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Schalter der smarten Orchestrierung für Projekt {ProjektId} konnte nicht geändert werden.", _projectId);
             OrchestrationOperationMessage = ex.Message;
         }
     }

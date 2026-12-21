@@ -58,11 +58,11 @@ Wenn nur noch **ein Plugin** einer Kategorie aktiv ist, wird die Auswahl-UI in d
 
 Das betreffende Plugin wird dann direkt und ohne Umweg über eine Auswahlliste verwendet.
 
-Für das Codex-Plugin gilt eine zusätzliche Schutzregel: Der Wert `Softwareschmiede.Codex.CommandLineParameters` wird ausschließlich als Anwenderwert behandelt. Beim Laden wird kein automatisch deklarierter `DefaultValue` in das Feld übernommen. Wenn noch kein Wert gespeichert ist, bleibt das Feld leer. Wenn ein Anwender den Wert bewusst leert und speichert, bleibt auch dieser leere Wert erhalten und automatische Defaults werden weiterhin nicht wieder eingesetzt.
+Für das Codex-Plugin gilt eine zusätzliche Schutzregel: Das Feld **„CommandLineParameters"** wird ausschließlich als Anwenderwert behandelt. Es wird keine automatische Vorgabe in das Feld übernommen. Wenn noch kein Wert gespeichert ist, bleibt das Feld leer. Wenn Sie den Wert bewusst leeren und speichern, bleibt auch dieser leere Wert erhalten; automatische Vorgaben werden nicht wieder eingesetzt.
 
 ### Arbeitsverzeichnis
 
-Das Arbeitsverzeichnis bestimmt, wo die Softwareschmiede lokale Repository-Klons anlegt. Der Pfad wird als `AppSetting` in der SQLite-Datenbank gespeichert. Ist kein Verzeichnis konfiguriert oder ist der Pfad ungültig, greift ein Fallback auf das Temp-Verzeichnis. Der Fallback wird im Aufgabenprotokoll protokolliert.
+Das Arbeitsverzeichnis bestimmt, wo die Softwareschmiede lokale Repository-Klons anlegt. Der Pfad wird dauerhaft gespeichert. Ist kein Verzeichnis konfiguriert oder ist der Pfad ungültig, verwendet die Anwendung vorübergehend das Temp-Verzeichnis; dieser Fallback wird im Aufgabenprotokoll vermerkt.
 
 ### Automatisierung
 
@@ -71,9 +71,9 @@ Die Registerkarte **„Automatisierung"** (direkt nach „Allgemein") bündelt d
 **Panel „Aufgaben ausführen":** Oberhalb der bisherigen Überwachungsdetails legt die Auswahlbox **„Verarbeitungsmodus"** fest, wie eingehende SCM-Ereignisse verarbeitet werden:
 
 - **Klassische Überwachung** — (Standard und Migrationswert bestehender Installationen) der bisherige Verarbeitungsweg bleibt wirksam: klassische Pull-/Inbox- oder klassische GitHub-App-Beobachtung, Kontomodus, Trigger-/Verzögerungs-Keywords und klassische Prompt-Anhänge.
-- **Smarte Orchestrierung** — eingehende SCM-Ereignisse werden ausschließlich über die vollständig eingerichtete und migrierte GitHub-App als smarte Arbeitsaufträge an die projektverankerte Orchestrierung zugestellt. In dieser Version ist ausschließlich die native GitHub Copilot CLI in der zertifizierten Version 1.0.125 als Orchestrierungs-Plugin zulässig. Klassischer Pull-/Inbox-Abruf, Kontomodus, Keywords und klassische Prompt-Anhänge sind im smarten Modus vollständig außer Kraft; ihre gespeicherten Werte bleiben jedoch erhalten und werden beim Rückwechsel wieder wirksam. Auch bei einem Serverausfall wird kein klassischer Fallback aktiviert — stattdessen zeigt die Einstellungsseite den offenen smarten Laufzeitfehler sichtbar an.
+- **Smarte Orchestrierung** — eingehende SCM-Ereignisse werden ausschließlich über die vollständig eingerichtete und migrierte GitHub-App als smarte Arbeitsaufträge der projektverankerten Orchestrierung zugeführt. Die tatsächliche Verarbeitung erfordert zusätzlich den projektbezogenen Opt-in-Schalter **„Smarte Orchestrierung für dieses Projekt"** in der Projektdetailansicht; bestehende und neue Projekte starten deaktiviert und weisen neue Ereignisse bis zur Aktivierung nachvollziehbar ab. Der Schalter schaltet im deaktivierten Zustand die gesamte automatische Verarbeitung des Projekts aus — auch durable vorgehaltene Ereignisse werden nicht zugestellt und keine Session für ereignisgetriebene Arbeit wiederhergestellt; der Bestand bleibt erhalten und wird bei Aktivierung fortgesetzt. Zulässig sind ausschließlich die zertifizierten Katalogeinträge für das Orchestrierungs-Plugin. Klassischer Pull-/Inbox-Abruf, Kontomodus, Keywords und klassische Prompt-Anhänge sind im smarten Modus vollständig außer Kraft; ihre gespeicherten Werte bleiben jedoch erhalten und werden beim Rückwechsel wieder wirksam. Auch bei einem Serverausfall wird kein klassischer Fallback aktiviert — stattdessen zeigt die Einstellungsseite den offenen smarten Laufzeitfehler sichtbar an.
 
-Die smarte Aktivierung ist fail-closed: Beim Speichern müssen die GitHub-App-Anbindung vollständig sein, die Rechte-/Webhook-Migrationsdiagnose erfolgreich und ohne fehlende Voraussetzungen vorliegen, keine Repository-Mehrfachzuordnungen bestehen und die native Copilot-CLI exakt in der zertifizierten Version nachweisbar sein. Bei einer Verweigerung werden alle zutreffenden Gründe verständlich angezeigt und der bisher wirksame Modus bleibt unverändert. Der mehrzeilige **globale Orchestrierungs-Prompt** ist optional, wird als eigener persistenter Datensatz bytegenau gegen maximal 64 KiB UTF-8 geprüft und niemals trunkiert.
+Die smarte Aktivierung ist fail-closed: Beim Speichern müssen die GitHub-App-Anbindung vollständig sein, die Rechte-/Webhook-Migrationsdiagnose erfolgreich und ohne fehlende Voraussetzungen vorliegen, keine Repository-Mehrfachzuordnungen bestehen und das ausgewählte Orchestrierungs-Plugin seine jeweilige Zertifizierungs- oder Kompatibilitätsprüfung bestehen. Bei einer Verweigerung werden alle zutreffenden Gründe verständlich angezeigt und der bisher wirksame Modus bleibt unverändert. Der mehrzeilige **globale Orchestrierungs-Prompt** ist optional, wird als eigener persistenter Datensatz bytegenau gegen maximal 64 KiB UTF-8 geprüft und niemals trunkiert.
 
 Beim Rückwechsel von smart nach klassisch wird der Umschaltzeitpunkt als Resume-Watermark gespeichert; bereits smart verarbeitete Ereignisse werden dadurch nicht erneut klassisch eingelesen. Laufende bzw. bereits zugestellte Orchestrierungsarbeiten werden kontrolliert abgeschlossen („Abschluss findet statt"), neue Orchestrierungszustellungen werden nicht mehr begonnen. Bereits laufende klassische Aufgaben oder CLI-Ausführungen werden durch den Moduswechsel nicht beendet.
 
@@ -158,11 +158,11 @@ Die Aktion **IDE öffnen** in der Aufgabendetailansicht löst das zu verwendende
 
 ### Benachrichtigungen
 
-Der `AiWorkItemsNotificationHub` publiziert `AiWorkItemCompletionEvent` nach jedem KI-Lauf. Der `NotificationAuditService` entscheidet, ob und auf welchem Kanal eine Benachrichtigung ausgelöst wird. Jede Benachrichtigungsentscheidung wird als `NotificationDispatchLog` persistiert.
+Nach jedem abgeschlossenen KI-Lauf prüft die Anwendung, ob und auf welchem Kanal eine Benachrichtigung ausgelöst wird. Jede Benachrichtigungsentscheidung wird nachvollziehbar gespeichert.
 
 ### Dark Mode
 
-Der `DarkModeService` wechselt das WPF-`ResourceDictionary` zwischen `LightTheme.xaml` und `DarkTheme.xaml`. Der Wechsel erfolgt sofort ohne Neustart. Die Einstellung wird in der `AppSetting`-Tabelle gespeichert und beim nächsten Start automatisch angewendet.
+Der Wechsel zwischen hellem und dunklem Design erfolgt sofort ohne Neustart. Die Auswahl wird dauerhaft gespeichert und beim nächsten Start automatisch angewendet.
 
 Das Design wird in den Einstellungen über die Dropdown-Liste **Design** (Registerkarte „Allgemein") gesteuert. Verfügbare Optionen sind „Hell" und „Dunkel".
 
@@ -182,7 +182,7 @@ Prompttexte können die Platzhalter `%ProjectName%`, `%TaskName%` und `%Reposito
 
 ### Fenstergeometrie
 
-Position und Größe des Hauptfensters werden automatisch gespeichert, wenn die Anwendung geschlossen wird (`WindowPosition.X`, `WindowPosition.Y`, `WindowPosition.Width`, `WindowPosition.Height`). Beim nächsten Start wird die gespeicherte Geometrie wiederhergestellt.
+Position und Größe des Hauptfensters werden automatisch gespeichert, wenn die Anwendung geschlossen wird. Beim nächsten Start wird die gespeicherte Geometrie wiederhergestellt.
 
 ### Automatisches Herunterfahren
 

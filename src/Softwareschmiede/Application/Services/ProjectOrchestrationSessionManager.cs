@@ -215,16 +215,28 @@ public sealed class ProjectOrchestrationSessionManager : IAsyncDisposable, IDisp
         using (var scope = _scopeFactory.CreateScope())
         {
             var db = scope.ServiceProvider.GetRequiredService<SoftwareschmiedeDbContext>();
-            var completing = await db.Projects.AsNoTracking()
+            var state = await db.Projects.AsNoTracking()
                 .Where(x => x.Id == projectId)
-                .Select(x => x.OrchestrationTransitionState == ProjectOrchestrationTransitionState.Completing)
+                .Select(x => new { Completing = x.OrchestrationTransitionState == ProjectOrchestrationTransitionState.Completing, x.SmartOrchestrationEnabled })
                 .FirstOrDefaultAsync(ct).ConfigureAwait(false);
-            if (completing)
+            if (state is { Completing: true })
             {
                 // Eine alte Session im kontrollierten Abschluss wird nicht wiederbelebt. Das neue
                 // Ereignis bleibt durable vorgehalten; erst eine spätere neue Session darf es nach
                 // abgeschlossenem Übergang verarbeiten.
                 _logger.LogInformation("Ein smartes Ereignis für Projekt {ProjektId} wird nicht zugestellt, weil dort der kontrollierte Abschluss läuft.", projectId);
+                return;
+            }
+
+            if (state is null or { SmartOrchestrationEnabled: false })
+            {
+                // Der projektbezogene Schalter gilt downstream vollständig: Ein deaktiviertes
+                // Projekt erzeugt/weckt keinen Host — auch nicht über idempotente Wiederholungen
+                // bereits aufgenommener Ereignisse, die die Ingestion-Schalterprüfung passieren.
+                // Die durable Aufnahme bleibt erhalten; die Verarbeitung setzt erst nach der
+                // Reaktivierung wieder ein. Das Pausieren ist der Normalzustand und wird daher
+                // nicht als Ablehnungsereignis im Audit vermerkt.
+                _logger.LogInformation("Ein smartes Ereignis für Projekt {ProjektId} wird nicht zugestellt, weil die smarte Orchestrierung dieses Projekts deaktiviert ist.", projectId);
                 return;
             }
         }
@@ -273,6 +285,42 @@ public sealed class ProjectOrchestrationSessionManager : IAsyncDisposable, IDisp
     {
         if (_hostRegistry.TryGetActiveHost(projectId, out var host))
             host!.NotifyEventsAvailable();
+    }
+
+    /// <summary>Stößt die Fortsetzung eines reaktivierten Projekts an: Durable vorgehaltene
+    /// Ereignisse und eine persistierte Session werden über den normalen Ingest-Wiederanstoß
+    /// wieder aufgenommen. Während der Deaktivierung wurde weder ein Host erzeugt noch ein
+    /// Batch zugestellt; die Fortsetzung erfolgt daher hier gezielt und ohne Anwendungsneustart.
+    /// Der Aufruf ist idempotent und bei weiterhin deaktiviertem Projekt wirkungslos. Ohne
+    /// durable Arbeit oder persistierte Session ist auch die Reaktivierung selbst kein
+    /// Wecksignal — eine reine Steueränderung startet keine Orchestrierung.</summary>
+    public async Task NotifyProjectReactivatedAsync(Guid projectId, CancellationToken ct = default)
+    {
+        using (var scope = _scopeFactory.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<SoftwareschmiedeDbContext>();
+            var hasSession = await db.Projects.AsNoTracking()
+                .Where(x => x.Id == projectId)
+                .Select(x => x.OrchestrationSessionId != null)
+                .FirstOrDefaultAsync(ct).ConfigureAwait(false);
+            var hasWork = hasSession
+                || await db.ProjectOrchestrationEvents.AsNoTracking()
+                    .AnyAsync(x => x.ProjectId == projectId
+                        && (x.Status == ProjectOrchestrationEventStatus.Pending
+                            || x.Status == ProjectOrchestrationEventStatus.Delivered
+                            || x.Status == ProjectOrchestrationEventStatus.Processing), ct).ConfigureAwait(false)
+                || await db.ProjectOrchestrationUserPrompts.AsNoTracking()
+                    .AnyAsync(x => x.ProjectId == projectId
+                        && (x.Status == ProjectOrchestrationUserPromptStatus.Pending
+                            || x.Status == ProjectOrchestrationUserPromptStatus.Processing), ct).ConfigureAwait(false);
+            if (!hasWork)
+            {
+                _logger.LogDebug("Die Reaktivierung der smarten Orchestrierung für Projekt {ProjektId} stößt keine Fortsetzung an, weil weder durable Arbeit noch eine persistierte Session vorliegt.", projectId);
+                return;
+            }
+        }
+
+        await ResumeProjectIngestAsync(projectId, ct).ConfigureAwait(false);
     }
 
     /// <summary>Leitet den kontrollierten Abschluss aller aktiven oder ereignisbelegten
@@ -676,12 +724,30 @@ public sealed class ProjectOrchestrationSessionManager : IAsyncDisposable, IDisp
         using (var scope = _scopeFactory.CreateScope())
         {
             var db = scope.ServiceProvider.GetRequiredService<SoftwareschmiedeDbContext>();
-            var completing = await db.Projects.AsNoTracking()
+            var state = await db.Projects.AsNoTracking()
                 .Where(x => x.Id == projectId)
-                .Select(x => x.OrchestrationTransitionState == ProjectOrchestrationTransitionState.Completing)
+                .Select(x => new { Completing = x.OrchestrationTransitionState == ProjectOrchestrationTransitionState.Completing, x.SmartOrchestrationEnabled })
                 .FirstOrDefaultAsync(ct).ConfigureAwait(false);
-            if (completing)
+            if (state is null or { Completing: true })
                 return;
+            if (!state.SmartOrchestrationEnabled)
+            {
+                // Deaktivierte Projekte werden für ereignisgetriebene Arbeit nicht wieder
+                // angestoßen: Ihr durable vorgehaltener Ereignisbestand bleibt erhalten und wird
+                // erst nach der Reaktivierung fortgesetzt. Ausnahme konsistent zur Host-internen
+                // Zwischenprompt-Ausnahme: Liegt ein vorgehaltener oder unterbrochener
+                // Benutzer-Zwischenprompt vor (eine ausdrückliche Anwenderaktion), wird der Host
+                // geweckt, damit dieser Prompt zugestellt werden kann. Die ereignisgetriebene
+                // Zustellung bleibt dabei vollständig gesperrt — das frische Schalter-Gate in der
+                // Batch-Vorbereitung des Hosts verhindert jedes Bündeln/Zustellen von Ereignissen,
+                // auch wenn zusätzlich vorgehaltene Ereignisse existieren.
+                var hasUserPromptWork = await db.ProjectOrchestrationUserPrompts.AsNoTracking()
+                    .AnyAsync(x => x.ProjectId == projectId
+                        && (x.Status == ProjectOrchestrationUserPromptStatus.Pending
+                            || x.Status == ProjectOrchestrationUserPromptStatus.Processing), ct).ConfigureAwait(false);
+                if (!hasUserPromptWork)
+                    return;
+            }
         }
 
         var host = EnsureHost(projectId, allowDuringPluginSwitch: bypassPluginSwitch);
@@ -724,6 +790,24 @@ public sealed class ProjectOrchestrationSessionManager : IAsyncDisposable, IDisp
                 .Distinct()
                 .ToListAsync(ct).ConfigureAwait(false);
             projectIds = withEvents.Union(withUserPrompts).Distinct().ToList();
+            if (projectIds.Count > 0)
+            {
+                // Der projektbezogene Schalter gilt auch im Rescan vollständig: Projekte mit
+                // deaktivierter smarter Orchestrierung werden für ereignisgetriebene Arbeit nicht
+                // geweckt; ihr durable vorgehaltener Ereignisbestand bleibt erhalten und wird erst
+                // nach der Reaktivierung fortgesetzt. Das Pausieren ist Normalzustand — kein
+                // Ablehnungsereignis. Ausnahme konsistent zur Host-internen Zwischenprompt-Ausnahme:
+                // Projekte mit vorgehaltenen/unterbrochenen Benutzer-Zwischenprompts (ausdrückliche
+                // Anwenderaktionen) bleiben in der Menge, damit diese Prompts auch über einen
+                // Anwendungsneustart hinweg zugestellt werden; die ereignisgetriebene Zustellung
+                // bleibt host-seitig vollständig gesperrt.
+                var userPromptProjectIds = withUserPrompts.ToHashSet();
+                var disabledProjectIds = (await db.Projects.AsNoTracking()
+                    .Where(x => !x.SmartOrchestrationEnabled)
+                    .Select(x => x.Id)
+                    .ToListAsync(ct).ConfigureAwait(false)).ToHashSet();
+                projectIds = projectIds.Where(x => !disabledProjectIds.Contains(x) || userPromptProjectIds.Contains(x)).ToList();
+            }
         }
 
         if (excludedProjectIds is not null && excludedProjectIds.Count > 0)
@@ -897,6 +981,26 @@ public sealed class ProjectOrchestrationSessionManager : IAsyncDisposable, IDisp
                     .Distinct()
                     .ToListAsync(ct).ConfigureAwait(false);
                 projectIds = projectIds.Union(withSessions).Union(withEvents).Union(withUserPrompts).Distinct().ToList();
+
+                // Der projektbezogene Schalter gilt auch über einen Anwendungsneustart hinweg:
+                // Projekte mit deaktivierter smarter Orchestrierung werden für ereignisgetriebene
+                // Arbeit nicht wiederhergestellt — weder über ihre persistierte Session noch über
+                // durable vorgehaltene Ereignisse. Ihr Bestand bleibt durable erhalten und wird erst
+                // nach der Reaktivierung fortgesetzt. Projekte im kontrollierten Abschluss bleiben
+                // ausgenommen, weil dieser Übergang ein globaler Teardown und keine Orchestrierung
+                // ist. Ebenso ausgenommen sind Projekte mit vorgehaltenen/unterbrochenen
+                // Benutzer-Zwischenprompts (ausdrückliche Anwenderaktionen, konsistent zur
+                // Host-internen Zwischenprompt-Ausnahme): Sie werden wiederhergestellt, damit der
+                // Prompt zugestellt werden kann — die ereignisgetriebene Zustellung bleibt dabei
+                // host-seitig vollständig gesperrt.
+                var userPromptProjectIds = withUserPrompts.ToHashSet();
+                var disabledProjectIds = (await db.Projects.AsNoTracking()
+                    .Where(x => !x.SmartOrchestrationEnabled)
+                    .Select(x => x.Id)
+                    .ToListAsync(ct).ConfigureAwait(false)).ToHashSet();
+                projectIds = projectIds
+                    .Where(x => completingProjectIds.Contains(x) || !disabledProjectIds.Contains(x) || userPromptProjectIds.Contains(x))
+                    .ToList();
             }
         }
 

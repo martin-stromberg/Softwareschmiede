@@ -246,6 +246,7 @@ public sealed class RealDevinOrchestrationChainTests
                     Id = projectId,
                     Name = "Real-Devin-Chain",
                     CreatedAt = DateTimeOffset.UtcNow,
+                    SmartOrchestrationEnabled = true,
                     OrchestrationPrompt = "Testketten-Steuerung: Der Initialprompt dient ausschließlich der Initialisierung. Führe dabei keine Werkzeuge aus, unternimm keine mutierende Aktion und beende diesen Initialturn sofort mit einer kurzen Bestätigung. Erst wenn ein späterer Batch-Zustellprompt ein Ereignis enthält, dessen JSON-Feld data.chainControl den Wert pause-once hat, führe genau diese beiden Schritte aus: zuerst list_project_events, danach set_project_pause mit requestId=" + PauseRequestId + " und paused=true. Führe keine weiteren mutierenden Aktionen aus und beende den Batch-Turn anschließend sofort.",
                 });
                 db.SaveChanges();

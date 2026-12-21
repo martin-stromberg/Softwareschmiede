@@ -466,6 +466,9 @@ public sealed class ProjectOrchestrationSessionHost : IAsyncDisposable
         if (await ShouldSkipSessionStartForControlledCompletionAsync(ct).ConfigureAwait(false))
             return;
 
+        if (await ShouldSkipSessionStartForDisabledProjectAsync(ct).ConfigureAwait(false))
+            return;
+
         await EnsureSessionAsync(ct).ConfigureAwait(false);
         while (!ct.IsCancellationRequested)
         {
@@ -503,6 +506,45 @@ public sealed class ProjectOrchestrationSessionHost : IAsyncDisposable
         return _session is null && !hasInflightWork;
     }
 
+    /// <summary>Phase 1b der Zustellung: projektbezogenen Schalter prüfen. Bei deaktivierter
+    /// smarter Orchestrierung darf keine Agentensession nur deshalb gestartet werden, weil
+    /// durable Ereignisse vorliegen — der Schalter sperrt die gesamte ereignisgetriebene
+    /// Orchestrierung des Projekts. Ausnahme: Ein durable vorgehaltener Benutzer-Zwischenprompt
+    /// ist eine ausdrückliche Anwenderaktion; für ihn darf die Session weiterhin starten.</summary>
+    private async Task<bool> ShouldSkipSessionStartForDisabledProjectAsync(CancellationToken ct)
+    {
+        if (_session is not null)
+        {
+            // Die Session existiert bereits; es gibt nichts mehr zu „starten". Ob Ereignisse
+            // zugestellt werden, entscheidet die Batch-Prüfung in Phase 2 je Zustellrunde.
+            return false;
+        }
+
+        using var scope = _scopeFactory.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<SoftwareschmiedeDbContext>();
+        var enabled = await db.Projects.AsNoTracking()
+            .Where(x => x.Id == _projectId)
+            .Select(x => x.SmartOrchestrationEnabled)
+            .FirstOrDefaultAsync(ct).ConfigureAwait(false);
+        if (enabled)
+            return false;
+
+        // Neben vorgehaltenen (Pending) zählen auch unterbrochene (Processing) Zwischenprompts:
+        // Ein Prozessneustart mitten in der Prompt-Zustellung hinterlässt den durable Stand als
+        // „in Verarbeitung"; der Sessionstart stellt ihn mit Unsicherheitsvermerk wieder zurück
+        // und liefert ihn erneut zu — gerade dieser Neustart-Fall darf durch den Schalter nicht
+        // verklemmt werden, weil der Prompt eine ausdrückliche Anwenderaktion ist.
+        var hasPendingUserPrompt = await db.ProjectOrchestrationUserPrompts.AsNoTracking()
+            .AnyAsync(x => x.ProjectId == _projectId
+                && (x.Status == ProjectOrchestrationUserPromptStatus.Pending
+                    || x.Status == ProjectOrchestrationUserPromptStatus.Processing), ct).ConfigureAwait(false);
+        if (hasPendingUserPrompt)
+            return false;
+
+        _currentActivity = "Smarte Orchestrierung deaktiviert";
+        return true;
+    }
+
     /// <summary>Phase 2 der Zustellung: Pause/FIFO-Reihenfolge prüfen und höchstens einen
     /// Ereignis-Batch durable vorbereiten. Benutzer-Zwischenprompts haben vor einem neuen Batch
     /// Vorrang; ihre Zustellung ist dann bereits abgeschlossen und die äußere Schleife beginnt
@@ -530,6 +572,20 @@ public sealed class ProjectOrchestrationSessionHost : IAsyncDisposable
             // Ein während eines Turns eingehender Prompt erreicht diesen Punkt erst nach dessen
             // quittiertem Ende; dadurch bleibt die Zustellung streng turn-sequenziert.
             return (true, null, null);
+        }
+
+        // Projektbezogener Schalter: Bei deaktivierter smarter Orchestrierung werden keine
+        // Ereignisse gebündelt oder zugestellt — weder neue noch durable vorgehaltene (die
+        // Batchbildung ist die einzige Zustellquelle, damit greift die Prüfung hier vollständig,
+        // auch für Wiederzustellungen mit ungeklärtem Verarbeitungsstand). Die Ereignisse bleiben
+        // durable erhalten und werden nach der Reaktivierung sequenzgetreu fortgesetzt; das
+        // Pausieren ist Normalzustand und wird bewusst nicht als Ablehnung im Audit vermerkt.
+        // Benutzer-Zwischenprompts sind davon ausgenommen (ausdrückliche Anwenderaktionen,
+        // bereits oberhalb behandelt); ein bereits laufender Turn wird niemals unterbrochen.
+        if (!await projectService.IsSmartOrchestrationEnabledAsync(_projectId, ct).ConfigureAwait(false))
+        {
+            _currentActivity = "Smarte Orchestrierung deaktiviert";
+            return (false, null, null);
         }
 
         var store = scope.ServiceProvider.GetRequiredService<ProjectOrchestrationEventStore>();
@@ -768,6 +824,7 @@ public sealed class ProjectOrchestrationSessionHost : IAsyncDisposable
         string? persistedPluginId;
         string globalPrompt;
         string projectPrompt;
+        bool smartOrchestrationEnabled;
         using (var scope = _scopeFactory.CreateScope())
         {
             var projectService = scope.ServiceProvider.GetRequiredService<ProjectOrchestrationService>();
@@ -775,6 +832,7 @@ public sealed class ProjectOrchestrationSessionHost : IAsyncDisposable
             (persistedSessionId, persistedPluginId) = await projectService.GetSessionBindingAsync(_projectId, ct).ConfigureAwait(false);
             globalPrompt = await promptService.GetAsync(ct).ConfigureAwait(false);
             projectPrompt = await projectService.GetOrchestrationPromptAsync(_projectId, ct).ConfigureAwait(false);
+            smartOrchestrationEnabled = await projectService.IsSmartOrchestrationEnabledAsync(_projectId, ct).ConfigureAwait(false);
         }
 
         _activePluginId = backend.PluginId;
@@ -913,7 +971,19 @@ public sealed class ProjectOrchestrationSessionHost : IAsyncDisposable
 
             // Der Initialprompt trägt den Steuerungskern als klar markierten Verstärkungsabschnitt
             // sowie die Neustart-Meldung mit der Aufforderung, vorherige Arbeiten fortzusetzen.
-            var initialPrompt = OrchestrationPromptComposer.BuildInitialPrompt(restart: restarted && !rebuilt, rebuilt, globalPrompt, projectPrompt);
+            // Ausnahme Zwischenprompt-Modus: Bei deaktiviertem projektbezogenem Schalter kann dieser
+            // Start nur der Zwischenprompt-Ausnahme (oder dem kontrollierten Abschluss) entstammen —
+            // die Neustart-/Neuaufbau-Anweisungen zur eigenständigen Ereignisrekonstruktion wären
+            // dort gegenläufig zum Schalter. Der eingeschränkte Initialprompt richtet die Session
+            // stattdessen verbindlich auf die Entgegennahme ausdrücklicher Benutzer-Zwischenprompts
+            // aus; die deterministische Absicherung desselben Schutzzwecks liegt auf der MCP-Ebene
+            // (Ereignisexposition ist für deaktivierte Projekte je Aufruf frisch gesperrt).
+            var initialPrompt = OrchestrationPromptComposer.BuildInitialPrompt(
+                restart: restarted && !rebuilt,
+                rebuilt,
+                globalPrompt,
+                projectPrompt,
+                userPromptOnly: !smartOrchestrationEnabled);
             await RecordTranscriptAsync("system", initialPrompt, null, sessionKey).ConfigureAwait(false);
             await session.SendPromptAndWaitTurnEndAsync(initialPrompt, ct).ConfigureAwait(false);
             await PersistAgentUpdatesAsync(session).ConfigureAwait(false);

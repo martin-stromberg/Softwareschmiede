@@ -68,7 +68,7 @@ public sealed class OrchestrationMcpServerTests
             {
                 var db = scope.ServiceProvider.GetRequiredService<SoftwareschmiedeDbContext>();
                 ProjectId = Guid.NewGuid();
-                db.Projects.Add(new Project { Id = ProjectId, Name = "Server-Projekt", CreatedAt = DateTimeOffset.UtcNow });
+                db.Projects.Add(new Project { Id = ProjectId, Name = "Server-Projekt", CreatedAt = DateTimeOffset.UtcNow, SmartOrchestrationEnabled = true });
                 db.SaveChanges();
             }
 

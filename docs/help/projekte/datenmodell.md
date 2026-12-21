@@ -14,6 +14,7 @@
 | `OrchestrationSessionId` | `string?` | Kennung der Orchestrierungssession (max. 128 Zeichen) |
 | `OrchestrationPrompt` | `string?` | Projektbezogener Orchestrierungs-Prompt (max. 64 KiB UTF-8; `null` = kein zusätzlicher Prompt) |
 | `OrchestrationPaused` | `bool` | Projektbezogener Pausenschalter der Orchestrierung |
+| `SmartOrchestrationEnabled` | `bool` | Projektbezogener Opt-in-Schalter der smarten Orchestrierung; sicherer Default `false` für Bestands- und Neuprojekte. Bei `false` ist die automatische Verarbeitung des Projekts ausgeschaltet: keine Neuaufnahme (endgültige Ablehnung ohne Nachholung), keine Batch-Zustellung vorgehaltener Ereignisse, kein ereignisgetriebener Host-/Sessionstart, keine Neustart-Wiederherstellung ereignisgetriebener Arbeit — der durable Bestand bleibt erhalten und wird bei Aktivierung fortgesetzt; Benutzer-Zwischenprompts bleiben als Anwenderaktionen zustellbar. |
 | `Repositories` | `List<GitRepository>` | Zugeordnete Repositories |
 | `WorkItems` | `List<WorkItem>` | Zugeordnete Aufgaben |
 
@@ -57,7 +58,7 @@ Durabler projektbezogener Ereignisspeicher: `EventKey` (deduplizierend je Projek
 
 ### `ProjectOrchestrationAuditEntry`
 
-Projektbezogener Audit-Eintrag orchestrierter Werkzeugaufrufe mit Pflichtfeldern `CanonicalRepositoryAddress` (indiziert), `ToolName`, `Outcome`, `CorrelationId`, `TimestampUtc` sowie optional `SessionId`/`CliRunId`/`BatchId`/`RequestId` (max. 128 Zeichen) und redigierten Parametern. Audit-Einträge werden 90 Tage aufbewahrt.
+Projektbezogener Audit-Eintrag orchestrierter Werkzeugaufrufe und deterministischer Eingangsablehnungen der smarten Ingestion. Pflichtfelder sind `ProjectId`, `CanonicalRepositoryAddress` (indiziert), `ToolName`, `Outcome`, `CorrelationId` und `TimestampUtc`; optional sind unter anderem `RepositoryNodeId`, `SessionId`, `CliRunId`, `BatchId`, `EventId`, `RequestId` (Kennungen max. 128 Zeichen), `ErrorCode` (max. 100 Zeichen) und redigierte Parameter. Eingangsablehnungen besitzen bewusst keinen Session- oder Batch-Bezug. Audit-Einträge werden 90 Tage aufbewahrt.
 
 ### `ProjectOrchestrationProcessedEventMarker`
 
@@ -73,6 +74,8 @@ erDiagram
         string Description
         DateTimeOffset CreatedAt
         ProjektStatus Status
+        bool OrchestrationPaused
+        bool SmartOrchestrationEnabled
     }
     GitRepository {
         Guid Id

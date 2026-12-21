@@ -193,7 +193,7 @@ public sealed class ScmSmartWorkOrderPullService(
                                 _time.GetUtcNow());
                         }
 
-                        if (result.Outcome == SmartIngestionOutcome.Completed && result.ProjectId is Guid projectId && !result.PolicyRejected)
+                        if (result.Outcome == SmartIngestionOutcome.Completed && result.ProjectId is Guid projectId && !result.PolicyRejected && !result.ProjectDisabled)
                         {
                             try
                             {

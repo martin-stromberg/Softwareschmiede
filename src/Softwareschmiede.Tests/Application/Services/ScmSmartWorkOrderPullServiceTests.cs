@@ -35,7 +35,9 @@ public sealed class SmartWorkOrderPullServiceTests
         private readonly string _databasePath = Path.Combine(Path.GetTempPath(), "sws-smart-pull-" + Guid.NewGuid().ToString("N") + ".db");
         internal ServiceProvider Provider { get; }
         internal Mock<IGitPlugin> Git { get; } = new();
-        internal Project Project { get; } = new() { Id = Guid.NewGuid(), Name = "p", CreatedAt = DateTimeOffset.UtcNow };
+        // Das Fixture-Projekt aktiviert die smarte Orchestrierung explizit (Opt-in); der sichere
+        // Default „deaktiviert" wird in eigenen Tests des Projektschalters geprüft.
+        internal Project Project { get; } = new() { Id = Guid.NewGuid(), Name = "p", CreatedAt = DateTimeOffset.UtcNow, SmartOrchestrationEnabled = true };
         internal ScmEventStartupGate StartupGate { get; } = new();
         internal InMemoryCredentialStore Credentials { get; } = new();
         internal OrchestrationMcpServer McpServer { get; }
@@ -308,6 +310,48 @@ public sealed class SmartWorkOrderPullServiceTests
 
         harness.Completions.Should().ContainSingle(x => x.OrderId == order.OrderId
             && x.Status == ScmWorkOrderCompletionKind.Completed);
+    }
+
+    /// <summary>Die projektbedingte Ablehnung bei deaktiviertem Schalter wird als Completed
+    /// gemeldet — kein Endlos-Retry. Es entsteht kein durables Ereignis (damit kann niemals eine
+    /// Orchestrierung oder ein Aufgabenstart erfolgen) und der Vermerk ist im Audit nachvollziehbar.
+    /// Die Konstellation „globaler Smart-Modus aktiv, Projekt deaktiviert" belegt zugleich die
+    /// Unabhängigkeit des Schalters vom globalen Aktivierungszustand.</summary>
+    [Fact]
+    public async Task RunOnceAsync_ShouldCompleteWithoutOrchestration_WhenProjectSmartOrchestrationDisabled()
+    {
+        await using var fixture = new Fixture();
+        await fixture.ConfigureSettingsAsync();
+        // Das Fixture-Projekt ist standardmäßig aktiviert (Opt-in); für diesen Test wird der
+        // Schalter über den produktiven Service deaktiviert.
+        using (var scope = fixture.Provider.CreateScope())
+        {
+            var orchestration = scope.ServiceProvider.GetRequiredService<ProjectOrchestrationService>();
+            await orchestration.SetSmartOrchestrationEnabledAsync(fixture.Project.Id, false, TestContext.Current.CancellationToken);
+        }
+
+        var harness = new SmartPullApiHarness();
+        var order = CreateOrder(CreateNormalizedEvent(eventKey: "ev-projekt-deaktiviert"));
+        harness.Add(order);
+        var sut = CreateService(fixture, harness);
+
+        await sut.RunOnceAsync(TestContext.Current.CancellationToken);
+
+        harness.Completions.Should().ContainSingle(x => x.OrderId == order.OrderId
+            && x.Status == ScmWorkOrderCompletionKind.Completed,
+            "die projektbedingte Ablehnung endet transportseitig als Completed — kein Endlos-Retry");
+        harness.Releases.Should().BeEmpty("das Projekt ist lokal zuständig — keine Freigabe");
+        using (var scope = fixture.Provider.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<SoftwareschmiedeDbContext>();
+            (await db.ProjectOrchestrationEvents.CountAsync(TestContext.Current.CancellationToken)).Should().Be(0,
+                "ohne durable Aufnahme kann niemals eine Orchestrierung oder ein Aufgabenstart erfolgen");
+            var audit = await db.ProjectOrchestrationAuditEntries.SingleAsync(TestContext.Current.CancellationToken);
+            audit.ToolName.Should().Be("ingestion_project_disabled");
+            audit.Outcome.Should().Be("rejected");
+            (await db.Projects.AsNoTracking().SingleAsync(x => x.Id == fixture.Project.Id, TestContext.Current.CancellationToken))
+                .OrchestrationSessionId.Should().BeNull("es wird keine Orchestrierungs-Session angestoßen");
+        }
     }
 
     /// <summary>Eine unaufgelöste Repository-Mehrfachzuordnung wird als Failed mit verständlicher,
