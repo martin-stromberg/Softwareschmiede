@@ -991,7 +991,7 @@
                                              Margin="22,0,0,0"
                                              Padding="8,6"
                                              PasswordChanged="OnRemoteStatusTokenChanged" />
-                                <TextBlock Text="Ein Token ist bereits hinterlegt und wird aus Sicherheitsgründen nicht angezeigt. Neueingabe ersetzt das gespeicherte Token; das hinterlegte Token bleibt ohne Eingabe erhalten."
+                                <TextBlock Text="Ein Token ist bereits hinterlegt und wird aus Sicherheitsgründen nicht angezeigt. Neueingabe ersetzt das gespeicherte Token; das hinterlegte Token bleibt ohne Eingabe erhalten. Zum Entfernen geben Sie zunächst beliebige Zeichen ein und leeren Sie das Feld anschließend wieder vollständig."
                                            AutomationProperties.Name="RemoteStatusTokenStoredHint"
                                            Foreground="{DynamicResource SecondaryTextBrush}"
                                            TextWrapping="Wrap"
@@ -1010,7 +1010,7 @@
                                              Margin="22,0,0,0"
                                              Padding="8,6"
                                              PasswordChanged="OnRemoteStatusSmartTokenChanged" />
-                                <TextBlock Text="Ein Token ist bereits hinterlegt und wird aus Sicherheitsgründen nicht angezeigt. Neueingabe ersetzt das gespeicherte Token; das hinterlegte Token bleibt ohne Eingabe erhalten."
+                                <TextBlock Text="Ein Token ist bereits hinterlegt und wird aus Sicherheitsgründen nicht angezeigt. Neueingabe ersetzt das gespeicherte Token; das hinterlegte Token bleibt ohne Eingabe erhalten. Zum Entfernen geben Sie zunächst beliebige Zeichen ein und leeren Sie das Feld anschließend wieder vollständig."
                                            AutomationProperties.Name="RemoteStatusSmartTokenStoredHint"
                                            Foreground="{DynamicResource SecondaryTextBrush}"
                                            TextWrapping="Wrap"

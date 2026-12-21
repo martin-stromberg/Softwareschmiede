@@ -125,4 +125,87 @@ public sealed class ScmWorkOrderPullClientTests
             };
         }
     }
+
+    /// <summary>M1 — Ein nicht objektartiges JSON im Fehlerbody (hier: ein Array) maskiert die
+    /// eigentliche HTTP-Fehlerausnahme nicht mehr: Es wird keine InvalidOperationException aus
+    /// der Detailauswertung geworfen, sondern die klassifizierbare ApiException mit der
+    /// generischen Statuscode-Meldung.</summary>
+    [Fact]
+    public async Task GetPendingAsync_NonObjectErrorBody_ThrowsClassifiableApiException()
+    {
+        var handler = new RawHandler("[1,2,3]", HttpStatusCode.BadRequest);
+        var sut = new ScmWorkOrderPullClient(new HttpClient(handler));
+
+        var act = async () => await sut.GetPendingAsync(ApiBase, "relay-secret", 7, TestContext.Current.CancellationToken);
+
+        var ex = await act.Should().ThrowAsync<ScmWorkOrderPullApiException>(
+            "die HTTP-Fehlerklassifizierung darf von der Detailauswertung niemals maskiert werden");
+        ex.Which.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        ex.Which.Message.Should().Contain("als ungültig abgelehnt");
+    }
+
+    /// <summary>W4 — Der serverkontrollierte Fehlertext wird längenbegrenzt und
+    /// kontrollzeichenbereinigt in die Ausnahmemeldung übernommen.</summary>
+    [Fact]
+    public async Task GetPendingAsync_ServerErrorDetail_IsLengthCappedAndControlStripped()
+    {
+        var oversized = new string('x', 500) + "\a\b\u001b";
+        var body = JsonSerializer.Serialize(new { error = oversized }, JsonOptions);
+        var handler = new RawHandler(body, HttpStatusCode.BadRequest);
+        var sut = new ScmWorkOrderPullClient(new HttpClient(handler));
+
+        var act = async () => await sut.GetPendingAsync(ApiBase, "relay-secret", 7, TestContext.Current.CancellationToken);
+
+        var ex = (await act.Should().ThrowAsync<ScmWorkOrderPullApiException>()).Which;
+        ex.Message.Should().NotContain("\a", "Kontrollzeichen werden entfernt");
+        ex.Message.Should().NotContain("\u001b");
+        var detailLength = ex.Message.Length - "Der Status-Server hat die SCM-Arbeitsauftrags-Anfrage als ungültig abgelehnt. ".Length;
+        detailLength.Should().BeLessThan(320, "der serverkontrollierte Text wird gekappt — keine UI-/Logflut");
+        ex.Message.Should().EndWith("…", "die Kappung ist erkennbar");
+    }
+
+    /// <summary>W4 — Spiegelt der Server das registrierte Relay-Token im Fehlertext, wird es
+    /// bereits an der Quelle redigiert und gelangt nicht in Ausnahmemeldung, UI oder Protokoll.</summary>
+    [Fact]
+    public async Task GetPendingAsync_ServerMirrorsToken_IsRedactedAtSource()
+    {
+        Softwareschmiede.Infrastructure.Orchestration.OrchestrationSecretRedactor.RegisterProcessLifetimeSecret("relay-secret");
+        var body = JsonSerializer.Serialize(new { error = "Token relay-secret ist hier ungültig" }, JsonOptions);
+        var handler = new RawHandler(body, HttpStatusCode.Forbidden);
+        var sut = new ScmWorkOrderPullClient(new HttpClient(handler));
+
+        var act = async () => await sut.GetPendingAsync(ApiBase, "relay-secret", 7, TestContext.Current.CancellationToken);
+
+        var ex = (await act.Should().ThrowAsync<ScmWorkOrderPullApiException>()).Which;
+        ex.Message.Should().NotContain("relay-secret ist", "das gespiegelte Token wird an der Quelle redigiert");
+        ex.Message.Should().Contain("[redacted-secret]");
+    }
+
+    /// <summary>R1 — Eine nicht parsebare Erfolgsantwort wird in eine klassifizierbare
+    /// ApiException übersetzt statt als JsonException an der gesamten Fehlerbehandlung
+    /// vorbeizulaufen.</summary>
+    [Fact]
+    public async Task GetPendingAsync_MalformedSuccessBody_ThrowsClassifiableApiException()
+    {
+        var handler = new RawHandler("{ verstümmelt[", HttpStatusCode.OK);
+        var sut = new ScmWorkOrderPullClient(new HttpClient(handler));
+
+        var act = async () => await sut.GetPendingAsync(ApiBase, "relay-secret", 7, TestContext.Current.CancellationToken);
+
+        var ex = (await act.Should().ThrowAsync<ScmWorkOrderPullApiException>(
+            "die nicht auswertbare Antwort muss in der Pull-Fehlerklassifizierung landen")).Which;
+        ex.Message.Should().Contain("nicht auswertbare Vertragsantwort");
+        ScmWorkOrderPullErrorClassification.IsPullCommunicationError(ex).Should().BeTrue();
+        ScmWorkOrderPullErrorClassification.IsPermanentRejection(ex).Should().BeFalse(
+            "eine verstümmelte Antwort ist keine permanente Ablehnung — keine Eskalation auf Vermutung");
+    }
+
+    private sealed class RawHandler(string responseBody, HttpStatusCode statusCode) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+            => Task.FromResult(new HttpResponseMessage(statusCode)
+            {
+                Content = new StringContent(responseBody, Encoding.UTF8, "application/json"),
+            });
+    }
 }

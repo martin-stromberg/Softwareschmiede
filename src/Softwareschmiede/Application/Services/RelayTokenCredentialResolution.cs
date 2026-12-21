@@ -29,12 +29,22 @@ public static class RelayTokenCredentialResolution
     /// <param name="credentialStore">Der CredentialStore der Installation.</param>
     /// <returns>Das hinterlegte Haupttoken oder <see langword="null"/>, wenn keines hinterlegt ist.</returns>
     public static string? ResolveMainToken(ICredentialStore credentialStore)
-        => credentialStore.GetCredential(AppSettingService.RemoteStatusRelayTokenCredentialTarget);
+        => RegisterForRedaction(credentialStore.GetCredential(AppSettingService.RemoteStatusRelayTokenCredentialTarget));
 
     /// <summary>Löst das dedizierte Smart-Token auf: ausschließlich der smarte
     /// Orchestrierungs-Pull (Aktivierungsprobe und Laufzeit-Abruf).</summary>
     /// <param name="credentialStore">Der CredentialStore der Installation.</param>
     /// <returns>Das hinterlegte Smart-Token oder <see langword="null"/>, wenn keines hinterlegt ist.</returns>
     public static string? ResolveSmartOrchestrationToken(ICredentialStore credentialStore)
-        => credentialStore.GetCredential(AppSettingService.RemoteStatusSmartOrchestrationTokenCredentialTarget);
+        => RegisterForRedaction(credentialStore.GetCredential(AppSettingService.RemoteStatusSmartOrchestrationTokenCredentialTarget));
+
+    // Die Relay-Tokens werden an der einzigen Auflösungsstelle prozessweit im zentralen
+    // Geheimnis-Redactor registriert: Würde ein fehlerhafter oder kompromittierter Server das
+    // Token in einem Fehlertext spiegeln, stünde es sonst im Klartext in UI und Protokoll.
+    // Die Registrierung ist idempotent und überlebt bewusst auch eine Token-Rotation.
+    private static string? RegisterForRedaction(string? token)
+    {
+        Softwareschmiede.Infrastructure.Orchestration.OrchestrationSecretRedactor.RegisterProcessLifetimeSecret(token);
+        return token;
+    }
 }

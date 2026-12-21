@@ -24,8 +24,14 @@ public enum ScmWorkOrderPullErrorKind
 /// <summary>Zentrale Klassifizierung der Pull-Fehler der SCM-Arbeitsauftrags-API. Die Regeln
 /// folgen der verbindlichen serverseitigen Ablehnungssemantik (fail-closed seit Server-Schritt 2):
 /// HTTP 400/401/403 sind permanente Ablehnungen; Netzwerk-/Transportfehler und 5xx sind transient.
-/// HTTP 404 ist einzelauftragsbezogen und wird von den Aufrufern vorab separat behandelt —
-/// es gelangt nicht in diese Klassifizierung.</summary>
+/// HTTP 404 ist auf den Einzelauftrags-Endpunkten (Claim/Release/Completion) ein normaler
+/// Fachfall und wird von den Aufrufern vorab separat behandelt; auf dem Pending-Endpunkt selbst
+/// ist 404 dagegen eine strukturell permanente Konstellation (die Schnittstelle existiert dort
+/// nicht — falsche URL/alter Server) und wird von den Aufrufern des Pending-Abrufs wie eine
+/// permanente Ablehnung behandelt. HTTP 429 (Rate-Limiting) ist im serverseitigen Vertrag nicht
+/// vorgesehen und fällt unter die sonstigen transienten Antworten; eine Retry-After-Auswertung
+/// existiert bewusst nicht, weil der moderate Minutentakt des Clients ohnehin unter jeder
+/// üblichen Rate-Limit-Schwelle liegt.</summary>
 public static class ScmWorkOrderPullErrorClassification
 {
     /// <summary>Bestimmt die Fehlerklasse einer beim Pull aufgetretenen Ausnahme.</summary>

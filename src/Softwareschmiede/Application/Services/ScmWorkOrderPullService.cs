@@ -124,7 +124,7 @@ public sealed class ScmWorkOrderPullService(
                 _tracked.Remove(tracked.OrderId);
                 logger.LogDebug("Der SCM-Arbeitsauftrag {OrderId} ist auf dem Status-Server nicht mehr vorhanden; der flüchtige Nachführzustand wird verworfen.", tracked.OrderId);
             }
-            catch (Exception ex) when (IsTransientCommunicationError(ex))
+            catch (Exception ex) when (ScmWorkOrderPullErrorClassification.IsPullCommunicationError(ex))
             {
                 logger.LogWarning(ex, "Der Status-Server ist für die Nachführung des SCM-Arbeitsauftrags {OrderId} vorübergehend nicht erreichbar.", tracked.OrderId);
             }
@@ -186,7 +186,7 @@ public sealed class ScmWorkOrderPullService(
             pending = await client.GetPendingAsync(connection.ApiBaseUrl, connection.RelayToken, MaxPendingOrders, ct);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
-        catch (Exception ex) when (IsTransientCommunicationError(ex))
+        catch (Exception ex) when (ScmWorkOrderPullErrorClassification.IsPullCommunicationError(ex))
         {
             logger.LogWarning(ex, "Die offenen SCM-Arbeitsaufträge konnten nicht vom Status-Server abgerufen werden.");
             return false;
@@ -240,7 +240,7 @@ public sealed class ScmWorkOrderPullService(
                         logger.LogDebug("Der nicht lokale SCM-Arbeitsauftrag {OrderId} wurde wieder freigegeben (Released={Released}).", order.OrderId, release.Released);
                     }
                     catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
-                    catch (Exception ex) when (IsTransientCommunicationError(ex))
+                    catch (Exception ex) when (ScmWorkOrderPullErrorClassification.IsPullCommunicationError(ex))
                     {
                         // Ohne persistenten Claim-Zustand ist auch dieser Fehler unkritisch:
                         // Die kurze Server-Lease läuft aus und der Auftrag wird erneut abholbar.
@@ -257,7 +257,7 @@ public sealed class ScmWorkOrderPullService(
             {
                 logger.LogDebug("Der SCM-Arbeitsauftrag {OrderId} ist auf dem Status-Server nicht mehr vorhanden und wird übersprungen.", order.OrderId);
             }
-            catch (Exception ex) when (IsTransientCommunicationError(ex))
+            catch (Exception ex) when (ScmWorkOrderPullErrorClassification.IsPullCommunicationError(ex))
             {
                 logger.LogWarning(ex, "Der SCM-Arbeitsauftrag {OrderId} konnte wegen eines Kommunikationsfehlers nicht verarbeitet werden.", order.OrderId);
             }
@@ -265,7 +265,4 @@ public sealed class ScmWorkOrderPullService(
 
         return pending.Orders.Count != 0 && madeProgress;
     }
-
-    private static bool IsTransientCommunicationError(Exception ex)
-        => ex is HttpRequestException or ScmWorkOrderPullApiException or TaskCanceledException;
 }

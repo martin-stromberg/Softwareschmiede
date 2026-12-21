@@ -167,8 +167,10 @@ public sealed class ScmProcessingModeServicePullProbeGateTests : IDisposable
         result.Allowed.Should().BeFalse();
         result.Reasons.Should().ContainSingle(x => x.Contains("nicht vollständig konfiguriert", StringComparison.Ordinal)
             && x.Contains("kein Token für die smarte Orchestrierung", StringComparison.Ordinal)
-            && x.Contains("dedizierte Token für die smarte Orchestrierung", StringComparison.Ordinal),
-            "die Verweigerung beschreibt im Zwei-Token-Modell die fehlende Smart-Token-Hinterlegung samt Einrichtungspfad");
+            && x.Contains("Remote-Übersicht", StringComparison.Ordinal),
+            "die Verweigerung beschreibt im Zwei-Token-Modell die fehlende Smart-Token-Hinterlegung samt Einrichtungspfad; der Schlusssatz verwirrt nicht mit irrelevanten Teilvoraussetzungen");
+        result.Reasons.Should().NotContain(x => x.Contains("Haupt-Relay-Token", StringComparison.Ordinal),
+            "der Schlusssatz benennt keine hier nicht fehlenden Voraussetzungen (M5)");
     }
 
     /// <summary>AK1 — Die Probe läuft nicht, wenn die billigen Vorprüfungen bereits verweigern:

@@ -86,6 +86,15 @@ public partial class End2EndTest
             Assert.True(settingsWithSmartToken.IsRemoteStatusSmartTokenEnabled());
             Assert.True(settingsWithSmartToken.IsRemoteStatusSmartTokenStoredHintVisible(),
                 "das hinterlegte Smart-Token wird durch den Indikator signalisiert, ohne angezeigt zu werden");
+
+            // Visueller Nachweis des Smart-Token-Bereichs der Remote-Übersicht (Schritt 3,
+            // Zwei-Token-Modell): das geöffnete Panel mit beiden Token-Feldern und dem
+            // „bereits hinterlegt"-Indikator (nur bei gesetztem SOFTWARESCHMIEDE_E2E_SCREENSHOT_DIR).
+            // Der Smart-Token-Abschnitt liegt unterhalb des ersten sichtbaren Ausschnitts und wird
+            // daher vor der Aufnahme in den sichtbaren Bereich gescrollt (über die Fokussierung
+            // der Smart-Token-Box — WPF scrollt fokussierte Elemente automatisch sichtbar).
+            ScrollElementIntoView(mainWindow, "RemoteStatusSmartToken");
+            CaptureEvidence(mainWindow, "smart-orchestration-token-section.png");
             Assert.Equal("http://localhost:5055", settingsWithSmartToken.GetRemoteStatusUrl());
             Assert.Equal("E2E-Instanz", settingsWithSmartToken.GetRemoteStatusInstanceName());
             Assert.Equal(instanceId, settingsWithSmartToken.GetRemoteStatusInstanceId());
@@ -218,5 +227,38 @@ public partial class End2EndTest
 
         setting.Value = value;
         setting.UpdatedAt = DateTimeOffset.UtcNow;
+    }
+
+    /// <summary>Scrollt das benannte Element schrittweise in den sichtbaren Bereich des
+    /// umgebenden ScrollViewers (WPF-Elemente implementieren kein ScrollItemPattern):
+    /// pro Schritt ein kleiner Inkrement des vertikalen Scroll-Prozentsatzes, bis das Element
+    /// nicht mehr <c>IsOffscreen</c> meldet. Elemente werden pro Iteration neu gesucht, da
+    /// UIA-Elemente beim Scrollen ersetzt werden können.</summary>
+    private static void ScrollElementIntoView(AutomationElement window, string automationName)
+    {
+        // WPF-Elemente implementieren kein ScrollItemPattern und das programmatische Fokussieren
+        // löst in dieser Konstellation kein zuverlässiges BringIntoView aus — gescrollt wird daher
+        // über das Mausrad oberhalb des Einstellungsinhalts, das direkt auf den ScrollViewer unter
+        // dem Zeiger wirkt. Sichtbar gilt das Element, wenn seine Bounds vollständig innerhalb des
+        // Fenster-Inhaltsbereichs liegen; die Elemente werden pro Iteration neu gesucht, da
+        // UIA-Elemente beim Scrollen ersetzt werden können.
+        var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(15);
+        while (DateTime.UtcNow < deadline)
+        {
+            var element = window.FindFirstDescendant(cf => cf.ByName(automationName));
+            if (element is null)
+                return;
+
+            var windowBounds = window.BoundingRectangle;
+            var bounds = element.BoundingRectangle;
+            if (bounds.Width > 0 && bounds.Top > windowBounds.Top + 170 && bounds.Bottom < windowBounds.Bottom - 30)
+                return;
+
+            FlaUI.Core.Input.Mouse.MoveTo(
+                (int)(windowBounds.Left + (windowBounds.Width / 2)),
+                (int)(windowBounds.Top + (windowBounds.Height / 2)));
+            FlaUI.Core.Input.Mouse.Scroll(-2);
+            Thread.Sleep(250);
+        }
     }
 }

@@ -80,7 +80,7 @@ public sealed class SmartOrchestrationPullProbe(
         if (string.IsNullOrWhiteSpace(token))
         {
             return new SmartOrchestrationPullProbeResult(SmartOrchestrationPullProbeOutcome.NotConfigured,
-                "Es ist kein Token für die smarte Orchestrierung hinterlegt. Erstellen Sie in der Administration des Status-Servers einen Token der Consumer-Art „Smarte Orchestrierung“ (oder stellen Sie einen vorhandenen Token auf diese Art um) und hinterlegen Sie ihn in den Remote-Status-Einstellungen im Feld „Token für die smarte Orchestrierung“.");
+                "Es ist kein Token für die smarte Orchestrierung hinterlegt. Erstellen Sie in der Administration des Status-Servers einen Token mit der Consumer-Art „Smarte Orchestrierung“ — das ist die Zweck-Kennzeichnung des Tokens in der Server-Administration — (oder stellen Sie einen vorhandenen Token auf diese Art um) und hinterlegen Sie ihn im Abschnitt „Remote-Übersicht“ der Einstellungen im Feld „Token für die smarte Orchestrierung“.");
         }
         if (!RemoteStatusUrlParser.TryCreateScmWorkOrderApiBaseUrl(url, out var apiBaseUrl, out var urlError) || apiBaseUrl is null)
         {
@@ -96,6 +96,17 @@ public sealed class SmartOrchestrationPullProbe(
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
         catch (Exception ex) when (ScmWorkOrderPullErrorClassification.IsPullCommunicationError(ex))
         {
+            // HTTP 404 auf dem Pending-Endpunkt selbst bedeutet: Die Schnittstelle existiert auf
+            // diesem Server nicht (falsche Server-URL, veralteter Server, Reverse-Proxy-Fehler) —
+            // eine strukturell permanente Konstellation, keine vorübergehende Störung. Die
+            // einzelauftragsbezogene 404-Ausnahme der Klassifizierung gilt hier nicht, weil die
+            // Probe ausschließlich den Pending-Endpunkt aufruft.
+            if (ex is ScmWorkOrderPullApiException { StatusCode: System.Net.HttpStatusCode.NotFound })
+            {
+                logger.LogWarning(ex, "Der Probe-Abruf der smarten Arbeitsaufträge hat die Pending-Schnittstelle auf dem Status-Server nicht gefunden.");
+                return new SmartOrchestrationPullProbeResult(SmartOrchestrationPullProbeOutcome.PermanentFailure,
+                    ex.Message + " Prüfen Sie im Abschnitt „Remote-Übersicht“ der Einstellungen die Server-URL und stellen Sie sicher, dass der Status-Server aktuell ist — eine veraltete Server-Version oder eine falsche Adresse stellt die Abruf-Schnittstelle für Arbeitsaufträge nicht bereit.");
+            }
             if (ScmWorkOrderPullErrorClassification.IsPermanentRejection(ex))
             {
                 logger.LogWarning(ex, "Der Probe-Abruf der smarten Arbeitsaufträge wurde vom Status-Server dauerhaft abgelehnt.");

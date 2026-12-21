@@ -582,8 +582,8 @@ public sealed class SettingsViewModel : ViewModelBase, IDisposable
         IsProcessingModeWarning = false;
         SmartOrchestrationGateDiagnosticsText = null;
         SmartOrchestrationGateText = IsDevinPluginSelected
-            ? "Voraussetzungen beim Speichern: vollständig eingerichtete und migrierte GitHub-App, keine Repository-Mehrfachzuordnungen sowie eine bestandene Aktivierungsprobe der installierten Devin CLI. Bei Verweigerung bleibt der bisher wirksame Modus unverändert."
-            : "Voraussetzungen beim Speichern: vollständig eingerichtete und migrierte GitHub-App, keine Repository-Mehrfachzuordnungen sowie die zertifizierte native GitHub Copilot CLI. Bei Verweigerung bleibt der bisher wirksame Modus unverändert.";
+            ? "Voraussetzungen beim Speichern: vollständig eingerichtete und migrierte GitHub-App, keine Repository-Mehrfachzuordnungen, ein im Abschnitt „Remote-Übersicht“ hinterlegtes Token für die smarte Orchestrierung mit gelingendem Probe-Abruf sowie eine bestandene Aktivierungsprobe der installierten Devin CLI. Bei Verweigerung bleibt der bisher wirksame Modus unverändert."
+            : "Voraussetzungen beim Speichern: vollständig eingerichtete und migrierte GitHub-App, keine Repository-Mehrfachzuordnungen, ein im Abschnitt „Remote-Übersicht“ hinterlegtes Token für die smarte Orchestrierung mit gelingendem Probe-Abruf sowie die zertifizierte native GitHub Copilot CLI. Bei Verweigerung bleibt der bisher wirksame Modus unverändert.";
         OrchestrationPluginExplanationText = BuildOrchestrationPluginExplanationText();
         ProcessingModeHintText = IsDevinPluginSelected
             ? "Eingehende SCM-Ereignisse werden projektverankert durch die Devin CLI orchestriert. Klassischer Pull-/Inbox-Abruf, Kontomodus, Trigger-Keyword und klassische Prompt-Anhänge sind in diesem Modus vollständig außer Kraft — auch bei einem Serverausfall gibt es keinen Fallback."
@@ -2006,6 +2006,11 @@ public sealed class SettingsViewModel : ViewModelBase, IDisposable
 
             // Das dedizierte Smart-Orchestrierungs-Token folgt exakt demselben
             // Persistenzmuster wie das Haupttoken: leer = entfernen, sonst ersetzen.
+            // Bekannte, dem Haupttoken-Muster entsprechende Unschärfe (bewusst akzeptiert):
+            // Scheitert das Speichern eines Tokens, wurde der vorherige Teil der Einstellungen
+            // bereits persistiert, der nachfolgende noch nicht — ein erneutes Speichern nach der
+            // Fehlermeldung heilt den Zustand vollständig, ein inkonsistenter Endzustand
+            // entsteht nicht.
             if (string.IsNullOrWhiteSpace(RemoteStatusSmartToken))
             {
                 _credentialStore.DeleteCredential(AppSettingService.RemoteStatusSmartOrchestrationTokenCredentialTarget);

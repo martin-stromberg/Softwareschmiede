@@ -171,6 +171,32 @@ public sealed class SmartWorkOrderPullServiceTests
         /// <summary>Ob der Pending-Abruf mit einem Netzwerkfehler (statt einer HTTP-Antwort) scheitert.</summary>
         public bool PendingNetworkFailure { get; set; }
 
+        /// <summary>Optionaler Statuscode, mit dem jede Endmeldung (completion) beantwortet wird (Fehlerinjektion).</summary>
+        public HttpStatusCode? CompletionStatusOverride { get; set; }
+
+        /// <summary>Der serverseitige Fehlertext der Endmeldungs-Fehlerinjektion.</summary>
+        public string? CompletionErrorText { get; set; }
+
+        /// <summary>Ob der Pending-Abruf mit syntaktisch ungültigem JSON bei HTTP 200 antwortet (Fehlerinjektion).</summary>
+        public bool PendingMalformedSuccessPayload { get; set; }
+
+        /// <summary>Optionale abweichende Protokollversion der Pending-Antwort (Fehlerinjektion).</summary>
+        public int? ProtocolVersionOverride { get; set; }
+
+        /// <summary>Setzt die Lease-/Eigentümerzustände aller nicht abgeschlossenen Aufträge zurück,
+        /// sodass sie beim nächsten Pending-Abruf erneut angeboten werden. Der Harness lease-t in
+        /// Echtzeit, während die Tests mit FakeTimeProvider arbeiten — der Aufruf simuliert den
+        /// serverseitigen Lease-Ablauf zwischen zwei Zyklen, ohne die zyklusinterne Abbruchlogik
+        /// der Batch-Schleife zu umgehen.</summary>
+        public void ResetLeases()
+        {
+            foreach (var order in _orders.Values)
+            {
+                order.Owner = null;
+                order.LeaseUntilUtc = null;
+            }
+        }
+
         public void Add(ScmWorkOrderDto order) => _orders.Add(order.OrderId, new ServerOrder(order));
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
@@ -190,6 +216,13 @@ public sealed class SmartWorkOrderPullServiceTests
                         Content = new StringContent(JsonSerializer.Serialize(new { error = PendingErrorText ?? "fehler" }, JsonOptions), Encoding.UTF8, "application/json"),
                     };
                 }
+                if (PendingMalformedSuccessPayload)
+                {
+                    return new HttpResponseMessage(HttpStatusCode.OK)
+                    {
+                        Content = new StringContent("{\"protocolVersion\": 1, verstümmelt[", Encoding.UTF8, "application/json"),
+                    };
+                }
                 PendingConsumerKind = request.RequestUri?.Query.Split('&')
                     .Select(x => x.Split('=', 2))
                     .Where(x => x.Length == 2 && x[0] == "consumerKind")
@@ -198,7 +231,7 @@ public sealed class SmartWorkOrderPullServiceTests
                 var pending = _orders.Values.Where(x => x.Completion is null
                         && (x.Owner is null || x.LeaseUntilUtc is null || x.LeaseUntilUtc <= now))
                     .Select(x => x.Dto).Take(10).ToArray();
-                return Json(new ScmWorkOrderPendingResponse(ScmWorkOrderPullProtocolVersion.Current, pending));
+                return Json(new ScmWorkOrderPendingResponse(ProtocolVersionOverride ?? ScmWorkOrderPullProtocolVersion.Current, pending));
             }
 
             var segments = path.Split('/', StringSplitOptions.RemoveEmptyEntries);
@@ -231,6 +264,13 @@ public sealed class SmartWorkOrderPullServiceTests
 
             if (action == "completion")
             {
+                if (CompletionStatusOverride is { } completionOverride)
+                {
+                    return new HttpResponseMessage(completionOverride)
+                    {
+                        Content = new StringContent(JsonSerializer.Serialize(new { error = CompletionErrorText ?? "endmeldung abgelehnt" }, JsonOptions), Encoding.UTF8, "application/json"),
+                    };
+                }
                 var completion = JsonSerializer.Deserialize<ScmWorkOrderCompletionRequest>(body!, JsonOptions)!;
                 order.Completion = completion;
                 Completions.Add((orderId, completion.Status, completion.Error, completion.ConsumerKind));
@@ -712,5 +752,221 @@ public sealed class SmartWorkOrderPullServiceTests
         time.Advance(TimeSpan.FromMinutes(1));
         await sut.RunOnceAsync(TestContext.Current.CancellationToken);
         harness.PendingRequestCount.Should().Be(3, "der reguläre Minutentakt läuft nach der Heilung wieder");
+    }
+
+    /// <summary>W1/R3 — Mehrere permanente Einzelfehler desselben Zyklus (hier: drei scheiternde
+    /// Endmeldungen) sind eine einzige Eskalationsstufe: Der Level steigt höchstens einmal pro
+    /// Zyklus, nicht pro Fehler-Ereignis.</summary>
+    [Fact]
+    public async Task RunOnceAsync_MultiplePermanentOrderFailuresInOneCycle_EscalatesOnlyOncePerCycle()
+    {
+        await using var fixture = new Fixture();
+        await fixture.ConfigureSettingsAsync();
+        var harness = new SmartPullApiHarness { CompletionStatusOverride = System.Net.HttpStatusCode.Forbidden };
+        harness.Add(CreateOrder(CreateNormalizedEvent(eventKey: "ev-1")));
+        harness.Add(CreateOrder(CreateNormalizedEvent(eventKey: "ev-2")));
+        harness.Add(CreateOrder(CreateNormalizedEvent(eventKey: "ev-3")));
+        var time = new FakeTimeProvider();
+        var sut = CreateService(fixture, harness, time);
+
+        await sut.RunOnceAsync(TestContext.Current.CancellationToken);
+
+        sut.CurrentEscalatedSuspension.Should().Be(TimeSpan.FromMinutes(2),
+            "drei permanente Fehler in einem Zyklus ergeben genau eine Eskalationsstufe — nicht Level 3 oder mehr");
+    }
+
+    /// <summary>W1 — Gemischter Fall: Der Pending-Abruf gelingt, aber die auftragsbezogenen
+    /// Endmeldungen werden dauerhaft abgelehnt. Der erfolgreiche Pending-Abruf darf die
+    /// Eskalation NICHT zurücksetzen — die Sperre wächst über die Zyklen (2 → 4 Minuten),
+    /// statt bei jeder Wiederholung wieder bei 2 Minuten zu beginnen. Nach der Korrektur
+    /// heilt ein vollständig sauberer Zyklus die Eskalation vollständig.</summary>
+    [Fact]
+    public async Task RunOnceAsync_OrderLevelPermanentRejection_EscalatesAcrossCyclesDespiteSuccessfulPending()
+    {
+        await using var fixture = new Fixture();
+        await fixture.ConfigureSettingsAsync();
+        var harness = new SmartPullApiHarness
+        {
+            CompletionStatusOverride = System.Net.HttpStatusCode.Forbidden,
+        };
+        harness.Add(CreateOrder(CreateNormalizedEvent(eventKey: "ev-dauerhaft")));
+        var time = new FakeTimeProvider();
+        var sut = CreateService(fixture, harness, time);
+        var runtimeStatus = fixture.Provider.GetRequiredService<SmartOrchestrationRuntimeStatus>();
+
+        await sut.RunOnceAsync(TestContext.Current.CancellationToken);
+        harness.PendingRequestCount.Should().BeGreaterThan(0, "der Pending-Abruf selbst gelingt");
+        sut.CurrentEscalatedSuspension.Should().Be(TimeSpan.FromMinutes(2));
+
+        harness.ResetLeases();
+        time.Advance(TimeSpan.FromMinutes(2));
+        time.Advance(TimeSpan.FromSeconds(1));
+        await sut.RunOnceAsync(TestContext.Current.CancellationToken);
+
+        sut.CurrentEscalatedSuspension.Should().Be(TimeSpan.FromMinutes(4),
+            "der erfolgreiche Pending-Abruf setzt die Eskalation der auftragsbezogenen Ablehnung nicht zurück — sie wächst über die Zyklen");
+        runtimeStatus.Snapshot().ErrorMessage.Should().Contain("dauerhaft ab");
+
+        // Nach der Korrektur (hier serverseitig) heilt der erste vollständig saubere Zyklus.
+        harness.CompletionStatusOverride = null;
+        harness.ResetLeases();
+        time.Advance(TimeSpan.FromMinutes(4));
+        time.Advance(TimeSpan.FromSeconds(1));
+        await sut.RunOnceAsync(TestContext.Current.CancellationToken);
+
+        sut.CurrentEscalatedSuspension.Should().Be(TimeSpan.Zero,
+            "ein Zyklus mit gelingendem Pending-Abruf und ohne permanente Ablehnung heilt die Eskalation");
+        runtimeStatus.Snapshot().HasError.Should().BeFalse();
+    }
+
+    /// <summary>W2 — Korrigiert der Anwender das Smart-Token während einer laufenden
+    /// Eskalationssperre, endet die Sperre sofort: Der nächste Takt versucht den Abruf
+    /// ohne Restwartezeit erneut.</summary>
+    [Fact]
+    public async Task RunOnceAsync_TokenCorrection_ResetsEscalationImmediately()
+    {
+        await using var fixture = new Fixture();
+        await fixture.ConfigureSettingsAsync();
+        var harness = new SmartPullApiHarness { PendingStatusOverride = System.Net.HttpStatusCode.Unauthorized };
+        var time = new FakeTimeProvider();
+        var sut = CreateService(fixture, harness, time);
+
+        await sut.RunOnceAsync(TestContext.Current.CancellationToken);
+        harness.PendingRequestCount.Should().Be(1);
+        sut.CurrentEscalatedSuspension.Should().Be(TimeSpan.FromMinutes(2));
+
+        // Der Anwender hinterlegt das korrigierte Token — schon 30 Sekunden später, mitten in
+        // der zweiminütigen Sperre. Die Konfigurationsänderung beendet die Sperre sofort.
+        fixture.Credentials.SetCredential(AppSettingService.RemoteStatusSmartOrchestrationTokenCredentialTarget, "smart-secret-korrigiert");
+        harness.PendingStatusOverride = null;
+        time.Advance(TimeSpan.FromSeconds(30));
+        await sut.RunOnceAsync(TestContext.Current.CancellationToken);
+
+        harness.PendingRequestCount.Should().Be(2,
+            "nach der Token-Korrektur wird nicht die Restlaufzeit der Sperre abgewartet");
+        sut.CurrentEscalatedSuspension.Should().Be(TimeSpan.Zero, "der korrigierte Abruf heilt sofort");
+    }
+
+    /// <summary>W2 — Auch die bewusste Reaktivierungsgeste (Moduswechsel aus und wieder ein)
+    /// setzt eine laufende Eskalationssperre zurück.</summary>
+    [Fact]
+    public async Task RunOnceAsync_ModeReactivation_ResetsEscalation()
+    {
+        await using var fixture = new Fixture();
+        await fixture.ConfigureSettingsAsync();
+        var harness = new SmartPullApiHarness { PendingStatusOverride = System.Net.HttpStatusCode.Unauthorized };
+        var time = new FakeTimeProvider();
+        var sut = CreateService(fixture, harness, time);
+
+        await sut.RunOnceAsync(TestContext.Current.CancellationToken);
+        harness.PendingRequestCount.Should().Be(1);
+        sut.CurrentEscalatedSuspension.Should().Be(TimeSpan.FromMinutes(2));
+
+        using (var scope = fixture.Provider.CreateScope())
+        {
+            var settings = scope.ServiceProvider.GetRequiredService<AppSettingService>();
+            await settings.SetScmProcessingModeAsync(ScmProcessingMode.ClassicMonitoring, TestContext.Current.CancellationToken);
+        }
+        time.Advance(TimeSpan.FromSeconds(30));
+        await sut.RunOnceAsync(TestContext.Current.CancellationToken);
+        harness.PendingRequestCount.Should().Be(1, "im klassischen Modus findet kein smarter Abruf statt");
+
+        using (var scope = fixture.Provider.CreateScope())
+        {
+            var settings = scope.ServiceProvider.GetRequiredService<AppSettingService>();
+            await settings.SetScmProcessingModeAsync(ScmProcessingMode.SmartOrchestration, TestContext.Current.CancellationToken);
+        }
+        harness.PendingStatusOverride = null;
+        await sut.RunOnceAsync(TestContext.Current.CancellationToken);
+
+        harness.PendingRequestCount.Should().Be(2,
+            "die erneute Aktivierung des Modus beendet die Sperre sofort — der Versuch beginnt ohne Restwartezeit");
+        sut.CurrentEscalatedSuspension.Should().Be(TimeSpan.Zero);
+    }
+
+    /// <summary>W3 — HTTP 404 auf dem Pending-Endpunkt selbst ist keine transiente
+    /// Unerreichbarkeit, sondern eine strukturell permanente Konstellation (die Schnittstelle
+    /// existiert dort nicht): eskalierte Behandlung mit URL-/Versionsanleitung statt
+    /// endlosem Minutentakt.</summary>
+    [Fact]
+    public async Task RunOnceAsync_PendingEndpointNotFound_IsPermanentWithUrlGuidance()
+    {
+        await using var fixture = new Fixture();
+        await fixture.ConfigureSettingsAsync();
+        var harness = new SmartPullApiHarness { PendingStatusOverride = System.Net.HttpStatusCode.NotFound };
+        var time = new FakeTimeProvider();
+        var sut = CreateService(fixture, harness, time);
+        var runtimeStatus = fixture.Provider.GetRequiredService<SmartOrchestrationRuntimeStatus>();
+
+        await sut.RunOnceAsync(TestContext.Current.CancellationToken);
+
+        var snapshot = runtimeStatus.Snapshot();
+        snapshot.ErrorMessage.Should().Contain("dauerhaft ab", "die Pending-404 ist eine permanente Konstellation, keine vorübergehende Störung");
+        snapshot.ErrorMessage.Should().Contain("Server-URL", "die Anleitung benennt die wahrscheinliche Ursache (falsche URL/alter Server)");
+        snapshot.ErrorMessage.Should().NotContain("derzeit nicht erreichbar");
+        sut.CurrentEscalatedSuspension.Should().Be(TimeSpan.FromMinutes(2), "die Pending-404 eskaliert wie eine permanente Ablehnung");
+
+        time.Advance(TimeSpan.FromMinutes(1));
+        await sut.RunOnceAsync(TestContext.Current.CancellationToken);
+        harness.PendingRequestCount.Should().Be(1, "kein endloser Minutentakt gegen eine nicht existierende Schnittstelle");
+    }
+
+    /// <summary>R1 — Eine nicht parsebare Erfolgsantwort entkommt der Klassifizierung nicht
+    /// mehr: Sie wird als transiente Störung im Laufzeitstatus sichtbar gemeldet und im
+    /// Minutentakt wiederholt — statt still und unsichtbar nur im Protokoll zu landen.</summary>
+    [Fact]
+    public async Task RunOnceAsync_MalformedSuccessResponse_IsVisibleTransientFailure()
+    {
+        await using var fixture = new Fixture();
+        await fixture.ConfigureSettingsAsync();
+        var harness = new SmartPullApiHarness { PendingMalformedSuccessPayload = true };
+        var time = new FakeTimeProvider();
+        var sut = CreateService(fixture, harness, time);
+        var runtimeStatus = fixture.Provider.GetRequiredService<SmartOrchestrationRuntimeStatus>();
+
+        await sut.RunOnceAsync(TestContext.Current.CancellationToken);
+
+        var snapshot = runtimeStatus.Snapshot();
+        snapshot.HasError.Should().BeTrue("die nicht auswertbare Antwort erzeugt einen sichtbaren Laufzeitstatus statt eines stillen Minutentakts");
+        snapshot.ErrorMessage.Should().NotContain("dauerhaft ab", "eine verstümmelte Antwort ist keine permanente Ablehnung");
+        sut.CurrentEscalatedSuspension.Should().Be(TimeSpan.Zero, "keine Eskalation auf Vermutung");
+
+        time.Advance(TimeSpan.FromMinutes(1));
+        await sut.RunOnceAsync(TestContext.Current.CancellationToken);
+        harness.PendingRequestCount.Should().Be(2, "die Wiederholung im regulären Takt bleibt erhalten");
+    }
+
+    /// <summary>R2 — Der Protokollversion-Mismatch ist zur Laufzeit ein permanenter Zustand
+    /// und wird — konsistent zur Aktivierungsprobe — eskaliert statt im Minutentakt
+    /// Netzaufrufe zu erzeugen.</summary>
+    [Fact]
+    public async Task RunOnceAsync_ProtocolVersionMismatch_EscalatesInsteadOfMinutelyRetry()
+    {
+        await using var fixture = new Fixture();
+        await fixture.ConfigureSettingsAsync();
+        var harness = new SmartPullApiHarness { ProtocolVersionOverride = 999 };
+        var time = new FakeTimeProvider();
+        var sut = CreateService(fixture, harness, time);
+        var runtimeStatus = fixture.Provider.GetRequiredService<SmartOrchestrationRuntimeStatus>();
+
+        await sut.RunOnceAsync(TestContext.Current.CancellationToken);
+
+        var snapshot = runtimeStatus.Snapshot();
+        snapshot.ErrorMessage.Should().Contain("Protokollversion");
+        snapshot.ErrorMessage.Should().Contain("eskalierten Abständen", "die Meldung benennt den eskalierten Rhythmus ehrlich");
+        sut.CurrentEscalatedSuspension.Should().Be(TimeSpan.FromMinutes(2),
+            "der permanente Vertragsbefund eskaliert statt im Minutentakt zu hämmern");
+
+        time.Advance(TimeSpan.FromMinutes(1));
+        await sut.RunOnceAsync(TestContext.Current.CancellationToken);
+        harness.PendingRequestCount.Should().Be(1, "während der eskalierten Sperre gibt es keinen Minutentakt-Aufruf");
+
+        // Nach dem Server-Update heilt der nächste eskalierte Versuch.
+        harness.ProtocolVersionOverride = null;
+        time.Advance(TimeSpan.FromMinutes(1));
+        time.Advance(TimeSpan.FromSeconds(1));
+        await sut.RunOnceAsync(TestContext.Current.CancellationToken);
+        harness.PendingRequestCount.Should().Be(2);
+        sut.CurrentEscalatedSuspension.Should().Be(TimeSpan.Zero);
     }
 }

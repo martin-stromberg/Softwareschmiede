@@ -221,4 +221,20 @@ public sealed class SmartOrchestrationPullProbeTests : IDisposable
         handler.LastBearerToken.Should().Be("smart-secret",
             "der smarte Pull-Pfad verwendet ausschließlich das dedizierte Smart-Token");
     }
+
+    /// <summary>W3 — HTTP 404 auf dem Pending-Endpunkt der Probe bedeutet: Die Schnittstelle
+    /// existiert auf diesem Server nicht (falsche URL/alter Server) — eine permanente
+    /// Konstellation mit URL-Anleitung, kein transientes „später erneut versuchen".</summary>
+    [Fact]
+    public async Task ProbeAsync_PendingEndpointNotFound_IsPermanentWithUrlGuidance()
+    {
+        var (probe, handler) = await CreateProbeAsync();
+        handler.StatusOverride = HttpStatusCode.NotFound;
+
+        var result = await probe.ProbeAsync(TestContext.Current.CancellationToken);
+
+        result.Outcome.Should().Be(SmartOrchestrationPullProbeOutcome.PermanentFailure,
+            "die Pending-404 ist eine strukturell permanente Konstellation, keine vorübergehende Störung");
+        result.Detail.Should().Contain("Server-URL", "die Anleitung benennt die wahrscheinliche Ursache");
+    }
 }

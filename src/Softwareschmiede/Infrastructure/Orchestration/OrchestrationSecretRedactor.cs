@@ -11,10 +11,27 @@ public static partial class OrchestrationSecretRedactor
 {
     private static readonly ConcurrentDictionary<string, int> RegisteredSecrets = new(StringComparer.Ordinal);
 
+    private static readonly ConcurrentDictionary<string, byte> ProcessLifetimeSecrets = new(StringComparer.Ordinal);
+
     /// <summary>Erzeugt eine leere, besitzende Registrierung dynamischer Secretwerte. Mehrere
     /// Sessions können denselben Wert (z. B. einen API-Key) gleichzeitig registrieren; interne
     /// Referenzzählung stellt sicher, dass er erst nach der letzten Beendigung entfernt wird.</summary>
     public static SecretRegistrationScope CreateScope() => new();
+
+    /// <summary>Registriert einen Secretwert für die gesamte Prozesslebensdauer — für
+    /// dauerhaft hinterlegte Geheimnisse der Installation (z. B. die Relay-Tokens des
+    /// Status-Servers), die nicht an eine einzelne Session gebunden sind, aber in server- oder
+    /// dienstgesteuerten Meldungen gespiegelt werden könnten. Die Registrierung ist idempotent
+    /// und wird bewusst niemals aufgehoben: Auch ein rotiertes Alt-Token zu redigieren ist
+    /// sicherheitlich unschädlich, das Vergessen einer Abmeldung dagegen wäre ein Leck.</summary>
+    /// <param name="secret">Secretwert; leere Werte werden ignoriert.</param>
+    public static void RegisterProcessLifetimeSecret(string? secret)
+    {
+        if (string.IsNullOrWhiteSpace(secret))
+            return;
+        if (ProcessLifetimeSecrets.TryAdd(secret, 0))
+            RegisterSecret(secret);
+    }
 
     private static void RegisterSecret(string secret)
         => RegisteredSecrets.AddOrUpdate(secret, 1, static (_, count) => count + 1);

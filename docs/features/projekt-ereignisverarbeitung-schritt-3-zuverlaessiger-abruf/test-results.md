@@ -21,7 +21,7 @@ Ergebnis: **erfolgreich**, 0 Warnungen, 0 Fehler.
 SOFTWARESCHMIEDE_SKIP_CONPTY_TESTS=1 dotnet test src/Softwareschmiede.Tests/Softwareschmiede.Tests.csproj --filter "Category!=OsInterface"
 ```
 
-Ergebnis: **bestanden** — 3831 erfolgreich, 0 fehlgeschlagen, 3 übersprungen (plattformbedingte Skips: Linux/macOS-Shutdown-Auflösung, Nicht-Windows-Verzeichnisöffnung), 3834 gesamt, Dauer 6 min 46 s. Die Übersprungenen sind vorab bekannte, plattformbedingte Skips ohne Bezug zu diesem Schritt. `SOFTWARESCHMIEDE_SKIP_CONPTY_TESTS=1` ist der für diese Sandbox vorgeschriebene Schalter (ConPTY-Isolation funktioniert hier nachweislich nicht — Umgebungsbeschränkung, kein Codebefund).
+Ergebnis: **bestanden** — 3850 erfolgreich, 0 fehlgeschlagen, 3 übersprungen (plattformbedingte Skips: Linux/macOS-Shutdown-Auflösung, Nicht-Windows-Verzeichnisöffnung), 3853 gesamt, Dauer 8 min 28 s (aktualisierte Zahlen der Korrekturiteration vom 2026-12-21; vor der Korrektur: 3831/3834 in 6 min 46 s). Die Übersprungenen sind vorab bekannte, plattformbedingte Skips ohne Bezug zu diesem Schritt. `SOFTWARESCHMIEDE_SKIP_CONPTY_TESTS=1` ist der für diese Sandbox vorgeschriebene Schalter (ConPTY-Isolation funktioniert hier nachweislich nicht — Umgebungsbeschränkung, kein Codebefund).
 
 ## Server-Testlane
 
@@ -117,3 +117,41 @@ Siehe Abschnitt „E2E-Verlauf" unten.
 - Zweiter Lauf **bestanden** — 1 erfolgreich, 0 fehlgeschlagen, Dauer 1 min 47 s. Der Lauf deckt die konsolidierten AP7-Aspekte mit ab: Smart-Token-PasswordBox gesperrt/bedienbar je nach Schalterzustand, „bereits hinterlegt"-Indikator nach echtem Neuladen, Persistenz des bestehenden Remote-Übersichts-Bereichs unverändert.
 
 Hinweis: Der produktive End-to-End-Nachweis gegen einen realen Status-Server (AK6) bleibt extern und ist in `pending-verification.md` registriert — mit der Aktualisierung, dass die AK4-Token-Entscheidung am 2026-12-22 gefallen ist (Zwei-Token-Modell).
+
+## Korrekturiteration (2026-12-21, nach konsolidierter Vierfach-Review)
+
+Die vier unabhängigen Reviews (Code, Plan, Usability, Testverifikation) unter `docs/projects/projekt-ereignisverarbeitung/schritt-3-nachweis/` ergaben konsolidiert 4 schwere Befunde (W1-W4), 8 kleinere (M1-M8) und 6 Usability-Befunde (B1-B6) plus fehlenden Screenshot-Nachweis. Die Korrekturen dieser Iteration:
+
+- **W1/W2 Eskalationssemantik:** Die Eskalation beschreibt jetzt die permanente Ablehnung des Smart-Pull-Pfads als Ganzes (Pending-Endpunkt, auftragsbezogene Endpunkte, Protokollversion-Mismatch). Pro Zyklus maximal eine Eskalationsstufe; Reset erst bei einem Zyklus mit protokollkompatiblem Pending-Erfolg UND ohne jede permanente Ablehnung; sofortiger Reset bei Konfigurationskorrektur oder Modus-Reaktivierung (zyklusinterner Fingerprint aus Aktivierungsflag/URL/Token-Identität, nur im Speicher, niemals protokolliert).
+- **W3 Pending-404:** 404 auf dem Pending-Endpunkt ist strukturell permanent (Schnittstelle existiert nicht — falsche URL/alter Server), getrennt vom einzelauftragsbezogenen 404-Fachfall.
+- **W4 Fehlerverdeckung:** Ein erfolgreicher Pending-Abruf eines Folgebatches verdeckt nicht mehr die im selben Zyklus gemeldete auftragsbezogene Diagnose — erst ein vollständig fehlerfreier Zyklus löscht den sichtbaren Fehlerzustand (zyklusinterne Fehlerregistrierung).
+- **M1:** `ReadErrorDetailAsync` lehnt Nicht-Objekt-JSON ab, bevor `TryGetProperty` eine `InvalidOperationException` auslösen kann.
+- **M2:** Server-kontrollierte Fehlerdetails werden kontrollzeichenbereinigt, auf 300 Zeichen begrenzt (mit Kürzungsmarker) und bereits an der Quelle durch den `OrchestrationSecretRedactor` geführt.
+- **M5:** Nicht parsebares Erfolgs-JSON (`JsonException`/`NotSupportedException`) wird in `ScmWorkOrderPullApiException` gekapselt und damit der Klassifizierung zugeführt.
+- **M3:** Token-Persistenz-Halbzustand als bekannte, dem Haupttoken-Muster entsprechende Unschärfe dokumentiert (kein inkonsistenter Endzustand, erneutes Speichern heilt).
+- **M4:** Der klassische Pull-Service nutzt die zentrale `ScmWorkOrderPullErrorClassification` statt einer eigenen Privatkopie.
+- **M6/M7:** Klassifizierungs-Dokumentation unterscheidet Pending-404 von Auftrags-404 und begründet die bewusst fehlende 429/Retry-After-Sonderbehandlung.
+- **M8/Token-Redaction:** Beide Relay-Tokens werden bei jeder Auflösung prozesslebenlang im `OrchestrationSecretRedactor` registriert, damit auch eine serverseitige Spiegelung des Tokens niemals unmaskiert in UI/Logs gelangt.
+- **B1-B6 Usability:** „Remote-Übersicht" statt „Remote-Status-Einstellungen" in allen Texten; „Consumer-Art" laienverständlich als Zweckbestimmung des Tokens in der Server-Verwaltung erklärt; „Haupt-Relay-Token" durch neutrale Formulierung ersetzt; durchgehende Zusicherung, dass das Relay-Token unberührt bleibt; nummerierte Handlungsschritte im Aktivierungs-Gate; Hinweis zum Token-Entfernen (Feld erst befüllen, dann vollständig leeren) an beiden Token-Feldern.
+- **Screenshot-Nachweis:** `CaptureEvidence` im konsolidierten `General_BaseAndSettings_E2E` (Smart-Token-Bereich wird per Mausrad-Scroll in den sichtbaren Bereich gebracht), Ergebnis in `docs/projects/projekt-ereignisverarbeitung/schritt-3-nachweis/screenshots/smart-orchestration-token-section.png` — zeigt beide Token-Felder mit „bereits hinterlegt"-Indikator und Entfernen-Hinweis.
+
+Neue/erweiterte Tests der Korrekturiteration (alle bestanden):
+
+| Test | Nachweis |
+|------|----------|
+| `RunOnceAsync_OrderLevelPermanentRejection_EscalatesAcrossCyclesDespiteSuccessfulPending` | W1/W2/W4: auftragsbezogene Ablehnung eskaliert über Zyklen hinweg trotz erfolgreichem Pending-Abruf; der erfolgreiche Pending-Abruf allein heilt nicht; Fehler bleibt sichtbar |
+| `RunOnceAsync_MultiplePermanentOrderFailuresInOneCycle_EscalatesOnlyOncePerCycle` | W2: maximal eine Eskalationsstufe pro Zyklus |
+| `RunOnceAsync_TokenCorrection_ResetsEscalationImmediately` | Konfigurationskorrektur setzt Eskalation sofort zurück |
+| `RunOnceAsync_ModeReactivation_ResetsEscalation` | Modus-Reaktivierung setzt Eskalation sofort zurück |
+| `RunOnceAsync_PendingEndpointNotFound_IsPermanentWithUrlGuidance` | W3: Pending-404 eskaliert als permanente Ablehnung |
+| `RunOnceAsync_ProtocolVersionMismatch_EscalatesInsteadOfMinutelyRetry` | Protokollversion-Mismatch eskaliert statt Minutentakt |
+| `ScmWorkOrderPullClientTests` (5 neue) | M1/M2/M5: Nicht-Objekt-Fehler-JSON, Kontrollzeichen/Längenbegrenzung der Details, JsonException-Kapselung |
+| `SmartOrchestrationPullProbeTests.ProbeAsync_PendingEndpointNotFound_IsPermanentWithUrlGuidance` | W3 auf Probe-Ebene |
+| Gate-Tests (aktualisiert) | B1/B4/B5/B6: nummerierte Schritte, „Remote-Übersicht", Consumer-Art-Erklärung, Relay-Token-Zusicherung, kein „Haupt-Relay-Token" |
+
+Fokussierter Lauf der Korrekturiteration: **57 erfolgreich, 0 fehlgeschlagen** (SmartWorkOrderPullServiceTests, SmartOrchestrationPullProbeTests, ScmWorkOrderPullClientTests, ScmProcessingModeServicePullProbeGateTests, ScmWorkOrderPullServiceTests, SmartTokenCoexistenceClientTests).
+
+E2E/OsInterface: `General_BaseAndSettings_E2E` mit `SOFTWARESCHMIEDE_E2E_SCREENSHOT_DIR` — **bestanden** (1/1, ca. 2 min). Hinweis zum Verlauf: Zwei vorherige Läufe scheiterten an jeweils unterschiedlichen, seit langem bestehenden UI-Automatisierungs-Zeitrennen in Schritten ohne jeden Bezug zu diesem Schritt (KI-Plugin-Speichern, Trigger-Keyword-Sichtbarkeit) — das App-Log belegt in beiden Fällen einwandfreien Start und erfolgreiche Verarbeitung; unter paralleler Build-Last reproduzierbar, im unbelasteten Lauf stabil grün.
+
+Vollständige stabile Lane der Korrekturiteration: **3850 erfolgreich, 0 fehlgeschlagen, 3 übersprungen, 3853 gesamt, 8 min 28 s** (siehe Abschnitt „Stabile Testlane" oben). Format-Verify (`dotnet format Softwareschmiede.slnx --verify-no-changes`): **sauber** (Exit-Code 0). Server-Testlane: von dieser clientseitigen Korrektur nicht berührt.
+
