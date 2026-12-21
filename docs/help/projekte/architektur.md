@@ -137,10 +137,21 @@ ToggleSmartOrchestrationEnabledCommand ruft ProjectDetailViewModel.ToggleSmartOr
     ↓
 ProjectOrchestrationService.SetSmartOrchestrationEnabledAsync persistiert Project.SmartOrchestrationEnabled
     ↓
+Bei Aktivierung: ProjectOrchestrationSessionManager.NotifyProjectReactivatedAsync stößt die
+Fortsetzung durable vorgehaltener Arbeit ohne Neustart an (ohne Bestand kein Wecksignal)
+    ↓
 ProjectOrchestrationInsightService.GetAsync projiziert den neuen Zustand zurück in die Ansicht
     ↓
 Der nächste eingehende smarte SCM-Arbeitsauftrag wird von SmartOrchestrationIngestionService
-mit dem frisch aus der Datenbank gelesenen Flag bewertet — ohne Anwendungsneustart
+mit dem frisch aus der Datenbank gelesenen Flag bewertet — ohne Anwendungsneustart.
+Downstream lesen auch der Session-Manager (Ingest-Benachrichtigung, Wiederanstoß, pending-Rescan,
+Neustart-Wiederherstellung) und der Session-Host (Batch-Bildung, Sessionstart) das Flag frisch:
+Bei deaktiviertem Projekt wird weder ein Host erzeugt/geweckt noch ein Ereignis gebündelt/zugestellt.
+Die unter der Zwischenprompt-Ausnahme dennoch möglichen Sessions sind prompt-only abgesichert:
+Der Session-Host verwendet die eingeschränkte Initialprompt-Variante
+(OrchestrationPromptComposer.BuildInitialPrompt mit userPromptOnly), und
+OrchestrationMcpToolService.ListProjectEventsAsync verweigert bei deaktiviertem Projekt je Aufruf
+frisch geprüft mit ORCHESTRATION_DISABLED ohne Ereignisdaten-Exposition
 ```
 
 **Aufnahme neuer smarter Ereignisse:**

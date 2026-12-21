@@ -4,17 +4,28 @@
 
 **Status:** Keine Befunde
 
+## Befunde
+
+Keine. Der Befund der Vorrunde (`review-usability.2.md`) ist behoben: Der Warnhinweis vor der irreversiblen Deaktivierungskonsequenz steht nun **vor** dem Klick dauerhaft sichtbar im aktivierten Zustand (`ProjectDetailViewModel.cs:402`), nicht erst als Rückmeldung nach der bereits vollzogenen Deaktivierung.
+
+Prüfung aus Sicht einer nicht-technischen Endanwenderin:
+
+- **Verständlichkeit:** „Bei Deaktivierung werden neu eingehende Ereignisse endgültig abgelehnt und nicht nachgeholt" benennt die Konsequenz in klaren Worten — „endgültig" und „nicht nachgeholt" lassen keinen Interpretationsspielraum. „Vorgehaltene Arbeit bleibt erhalten" vermittelt die beruhigende Teilaussage ohne Fachbegriffe wie „durable" oder „Ingestion". Das Wort „orchestriert" ist zwar Projektvokabular, aber im gesamten Bereich (Überschrift „Orchestrierung", Abschnittstitel) konsistent etabliert und damit kontextuell verständlich.
+- **Tonalität:** Sachlich-informativ statt alarmistisch; das Wort „Hinweis" rahmt die Warnung angemessen — es ist eine bewusste Opt-in-Funktion für erfahrene Anwender, keine Gefahrensituation. Angemessen.
+- **Pause-Kontrast:** „Zum bloßen Vorhalten ohne Verluste steht die projektbezogene Pause bereit" stellt die verlustfreie Alternative klar gegenüber. Der Abschnitt „Projektbezogene Pause" mit eigener Schaltfläche „Pause starten" steht unmittelbar darunter auf derselben Seite (`ProjectDetailView.xaml:431-456`) — die verwiesene Alternative ist ohne Suchen auffindbar und die Begriffe („projektbezogene Pause" ↔ „Projektbezogene Pause") stimmen exakt überein.
+- **Symmetrie:** Auch der deaktivierte Zustand (`ProjectDetailViewModel.cs:403`) erklärt vollständig, was gilt (Ablehnung neuer Ereignisse, Erhalt vorgehaltener Arbeit, Fortsetzung ohne Neustart). Die Rückmeldungen nach dem Umschalten (`ProjectDetailViewModel.cs:1017-1019`) wiederholen die Konsequenz konsistent.
+
 ## Geprüfte Interaktionen
 
 Liste der aus der Anforderung geprüften Benutzerinteraktionen:
 
-- **Schalter in der Projekt-Detailansicht aktivieren/deaktivieren** (Anforderung: „Nutzeraktion: Anwender aktiviert/deaktiviert den Schalter in der Projekt-Detailansicht") → unauffällig. Im Orchestrierungsbereich der Projekt-Detailseite gibt es eine eigenständige, klar beschriftete Karte „Smarte Orchestrierung für dieses Projekt" mit Klartext-Zustandsanzeige („Aktiviert — neue Ereignisse dieses Projekts werden orchestriert." / „Deaktiviert — neue Ereignisse dieses Projekts werden nicht verarbeitet und nachvollziehbar in der Audit-Einsicht ausgewiesen.") und einer Schaltfläche, deren Beschriftung sich dem Zustand anpasst („Aktivieren" / „Deaktivieren"). Keine internen Kennungen, keine Ids, kein implizites Datenmodell-Wissen erforderlich.
-- **Verständnis der Wirkung des Schalters ohne Vorwissen** → unauffällig. Die Zustandstexte erklären in Alltagssprache, was aktiviert bzw. deaktiviert bedeutet — inklusive des Hinweises, dass Ablehnungen nachvollziehbar ausgewiesen werden statt lautlos verworfen zu werden.
-- **Aktionswirksamkeit der Umschaltung** → unauffällig. Der Button ist über `ToggleSmartOrchestrationEnabledCommand` mit `ProjectOrchestrationService.SetSmartOrchestrationEnabledAsync` verdrahtet (src/Softwareschmiede/Application/Services/ProjectOrchestrationService.cs, Zeile 136); nach der Umschaltung wird eine verständliche Bestätigungsmeldung angezeigt („Die smarte Orchestrierung wurde für dieses Projekt aktiviert/deaktiviert. …") und der Orchestrierungsbereich neu geladen, sodass die Zustandsanzeige sofort den neuen Zustand widerspiegelt. Fehler werden als lesbare Meldung im selben Bereich ausgegeben statt still verschluckt.
-- **Blockierbarkeit in unpassenden Zuständen** → unauffällig. Der Schalter ist nur innerhalb des Orchestrierungsbereichs sichtbar und nur dann aktivierbar, wenn dieser Bereich angezeigt wird (`IsOrchestrationSectionVisible`); das entspricht dem etablierten Bedienmuster der projektbezogenen Pause, an das die Anforderung die Umsetzung explizit angelehnt haben wollte. Da die Verarbeitung ohnehin nur im Smart-Modus stattfindet, entsteht dadurch für die Anwenderin keine bedienbare Aufgabe ohne Bedienelement.
-- **Wiederverwendung etablierter Muster** → unauffällig. Der Schalter folgt exakt dem vorhandenen Muster der Pausensteuerung (Karte mit Überschrift, Zustandstext, umschaltender Button, AutomationProperties-Bezeichner) — kein abweichendes oder primitiveres Bedienmuster.
+- Schalter „Smarte Orchestrierung für dieses Projekt" in der Projekt-Detailansicht aktivieren/deaktivieren (Anforderung: „bewusster Opt-in des Anwenders je Projekt") → unauffällig — sichtbarer, verständlich beschrifteter Abschnitt mit klarer Umschaltfläche („Aktivieren"/„Deaktivieren"), keine internen Kennungen erforderlich, Handler verdrahtet (`ToggleSmartOrchestrationEnabledCommand` → `SetSmartOrchestrationEnabledAsync`), Wirksamkeit ohne Neustart dokumentiert.
+- Konsequenz der Deaktivierung vor dem Klick erkennen (irreversible Ablehnung neuer Ereignisse) → unauffällig — Warnhinweis steht dauerhaft im aktivierten Statustext, Vorrunden-Befund behoben.
+- Verlustfreie Alternative (projektbezogene Pause) erkennen → unauffällig — expliziter Verweis im Statustext, Pause-Abschnitt direkt darunter mit passender Beschriftung.
+- Nachvollziehbarkeit der Ablehnung im Audit → unauffällig — beide Statustexte und die Deaktivierungs-Rückmeldung benennen den Audit-Verweis („im Audit nachvollziehbar"); der Audit-Bereich mit Filter ist Teil desselben Orchestrierungsabschnitts.
+- Fehlerfall beim Umschalten → unauffällig — Fehlermeldung wird als verständliche Rückmeldung angezeigt (`OrchestrationOperationMessage`), der Reaktivierungs-Teilfehler wird ehrlich als Hinweis mit konkreter Fortsetzungsaussage gemeldet statt als irreführender Fehler.
 
-Zusätzlich geprüfte Aspekte ohne Interaktionsbezug: Die Anforderung enthält keine Auswahl- oder Suchaufgaben (keine Entitätsauswahl, keine Lookup-Anforderungen), daher sind die Kategorien „Interne Kennung", „Fehlende Suche/Auswahl" und „Abweichendes Muster" für Auswahlaufgaben nicht einschlägig.
+Anmerkung (kein Befund, keine Änderung gefordert): Beide Statustexte sind für Laien relativ lang; dank aktiviertem Textumbruch (`TextWrapping="Wrap"` in `ProjectDetailView.xaml:234`) bleibt die Darstellung aber lesbar, und die Länge ist der vollständigen, geforderten Konsequenzaufklärung geschuldet.
 
 ## Geprüfte Dateien
 
@@ -23,4 +34,4 @@ Liste aller geprüften UI-Dateien:
 - `src/Softwareschmiede.App/Views/ProjectDetailView.xaml`
 - `src/Softwareschmiede.App/ViewModels/ProjectDetailViewModel.cs`
 
-Hinweis: Die Implementierung liegt uncommitted im Working Tree vor; geprüft wurde der aktuelle Working-Tree-Stand. Als Aktionswirksamkeits-Nachweis wurde zusätzlich der verdrahtete Dienstaufruf in `src/Softwareschmiede/Application/Services/ProjectOrchestrationService.cs` (Zeile 136) herangezogen.
+Hinweis zur Diff-Breite: Der Basisbranch ist gemäß Namenskonvention `projekt-ereignisverarbeitung` (Branch endet auf `-schritt-1-projekt-schalter`). Die Diff-Liste umfasst viele Dateien aus dem Gesamtprojekt-Kontext (Dokumentation, Tests, Orchestrierungs-Services); UI-relevant geändert sind ausschließlich die beiden oben geprüften Dateien, die auch die in der Anforderung genannte UI-Stelle (`ProjectDetailView.xaml` / `ProjectDetailViewModel`) exakt abdecken.

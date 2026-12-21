@@ -379,9 +379,10 @@ Beteiligte Komponenten:
 1. `ToggleSmartOrchestrationEnabledAsync` ermittelt den Zielzustand als Negation von `IsSmartOrchestrationEnabled`.
 2. Über einen neuen DI-Scope wird `ProjectOrchestrationService` aufgelöst.
 3. `SetSmartOrchestrationEnabledAsync(_projectId, targetEnabled, ct)` lädt das Projekt mit `FindAsync`, setzt `Project.SmartOrchestrationEnabled` und speichert mit `SaveChangesAsync`.
-4. Das ViewModel setzt die verständliche Erfolgsmeldung in `OrchestrationOperationMessage` und ruft `LoadOrchestrationDataAsync` auf.
-5. `ProjectOrchestrationInsightService.GetAsync` projiziert `SmartOrchestrationEnabled` aus `Projects`; `ApplyOrchestrationInsight` aktualisiert Statustext und Schaltflächenbeschriftung.
-6. Beim nächsten smarten Arbeitsauftrag liest `SmartOrchestrationIngestionService.IngestAsync` das Flag erneut direkt aus `Projects`. Es gibt keinen Cache und keine Host-Benachrichtigung für den Schalterwechsel — die Wirkung beginnt mit dem nächsten eingehenden Ereignis.
+4. Bei der Aktivierung ruft das ViewModel anschließend `ProjectOrchestrationSessionManager.NotifyProjectReactivatedAsync`: Liegt durable vorgehaltene Arbeit oder eine persistierte Session vor, wird über den normalen Ingest-Wiederanstoß genau ein Host sichergestellt und geweckt — die Fortsetzung beginnt ohne Neustart. Ohne durable Arbeit ist auch die Aktivierung selbst kein Wecksignal.
+5. Das ViewModel setzt die verständliche Erfolgsmeldung in `OrchestrationOperationMessage` und ruft `LoadOrchestrationDataAsync` auf.
+6. `ProjectOrchestrationInsightService.GetAsync` projiziert `SmartOrchestrationEnabled` aus `Projects`; `ApplyOrchestrationInsight` aktualisiert Statustext und Schaltflächenbeschriftung.
+7. Beim nächsten smarten Arbeitsauftrag liest `SmartOrchestrationIngestionService.IngestAsync` das Flag erneut direkt aus `Projects`. Es gibt keinen Cache — die Wirkung für neue Ereignisse beginnt mit dem nächsten eingehenden Ereignis. Downstream lesen auch `NotifyEventIngestedAsync`, `ResumeProjectIngestAsync`, `RunPendingWorkRescanAsync`, `RestoreSessionsAsync` (jeweils im Session-Manager) sowie die Batch-Vorbereitung und der Sessionstart des Hosts das Flag frisch: Bei `false` wird weder ein Host erzeugt oder geweckt noch ein Batch gebündelt oder zugestellt; der durable Bestand bleibt erhalten.
 
 **Fehlerbehandlung:**
 - Unbekannte Projekt-Id: `InvalidOperationException` aus `SetSmartOrchestrationEnabledAsync`; das ViewModel zeigt die Meldung verständlich in `OrchestrationOperationMessage`.

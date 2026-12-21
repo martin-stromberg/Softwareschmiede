@@ -151,6 +151,23 @@ public sealed class OrchestrationMcpToolService(
 
     private async Task<JsonObject> ListProjectEventsAsync(McpSessionContext session, JsonObject arguments, CancellationToken ct)
     {
+        // Deterministischer Schutzschalter des projektbezogenen Schalters (keine Modellcompliance):
+        // Bei deaktivierter smarter Orchestrierung werden keine Ereignisdaten exponiert. Ohne diese
+        // Sperre könnte eine unter der Zwischenprompt-Ausnahme gestartete Session durable vorgehaltene
+        // Ereignisse eigeninitiiert lesen und fachlich verarbeiten, ohne dass sie je als verarbeitet
+        // quittiert würden — bei der Reaktivierung drohte eine doppelte fachliche Verarbeitung.
+        // Der Schalter wird je Aufruf frisch aus der Datenbank gelesen (fail-closed: ein nicht
+        // auffindbares Projekt gilt als deaktiviert), sodass die Sperre ohne Neustart greift und
+        // bei der Reaktivierung sofort wieder alles sichtbar ist. Betroffen ist ausschließlich die
+        // Ereignisexposition: Aufgabenstand, Pausensteuerung und die Zwischenprompt-Werkzeuge
+        // bleiben unverändert verfügbar, damit die Zwischenprompt-Arbeit nicht beschädigt wird.
+        if (!await orchestration.IsSmartOrchestrationEnabledAsync(session.ProjectId, ct))
+        {
+            return ErrorResult("ORCHESTRATION_DISABLED",
+                "Die smarte Orchestrierung dieses Projekts ist deaktiviert; Ereignisdaten sind über die Schnittstelle nicht verfügbar.",
+                true);
+        }
+
         var after = 0L;
         if (arguments["afterSequence"] is JsonValue afterValue)
         {

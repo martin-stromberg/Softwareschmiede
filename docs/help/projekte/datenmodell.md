@@ -14,7 +14,7 @@
 | `OrchestrationSessionId` | `string?` | Kennung der Orchestrierungssession (max. 128 Zeichen) |
 | `OrchestrationPrompt` | `string?` | Projektbezogener Orchestrierungs-Prompt (max. 64 KiB UTF-8; `null` = kein zusätzlicher Prompt) |
 | `OrchestrationPaused` | `bool` | Projektbezogener Pausenschalter der Orchestrierung |
-| `SmartOrchestrationEnabled` | `bool` | Projektbezogener Opt-in-Schalter der smarten Orchestrierung; sicherer Default `false` für Bestands- und Neuprojekte. Nur bei `true` werden neue Ereignisse an der Ingestion aufgenommen. |
+| `SmartOrchestrationEnabled` | `bool` | Projektbezogener Opt-in-Schalter der smarten Orchestrierung; sicherer Default `false` für Bestands- und Neuprojekte. Bei `false` ist die automatische Verarbeitung des Projekts ausgeschaltet: keine Neuaufnahme (endgültige Ablehnung ohne Nachholung), keine Batch-Zustellung vorgehaltener Ereignisse, kein ereignisgetriebener Host-/Sessionstart, keine Neustart-Wiederherstellung ereignisgetriebener Arbeit — der durable Bestand bleibt erhalten und wird bei Aktivierung fortgesetzt; Benutzer-Zwischenprompts bleiben als Anwenderaktionen zustellbar. |
 | `Repositories` | `List<GitRepository>` | Zugeordnete Repositories |
 | `WorkItems` | `List<WorkItem>` | Zugeordnete Aufgaben |
 

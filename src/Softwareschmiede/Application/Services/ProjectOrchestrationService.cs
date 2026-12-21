@@ -89,6 +89,16 @@ public sealed class ProjectOrchestrationService(SoftwareschmiedeDbContext db, IL
             && (!state.OrchestrationPausedUntilUtc.HasValue || state.OrchestrationPausedUntilUtc.Value > DateTimeOffset.UtcNow);
     }
 
+    /// <summary>Liefert, ob die smarte Orchestrierung für das Projekt aktiviert ist. Fehlt der
+    /// Projektdatensatz, gilt fail-safe „deaktiviert" (die bool-Projektion liefert ohne Treffer
+    /// <see langword="false"/>). Der Wert wird bewusst je Aufruf frisch aus der Datenbank gelesen,
+    /// damit ein Schalterwechsel ohne Anwendungsneustart wirkt.</summary>
+    public async Task<bool> IsSmartOrchestrationEnabledAsync(Guid projectId, CancellationToken ct = default)
+        => await db.Projects.AsNoTracking()
+            .Where(x => x.Id == projectId)
+            .Select(x => x.SmartOrchestrationEnabled)
+            .FirstOrDefaultAsync(ct);
+
     /// <summary>Liefert den persistenten Übergangszustand der Orchestrierung des Projekts.</summary>
     public async Task<ProjectOrchestrationTransitionState> GetTransitionStateAsync(Guid projectId, CancellationToken ct = default)
         => await db.Projects.AsNoTracking()
@@ -132,7 +142,15 @@ public sealed class ProjectOrchestrationService(SoftwareschmiedeDbContext db, IL
 
     /// <summary>Setzt den projektbezogenen Schalter der smarten Orchestrierung. Die Aktivierung
     /// ist ein bewusster Opt-in des Anwenders je Projekt; der Wechsel wirkt ohne Neustart der
-    /// Anwendung, weil die Ingestion den Schalter je eingehendem Ereignis aus der Datenbank liest.</summary>
+    /// Anwendung, weil die Ingestion, die Batch-Zustellung und die Wiederanstoß-/Wiederherstellungspfade
+    /// den Schalter jeweils frisch aus der Datenbank lesen. Die Deaktivierung schaltet die gesamte
+    /// automatische Verarbeitung des Projekts aus: keine Aufnahme neuer Ereignisse (endgültig, ohne
+    /// Nachholung), keine Batch-Zustellung
+    /// vorgehaltener Ereignisse, kein ereignisgetriebener Host-/Sessionstart und keine
+    /// Neustart-Wiederherstellung ereignisgetriebener Arbeit —
+    /// ohne laufende Turns hart abzubrechen. Die durable vorgehaltene Arbeit bleibt erhalten;
+    /// ihre gezielte Fortsetzung nach der Aktivierung obliegt dem Aufrufer
+    /// (<c>ProjectOrchestrationSessionManager.NotifyProjectReactivatedAsync</c>).</summary>
     public async Task SetSmartOrchestrationEnabledAsync(Guid projectId, bool enabled, CancellationToken ct = default)
     {
         var project = await db.Projects.FindAsync([projectId], ct)

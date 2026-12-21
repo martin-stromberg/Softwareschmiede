@@ -65,7 +65,10 @@ internal sealed class OrchestrationSessionHarness : IAsyncDisposable
             var db = scope.ServiceProvider.GetRequiredService<SoftwareschmiedeDbContext>();
             ProjectId = Guid.NewGuid();
             db.Database.Migrate();
-            db.Projects.Add(new Project { Id = ProjectId, Name = "Orchestrierungs-Projekt", CreatedAt = DateTimeOffset.UtcNow });
+            // Das Harness prüft das Orchestrierungsverhalten selbst; der projektbezogene
+            // Schalter (sicherer Default: deaktiviert) wird daher als Fixture-Vorgabe aktiviert.
+            // Tests der Schaltersemantik schalten explizit über SetSmartOrchestrationEnabledAsync um.
+            db.Projects.Add(new Project { Id = ProjectId, Name = "Orchestrierungs-Projekt", CreatedAt = DateTimeOffset.UtcNow, SmartOrchestrationEnabled = true });
             db.GitRepositories.Add(new GitRepository
             {
                 Id = Guid.NewGuid(),
@@ -111,7 +114,7 @@ internal sealed class OrchestrationSessionHarness : IAsyncDisposable
         using var scope = Provider.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<SoftwareschmiedeDbContext>();
         var projectId = Guid.NewGuid();
-        db.Projects.Add(new Project { Id = projectId, Name = name, CreatedAt = DateTimeOffset.UtcNow });
+        db.Projects.Add(new Project { Id = projectId, Name = name, CreatedAt = DateTimeOffset.UtcNow, SmartOrchestrationEnabled = true });
         db.GitRepositories.Add(new GitRepository
         {
             Id = Guid.NewGuid(),
@@ -202,6 +205,16 @@ internal sealed class OrchestrationSessionHarness : IAsyncDisposable
         using var scope = Provider.CreateScope();
         await scope.ServiceProvider.GetRequiredService<ProjectOrchestrationService>().SetPausedAsync(ProjectId, paused);
         Manager.NotifyExistingHost(ProjectId);
+    }
+
+    /// <summary>Setzt den projektbezogenen Schalter der smarten Orchestrierung. Der gezielte
+    /// Wiederanstoß nach einer Aktivierung (<see cref="ProjectOrchestrationSessionManager.NotifyProjectReactivatedAsync"/>)
+    /// erfolgt testseitig explizit am jeweils lebenden Manager — bei Neustart-Simulationen ist
+    /// das nicht notwendigerweise der Harness-Manager.</summary>
+    public async Task SetSmartOrchestrationEnabledAsync(bool enabled, Guid? projectId = null)
+    {
+        using var scope = Provider.CreateScope();
+        await scope.ServiceProvider.GetRequiredService<ProjectOrchestrationService>().SetSmartOrchestrationEnabledAsync(projectId ?? ProjectId, enabled);
     }
 
     /// <summary>Liest den Verarbeitungsstand des Projekts.</summary>

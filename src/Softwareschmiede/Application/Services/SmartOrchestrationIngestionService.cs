@@ -194,7 +194,8 @@ public sealed class SmartOrchestrationIngestionService(
             return await RejectDeterministicAsync(projectId, canonicalAddress, normalized.Repository.NodeId,
                 "ingestion_project_disabled",
                 "project-smart-orchestration-disabled: Smarte Orchestrierung in der Projektansicht aktivieren",
-                new SmartIngestionResult(SmartIngestionOutcome.Completed, projectId, null, ProjectDisabled: true), ct);
+                new SmartIngestionResult(SmartIngestionOutcome.Completed, projectId, null, ProjectDisabled: true), ct,
+                normalized.EventKey, normalized.DeliveryId);
         }
 
         // Verbindliche Absenderprüfung vor jeder Aufnahme. Die Webhook-Authentizität (HMAC)
@@ -213,7 +214,8 @@ public sealed class SmartOrchestrationIngestionService(
                 normalized.EventKey, order.OrderId, verdict.Reason);
             return await RejectDeterministicAsync(projectId, canonicalAddress, normalized.Repository.NodeId,
                 "ingestion_sender_policy", StableRejectionCode(verdict.Reason),
-                new SmartIngestionResult(SmartIngestionOutcome.Completed, projectId, null, PolicyRejected: true), ct);
+                new SmartIngestionResult(SmartIngestionOutcome.Completed, projectId, null, PolicyRejected: true), ct,
+                normalized.EventKey, normalized.DeliveryId);
         }
 
         // Durable atomare Aufnahme: Der Transportauftrag endet hier — nicht erst bei
@@ -257,7 +259,9 @@ public sealed class SmartOrchestrationIngestionService(
         string toolName,
         string errorCode,
         SmartIngestionResult result,
-        CancellationToken ct)
+        CancellationToken ct,
+        string? eventKey = null,
+        string? deliveryId = null)
     {
         await auditService.RecordAsync(new ProjectOrchestrationAuditEntry
         {
@@ -268,6 +272,14 @@ public sealed class SmartOrchestrationIngestionService(
             Outcome = "rejected",
             ErrorCode = errorCode.Length > 100 ? errorCode[..100] : errorCode,
             CorrelationId = Guid.NewGuid().ToString("N"),
+            // Ereignisbezogene Nachvollziehbarkeit: Die Delivery-ID steht als filterbare
+            // Request-Kennung (Spaltenlimit 128), der EventKey als redigierte Parameterangabe —
+            // beide sind geheimnisfreie SCM-Plattform-Kennungen und erlauben die Zuordnung der
+            // Ablehnung zu einem konkreten SCM-Ereignis auch bei zeitnahen Mehrfachereignissen.
+            RequestId = deliveryId is { Length: <= 128 } ? deliveryId : null,
+            RedactedParameters = eventKey is null
+                ? null
+                : JsonSerializer.Serialize(new { eventKey, deliveryId }),
         }, ct);
         return result;
     }
