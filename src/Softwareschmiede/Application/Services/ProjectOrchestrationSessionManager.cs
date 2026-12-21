@@ -63,8 +63,25 @@ public sealed class ProjectOrchestrationSessionManager : IAsyncDisposable, IDisp
     private readonly CancellationTokenSource _lifetimeCancellation = new();
     private readonly ProjectOrchestrationHostRegistry _hostRegistry;
     private readonly ProjectOrchestrationRecoverySupervisor _recoverySupervisor;
+    private readonly TimeSpan? _turnTimeout;
+    private readonly Func<string, Task>? _hostCleanupFailureHook;
+    private readonly SmartOrchestrationRuntimeStatus? _runtimeStatus;
+    private readonly TimeSpan? _watchdogInterval;
+    private readonly Dictionary<Guid, int> _watchdogUnhealthyTicks = [];
     private bool _disposed;
     private int _pendingWorkRescanInvocationCount;
+
+    /// <summary>Produktiver Takt des periodischen Orchestrierungs-Watchdogs. Das Intervall liegt
+    /// weit unter jeder fachlich spürbaren Verzögerung und weit über jeder datenbankseitigen
+    /// Lastrelevanz — der Takt ist im Leerlauf eine einzige gruppierte Abfrage. Die produktive
+    /// DI-Registrierung übergibt ihn ausdrücklich; testseitig erzeugte Manager lassen den
+    /// Watchdog aus Determinismusgründen deaktiviert oder takten ihn kurz.</summary>
+    public static readonly TimeSpan DefaultWatchdogInterval = TimeSpan.FromSeconds(60);
+
+    /// <summary>Anzahl aufeinanderfolgender Watchdog-Takte mit anhaltendem Fehlzustand eines
+    /// Projekts, ab der die erfolglose Wiederbelebung als verwertbare Anwender-Meldung eskaliert
+    /// (produktiv: fünf Minuten Dauerversagen statt Schweigen).</summary>
+    private const int HostContinuityEscalationTickThreshold = 5;
 
     /// <summary>Testseitig injizierbarer transienter Fehler am Eingang des pending-Rescans.
     /// Der Produktivcode setzt ihn niemals; dadurch lässt sich der recoveryfeste Wiederanstoß
@@ -75,6 +92,15 @@ public sealed class ProjectOrchestrationSessionManager : IAsyncDisposable, IDisp
     /// Der Produktivcode setzt ihn niemals; dadurch lässt sich prüfen, dass projektbezogene
     /// Teilausfälle den begrenzten Recovery-Requeue auslösen statt verschluckt zu werden.</summary>
     internal Func<Guid, CancellationToken, Task>? ResumeProjectFailureHook { get; set; }
+
+    /// <summary>Testseitig injizierbare verkürzte Backoff-Basis neu erzeugter Hosts.
+    /// Der Produktivcode setzt sie niemals; sie wird bei der Host-Erzeugung gelesen.</summary>
+    internal TimeSpan? HostMinimumErrorBackoffOverride { get; set; }
+
+    /// <summary>Testseitig verstellbarer Faktor der watchdog-seitigen harten Turn-Kappe
+    /// (Vielfaches der Turn-Frist, ab der ein Turn als blockiert abgebrochen wird).
+    /// Der Produktivcode setzt ihn niemals; produktiv gilt der Faktor zwei.</summary>
+    internal double WatchdogTurnHardCapFactor { get; set; } = 2.0;
 
     /// <summary>Testseitig injizierbare unerwartete Ausnahme unmittelbar nach dem Begin der
     /// Pluginwechsel-Zustandsmaschine (nach der Entfernung der Alt-Hosts aus der Tabelle).
@@ -111,6 +137,17 @@ public sealed class ProjectOrchestrationSessionManager : IAsyncDisposable, IDisp
     /// (nur Tests; <see langword="null"/> nutzt den produktiven Host-Standard).</param>
     /// <param name="tokenRevocationTimeout">Harte Zeitkappe des Tokenwiderrufs je Host
     /// (nur Tests; <see langword="null"/> nutzt den produktiven Host-Standard).</param>
+    /// <param name="turnTimeout">Verbindliche Turn-Frist der Hosts: ein Agenten-Turn ohne
+    /// quittiertes Turn-Ende wird danach kontrolliert beendet (Neuaufbau mit Unsicherheitsmarker);
+    /// <see langword="null"/> nutzt den produktiven Host-Standard von zehn Minuten.</param>
+    /// <param name="watchdogInterval">Takt des periodischen Watchdogs (Wiederbelebung verstorbener
+    /// und turn-blockierter Hosts, Wiederanstoß liegengebliebener durabler Arbeit, Eskalation
+    /// dauerhaft erfolgloser Verarbeitung). <see langword="null"/> deaktiviert den Watchdog —
+    /// die produktive Registrierung übergibt ausdrücklich 60 Sekunden; Tests steuern den Takt
+    /// gezielt oder lassen ihn aus Determinismusgründen deaktiviert.</param>
+    /// <param name="hostCleanupFailureHook">Testseitige Fehler-Injektion in den host-seitigen
+    /// Fehlerbehandlungs-/Cleanup-Pfad (wird den Hosts durchgereicht; der Produktivcode übergibt
+    /// ihn niemals).</param>
     public ProjectOrchestrationSessionManager(
         IServiceScopeFactory scopeFactory,
         IOrchestrationMcpServer mcpServer,
@@ -125,13 +162,20 @@ public sealed class ProjectOrchestrationSessionManager : IAsyncDisposable, IDisp
         TimeSpan? shutdownPerHostDisposeBudget = null,
         TimeSpan? shutdownTotalDisposeBudget = null,
         TimeSpan? sessionDisposeTimeout = null,
-        TimeSpan? tokenRevocationTimeout = null)
+        TimeSpan? tokenRevocationTimeout = null,
+        TimeSpan? turnTimeout = null,
+        TimeSpan? watchdogInterval = null,
+        Func<string, Task>? hostCleanupFailureHook = null)
     {
         _scopeFactory = scopeFactory;
         _mcpServer = mcpServer;
         _backendFactory = backendFactory;
         _loggerFactory = loggerFactory;
         _logger = logger;
+        _turnTimeout = turnTimeout;
+        _hostCleanupFailureHook = hostCleanupFailureHook;
+        _runtimeStatus = runtimeStatus;
+        _watchdogInterval = watchdogInterval;
         _hostIdleWaitInterval = hostIdleWaitInterval;
         _hostSwitchTerminationTimeout = hostSwitchTerminationTimeout ?? DefaultHostSwitchTerminationTimeout;
         _pluginSwitchTotalBudget = pluginSwitchTotalBudget ?? DefaultPluginSwitchTotalBudget;
@@ -162,6 +206,13 @@ public sealed class ProjectOrchestrationSessionManager : IAsyncDisposable, IDisp
                     .Select(x => x.Name)
                     .ToListAsync(resolverCt).ConfigureAwait(false);
             });
+
+        // Der periodische Watchdog läuft ab der Erzeugung unter dem Lebenszyklustoken des
+        // Managers, sofern ein Takt übergeben wurde. Er ist bewusst zustandsarm und je Takt
+        // vollständig fehlerkapselt; ob er etwas zu tun hat, entscheidet jeder Takt frisch
+        // anhand des globalen Verarbeitungsmodus.
+        if (_watchdogInterval is not null)
+            _ = Task.Run(RunWatchdogLoopAsync, CancellationToken.None);
     }
 
     /// <summary>Die Anzahl aktuell laufender Hosts (diagnostisch/testbar).</summary>
@@ -756,6 +807,211 @@ public sealed class ProjectOrchestrationSessionManager : IAsyncDisposable, IDisp
         host.NotifyEventsAvailable();
     }
 
+    /// <summary>Periodischer Watchdog der Verarbeitungskontinuität. Er läuft unabhängig von
+    /// jedem externen Ereignis und je Takt vollständig fehlergekapselt — ein Fehler im Watchdog
+    /// selbst beendet ihn niemals lautlos. Der erste Takt erfolgt nach einem Intervall, damit
+    /// die Startphase der Anwendung ungestört bleibt.</summary>
+    private async Task RunWatchdogLoopAsync()
+    {
+        try
+        {
+            while (!_lifetimeCancellation.IsCancellationRequested)
+            {
+                try
+                {
+                    await Task.Delay(_watchdogInterval!.Value, _lifetimeCancellation.Token).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) when (_lifetimeCancellation.IsCancellationRequested)
+                {
+                    break;
+                }
+
+                try
+                {
+                    await RunWatchdogTickAsync(_lifetimeCancellation.Token).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) when (_lifetimeCancellation.IsCancellationRequested)
+                {
+                    break;
+                }
+                catch (Exception ex)
+                {
+                    // Der Takt ist als Ganzes gekapselt: Ein nicht enumerierbarer Fehler beendet
+                    // den Watchdog niemals — er wäre sonst selbst ein stiller Kontinuitätsverlust.
+                    _logger.LogError(ex, "Ein Watchdog-Takt der Orchestrierung ist fehlgeschlagen; der nächste Takt folgt turnusgemäß.");
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Der Orchestrierungs-Watchdog endete durch einen Fehler außerhalb der Takt-Absicherung.");
+        }
+    }
+
+    /// <summary>Ein einzelner Watchdog-Takt: (a) liegengebliebene durable Arbeit über den
+    /// etablierten, schalterbewussten pending-Rescan erneut anstoßen — er belebt zugleich
+    /// verstorbene Hosts, weil die Registry verwaiste Einträge beim erneuten Sicherstellen
+    /// ersetzt; (b) turn-blockierte Hosts hart abbrechen, deren Turn das schleifeninterne
+    /// Timeout hart überzogen hat (Backstop — das Doppelte der Turn-Frist); (c) dauerhaft
+    /// erfolglose Verarbeitung projektweise als verwertbare Anwender-Meldung eskalieren.</summary>
+    private async Task RunWatchdogTickAsync(CancellationToken ct)
+    {
+        if (!await IsEnabledAsync(ct).ConfigureAwait(false))
+        {
+            // Im klassischen Modus existiert keine Orchestrierungsverarbeitung, die überwacht
+            // werden müsste; ein zuvor gemeldeter Kontinuitätszustand verliert seine Grundlage.
+            _watchdogUnhealthyTicks.Clear();
+            _runtimeStatus?.ClearHostContinuity();
+            return;
+        }
+
+        try
+        {
+            await RunPendingWorkRescanAsync(ct).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            // Einzelprojekt-Fehler aggregiert der Rescan bereits; der periodische Takt ist selbst
+            // der Wiederholungsmechanismus — ein zusätzlicher Recovery-Requeue ist nicht nötig.
+            _logger.LogWarning(ex, "Der periodische pending-Rescan des Watchdogs ist für einzelne Projekte fehlgeschlagen; der nächste Takt wiederholt ihn.");
+        }
+
+        AbortTurnBlockedHosts(ct);
+        await EvaluateHostContinuityEscalationAsync(ct).ConfigureAwait(false);
+    }
+
+    /// <summary>Backstop gegen turn-blockierte Hosts: Überschreitet ein laufender Turn das
+    /// Doppelte der verbindlichen Turn-Frist, hat das schleifeninterne Turn-Timeout versagt —
+    /// die Schleife wird kontrolliert abgebrochen, ohne Pluginwechsel-/Abschluss-Semantik zu
+    /// setzen. Der durable Stand bleibt vorgehalten; der Folgetakt belebt den Host neu.</summary>
+    private void AbortTurnBlockedHosts(CancellationToken ct)
+    {
+        foreach (var pair in _hostRegistry.GetEntrySnapshots())
+        {
+            if (ct.IsCancellationRequested)
+                return;
+            if (pair.Value.RunTask.IsCompleted)
+                continue;
+            var host = pair.Value.Host;
+            var turnStarted = host.CurrentTurnStartedUtc;
+            if (turnStarted is null)
+                continue;
+            var hardCap = TimeSpan.FromTicks((long)(host.TurnTimeout.Ticks * WatchdogTurnHardCapFactor));
+            if (DateTimeOffset.UtcNow - turnStarted.Value <= hardCap)
+                continue;
+
+            _logger.LogError("Der Orchestrierungs-Host für Projekt {ProjektId} ist seit {Dauer} in einem Turn blockiert — das schleifeninterne Turn-Timeout hat nicht gegriffen; die Schleife wird watchdog-seitig kontrolliert abgebrochen und im Folgetakt neu belebt.", pair.Key, DateTimeOffset.UtcNow - turnStarted.Value);
+            try
+            {
+                host.RequestWatchdogAbort();
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Der Watchdog-Abbruch des turn-blockierten Hosts für Projekt {ProjektId} ist fehlgeschlagen.", pair.Key);
+            }
+        }
+    }
+
+    /// <summary>Projektweise Eskalationsauswertung (AK5): Ein Projekt gilt in einem Takt als
+    /// fehlgeschlagen-verarbeitend, wenn durable Arbeit vorliegt und entweder kein lebendiger
+    /// Host existiert (Wiederbelebung blieb erfolglos) oder der Host einen offenen Dauerfehler
+    /// trägt. Erst nach mehreren aufeinanderfolgenden betroffenen Takten wird die verwertbare
+    /// Anwender-Meldung erzeugt — transiente Einzelfehler (die das Backoff ohnehin heilt)
+    /// eskalieren nicht. Gesunde Projekte verlieren ihre Zählung sofort; liegt kein Projekt mehr
+    /// über der Schwelle, wird der sichtbare Zustand gelöscht. Deaktivierte Projekte sind
+    /// bewusst ruhender Bestand (Schalter-Vorrang) und eskalieren niemals — Ausnahme ist allein
+    /// die bestehende Zwischenprompt-Ausnahme.</summary>
+    private async Task EvaluateHostContinuityEscalationAsync(CancellationToken ct)
+    {
+        List<Guid> candidateIds;
+        using (var scope = _scopeFactory.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<SoftwareschmiedeDbContext>();
+            var enabledProjectIds = (await db.Projects.AsNoTracking()
+                .Where(x => x.SmartOrchestrationEnabled)
+                .Select(x => x.Id)
+                .ToListAsync(ct).ConfigureAwait(false)).ToHashSet();
+            var withEvents = await db.ProjectOrchestrationEvents.AsNoTracking()
+                .Where(x => x.Status == ProjectOrchestrationEventStatus.Pending
+                            || x.Status == ProjectOrchestrationEventStatus.Delivered
+                            || x.Status == ProjectOrchestrationEventStatus.Processing)
+                .Select(x => x.ProjectId)
+                .Distinct()
+                .ToListAsync(ct).ConfigureAwait(false);
+            var withUserPrompts = await db.ProjectOrchestrationUserPrompts.AsNoTracking()
+                .Where(x => x.Status == ProjectOrchestrationUserPromptStatus.Pending
+                            || x.Status == ProjectOrchestrationUserPromptStatus.Processing)
+                .Select(x => x.ProjectId)
+                .Distinct()
+                .ToListAsync(ct).ConfigureAwait(false);
+
+            // Schalter-Vorrang: Deaktivierte Projekte mit ausschließlich ereignisgetriebener
+            // durabler Arbeit sind bewusst ruhender Bestand — keine Fehlverarbeitung. Sie tragen
+            // nur über die Zwischenprompt-Ausnahme (ausdrückliche Anwenderaktion) zur Kandidatur bei.
+            var eventCandidates = withEvents.Where(x => enabledProjectIds.Contains(x));
+            candidateIds = eventCandidates.Union(withUserPrompts).Distinct().ToList();
+        }
+
+        var entries = _hostRegistry.GetEntrySnapshots().ToDictionary(x => x.Key, x => x.Value);
+        foreach (var projectId in candidateIds)
+        {
+            var unhealthy = !entries.TryGetValue(projectId, out var entry)
+                || entry.RunTask.IsCompleted
+                || entry.Host.LastUnhandledError is not null;
+            if (!unhealthy)
+            {
+                _watchdogUnhealthyTicks.Remove(projectId);
+                continue;
+            }
+
+            _watchdogUnhealthyTicks[projectId] = _watchdogUnhealthyTicks.GetValueOrDefault(projectId) + 1;
+        }
+
+        // Kandidaten, die aus dem durable Stand fallen (vollständig verarbeitet), verlieren
+        // ihre Zählung sofort.
+        foreach (var tracked in _watchdogUnhealthyTicks.Keys.ToArray())
+        {
+            if (!candidateIds.Contains(tracked))
+                _watchdogUnhealthyTicks.Remove(tracked);
+        }
+
+        var escalated = _watchdogUnhealthyTicks
+            .Where(x => x.Value >= HostContinuityEscalationTickThreshold)
+            .Select(x => x.Key)
+            .ToList();
+        if (escalated.Count == 0)
+        {
+            _runtimeStatus?.ClearHostContinuity();
+            return;
+        }
+
+        List<string> projectNames;
+        using (var scope = _scopeFactory.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<SoftwareschmiedeDbContext>();
+            projectNames = await db.Projects.AsNoTracking()
+                .Where(x => escalated.Contains(x.Id))
+                .OrderBy(x => x.Name)
+                .Select(x => x.Name)
+                .ToListAsync(ct).ConfigureAwait(false);
+        }
+
+        var projectPart = projectNames.Count == 0
+            ? escalated.Count == 1 ? "ein Projekt" : escalated.Count + " Projekte"
+            : escalated.Count == 1
+                ? $"das Projekt „{projectNames[0]}“"
+                : $"die Projekte „{string.Join("“, „", projectNames)}“";
+        _runtimeStatus?.ReportHostContinuity(
+            $"Die Verarbeitung für {projectPart} ist seit mehreren Minuten dauerhaft fehlgeschlagen; die automatische Wiederbelebung konnte sie bislang nicht fortsetzen. "
+            + "Die Ereignisse bleiben durable erhalten und gehen nicht verloren — es wird weiter automatisch versucht. Prüfen Sie die Orchestrierungs-Konfiguration des betroffenen Projekts "
+            + "(installiertes und aktiviertes Agenten-Plugin/CLI) oder pausieren Sie das Projekt, wenn die Verarbeitung vorerst nicht erwünscht ist.",
+            DateTimeOffset.UtcNow);
+    }
+
     /// <summary>Vollständiger idempotenter pending-Rescan aller Projekte: Jedes Projekt mit
     /// durablem pending Stand (nicht quittierte/pending SCM-Ereignisse oder nicht zugestellte
     /// Benutzer-Zwischenprompts) wird über den normalen Ingest-Pfad re-notifiziert. Der Rescan
@@ -1065,7 +1321,10 @@ public sealed class ProjectOrchestrationSessionManager : IAsyncDisposable, IDisp
             _loggerFactory.CreateLogger<ProjectOrchestrationSessionHost>(),
             _hostIdleWaitInterval,
             _sessionDisposeTimeout,
-            _tokenRevocationTimeout);
+            _tokenRevocationTimeout,
+            _turnTimeout,
+            _hostCleanupFailureHook,
+            HostMinimumErrorBackoffOverride);
     }
 
     /// <summary>Dünner fachlicher Übergabepunkt an die Host-Registry. Der verwendete Sperr-

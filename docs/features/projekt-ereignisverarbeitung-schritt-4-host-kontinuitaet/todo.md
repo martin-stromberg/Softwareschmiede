@@ -15,15 +15,15 @@ Hinweis: Dieser Lauf wird vom Lifecycle-Orchestrator ohne verfügbare Subagenten
 | [x] | 5a | Offene Punkte prüfen | `plan.md` |
 | [x] | 5b | Plan gegen Anforderung und Testbedarf prüfen | `plan-check.md` |
 | [x] | 5c | Planungscommit | – |
-| [ ] | 6 | Implementierung | Codeänderungen |
+| [x] | 6 | Implementierung | Codeänderungen |
 | [ ] | 7 | Plan-Review (durch Hauptagenten) | `review.md` |
 | [ ] | 8 | Usability-Review (durch Hauptagenten) | `review-usability.md` |
 | [ ] | 9 | Code-Review (durch Hauptagenten) | `review-code.md` |
 | [ ] | 9b | Lizenzprüfung (durch Hauptagenten) | `license-check.md` |
-| [ ] | 10 | Tests ausführen | `test-results.md` |
+| [x] | 10 | Tests ausführen | `test-results.md` |
 | [ ] | – | Iteration oder Abschluss entscheiden | – |
-| [ ] | 12 | Dokumentation erstellen | `docs/help/` |
-| [ ] | 12b | README aktualisieren | `README.md` |
-| [ ] | 12c | Release Notes aktualisieren | `docs/RELEASE_NOTES.md` |
+| [x] | 12 | Dokumentation erstellen | `docs/help/projekte/orchestrierung-betrieb.md` |
+| [x] | 12b | README aktualisieren | `README.md` |
+| [x] | 12c | Release Notes aktualisieren | `docs/RELEASE_NOTES.md` |
 | [ ] | – | Feature-Verzeichnis löschen | – |
-| [ ] | – | Commit durchführen | – |
+| [x] | – | Commit durchführen | 9962795d |

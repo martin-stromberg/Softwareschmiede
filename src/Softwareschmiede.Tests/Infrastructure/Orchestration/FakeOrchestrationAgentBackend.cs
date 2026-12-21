@@ -82,6 +82,12 @@ internal sealed class FakeOrchestrationAgentBackend : IOrchestrationAgentBackend
     /// Teardown-Überlappungen können die Entsorgung damit gezielt offen halten und kontrolliert freigeben.</summary>
     public Task? DisposeCompletionBarrier { get; set; }
 
+    /// <summary>Projektbezogene externe Barrieren der Session-Entsorgung: Nur die Entsorgung von
+    /// Sessions der eingetragenen Projekt-ID wartet die zugehörige Aufgabe ab. Damit können Tests
+    /// mit mehreren Projekten die nicht endende Entsorgung eines einzelnen Projekts simulieren,
+    /// während die übrigen Projekte ehrlich kontrolliert enden.</summary>
+    public ConcurrentDictionary<Guid, Task> DisposeCompletionBarriersByProjectId { get; } = new();
+
     /// <summary>Anzahl aufgerufener Session-Entsorgungen.</summary>
     public int DisposeCallCount => _disposeCallCount;
     private int _disposeCallCount;
@@ -198,6 +204,8 @@ internal sealed class FakeOrchestrationAgentBackend : IOrchestrationAgentBackend
         public async ValueTask DisposeAsync()
         {
             Interlocked.Increment(ref _backend._disposeCallCount);
+            if (_backend.DisposeCompletionBarriersByProjectId.TryGetValue(_launch.ProjectId, out var projectBarrier))
+                await projectBarrier.ConfigureAwait(false);
             var barrier = _backend.DisposeCompletionBarrier;
             if (barrier is not null)
                 await barrier.ConfigureAwait(false);

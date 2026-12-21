@@ -65,6 +65,18 @@ internal sealed class ProjectOrchestrationHostRegistry
         }
     }
 
+    /// <summary>Liefert eine Momentaufnahme aller registrierten Host-Einträge für den
+    /// Watchdog — einschließlich solcher mit bereits abgeschlossener Schleife, damit deren
+    /// verwaister Zustand erkennbar bleibt. Die Liste ist eine Kopie; Lebenszyklus-Entscheidungen
+    /// trifft ausschließlich der Aufrufer außerhalb der Sperre.</summary>
+    internal List<KeyValuePair<Guid, ProjectOrchestrationHostEntry>> GetEntrySnapshots()
+    {
+        lock (Sync)
+        {
+            return _hosts.ToList();
+        }
+    }
+
     internal bool TryGetActiveHost(Guid projectId, out ProjectOrchestrationSessionHost? host)
     {
         lock (Sync)

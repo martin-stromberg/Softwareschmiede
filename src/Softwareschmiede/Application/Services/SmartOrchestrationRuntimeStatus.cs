@@ -15,6 +15,8 @@ public sealed class SmartOrchestrationRuntimeStatus
     private string? _activePluginId;
     private string? _quarantineMessage;
     private DateTimeOffset? _quarantineSinceUtc;
+    private string? _hostContinuityMessage;
+    private DateTimeOffset? _hostContinuitySinceUtc;
 
     /// <summary>Wird nach jeder tatsächlichen Zustandsänderung ausgelöst (Fehler gemeldet oder
     /// gelöscht, Quarantäne gemeldet oder gelöscht, aktiver Plugin-Kontext geändert). Das Ereignis
@@ -97,6 +99,40 @@ public sealed class SmartOrchestrationRuntimeStatus
         RaiseChanged();
     }
 
+    /// <summary>Meldet einen offenen Host-Kontinuitätszustand: Die Verarbeitung mindestens eines
+    /// Projekts ist dauerhaft fehlgeschlagen und die automatische Wiederbelebung konnte sie bislang
+    /// nicht fortsetzen. Der Zustand ist unabhängig von Pull-/Verbindungs- und Quarantänezustand
+    /// und wird von deren Löschmethoden niemals angetastet. Gleiche Meldungen behalten ihren
+    /// ersten Sichtbarkeitszeitpunkt.</summary>
+    public void ReportHostContinuity(string message, DateTimeOffset nowUtc)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(message);
+        message = OrchestrationSecretRedactor.Redact(message);
+        lock (_sync)
+        {
+            if (string.Equals(_hostContinuityMessage, message, StringComparison.Ordinal))
+                return;
+            _hostContinuityMessage = message;
+            _hostContinuitySinceUtc = nowUtc;
+        }
+        RaiseChanged();
+    }
+
+    /// <summary>Löscht den offenen Host-Kontinuitätszustand, sobald keine Projektverarbeitung
+    /// mehr über der Eskalationsschwelle liegt. Pull-/Verbindungs- und Quarantänezustände
+    /// bleiben unangetastet.</summary>
+    public void ClearHostContinuity()
+    {
+        lock (_sync)
+        {
+            if (_hostContinuityMessage is null)
+                return;
+            _hostContinuityMessage = null;
+            _hostContinuitySinceUtc = null;
+        }
+        RaiseChanged();
+    }
+
     /// <summary>Meldet den aktiven geheimnisfreien Plugin-Kontext der smarten Orchestrierung
     /// (die zuletzt verbindlich persistierte Auswahl). Der Kontext ist reine Diagnoseinformation
     /// und verändert niemals die Verarbeitung.</summary>
@@ -123,7 +159,9 @@ public sealed class SmartOrchestrationRuntimeStatus
                 _activePluginId,
                 _activePluginId is null ? null : OrchestrationPluginDisplayNames.Resolve(_activePluginId),
                 _quarantineMessage,
-                _quarantineSinceUtc);
+                _quarantineSinceUtc,
+                _hostContinuityMessage,
+                _hostContinuitySinceUtc);
         }
     }
 }
@@ -136,17 +174,26 @@ public sealed class SmartOrchestrationRuntimeStatus
 /// <param name="QuarantineMessage">Die verständliche offene Quarantänediagnose oder <see langword="null"/>;
 /// unabhängig von der Pull-/Verbindungsdiagnose.</param>
 /// <param name="QuarantineSinceUtc">Der erste Sichtbarkeitszeitpunkt des aktuellen Quarantänezustands.</param>
+/// <param name="HostContinuityMessage">Die verständliche Diagnose einer dauerhaft erfolglosen
+/// Verarbeitungswiederbelebung oder <see langword="null"/>; unabhängig von den übrigen Zuständen.</param>
+/// <param name="HostContinuitySinceUtc">Der erste Sichtbarkeitszeitpunkt des aktuellen Host-Kontinuitätszustands.</param>
 public sealed record SmartOrchestrationRuntimeSnapshot(
     string? ErrorMessage,
     DateTimeOffset? SinceUtc,
     string? ActivePluginId = null,
     string? ActivePluginDisplayName = null,
     string? QuarantineMessage = null,
-    DateTimeOffset? QuarantineSinceUtc = null)
+    DateTimeOffset? QuarantineSinceUtc = null,
+    string? HostContinuityMessage = null,
+    DateTimeOffset? HostContinuitySinceUtc = null)
 {
     /// <summary>Ob aktuell ein offener Fehlerzustand vorliegt.</summary>
     public bool HasError => !string.IsNullOrWhiteSpace(ErrorMessage);
 
     /// <summary>Ob aktuell ein offener Quarantänezustand vorliegt.</summary>
     public bool HasQuarantine => !string.IsNullOrWhiteSpace(QuarantineMessage);
+
+    /// <summary>Ob aktuell ein offener Host-Kontinuitätszustand vorliegt (dauerhaft erfolglose
+    /// Verarbeitungswiederbelebung mindestens eines Projekts); unabhängig von den übrigen Zuständen.</summary>
+    public bool HasHostContinuity => !string.IsNullOrWhiteSpace(HostContinuityMessage);
 }

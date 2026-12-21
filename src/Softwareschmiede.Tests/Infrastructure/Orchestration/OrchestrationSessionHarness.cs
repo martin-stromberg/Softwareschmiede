@@ -41,12 +41,20 @@ internal sealed class OrchestrationSessionHarness : IAsyncDisposable
         IOrchestrationAgentBackendFactory? backendFactoryOverride = null,
         TimeSpan? shutdownPerHostDisposeBudget = null,
         TimeSpan? shutdownTotalDisposeBudget = null,
-        TimeSpan? sessionDisposeTimeout = null)
+        TimeSpan? sessionDisposeTimeout = null,
+        TimeSpan? turnTimeout = null,
+        TimeSpan? watchdogInterval = null,
+        Func<string, Task>? hostCleanupFailureHook = null)
     {
         var services = new ServiceCollection();
         _databasePath = Path.Combine(Path.GetTempPath(), "sws-orch-host-" + Guid.NewGuid().ToString("N") + ".db");
         var databasePath = _databasePath;
-        services.AddDbContext<SoftwareschmiedeDbContext>(o => o.UseSqlite($"Data Source={databasePath}"));
+        services.AddDbContext<SoftwareschmiedeDbContext>(o => o
+            .UseSqlite($"Data Source={databasePath}")
+            // Dieselbe produktive Lock-Haertung wie die Anwendung: Die Orchestrierungstests erzeugen
+            // absichtlich echte nebenlaeufige Schreibkonkurrenz (Host-Schleifen, MCP-Server, Ingest),
+            // die ohne Busy-Timeout/WAL endogen mit "database is locked" scheiterte.
+            .AddInterceptors(new SqliteHardeningConnectionInterceptor()));
         services.AddLogging(b => b.AddProvider(NullLoggerProvider.Instance));
         services.AddSingleton<IPluginManager>(new FakePluginManager());
         services.AddSingleton<IOrchestrationExecutionGateway, FakeExecutionGateway>();
@@ -100,7 +108,11 @@ internal sealed class OrchestrationSessionHarness : IAsyncDisposable
             RuntimeStatus,
             shutdownPerHostDisposeBudget,
             shutdownTotalDisposeBudget,
-            sessionDisposeTimeout);
+            sessionDisposeTimeout,
+            null,
+            turnTimeout,
+            watchdogInterval,
+            hostCleanupFailureHook);
     }
 
     /// <summary>Der dem Manager übergebene sichtbare Laufzeitstatus der smarten Orchestrierung;

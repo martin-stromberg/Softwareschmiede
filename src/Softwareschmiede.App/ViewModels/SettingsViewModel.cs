@@ -625,6 +625,11 @@ public sealed class SettingsViewModel : ViewModelBase, IDisposable
             var quarantineSince = runtimeError.QuarantineSinceUtc?.ToLocalTime().ToString("g") ?? "unbekannt";
             runtimeLines.Add($"Quarantäne seit {quarantineSince}: {runtimeError.QuarantineMessage}");
         }
+        if (runtimeError?.HasHostContinuity == true)
+        {
+            var continuitySince = runtimeError.HostContinuitySinceUtc?.ToLocalTime().ToString("g") ?? "unbekannt";
+            runtimeLines.Add($"Verarbeitungsunterbrechung seit {continuitySince}: {runtimeError.HostContinuityMessage}");
+        }
         SmartOrchestrationRuntimeErrorText = string.Join(Environment.NewLine, runtimeLines);
     }
 

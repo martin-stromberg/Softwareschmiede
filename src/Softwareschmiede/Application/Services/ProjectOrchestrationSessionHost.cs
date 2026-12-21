@@ -20,6 +20,19 @@ public sealed record OrchestrationSessionTeardownEvidence(bool ProcessTreeEnded,
     public bool IsReliable => ProcessTreeEnded && TokenRevoked;
 }
 
+/// <summary>Der Agenten-Turn hat die verbindliche Turn-Frist überschritten, ohne dass ein
+/// quittiertes Turn-Ende eintraf. Die Zustellung gilt damit als nicht quittiert; der Host
+/// behandelt den Fehler wie jeden Session-/Zustellfehler als kontrollierten Neuaufbau mit
+/// Unsicherheitsmarker — ein hängender Turn blockiert die Folgezustellungen niemals unbegrenzt.</summary>
+public sealed class OrchestrationTurnTimeoutException : Exception
+{
+    /// <summary>Erstellt die Ausnahme.</summary>
+    public OrchestrationTurnTimeoutException(string message)
+        : base(message)
+    {
+    }
+}
+
 /// <summary>Die langlebige Orchestrierungs-Session genau eines Projekts. Der Host startet den
 /// isolierten Agentenprozess auf dem Copilot-ACP-Fundament, etabliert den Systemprompt primär
 /// über das Agent-Profil und zusätzlich als Verstärkungsabschnitt im Initialprompt, stellt
@@ -41,6 +54,13 @@ public sealed class ProjectOrchestrationSessionHost : IAsyncDisposable
     private static readonly TimeSpan MinimumBackoff = TimeSpan.FromSeconds(5);
     private static readonly TimeSpan MaximumBackoff = TimeSpan.FromMinutes(5);
 
+    /// <summary>Verbindliche Turn-Frist der produktiven Laufzeit: Ein Agenten-Turn ohne
+    /// quittiertes Turn-Ende wird nach dieser Dauer als hängend behandelt und kontrolliert
+    /// beendet. Die Frist liegt mit großem Abstand unter dem reproduzierten Erprobungsschaden
+    /// (19 Minuten ohne jede Reaktion) und mit ebenso großem Abstand über plausiblen
+    /// Bearbeitungszeiten reiner Vermittlungsturns; sie ist über den Konstruktor injizierbar.</summary>
+    private static readonly TimeSpan DefaultTurnTimeout = TimeSpan.FromMinutes(10);
+
     private readonly Guid _projectId;
     private readonly IServiceScopeFactory _scopeFactory;
     private readonly IOrchestrationAgentBackendFactory _backendFactory;
@@ -51,6 +71,10 @@ public sealed class ProjectOrchestrationSessionHost : IAsyncDisposable
 
     private readonly TimeSpan _idleWaitInterval;
     private readonly TimeSpan _tokenRevocationTimeout;
+    private readonly TimeSpan _turnTimeout;
+    private readonly TimeSpan _minimumErrorBackoff;
+    private readonly Func<string, Task>? _cleanupFailureHook;
+    private long _turnStartedUtcTicks;
     private IOrchestrationAgentSession? _session;
     private string? _sessionKey;
     private int _consecutiveFailures;
@@ -99,7 +123,10 @@ public sealed class ProjectOrchestrationSessionHost : IAsyncDisposable
         ILogger logger,
         TimeSpan? idleWaitInterval = null,
         TimeSpan? sessionDisposeTimeout = null,
-        TimeSpan? tokenRevocationTimeout = null)
+        TimeSpan? tokenRevocationTimeout = null,
+        TimeSpan? turnTimeout = null,
+        Func<string, Task>? cleanupFailureHook = null,
+        TimeSpan? minimumErrorBackoff = null)
     {
         _projectId = projectId;
         _scopeFactory = scopeFactory;
@@ -110,6 +137,9 @@ public sealed class ProjectOrchestrationSessionHost : IAsyncDisposable
         _idleWaitInterval = idleWaitInterval ?? IdleWaitInterval;
         _sessionDisposeTimeout = sessionDisposeTimeout ?? SessionDisposeTimeout;
         _tokenRevocationTimeout = tokenRevocationTimeout ?? TokenRevocationTimeout;
+        _turnTimeout = turnTimeout ?? DefaultTurnTimeout;
+        _minimumErrorBackoff = minimumErrorBackoff ?? MinimumBackoff;
+        _cleanupFailureHook = cleanupFailureHook;
     }
 
     /// <summary>Die aktuelle ACP-SessionId des laufenden Agenten (diagnostisch).</summary>
@@ -120,6 +150,35 @@ public sealed class ProjectOrchestrationSessionHost : IAsyncDisposable
 
     /// <summary>Letzter nicht behandelter, weiterhin offener Dauerfehler des Hosts; <see langword="null"/> im fehlerfreien Lauf.</summary>
     public string? LastUnhandledError => _lastUnhandledError;
+
+    /// <summary>Die verbindliche Turn-Frist dieses Hosts (produktiv zehn Minuten; in Tests kürzer injizierbar).</summary>
+    public TimeSpan TurnTimeout => _turnTimeout;
+
+    /// <summary>Ob aktuell ein Agenten-Turn auf sein quittiertes Ende wartet (diagnostisch/watchdog-seitig).</summary>
+    public bool IsTurnInProgress => Interlocked.Read(ref _turnStartedUtcTicks) != 0;
+
+    /// <summary>Der Startzeitpunkt des aktuell laufenden Turns; <see langword="null"/>, wenn kein Turn läuft.
+    /// Grundlage des Watchdog-Backstopps gegen überzogene Turn-Blockaden.</summary>
+    public DateTimeOffset? CurrentTurnStartedUtc
+    {
+        get
+        {
+            var ticks = Interlocked.Read(ref _turnStartedUtcTicks);
+            return ticks == 0 ? null : new DateTimeOffset(ticks, TimeSpan.Zero);
+        }
+    }
+
+    /// <summary>Bricht die Zustellschleife dieses Hosts aus watchdog-seitigem Anlass ab, ohne
+    /// Pluginwechsel- oder kontrollierte-Abschluss-Semantik zu setzen. Der Abbruch ist die
+    /// defense-in-depth-Behandlung einer Turn-Blockade, die das schleifeninterne Turn-Timeout
+    /// nicht rechtzeitig beendet hat: Die Schleife endet kontrolliert, der durable Stand bleibt
+    /// unverändert vorgehalten und der periodische Rescan belebt den Host im Folgetakt neu.</summary>
+    public void RequestWatchdogAbort()
+    {
+        _currentActivity = "Watchdog-Abbruch nach überzogener Turn-Blockade";
+        try { _loopCancellation?.Cancel(); }
+        catch (ObjectDisposedException) { }
+    }
 
     /// <summary>Anzahl aufeinanderfolgender Session-/Zustellfehler des aktuellen Hosts.</summary>
     public int ConsecutiveFailureCount => _consecutiveFailures;
@@ -398,10 +457,17 @@ public sealed class ProjectOrchestrationSessionHost : IAsyncDisposable
                     _lastUnhandledError = redactedError;
                     _currentActivity = "Fehlerhaft — kontrollierter Neustart wird vorbereitet";
                     _logger.LogError("Orchestrierungs-Session für Projekt {ProjektId} fehlgeschlagen (Versuch {Versuch}); kontrollierter Neustart folgt. Fehler: {Fehler}", _projectId, _consecutiveFailures, DescribeExceptionSecretFree(ex));
-                    await TeardownSessionAsync().ConfigureAwait(false);
+
+                    // Der Cleanup-/Audit-Teil der Fehlerbehandlung ist selbst vollständig
+                    // abgesichert: Ein Fehler hier (z. B. ein lock-konkurrenzierter Datenbankzugriff
+                    // oder ein Teardown-Fehler) darf die Schleife niemals lautlos beenden — sonst
+                    // erfolgte der angekündigte kontrollierte Neustart nicht. Jeder Teilschritt
+                    // ist einzeln nicht-werfend gekapselt; Backoff und Fortsetzung werden in
+                    // jedem Fall erreicht. Zusatzfehler werden sichtbar eskaliert statt verschluckt.
+                    await RunErrorCleanupStepAsync("teardown-after-error", async () => await TeardownSessionAsync().ConfigureAwait(false)).ConfigureAwait(false);
                     await RecordLifecycleAuditAsync("session-error", ex.GetType().Name, null).ConfigureAwait(false);
-                    await RecordTranscriptAsync("error", $"Die Orchestrierungs-Session ist fehlgeschlagen und wird kontrolliert neu gestartet: {redactedError}", null, null).ConfigureAwait(false);
-                    var backoff = TimeSpan.FromTicks(Math.Min(MinimumBackoff.Ticks * (1L << Math.Min(_consecutiveFailures - 1, 6)), MaximumBackoff.Ticks));
+                    await RunErrorCleanupStepAsync("transcript-after-error", async () => await RecordTranscriptAsync("error", $"Die Orchestrierungs-Session ist fehlgeschlagen und wird kontrolliert neu gestartet: {redactedError}", null, null).ConfigureAwait(false)).ConfigureAwait(false);
+                    var backoff = TimeSpan.FromTicks(Math.Min(_minimumErrorBackoff.Ticks * (1L << Math.Min(_consecutiveFailures - 1, 6)), MaximumBackoff.Ticks));
                     try
                     {
                         await Task.Delay(backoff, ct).ConfigureAwait(false);
@@ -430,34 +496,90 @@ public sealed class ProjectOrchestrationSessionHost : IAsyncDisposable
                 }
             }
         }
+        catch (Exception ex)
+        {
+            // Äußerster Fang der Schleife (defense in depth): Nach den inneren Absicherungen
+            // sollte hier nichts mehr ankommen — doch selbst ein nicht enumerierbarer Fehler
+            // außerhalb der inneren Blöcke darf den Host niemals lautlos enden lassen. Der
+            // Endzustand wird sichtbar eskaliert (Aktivität, Dauerfehler, Protokoll); der
+            // periodische Watchdog belebt den Host über den durable Stand wieder.
+            var redactedFatal = OrchestrationSecretRedactor.Redact(ex.Message);
+            _lastUnhandledError = "Die Orchestrierungs-Schleife endete nach einem schwerwiegenden Fehler außerhalb der abgesicherten Pfade: " + redactedFatal;
+            _currentActivity = "Schwerwiegender Fehler — Wiederbelebung durch den Watchdog";
+            _logger.LogError("Die Orchestrierungs-Schleife für Projekt {ProjektId} endete durch einen Fehler außerhalb der abgesicherten Behandlungspfade; der Watchdog belebt den Host über den durable stand wieder. Fehler: {Fehler}", _projectId, DescribeExceptionSecretFree(ex));
+        }
         finally
         {
             try
             {
+                // Auch der Abschluss-/Cleanup-Pfad des Schleifenendes ist einzeln gekapselt:
+                // Ein Fehler in einem Teilschritt darf weder die übrigen Teilschritte noch den
+                // verbindlichen Schleifenabschluss (_loopEnded) gefährden — und er darf den
+                // ursprünglichen Endzustand niemals lautlos maskieren.
                 if (_pluginSwitchTerminationRequested)
                 {
                     // Variante B: kein Drain, keine Sessionroot-Löschung und keine Bindungslöschung —
                     // die durable Arbeit wird mit Unsicherheitsvermerk wieder vorgehalten; die
                     // Fortsetzung entscheidet sich erst bei der Wiederaufnahme unter der dann
                     // wirksamen Plugin-Auswahl.
-                    await PerformPluginSwitchTerminationResetAsync().ConfigureAwait(false);
+                    await RunErrorCleanupStepAsync("pluginswitch-reset-at-loopend", async () => await PerformPluginSwitchTerminationResetAsync().ConfigureAwait(false)).ConfigureAwait(false);
                 }
 
                 if (_controlledCompletionRequested)
                 {
-                    await TeardownSessionAsync().ConfigureAwait(false);
-                    var completionPersisted = await CompleteControlledCompletionAsync().ConfigureAwait(false);
-                    await RecordLifecycleAuditAsync("session-controlled-completion", null, null).ConfigureAwait(false);
+                    var teardownDone = await RunErrorCleanupStepAsync("teardown-at-controlled-completion", async () => await TeardownSessionAsync().ConfigureAwait(false)).ConfigureAwait(false);
+                    var completionPersisted = false;
+                    if (teardownDone)
+                    {
+                        completionPersisted = await CompleteControlledCompletionAsync().ConfigureAwait(false);
+                        await RecordLifecycleAuditAsync("session-controlled-completion", null, null).ConfigureAwait(false);
+                    }
+                    else
+                    {
+                        _logger.LogError("Der kontrollierte Orchestrierungsabschluss für Projekt {ProjektId} konnte den Session-Teardown nicht ausführen; der persistente Abschlusszustand bleibt offen und wird erneut behandelt.", _projectId);
+                    }
+
                     if (completionPersisted)
                     {
                         DeleteSessionRootAfterControlledCompletion();
                     }
                 }
             }
+            catch (Exception ex)
+            {
+                // Letzte Absicherung des Schleifenendes: Der Endzustand bleibt sichtbar
+                // eskaliert, statt einen etwaigen früheren Zustand lautlos zu maskieren.
+                _lastUnhandledError ??= "Der Abschluss der Orchestrierungs-Schleife ist fehlgeschlagen: " + OrchestrationSecretRedactor.Redact(ex.Message);
+                _logger.LogError("Der Abschluss der Orchestrierungs-Schleife für Projekt {ProjektId} ist fehlgeschlagen. Fehler: {Fehler}", _projectId, DescribeExceptionSecretFree(ex));
+            }
             finally
             {
                 _loopEnded.TrySetResult();
             }
+        }
+    }
+
+    /// <summary>Führt einen einzelnen Cleanup-Teilschritt des Fehlerbehandlungs-/Abschlusspfads
+    /// nicht-werfend aus: Ein Fehlschlag wird protokolliert und als eskalierter Dauerfehler
+    /// sichtbar, niemals jedoch an die Schleife weitergereicht — der angekündigte kontrollierte
+    /// Neustart bzw. Abschluss wird dadurch tatsächlich erreicht. Der testseitige
+    /// Fehler-Injektionshook (Produktivcode setzt ihn niemals) lässt den Teilschritt vor dem
+    /// eigentlichen Aufruf gezielt fehlschlagen.</summary>
+    /// <returns><see langword="true"/>, wenn der Teilschritt ohne Fehler ausgeführt wurde.</returns>
+    private async Task<bool> RunErrorCleanupStepAsync(string stepName, Func<Task> step)
+    {
+        try
+        {
+            if (_cleanupFailureHook is not null)
+                await _cleanupFailureHook(stepName).ConfigureAwait(false);
+            await step().ConfigureAwait(false);
+            return true;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError("Der Fehlerbehandlungs-Teilschritt '{Schritt}' für Projekt {ProjektId} ist fehlgeschlagen; die Schleife wird dennoch kontrolliert fortgesetzt. Fehler: {Fehler}", stepName, _projectId, DescribeExceptionSecretFree(ex));
+            _lastUnhandledError = "Fehler im Fehlerbehandlungspfad (" + stepName + "): " + OrchestrationSecretRedactor.Redact(ex.Message);
+            return false;
         }
     }
 
@@ -649,7 +771,7 @@ public sealed class ProjectOrchestrationSessionHost : IAsyncDisposable
                     sessionKey).ConfigureAwait(false);
             }
             await RecordTranscriptAsync("user", promptText, null, sessionKey).ConfigureAwait(false);
-            await session.SendPromptAndWaitTurnEndAsync(prompt, ct).ConfigureAwait(false);
+            await SendPromptWithTurnTimeoutAsync(session, prompt, ct).ConfigureAwait(false);
             await PersistAgentUpdatesAsync(session).ConfigureAwait(false);
 
             using var completionScope = _scopeFactory.CreateScope();
@@ -720,7 +842,7 @@ public sealed class ProjectOrchestrationSessionHost : IAsyncDisposable
                     sessionKey).ConfigureAwait(false);
             }
             await RecordTranscriptAsync("event-batch", prompt, batchId, sessionKey).ConfigureAwait(false);
-            await session.SendPromptAndWaitTurnEndAsync(prompt, ct).ConfigureAwait(false);
+            await SendPromptWithTurnTimeoutAsync(session, prompt, ct).ConfigureAwait(false);
             await PersistAgentUpdatesAsync(session).ConfigureAwait(false);
             using (var scope = _scopeFactory.CreateScope())
             {
@@ -754,6 +876,59 @@ public sealed class ProjectOrchestrationSessionHost : IAsyncDisposable
         {
             _mcpServer.CloseDeliveryBatch(sessionKey, batchId);
         }
+    }
+
+    /// <summary>Sendet einen Prompt und wartet höchstens die verbindliche Turn-Frist auf das
+    /// quittierte Turn-Ende. Die Frist hängt nicht an kooperativer Cancellation des Agenten:
+    /// Überschreitet der Turn die Frist, kehrt die Methode ohne seine Rückkehr mit einer
+    /// <see cref="OrchestrationTurnTimeoutException"/> — die Zustellung gilt als nicht quittiert,
+    /// die Session wird im Fehlerpfad entsorgt (das Prozessende beendet den hängenden Turn als
+    /// Nebeneffekt) und die Folgezustellungen bleiben niemals unbegrenzt blockiert. Die
+    /// verwaiste Turn-Task wird in jedem Verlassensweg zuverlässig fehlerbeobachtet (kein
+    /// unobserved exception); sie besitzt keinen eigenen Zugriff auf den durable Stand, weil
+    /// sämtliche Persistenz im Host-Flow nach dem erfolgreichen await liegt.</summary>
+    private async Task SendPromptWithTurnTimeoutAsync(IOrchestrationAgentSession session, string prompt, CancellationToken ct)
+    {
+        Interlocked.Exchange(ref _turnStartedUtcTicks, DateTimeOffset.UtcNow.Ticks);
+        try
+        {
+            using var turnCancellation = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            turnCancellation.CancelAfter(_turnTimeout);
+            var sendTask = session.SendPromptAndWaitTurnEndAsync(prompt, turnCancellation.Token);
+            try
+            {
+                await sendTask.WaitAsync(_turnTimeout, ct).ConfigureAwait(false);
+            }
+            catch (TimeoutException)
+            {
+                ObserveAbandonedTurnTask(sendTask);
+                throw new OrchestrationTurnTimeoutException(
+                    $"Der Agenten-Turn überschritt die verbindliche Frist von {_turnTimeout.TotalMinutes:0.##} Minuten ohne quittiertes Turn-Ende; die Zustellung gilt als nicht quittiert und die Session wird kontrolliert neu aufgebaut.");
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                if (!sendTask.IsCompleted)
+                    ObserveAbandonedTurnTask(sendTask);
+                throw;
+            }
+        }
+        finally
+        {
+            Interlocked.Exchange(ref _turnStartedUtcTicks, 0L);
+        }
+    }
+
+    /// <summary>Beobachtet eine nach Turn-Timeout oder Abbruch verwaiste Turn-Task zuverlässig,
+    /// damit ihr späteres Fehlschlagen (z. B. durch die Session-Entsorgung) niemals als
+    /// unobserved exception endet.</summary>
+    private void ObserveAbandonedTurnTask(Task sendTask)
+    {
+        _ = sendTask.ContinueWith(
+            static (faulted, _) => { _ = faulted.Exception; },
+            null,
+            CancellationToken.None,
+            TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
+            TaskScheduler.Default);
     }
 
     /// <summary>Persistiert die seit dem letzten Turn eingetroffenen ACP-Updates durable in
@@ -985,7 +1160,7 @@ public sealed class ProjectOrchestrationSessionHost : IAsyncDisposable
                 projectPrompt,
                 userPromptOnly: !smartOrchestrationEnabled);
             await RecordTranscriptAsync("system", initialPrompt, null, sessionKey).ConfigureAwait(false);
-            await session.SendPromptAndWaitTurnEndAsync(initialPrompt, ct).ConfigureAwait(false);
+            await SendPromptWithTurnTimeoutAsync(session, initialPrompt, ct).ConfigureAwait(false);
             await PersistAgentUpdatesAsync(session).ConfigureAwait(false);
         }
         catch
