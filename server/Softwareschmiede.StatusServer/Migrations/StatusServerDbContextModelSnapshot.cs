@@ -15,12 +15,12 @@ partial class StatusServerDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261213031955_ScmConsumerSequences";
+    public override string LastMigrationId => "20261221065402_ScmBackfillWatermarksAndWebhookRejections";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
 #pragma warning disable 612, 618
-        modelBuilder.HasAnnotation("ProductVersion", "11.0.0");
+        modelBuilder.HasAnnotation("ProductVersion", "11.0.1");
 
         modelBuilder.Entity("Microsoft.AspNetCore.Identity.IdentityRole", b =>
             {
@@ -232,10 +232,16 @@ partial class StatusServerDbContextModelSnapshot : ModelSnapshot
                 b.Property<long>("CreatedUtc")
                     .HasColumnType("INTEGER");
 
+                b.Property<long?>("LastRejectedWebhookUtc")
+                    .HasColumnType("INTEGER");
+
                 b.Property<string>("Name")
                     .IsRequired()
                     .HasMaxLength(200)
                     .HasColumnType("TEXT");
+
+                b.Property<long>("RejectedWebhookDeliveryCount")
+                    .HasColumnType("INTEGER");
 
                 b.Property<long>("UpdatedUtc")
                     .HasColumnType("INTEGER");
@@ -770,6 +776,23 @@ partial class StatusServerDbContextModelSnapshot : ModelSnapshot
                     .IsUnique();
 
                 b.ToTable("RelayTokens");
+            });
+
+        modelBuilder.Entity("Softwareschmiede.StatusServer.Data.ScmConsumerKindWatermark", b =>
+            {
+                b.Property<string>("ConsumerKind")
+                    .HasMaxLength(40)
+                    .HasColumnType("TEXT");
+
+                b.Property<long>("FirstRegisteredUtc")
+                    .HasColumnType("INTEGER");
+
+                b.Property<long>("UpdatedUtc")
+                    .HasColumnType("INTEGER");
+
+                b.HasKey("ConsumerKind");
+
+                b.ToTable("ScmConsumerKindWatermarks");
             });
 
         modelBuilder.Entity("Softwareschmiede.StatusServer.Data.ServerSetting", b =>

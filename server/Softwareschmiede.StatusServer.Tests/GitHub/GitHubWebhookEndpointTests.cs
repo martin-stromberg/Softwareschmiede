@@ -111,6 +111,68 @@ public sealed class GitHubWebhookEndpointTests
         unknownConnectionResponse.StatusCode.Should().Be(HttpStatusCode.NotFound);
 
         (await ReadDeliveriesAsync(factory, ct)).Should().BeEmpty();
+
+        // T7 (AK5): Die drei 401-Ablehnungen dieser Anbindung werden persistent gezählt
+        // (GitHub wiederholt abgelehnte Zustellungen nicht — der Zähler macht den
+        // endgültigen Verlust ohne Log-Lektüre sichtbar); die 404 der unbekannten
+        // Anbindung zählt nicht mit.
+        await using var scope = factory.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<StatusServerDbContext>();
+        var persisted = await db.GitHubAppConnections.SingleAsync(c => c.Id == connection.Id, ct);
+        persisted.RejectedWebhookDeliveryCount.Should().Be(3);
+        persisted.LastRejectedWebhookUtc.Should().NotBeNull();
+    }
+
+    /// <summary>T7 (AK5): Die Fehlersicht <c>/admin/events/errors</c> zeigt die gezählten
+    /// Webhook-Ablehnungen der Anbindung und endgültig fehlgeschlagene Aufträge —
+    /// dauerhafte Fehlerzustände sind ohne Log-Lektüre auffindbar.</summary>
+    [Fact]
+    public async Task EventErrorStatesPageSurfacesRejectionsAndFailedOrders()
+    {
+        await using var factory = new StatusWebApplicationFactory();
+        var ct = TestContext.Current.CancellationToken;
+        const string secret = "webhook-secret-errors";
+        var connection = await CreateConnectionAsync(factory, 1003, secret, ct);
+
+        // Eine abgelehnte Zustellung erzeugen.
+        using var client = factory.CreateClient();
+        using var rejected = await client.SendAsync(
+            CreateRequest(connection.Id, Payload, "falsches-secret", Guid.NewGuid().ToString("D")), ct);
+        rejected.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+
+        // Einen endgültig fehlgeschlagenen Auftrag seeden.
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<StatusServerDbContext>();
+            var timeProvider = scope.ServiceProvider.GetRequiredService<TimeProvider>();
+            var store = new ScmWorkOrderStore(db, timeProvider);
+            var input = ScmWorkOrderTestData.CreateInput("fehlschlagender Auftrag", identitySeed: "errors-page");
+            (await store.TryAddPendingIfAbsentAsync(input, ct)).Should().BeTrue();
+            var order = await db.ScmWorkOrders.SingleAsync(o => o.ReferenceNumber == 7, ct);
+            order.Status = ScmWorkOrderStatus.Failed;
+            order.FailedUtc = timeProvider.GetUtcNow();
+            order.AttemptCount = ScmWorkOrderStore.MaxAttempts;
+            order.LastError = "dauerhafter Konflikt bei der Verarbeitung";
+            await db.SaveChangesAsync(ct);
+        }
+
+        // Die Seite ist admin-geschützt: ohne Anmeldung Redirect auf den Login.
+        using var anonymous = factory.CreateClient(new Microsoft.AspNetCore.Mvc.Testing.WebApplicationFactoryClientOptions
+        {
+            AllowAutoRedirect = false,
+        });
+        using var anonymousResponse = await anonymous.GetAsync("/admin/events/errors", ct);
+        anonymousResponse.StatusCode.Should().Be(HttpStatusCode.Redirect);
+
+        // Als Admin: Zähler der Anbindung und der fehlgeschlagene Auftrag sind sichtbar.
+        using var admin = AuthTestClient.Create(factory);
+        (await admin.RegisterFirstUserAsync("admin", "Geheim-123", ct)).StatusCode.Should().Be(HttpStatusCode.Redirect);
+        var html = await admin.Http.GetStringAsync("/admin/events/errors", ct);
+        html.Should().Contain("Ereignis-Fehlerzust");
+        html.Should().Contain("Webhook-Zustellungen");
+        html.Should().Contain("Test-App 1003");
+        html.Should().Contain("fehlgeschlagene");
+        (html.Contains("owner/repo") || html.Contains("dauerhafter Konflikt")).Should().BeTrue("der fehlgeschlagene Auftrag muss in der Fehlersicht auftauchen");
     }
 
     /// <summary>Bei zwei Anbindungen mit unterschiedlichen Secrets wird an jedem Endpunkt

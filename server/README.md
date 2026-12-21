@@ -20,6 +20,8 @@ Identity + SQLite).
 | `GET /profile`, `POST /profile/password`, `POST /profile/theme` | Eigenes Profil / Passwort ändern / Anzeige-Theme wählen | angemeldet |
 | `GET /access-denied` | Hinweisseite bei fehlender Berechtigung (z. B. `Ueberwacher` auf Admin-URLs) | anonym |
 | `/admin/users`, `/admin/tokens`, `/admin/settings` | Verwaltungs-UI (Benutzer, Relay-Tokens, Sitzungsdauer, Updates) | Stufe `Administration` |
+| `GET /admin/events/errors` | Fehlersicht der Ereignisverarbeitung: endgültig fehlgeschlagene Arbeitsaufträge (werden niemals automatisch gelöscht) und je Anbindung gezählte Webhook-Ablehnungen (HTTP 401 am Eingang — GitHub wiederholt solche Zustellungen nicht) | Stufe `Administration` |
+| `/mcp` | MCP-Endpunkt (Streamable HTTP, stateless) mit dem Tool `trigger_update` für die bedarfsausgelöste Update-Prüfung/-Installation durch Orchestrierungs-Systeme; die Installation erfordert `confirmDowntime=true`, weil sie den Server neu startet | ausschließlich Relay-Token (`Authorization: Bearer …`; kein Query-Token, keine Cookie-Session) |
 | `/api/admin/github-apps` | Maschinelle Verwaltung der GitHub-App-Anbindungen (CRUD + Status, JSON; keine Server-UI) | Relay-Token (`Authorization: Bearer …`) |
 | `POST /api/github-apps/{id}/webhook` | Öffentlicher Empfang von GitHub-Webhooks einer konkreten Anbindung | anonym, ausschließlich HMAC-Signatur `X-Hub-Signature-256` |
 | `/api/scm/work-orders/v1` | Versionierte HTTP-Pull-Abholung und Statusrückmeldung von SCM-Arbeitsaufträgen | Relay-Token (`Authorization: Bearer …` oder `access_token`-Query) |
@@ -47,7 +49,13 @@ geschlossen und weitere Benutzer legt ausschließlich die Administration über
   **Klartext wird genau einmal** angezeigt und gehört in die App-Einstellungen
   (Remote-Übersicht); gespeichert wird nur der SHA-256-Hash. Die Consumer-Art
   trennt spätere klassische und smarte SCM-Transportströme serverseitig; für die
-  bestehende App ist `Klassische Überwachung` die richtige Wahl. Der Widerruf läuft über eine eigene
+  bestehende App ist `Klassische Überwachung` die richtige Wahl. Die Art muss bei der
+  Anlage **ausdrücklich gewählt** werden — es gibt keinen stillen Standard; fehlende oder
+  ungültige Angaben sind ein Validierungsfehler. Sie ist nachträglich über eine eigene
+  Bestätigungsseite änderbar (mit Warnung und Pflichtbestätigung): Die Umhängung gilt
+  sofort, Abrufe mit der bisherigen Art werden danach fail-closed abgelehnt, und die
+  Nachrüstung verpasster Ereignisse der neuen Art beginnt frühestens am Umhängezeitpunkt —
+  niemals historisch. Der Widerruf läuft über eine eigene
   Bestätigungsseite mit Pflicht-Bestätigung (Checkbox) — ohne Markierung wird
   nichts widerrufen. Widerrufene Tokens bleiben zur
   Nachvollziehbarkeit in der Liste, berechtigen aber nicht mehr zum `/relay`-Connect.
@@ -381,9 +389,12 @@ eigene Lease wieder frei. `MarkCompletedAsync` und `RecordFailureAsync` schalten
 die Endmeldung ebenfalls in einzelnen atomaren owner-gebundenen Updates um.
 Fehler werden mit 30 s/2 min/10 min/30 min plus 0–3 s Jitter erneut fällig; nach
 acht Fehlversuchen ist der Auftrag dauerhaft `Failed` samt gekürzter Diagnose.
-Ein Hintergrunddienst entfernt Aufträge in einem Endstatus 30 Tage nach dem
-Endzeitpunkt. Der Puffer benötigt zu keinem Zeitpunkt eine verbundene
-Softwareschmiede-Instanz.
+Ein Hintergrunddienst entfernt **abgeschlossene** Aufträge (`Completed`) 30 Tage
+nach dem Endzeitpunkt. Endgültig fehlgeschlagene Aufträge werden dagegen **niemals
+automatisch gelöscht**: Sie sind ein dauerhafter Fehlerzustand, der in der
+Fehlersicht `/admin/events/errors` sichtbar bleibt, bis die Ursache fachlich
+geklärt ist (Projektregel „kein lautloser Verlust"). Der Puffer benötigt zu
+keinem Zeitpunkt eine verbundene Softwareschmiede-Instanz.
 
 ### HTTP-Pull-Abholung der SCM-Arbeitsaufträge
 
@@ -424,6 +435,41 @@ Unbekannte oder nicht zum Token passende Deklarationen werden ebenfalls mit HTTP
 noch claim-/release-/completion-bar; sie erscheinen wie nicht vorhanden. Die
 aktuelle klassische Softwareschmiede deklariert `Classic` ausdrücklich, ältere
 Apps ohne Deklaration erhalten unverändert denselben klassischen Strom.
+
+### Fanout-Nachrüstung und Backfill-Horizont (kein lautloser Verlust)
+
+Eingehende Webhook-Zustellungen werden durable als Rohbeleg (`GitHubWebhookDeliveries`
+mit Rohpayload, gekappt auf 256 KiB) gespeichert, bevor sie verarbeitet werden. Der
+`GitHubWebhookBackfillService` rüstet daraus verpasste Fanout-Aufträge je Consumer-Art
+nach — etwa wenn Ereignisse eingingen, bevor oder während kein Token dieser Art aktiv
+war, oder wenn eine Verarbeitung verloren ging. Ein Hintergrunddienst läuft kurz nach
+dem Serverstart, danach alle 15 Minuten sowie sofort nach Token-Anlage oder
+Consumer-Art-Umhängung; die Nachrüstung ist durch die consumer-spezifische
+Deduplizierung vollständig idempotent.
+
+Der Horizont ist verbindlich nach unten begrenzt — es wird **niemals** historisch
+nachgerüstet:
+
+- **Bereitstellungs-Watermark:** Der erste Start des nachrüstungsfähigen Serverstands
+  setzt den Zeitpunkt einmalig und unveränderlich (`ServerSettings`-Schlüssel
+  `ScmBackfillCapableSinceUtc`).
+- **Erstregistrierungs-Watermark je Consumer-Art:** Beginnt mit einer Token-Anlage
+  oder -Umhängung die erste aktive Generation einer Art, wird deren Watermark auf
+  diesen Zeitpunkt gesetzt; solange aktive Tokens der Art bestehen, bleibt sie stabil.
+  Nach vollständigem Widerruf aller Tokens beginnt eine spätere Neuanlage eine neue
+  Generation mit neuer Watermark — Ereignisse der tokenlosen Zwischenzeit sind nicht
+  nachrüstungswürdig.
+- **Effektiver Horizont** ist das spätere der beiden Zeitpunkte. Der Filter gilt in
+  der Datenbankabfrage und zusätzlich im Verarbeitungscode (Defense-in-Depth);
+  insbesondere wird niemals bei `RepositoryLinkedUtc` begonnen. Payload-geleerte
+  Belege im Horizont (Retention) und nicht rekonstruierbare Belege werden gezählt
+  und geloggt statt lautlos übergangen.
+
+Die periodische Reconciliation (`GitHubWorkOrderReconciliationService`) ist ebenfalls
+horizontgebunden: Der Erstscan einer Anbindung beginnt frühestens am
+Bereitstellungs-Watermark (nicht bei `RepositoryLinkedUtc`), und beim Fanout eines
+Kandidaten gilt zusätzlich der Art-Horizont. Fortschreitende Checkpoints
+(`LastScanUtc`) laufen unverändert weiter.
 
 ### Installationserkennung und Repository-Zuordnung
 

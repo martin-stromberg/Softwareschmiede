@@ -1,0 +1,155 @@
+using System.Net;
+using System.Net.Http.Headers;
+using System.Text;
+using System.Text.Json;
+using FluentAssertions;
+using Microsoft.Extensions.DependencyInjection;
+using Softwareschmiede.StatusContracts;
+using Softwareschmiede.StatusServer.Scm;
+using Softwareschmiede.StatusServer.Security;
+using Softwareschmiede.StatusServer.Tests.TestSupport;
+
+namespace Softwareschmiede.StatusServer.Tests.Update;
+
+/// <summary>T8 (AK6/AK7): HTTP-Protokolltests des MCP-Endpunkts <c>/mcp</c> — Bearer-Absicherung
+/// über das Relay-Token-Verfahren und echte JSON-RPC-Aufrufe (Streamable HTTP) bis zum
+/// <c>trigger_update</c>-Tool mit hermetischem Update-Subsystem.</summary>
+public sealed class McpEndpointTests
+{
+    /// <summary>Ohne Token und mit ungültigem Token wird <c>/mcp</c> mit 401 und
+    /// <c>WWW-Authenticate: Bearer</c> abgelehnt, bevor irgendein MCP-Handling greift;
+    /// Query-Tokens werden nicht akzeptiert.</summary>
+    [Fact]
+    public async Task McpEndpointRequiresBearerRelayToken()
+    {
+        await using var factory = new StatusWebApplicationFactory();
+        using var client = factory.CreateClient();
+        var ct = TestContext.Current.CancellationToken;
+        client.DefaultRequestHeaders.Accept.ParseAdd("application/json");
+        client.DefaultRequestHeaders.Accept.ParseAdd("text/event-stream");
+
+        using var withoutToken = await client.PostAsync("/mcp", JsonRpcContent("""{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"test","version":"1.0"}}}"""), ct);
+        withoutToken.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+        withoutToken.Headers.WwwAuthenticate.ToString().Should().Contain("Bearer");
+
+        using var withGarbage = new HttpRequestMessage(HttpMethod.Post, "/mcp")
+        {
+            Content = JsonRpcContent("""{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"test","version":"1.0"}}}"""),
+        };
+        withGarbage.Headers.Authorization = new AuthenticationHeaderValue("Bearer", "kein-gueltiges-token");
+        using var garbageResponse = await client.SendAsync(withGarbage, ct);
+        garbageResponse.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+
+        // Query-Token werden bewusst nicht akzeptiert (kein Token in URLs/Proxy-Logs).
+        var plaintext = await CreateRelayTokenAsync(factory, ct);
+        using var queryToken = await client.PostAsync(
+            $"/mcp?access_token={plaintext}",
+            JsonRpcContent("""{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"test","version":"1.0"}}}"""), ct);
+        queryToken.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+    }
+
+    /// <summary>Mit gültigem Relay-Token laufen echte MCP-Protokollaufrufe:
+    /// <c>initialize</c> wird beantwortet, <c>tools/list</c> führt <c>trigger_update</c>,
+    /// und <c>tools/call</c> liefert ein strukturiertes Ergebnis ohne Exception —
+    /// bei fehlender Downtime-Bestätigung wird die Installation ausdrücklich abgelehnt.</summary>
+    [Fact]
+    public async Task McpEndpointServesTriggerUpdateToolOverRealProtocol()
+    {
+        await using var factory = new StatusWebApplicationFactory();
+        using var client = factory.CreateClient();
+        var ct = TestContext.Current.CancellationToken;
+        var plaintext = await CreateRelayTokenAsync(factory, ct);
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", plaintext);
+        client.DefaultRequestHeaders.Accept.ParseAdd("application/json");
+        client.DefaultRequestHeaders.Accept.ParseAdd("text/event-stream");
+
+        // initialize
+        using var initializeResponse = await client.PostAsync("/mcp", JsonRpcContent(
+            """{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"test-client","version":"1.0"}}}"""), ct);
+        initializeResponse.StatusCode.Should().Be(HttpStatusCode.OK);
+        var initializeJson = await ReadJsonRpcAsync(initializeResponse, ct);
+        initializeJson.GetProperty("result").GetProperty("serverInfo").GetProperty("name").GetString()
+            .Should().NotBeNullOrEmpty();
+
+        // Session-Header der Streamable-HTTP-Implementierung für Folgeaufrufe übernehmen.
+        if (initializeResponse.Headers.TryGetValues("Mcp-Session-Id", out var sessionIds))
+            client.DefaultRequestHeaders.Add("Mcp-Session-Id", sessionIds.First());
+
+        // notifications/initialized
+        using var initializedResponse = await client.PostAsync("/mcp", JsonRpcContent(
+            """{"jsonrpc":"2.0","method":"notifications/initialized"}"""), ct);
+        initializedResponse.StatusCode.Should().BeOneOf(HttpStatusCode.OK, HttpStatusCode.Accepted);
+
+        // tools/list
+        using var toolsResponse = await client.PostAsync("/mcp", JsonRpcContent(
+            """{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}"""), ct);
+        toolsResponse.StatusCode.Should().Be(HttpStatusCode.OK);
+        var toolsJson = await ReadJsonRpcAsync(toolsResponse, ct);
+        var toolNames = toolsJson.GetProperty("result").GetProperty("tools")
+            .EnumerateArray()
+            .Select(t => t.GetProperty("name").GetString())
+            .ToList();
+        toolNames.Should().Contain("trigger_update");
+
+        // tools/call ohne Installation: Ergebnis ohne Exception (hermetisches Update-Subsystem).
+        using var callResponse = await client.PostAsync("/mcp", JsonRpcContent(
+            """{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"trigger_update","arguments":{"install":false}}}"""), ct);
+        callResponse.StatusCode.Should().Be(HttpStatusCode.OK);
+        var callJson = await ReadJsonRpcAsync(callResponse, ct);
+        var result = callJson.GetProperty("result");
+        if (result.TryGetProperty("isError", out var isError))
+            isError.GetBoolean().Should().BeFalse();
+        var text = result.GetProperty("content")[0].GetProperty("text").GetString();
+        text.Should().Contain("check_outcome=");
+        text.Should().Contain("install=not-requested");
+
+        // tools/call mit install=true ohne Downtime-Bestätigung: ausdrückliche Ablehnung.
+        using var installResponse = await client.PostAsync("/mcp", JsonRpcContent(
+            """{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"trigger_update","arguments":{"install":true,"confirmDowntime":false}}}"""), ct);
+        installResponse.StatusCode.Should().Be(HttpStatusCode.OK);
+        var installJson = await ReadJsonRpcAsync(installResponse, ct);
+        var installText = installJson.GetProperty("result").GetProperty("content")[0].GetProperty("text").GetString();
+        installText.Should().Contain("install=rejected");
+    }
+
+    private static async Task<string> CreateRelayTokenAsync(
+        StatusWebApplicationFactory factory,
+        CancellationToken cancellationToken)
+    {
+        await using var scope = factory.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<Softwareschmiede.StatusServer.Data.StatusServerDbContext>();
+        var timeProvider = scope.ServiceProvider.GetRequiredService<TimeProvider>();
+        var tokens = new RelayTokenService(
+            db,
+            timeProvider,
+            new ScmConsumerKindWatermarkService(db, timeProvider));
+        var created = await tokens.CreateAsync("mcp-client", ScmWorkOrderConsumerKind.Classic, cancellationToken);
+        return created.Plaintext;
+    }
+
+    private static StringContent JsonRpcContent(string json)
+    {
+        var content = new StringContent(json, Encoding.UTF8, "application/json");
+        content.Headers.ContentType = new MediaTypeHeaderValue("application/json");
+        return content;
+    }
+
+    /// <summary>Liest die JSON-RPC-Antwort — je nach Streamable-HTTP-Aushandlung als
+    /// reines JSON oder als SSE-Frame (<c>data: …</c>-Zeile). Die Accept-Header werden
+    /// bereits im Request gesetzt; beide Formen werden hier robust ausgewertet.</summary>
+    private static async Task<JsonElement> ReadJsonRpcAsync(HttpResponseMessage response, CancellationToken cancellationToken)
+    {
+        var raw = await response.Content.ReadAsStringAsync(cancellationToken);
+        var payload = raw;
+        if (raw.StartsWith("event:", StringComparison.Ordinal) || raw.Contains("\ndata:", StringComparison.Ordinal))
+        {
+            var dataLine = raw.Split('\n')
+                .Select(l => l.TrimEnd('\r'))
+                .FirstOrDefault(l => l.StartsWith("data:", StringComparison.Ordinal));
+            dataLine.Should().NotBeNull($"die SSE-Antwort muss einen data-Frame enthalten: {raw}");
+            payload = dataLine!["data:".Length..].Trim();
+        }
+
+        return JsonDocument.Parse(payload).RootElement.Clone();
+    }
+}

@@ -189,7 +189,7 @@ public sealed class GitHubWorkOrderReconciliationServiceTests
         var ct = TestContext.Current.CancellationToken;
         using var secretsDirectory = new TempDirectory();
         var harness = await ReconciliationHarness.CreateAsync(testDb, secretsDirectory.Path, ct);
-        var tokens = new RelayTokenService(testDb.Context, TimeProvider.System);
+        var tokens = new RelayTokenService(testDb.Context, TimeProvider.System, new ScmConsumerKindWatermarkService(testDb.Context, TimeProvider.System));
         await tokens.CreateAsync("classic", ScmWorkOrderConsumerKind.Classic, ct);
         await tokens.CreateAsync("smart", ScmWorkOrderConsumerKind.SmartOrchestration, ct);
 
@@ -703,6 +703,7 @@ public sealed class GitHubWorkOrderReconciliationServiceTests
                 reconciliationApi,
                 transformer,
                 workOrders,
+                new ScmConsumerKindWatermarkService(testDb.Context, time),
                 time,
                 NullLogger<GitHubWorkOrderReconciliationService>.Instance);
             return new ReconciliationHarness(connection.Id, service, transformer, workOrders, api);

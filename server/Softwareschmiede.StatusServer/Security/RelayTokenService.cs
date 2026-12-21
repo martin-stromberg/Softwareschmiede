@@ -3,6 +3,7 @@ using System.Text;
 using Microsoft.EntityFrameworkCore;
 using Softwareschmiede.StatusContracts;
 using Softwareschmiede.StatusServer.Data;
+using Softwareschmiede.StatusServer.Scm;
 
 namespace Softwareschmiede.StatusServer.Security;
 
@@ -15,16 +16,20 @@ public sealed class RelayTokenService
 
     private readonly StatusServerDbContext _db;
     private readonly TimeProvider _timeProvider;
+    private readonly ScmConsumerKindWatermarkService _watermarks;
 
     /// <summary>Erstellt den Service.</summary>
     /// <param name="db">Der Datenbankkontext.</param>
     /// <param name="timeProvider">Die Zeitquelle.</param>
-    public RelayTokenService(StatusServerDbContext db, TimeProvider timeProvider)
+    /// <param name="watermarks">Der Watermark-Dienst des Backfill-Horizonts.</param>
+    public RelayTokenService(StatusServerDbContext db, TimeProvider timeProvider, ScmConsumerKindWatermarkService watermarks)
     {
         ArgumentNullException.ThrowIfNull(db);
         ArgumentNullException.ThrowIfNull(timeProvider);
+        ArgumentNullException.ThrowIfNull(watermarks);
         _db = db;
         _timeProvider = timeProvider;
+        _watermarks = watermarks;
     }
 
     /// <summary>Erzeugt ein neues Relay-Token. Der Klartext wird ausschließlich
@@ -64,6 +69,10 @@ public sealed class RelayTokenService
             CreatedUtc = _timeProvider.GetUtcNow(),
         };
         _db.RelayTokens.Add(entity);
+        // Generationslogik des Backfill-Horizonts vor dem Speichern: Die Zählung
+        // aktiver Tokens der Art darf das neue Token nicht einschließen. Watermark
+        // und Token werden in demselben SaveChanges (eine Transaktion) persistiert.
+        await _watermarks.EnsureGenerationAsync(consumerKind, cancellationToken).ConfigureAwait(false);
         await _db.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
         return new CreatedRelayToken(entity, plaintext);
     }
@@ -94,6 +103,41 @@ public sealed class RelayTokenService
             await _db.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
         }
 
+        return true;
+    }
+
+    /// <summary>Ändert die Consumer-Art eines nicht widerrufenen Tokens. Die Änderung
+    /// hängt die Stream-Zuordnung des Tokens sofort um: Der Server ordnet den Token
+    /// ab sofort der neuen Art zu, Abrufe mit der bisherigen Art werden fail-closed
+    /// abgelehnt. Beginnt mit der Umhängung die erste aktive Generation der Zielart,
+    /// wird deren Backfill-Watermark auf jetzt gesetzt.</summary>
+    /// <param name="id">Die Id des Tokens.</param>
+    /// <param name="consumerKind">Die neue Consumer-Art.</param>
+    /// <param name="cancellationToken">Abbruchtoken.</param>
+    /// <returns><see langword="true"/>, wenn das Token gefunden und geändert wurde;
+    /// <see langword="false"/> für unbekannte oder widerrufene Tokens.</returns>
+    public async Task<bool> ChangeConsumerKindAsync(
+        long id,
+        ScmWorkOrderConsumerKind consumerKind,
+        CancellationToken cancellationToken = default)
+    {
+        if (!Enum.IsDefined(consumerKind))
+            throw new ArgumentOutOfRangeException(nameof(consumerKind), "Die Consumer-Art ist unbekannt.");
+
+        var token = await _db.RelayTokens
+            .FirstOrDefaultAsync(t => t.Id == id, cancellationToken)
+            .ConfigureAwait(false);
+        if (token is null || token.RevokedUtc is not null)
+            return false;
+        if (token.ConsumerKind == consumerKind)
+            return true;
+
+        token.ConsumerKind = consumerKind;
+        // Wie bei der Neuanlage: Die Zählung aktiver Tokens der Zielart in der
+        // Datenbank schließt das umgehängte Token nicht ein (dort trägt es noch
+        // die bisherige Art) — die Generationsentscheidung ist daher korrekt.
+        await _watermarks.EnsureGenerationAsync(consumerKind, cancellationToken).ConfigureAwait(false);
+        await _db.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
         return true;
     }
 

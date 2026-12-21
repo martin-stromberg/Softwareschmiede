@@ -180,6 +180,40 @@ public sealed class ScmWorkOrderStoreTests
         time.Advance(TimeSpan.FromDays(100));
         (await store.CleanupRetainedAsync(ct)).Should().Be(0);
         (await testDb.Context.ScmWorkOrders.CountAsync(ct)).Should().Be(1);
+
+        // T6 (AK5): Endgültig fehlgeschlagene Aufträge werden niemals automatisch
+        // gelöscht — sie sind ein dauerhafter, in der Administration sichtbarer
+        // Fehlerzustand (kein lautloses Verschwinden nach 30 Tagen).
+        // Eigener Installations-Strom, damit die ServerSequence-Zuordnung des Hauptstroms unberührt bleibt.
+        var failedInput = CreateInput("retention-failed") with { ProviderInstallationKey = "installation-retention-failed" };
+        var failedOrder = store.CreatePendingEntity(failedInput);
+        testDb.Context.ScmWorkOrders.Add(failedOrder);
+        await testDb.Context.SaveChangesAsync(ct);
+        testDb.Context.ChangeTracker.Clear();
+        testDb.Context.ChangeTracker.Clear();
+        (await store.TryReserveAsync(failedOrder.Id, "app", TimeSpan.FromMinutes(1), ct)).Should().BeTrue();
+        testDb.Context.ChangeTracker.Clear();
+        (await store.RecordFailureAsync(failedOrder.Id, "app", "dauerhafter Konflikt", ct)).Should().BeTrue();
+        var failedEntity = await testDb.Context.ScmWorkOrders
+            .SingleAsync(o => o.Id == failedOrder.Id, ct);
+        failedEntity.Status = ScmWorkOrderStatus.Failed;
+        failedEntity.FailedUtc = time.GetUtcNow();
+        failedEntity.AttemptCount = ScmWorkOrderStore.MaxAttempts;
+        failedEntity.NextAttemptUtc = null;
+        await testDb.Context.SaveChangesAsync(ct);
+        testDb.Context.ChangeTracker.Clear();
+
+        time.Advance(TimeSpan.FromDays(100));
+        (await store.CleanupRetainedAsync(ct)).Should().Be(0);
+        var remaining = await testDb.Context.ScmWorkOrders.AsNoTracking().ToListAsync(ct);
+        remaining.Should().HaveCount(2);
+        remaining.Should().Contain(o => o.Id == failedOrder.Id && o.Status == ScmWorkOrderStatus.Failed);
+
+        // Die Fehlersicht-Zählungen liefern den dauerhaften Fehlerzustand.
+        (await store.CountTerminalFailedAsync(ct)).Should().Be(1);
+        var failedList = await store.ListTerminalFailedAsync(200, ct);
+        failedList.Should().ContainSingle();
+        failedList[0].Id.Should().Be(failedOrder.Id);
     }
 
     /// <summary>Konkurrierende Endmeldungen desselben Lease-Besitzers werden durch die
@@ -274,17 +308,19 @@ public sealed class ScmWorkOrderStoreTests
     private static async Task<ScmWorkOrder> SeedOrderAsync(
         StatusServerTestDb testDb,
         ScmWorkOrderStore store,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        string? identitySeed = null)
     {
-        var order = store.CreatePendingEntity(CreateInput());
+        var order = store.CreatePendingEntity(CreateInput(identitySeed));
         testDb.Context.ScmWorkOrders.Add(order);
         await testDb.Context.SaveChangesAsync(cancellationToken);
         testDb.Context.ChangeTracker.Clear();
         return order;
     }
 
-    private static ScmWorkOrderInput CreateInput()
+    private static ScmWorkOrderInput CreateInput(string? identitySeed = null)
     {
+        var suffix = identitySeed is null ? string.Empty : "-" + identitySeed;
         var repository = new ScmEventRepository(
             "neutralscm",
             "scm.example",
@@ -301,7 +337,7 @@ public sealed class ScmWorkOrderStoreTests
         var observation = new ScmEventObservation(
             reference,
             ScmContentKind.Description,
-            "content-node",
+            "content-node" + suffix,
             null,
             created,
             created,
@@ -313,7 +349,7 @@ public sealed class ScmWorkOrderStoreTests
             "exakter Text",
             "https://scm.example/owner/repo/issues/7",
             created.AddMinutes(1));
-        return new ScmWorkOrderInput("installation-1", "issue.opened", "content-node", observation, "delivery-1");
+        return new ScmWorkOrderInput("installation-1", "issue.opened", "content-node" + suffix, observation, "delivery-1" + suffix);
     }
 
     private static StatusServerDbContext CreateFileContext(string path)

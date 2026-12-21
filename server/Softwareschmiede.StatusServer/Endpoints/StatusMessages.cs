@@ -45,6 +45,9 @@ internal static class StatusMessages
     /// <summary>„Das Token wurde nicht gefunden." (Fehlerschlüssel)</summary>
     public const string TokenNotFound = "token-not-found";
 
+    /// <summary>Die Consumer-Art eines Tokens wurde geändert.</summary>
+    public const string TokenConsumerKindChanged = "token-consumer-kind-changed";
+
     /// <summary>„Die Update-Einstellungen wurden gespeichert."</summary>
     public const string UpdateSettingsSaved = "update-settings-saved";
 
@@ -91,6 +94,7 @@ internal static class StatusMessages
             [ThemeSaved] = "Die Anzeigeeinstellung wurde gespeichert.",
             [UserNotFound] = "Der Benutzer wurde nicht gefunden.",
             [TokenNotFound] = "Das Token wurde nicht gefunden.",
+            [TokenConsumerKindChanged] = "Die Consumer-Art des Tokens wurde geändert — die Stream-Zuordnung gilt sofort.",
             [UpdateSettingsSaved] = "Die Update-Einstellungen wurden gespeichert.",
             [UpdateCheckDone] = "Die Update-Prüfung wurde abgeschlossen — den aktuellen Status zeigt die Sektion „Updates“.",
             [UpdateLockReset] = "Die Update-Sperre wurde zurückgesetzt.",

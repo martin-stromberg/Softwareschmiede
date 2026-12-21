@@ -2,6 +2,8 @@ using System.Text;
 using msTools.Updater;
 using Softwareschmiede.StatusContracts;
 using Softwareschmiede.StatusServer.Data;
+using Softwareschmiede.StatusServer.GitHub;
+using Softwareschmiede.StatusServer.Scm;
 using Softwareschmiede.StatusServer.Security;
 using Softwareschmiede.StatusServer.Update;
 
@@ -99,7 +101,7 @@ public static class AdminPagesComposer
         bool isError = false,
         string? createdToken = null,
         string? formLabel = null,
-        ScmWorkOrderConsumerKind formConsumerKind = ScmWorkOrderConsumerKind.Classic)
+        ScmWorkOrderConsumerKind? formConsumerKind = null)
     {
         var sb = new StringBuilder(9_000);
         PageShell.BeginPage(sb, "Relay-Tokens – Softwareschmiede-Status", user.Theme, user);
@@ -171,7 +173,10 @@ public static class AdminPagesComposer
                 sb.Append("</td><td>");
                 if (token.RevokedUtc is null)
                 {
-                    // Der Widerruf läuft über eine JS-freie Zwischenseite (GET → Bestätigungs-POST).
+                    // Consumer-Art-Änderung und Widerruf laufen über JS-freie Zwischenseiten
+                    // (GET → Bestätigungs-POST).
+                    sb.Append("<a class=\"action-link\" href=\"").Append(PageShell.BasePath).Append("/admin/tokens/")
+                        .Append(token.Id).Append("/consumer-kind\">Consumer-Art ändern</a> ");
                     sb.Append("<a class=\"action-link danger\" href=\"").Append(PageShell.BasePath).Append("/admin/tokens/")
                         .Append(token.Id).Append("/revoke\">Widerrufen</a>");
                 }
@@ -305,6 +310,172 @@ public static class AdminPagesComposer
             .Append("/admin/tokens\">Abbrechen</a>")
             .Append("<button type=\"submit\" class=\"danger\">Token unwiderruflich widerrufen</button></div>");
         sb.Append("</form></div></section>");
+        PageShell.EndPage(sb);
+        return sb.ToString();
+    }
+
+    /// <summary>Rendert die Bestätigungsseite zur Änderung der Consumer-Art eines
+    /// Tokens (GET → Bestätigungs-POST auf denselben Pfad): ausdrückliche Neuwahl mit
+    /// Warnhinweis auf die sofortige Stream-Umhängung und Pflichtbestätigung.</summary>
+    /// <param name="user">Der Benutzerkontext des angemeldeten Administrators.</param>
+    /// <param name="token">Das zu ändernde Token.</param>
+    /// <param name="message">Optionale Status-/Fehlermeldung.</param>
+    /// <param name="isError">Ob <paramref name="message"/> ein Fehler ist.</param>
+    /// <returns>Das vollständige HTML-Dokument.</returns>
+    public static string RenderTokenConsumerKindConfirm(
+        PageUserContext user,
+        RelayToken token,
+        string? message = null,
+        bool isError = false)
+    {
+        var sb = new StringBuilder(3_500);
+        PageShell.BeginPage(sb, "Consumer-Art ändern – Softwareschmiede-Status", user.Theme, user);
+        PageShell.AppendPageHead(sb, "Consumer-Art ändern", "Administration / Relay-Tokens");
+
+        sb.Append("<section class=\"danger-card\"><div class=\"danger-band\"></div><div class=\"danger-inner\">");
+        PageShell.AppendMessage(sb, message, isError);
+        sb.Append("<div class=\"danger-icon\" aria-hidden=\"true\">!</div>");
+        sb.Append("<h1>Consumer-Art von „").Append(PageShell.E(token.Label)).Append("“ ändern?</h1>");
+
+        sb.Append("<div class=\"kv-grid\">");
+        AppendKeyValue(sb, "Bezeichnung", PageShell.E(token.Label));
+        AppendKeyValue(sb, "Bisherige Consumer-Art", ConsumerKindLabel(token.ConsumerKind));
+        sb.Append("</div>");
+
+        sb.Append("<div class=\"consequence\"><strong>Sofortige Auswirkung:</strong>")
+            .Append("Die Änderung hängt die Stream-Zuordnung des Tokens umgehend um: Abrufe mit der ")
+            .Append("bisherigen Consumer-Art werden danach fail-closed mit <strong>HTTP 400</strong> abgelehnt, ")
+            .Append("und die Instanz muss ihre Deklaration zur neuen Art passend einstellen. ")
+            .Append("Für die neue Art werden verpasste Ereignisse nur ab dem Änderungszeitpunkt ")
+            .Append("nachgerüstet — niemals historische.</div>");
+
+        sb.Append("<form method=\"post\" action=\"").Append(PageShell.BasePath).Append("/admin/tokens/")
+            .Append(token.Id).Append("/consumer-kind\">");
+        PageShell.AppendHiddenToken(sb, user.AntiforgeryFieldName, user.AntiforgeryToken);
+        sb.Append("<label>Neue Consumer-Art<select name=\"consumerKind\" required>");
+        AppendOption(sb, string.Empty, "— bitte ausdrücklich wählen —", true);
+        AppendOption(sb, nameof(ScmWorkOrderConsumerKind.Classic), "Klassische Überwachung", false);
+        AppendOption(sb, nameof(ScmWorkOrderConsumerKind.SmartOrchestration), "Smarte Orchestrierung", false);
+        sb.Append("</select></label>");
+        sb.Append("<label class=\"check\"><input type=\"checkbox\" name=\"confirmChange\" value=\"true\" required> ")
+            .Append("Ich bestätige die Umhängung der Consumer-Art — die Stream-Zuordnung des Tokens ")
+            .Append("ändert sich sofort.</label>");
+        sb.Append("<div class=\"actions\"><a class=\"btn secondary\" href=\"").Append(PageShell.BasePath)
+            .Append("/admin/tokens\">Abbrechen</a>")
+            .Append("<button type=\"submit\" class=\"danger\">Consumer-Art ändern</button></div>");
+        sb.Append("</form></div></section>");
+        PageShell.EndPage(sb);
+        return sb.ToString();
+    }
+
+    private static string ConsumerKindLabel(ScmWorkOrderConsumerKind kind)
+        => kind == ScmWorkOrderConsumerKind.SmartOrchestration
+            ? "Smarte Orchestrierung"
+            : "Klassische Überwachung";
+
+    /// <summary>Rendert die Fehlersicht der Ereignisverarbeitung: endgültig
+    /// fehlgeschlagene Arbeitsaufträge (die niemals automatisch gelöscht werden) und
+    /// die je Anbindung gezählten Webhook-Annahmefehler (401 am Eingang) als
+    /// erkennbare Fehlerzustände — ohne Log-Lektüre auffindbar.</summary>
+    /// <param name="user">Der Benutzerkontext des angemeldeten Administrators.</param>
+    /// <param name="failedOrders">Die endgültig fehlgeschlagenen Aufträge (neueste zuerst, begrenzt).</param>
+    /// <param name="totalFailedCount">Die Gesamtzahl endgültig fehlgeschlagener Aufträge.</param>
+    /// <param name="rejectionStates">Die Webhook-Ablehnungszustände der Anbindungen.</param>
+    /// <param name="message">Optionale Status-/Fehlermeldung.</param>
+    /// <param name="isError">Ob <paramref name="message"/> ein Fehler ist.</param>
+    /// <returns>Das vollständige HTML-Dokument.</returns>
+    public static string RenderEventErrorStates(
+        PageUserContext user,
+        IReadOnlyList<ScmWorkOrder> failedOrders,
+        int totalFailedCount,
+        IReadOnlyList<GitHubAppWebhookRejectionState> rejectionStates,
+        string? message = null,
+        bool isError = false)
+    {
+        var sb = new StringBuilder(9_000);
+        PageShell.BeginPage(sb, "Ereignis-Fehlerzustände – Softwareschmiede-Status", user.Theme, user);
+        PageShell.AppendPageHead(sb, "Ereignis-Fehlerzustände", "Administration");
+        sb.Append("<p class=\"page-sub\">Dauerhafte Fehlerzustände der Ereignisverarbeitung: endgültig ")
+            .Append("fehlgeschlagene Arbeitsaufträge und abgelehnte Webhook-Zustellungen. ")
+            .Append("Diese Zustände verschwinden niemals lautlos — sie bleiben hier sichtbar, ")
+            .Append("bis die Ursache behoben ist.</p>");
+        PageShell.AppendMessage(sb, message, isError);
+
+        var rejectedTotal = rejectionStates.Sum(r => r.RejectedCount);
+        sb.Append("<div class=\"counts\">");
+        AppendCountChip(sb, totalFailedCount, "endgültig fehlgeschlagene Aufträge");
+        AppendCountChip(sb, rejectedTotal, "abgelehnte Webhook-Zustellungen");
+        sb.Append("</div>");
+
+        if (totalFailedCount == 0 && rejectedTotal == 0)
+        {
+            sb.Append("<section><p class=\"muted\"><span class=\"pill done\">keine Fehlerzustände</span> ")
+                .Append("Es liegen keine dauerhaften Fehler der Ereignisverarbeitung vor.</p></section>");
+        }
+
+        sb.Append("<section><div class=\"card-head\"><h2>Abgelehnte Webhook-Zustellungen</h2></div>");
+        sb.Append("<p class=\"note\">Zustellungen, die am Eingang wegen ungültiger Signatur/Secret mit ")
+            .Append("<strong>HTTP 401</strong> abgelehnt wurden. GitHub wiederholt solche Zustellungen ")
+            .Append("<strong>nicht</strong> — ein Zähler über Null bedeutet endgültig verlorene Ereignisse ")
+            .Append("und erfordert die Korrektur des hinterlegten Webhook-Secrets.</p>");
+        var anyRejections = rejectionStates.Any(r => r.RejectedCount > 0);
+        if (!anyRejections)
+        {
+            sb.Append("<p class=\"muted\">Keine abgelehnten Zustellungen gezählt.</p>");
+        }
+        else
+        {
+            sb.Append("<table><tr><th>Anbindung</th><th>Abgelehnte Zustellungen</th><th>Letzte Ablehnung (UTC)</th></tr>");
+            foreach (var state in rejectionStates.Where(r => r.RejectedCount > 0))
+            {
+                sb.Append("<tr><td><strong>").Append(PageShell.E(state.Name)).Append("</strong></td><td>")
+                    .Append("<span class=\"pill err\">").Append(state.RejectedCount).Append("</span></td><td>")
+                    .Append(state.LastRejectedUtc?.ToString("dd.MM.yyyy HH:mm:ss") ?? "—")
+                    .Append("</td></tr>");
+            }
+
+            sb.Append("</table>");
+        }
+
+        sb.Append("</section>");
+
+        sb.Append("<section><div class=\"card-head\"><h2>Endgültig fehlgeschlagene Arbeitsaufträge</h2><span class=\"chip type\">")
+            .Append(totalFailedCount).Append("</span></div>");
+        sb.Append("<p class=\"note\">Aufträge, die auch nach ").Append(ScmWorkOrderStore.MaxAttempts)
+            .Append(" Versuchen nicht verarbeitet werden konnten. Sie werden <strong>nicht</strong> automatisch ")
+            .Append("gelöscht — die Ursache (z. B. dauerhafte Konflikte) muss fachlich geklärt werden.</p>");
+        if (failedOrders.Count == 0)
+        {
+            sb.Append("<p class=\"muted\">Keine endgültig fehlgeschlagenen Aufträge vorhanden.</p>");
+        }
+        else
+        {
+            sb.Append("<table><tr><th>Repository</th><th>Ereignis</th><th>Consumer</th><th>Versuche</th><th>Fehlgeschlagen (UTC)</th><th>Letzte Diagnose</th></tr>");
+            foreach (var order in failedOrders)
+            {
+                sb.Append("<tr><td><strong>")
+                    .Append(PageShell.E(order.RepositoryOwner)).Append('/').Append(PageShell.E(order.RepositoryName))
+                    .Append("</strong></td><td>")
+                    .Append(PageShell.E(order.EventType)).Append(' ')
+                    .Append(PageShell.E(order.ReferenceKind)).Append(" #").Append(order.ReferenceNumber)
+                    .Append("</td><td>")
+                    .Append(ConsumerKindLabel(order.ConsumerKind))
+                    .Append("</td><td><span class=\"pill err\">").Append(order.AttemptCount).Append("</span></td><td>")
+                    .Append(order.FailedUtc?.ToString("dd.MM.yyyy HH:mm:ss") ?? "—")
+                    .Append("</td><td class=\"muted\">")
+                    .Append(PageShell.E(order.LastError is { Length: > 200 } longError ? longError[..200] + "…" : order.LastError ?? "—"))
+                    .Append("</td></tr>");
+            }
+
+            sb.Append("</table>");
+            if (totalFailedCount > failedOrders.Count)
+            {
+                sb.Append("<p class=\"muted\">Es werden die neuesten ").Append(failedOrders.Count)
+                    .Append(" von ").Append(totalFailedCount).Append(" Aufträgen angezeigt.</p>");
+            }
+        }
+
+        sb.Append("</section>");
         PageShell.EndPage(sb);
         return sb.ToString();
     }
@@ -482,7 +653,7 @@ public static class AdminPagesComposer
         sb.Append("</section>");
     }
 
-    private static void AppendCountChip(StringBuilder sb, int count, string label)
+    private static void AppendCountChip(StringBuilder sb, long count, string label)
         => sb.Append("<div class=\"count-chip\"><div class=\"count-num\">").Append(count)
             .Append("</div><div class=\"count-label\">").Append(label).Append("</div></div>");
 
@@ -502,7 +673,7 @@ public static class AdminPagesComposer
         StringBuilder sb,
         PageUserContext user,
         string? formLabel,
-        ScmWorkOrderConsumerKind formConsumerKind)
+        ScmWorkOrderConsumerKind? formConsumerKind)
     {
         sb.Append("<h2>Token anlegen</h2>");
         sb.Append("<p class=\"muted\">Erstellt ein neues Secret-Token für eine App-Instanz ")
@@ -512,13 +683,20 @@ public static class AdminPagesComposer
         sb.Append("<label>Bezeichnung<input type=\"text\" name=\"label\" required maxlength=\"")
             .Append(RelayTokenService.MaxLabelLength).Append("\" value=\"")
             .Append(PageShell.E(formLabel ?? string.Empty)).Append("\"></label>");
-        sb.Append("<label>Consumer-Art<select name=\"consumerKind\">");
+        // Ausdrückliche, sichtbare Wahl der Consumer-Art: keine Vorauswahl, kein
+        // stiller Classic-Rückfall — die leere Platzhalteroption ist kein zulässiger
+        // Wert und wird serverseitig als Validierungsfehler zurückgewiesen.
+        sb.Append("<label>Consumer-Art<select name=\"consumerKind\" required>");
+        AppendOption(sb, string.Empty, "— bitte ausdrücklich wählen —", formConsumerKind is null);
         AppendOption(sb, nameof(ScmWorkOrderConsumerKind.Classic), "Klassische Überwachung",
             formConsumerKind == ScmWorkOrderConsumerKind.Classic);
         AppendOption(sb, nameof(ScmWorkOrderConsumerKind.SmartOrchestration), "Smarte Orchestrierung",
             formConsumerKind == ScmWorkOrderConsumerKind.SmartOrchestration);
         sb.Append("</select></label>");
-        sb.Append("<p class=\"note\">Die Consumer-Art ist serverseitig authoritative: Smarte Tokens erhalten nur smarte Aufträge, klassische Tokens nur den klassischen Strom.</p>");
+        sb.Append("<p class=\"note\">Die Consumer-Art ist serverseitig authoritative und muss ausdrücklich gewählt werden: ")
+            .Append("<strong>Klassische Überwachung</strong> erhält den klassischen Strom der Remote-Übersicht, ")
+            .Append("<strong>Smarte Orchestrierung</strong> die Aufträge der smarten Orchestrierung. ")
+            .Append("Eine fehlende oder ungültige Angabe wird als Fehler zurückgewiesen — es gibt keinen stillen Standard.</p>");
         sb.Append("<button type=\"submit\">Token anlegen</button>");
         sb.Append("</form>");
     }

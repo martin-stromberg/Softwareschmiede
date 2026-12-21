@@ -1,4 +1,5 @@
 using System.Security.Cryptography;
+using Softwareschmiede.StatusContracts;
 using Softwareschmiede.StatusServer.Scm;
 
 namespace Softwareschmiede.StatusServer.GitHub;
@@ -18,6 +19,7 @@ public sealed class GitHubWorkOrderReconciliationService
     private readonly GitHubReconciliationApiClient _apiClient;
     private readonly GitHubWebhookEventTransformer _transformer;
     private readonly ScmWorkOrderStore _workOrders;
+    private readonly ScmConsumerKindWatermarkService _watermarks;
     private readonly TimeProvider _timeProvider;
     private readonly ILogger<GitHubWorkOrderReconciliationService> _logger;
 
@@ -26,6 +28,7 @@ public sealed class GitHubWorkOrderReconciliationService
     /// <param name="apiClient">Der GitHub-Aktivitäts-API-Client.</param>
     /// <param name="transformer">Der vorhandene Webhook-Transformer.</param>
     /// <param name="workOrders">Der SCM-neutrale Auftragsspeicher.</param>
+    /// <param name="watermarks">Der Watermark-Dienst des Backfill-Horizonts.</param>
     /// <param name="timeProvider">Die Zeitquelle.</param>
     /// <param name="logger">Der Logger.</param>
     public GitHubWorkOrderReconciliationService(
@@ -33,6 +36,7 @@ public sealed class GitHubWorkOrderReconciliationService
         GitHubReconciliationApiClient apiClient,
         GitHubWebhookEventTransformer transformer,
         ScmWorkOrderStore workOrders,
+        ScmConsumerKindWatermarkService watermarks,
         TimeProvider timeProvider,
         ILogger<GitHubWorkOrderReconciliationService> logger)
     {
@@ -40,12 +44,14 @@ public sealed class GitHubWorkOrderReconciliationService
         ArgumentNullException.ThrowIfNull(apiClient);
         ArgumentNullException.ThrowIfNull(transformer);
         ArgumentNullException.ThrowIfNull(workOrders);
+        ArgumentNullException.ThrowIfNull(watermarks);
         ArgumentNullException.ThrowIfNull(timeProvider);
         ArgumentNullException.ThrowIfNull(logger);
         _checkpoints = checkpoints;
         _apiClient = apiClient;
         _transformer = transformer;
         _workOrders = workOrders;
+        _watermarks = watermarks;
         _timeProvider = timeProvider;
         _logger = logger;
     }
@@ -66,10 +72,31 @@ public sealed class GitHubWorkOrderReconciliationService
         var failures = new List<GitHubWorkOrderReconciliationFailure>();
         var enabledConsumerKinds = await _workOrders.ListEnabledConsumerKindsAsync(cancellationToken).ConfigureAwait(false);
 
+        // Backfill-Horizont der Reconciliation (verbindlich, AK2): Der effektive
+        // Watermark je Consumer-Art begrenzt sowohl das initiale Scanfenster als auch
+        // jeden einzelnen Kandidaten — Ereignisse vor dem Horizont der Art werden
+        // niemals eingestellt, auch dann nicht, wenn sie im Scanfenster liegen.
+        var deploymentWatermarkUtc = await _watermarks.GetDeploymentWatermarkAsync(cancellationToken).ConfigureAwait(false);
+        var effectiveWatermarks = new Dictionary<ScmWorkOrderConsumerKind, DateTimeOffset?>();
+        foreach (var kind in enabledConsumerKinds)
+        {
+            effectiveWatermarks[kind] = await _watermarks.GetEffectiveWatermarkAsync(kind, cancellationToken)
+                .ConfigureAwait(false);
+        }
+
         foreach (var target in targets)
         {
             var scanStartedUtc = _timeProvider.GetUtcNow();
-            var baselineUtc = target.LastScanUtc ?? target.RepositoryLinkedUtc;
+            // Initial-Baseline-Floor: Ohne je gesetzten Scan-Fortschritt startet das
+            // Fenster niemals vor der Bereitstellung des nachrüstungsfähigen Serverstands
+            // (die RepositoryLinkedUtc-Massenanlage-Falle). Fortschreitende Checkpoints
+            // laufen unverändert weiter — das 5-Minuten-Überlappungsfenster ist per
+            // Konstruktion massenanlagesicher, und die consumer-art-scharfe Begrenzung
+            // übernimmt der Kandidatenfilter unten.
+            var initialBaselineUtc = deploymentWatermarkUtc is not null && target.RepositoryLinkedUtc < deploymentWatermarkUtc
+                ? deploymentWatermarkUtc.Value
+                : target.RepositoryLinkedUtc;
+            var baselineUtc = target.LastScanUtc ?? initialBaselineUtc;
             var sinceUtc = baselineUtc.Subtract(ScanOverlap);
             try
             {
@@ -101,6 +128,17 @@ public sealed class GitHubWorkOrderReconciliationService
 
                         foreach (var consumerKind in enabledConsumerKinds)
                         {
+                            // Kandidaten-Watermark-Filter (gleiche Watermark-Logik wie
+                            // die Fanout-Nachrüstung): Ereignisse vor dem Horizont der
+                            // Art werden auch innerhalb des Scanfensters nicht eingestellt.
+                            // Ein fehlender Horizont ist nur auf nie initialisierten
+                            // Datenbanken möglich (der Initializer setzt den
+                            // Bereitstellungs-Watermark beim Serverstart zwingend) —
+                            // dort gilt unverändert das bisherige Verhalten.
+                            var kindWatermark = effectiveWatermarks.GetValueOrDefault(consumerKind);
+                            if (kindWatermark is not null && candidate.CreatedAtUtc < kindWatermark.Value)
+                                continue;
+
                             if (await _workOrders.TryAddPendingIfAbsentAsync(
                                     transformation.WorkOrder with { ConsumerKind = consumerKind },
                                     cancellationToken).ConfigureAwait(false))

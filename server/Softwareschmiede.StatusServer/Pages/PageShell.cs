@@ -445,6 +445,7 @@ ul.tips li { margin-bottom: 6px; }
             sb.Append("<span class=\"nav-group-menu\">");
             sb.Append("<a href=\"").Append(BasePath).Append("/admin/users\">Benutzer</a>");
             sb.Append("<a href=\"").Append(BasePath).Append("/admin/tokens\">Tokens</a>");
+            sb.Append("<a href=\"").Append(BasePath).Append("/admin/events/errors\">Ereignis-Fehler</a>");
             sb.Append("<a href=\"").Append(BasePath).Append("/admin/settings\">Einstellungen</a>");
             sb.Append("</span></div>");
         }

@@ -1,5 +1,6 @@
 using FluentAssertions;
 using Microsoft.EntityFrameworkCore;
+using Softwareschmiede.StatusServer.Scm;
 using Softwareschmiede.StatusServer.Security;
 using Softwareschmiede.StatusServer.Tests.TestSupport;
 
@@ -16,7 +17,7 @@ public sealed class RelayTokenServiceTests
         var ct = TestContext.Current.CancellationToken;
         using var db = new StatusServerTestDb();
         var time = new TestTimeProvider();
-        var sut = new RelayTokenService(db.Context, time);
+        var sut = new RelayTokenService(db.Context, time, new ScmConsumerKindWatermarkService(db.Context, time));
 
         var created = await sut.CreateAsync("Instanz-A", ct);
 
@@ -39,7 +40,7 @@ public sealed class RelayTokenServiceTests
     public async Task Create_EmptyLabel_Throws(string label)
     {
         using var db = new StatusServerTestDb();
-        var sut = new RelayTokenService(db.Context, new TestTimeProvider());
+        var sut = new RelayTokenService(db.Context, new TestTimeProvider(), new ScmConsumerKindWatermarkService(db.Context, new TestTimeProvider()));
         var act = () => sut.CreateAsync(label, TestContext.Current.CancellationToken);
         await act.Should().ThrowAsync<ArgumentException>();
     }
@@ -49,7 +50,7 @@ public sealed class RelayTokenServiceTests
     public async Task Create_TooLongLabel_Throws()
     {
         using var db = new StatusServerTestDb();
-        var sut = new RelayTokenService(db.Context, new TestTimeProvider());
+        var sut = new RelayTokenService(db.Context, new TestTimeProvider(), new ScmConsumerKindWatermarkService(db.Context, new TestTimeProvider()));
         var act = () => sut.CreateAsync(
             new string('x', RelayTokenService.MaxLabelLength + 1),
             TestContext.Current.CancellationToken);
@@ -64,7 +65,7 @@ public sealed class RelayTokenServiceTests
         var ct = TestContext.Current.CancellationToken;
         using var db = new StatusServerTestDb();
         var time = new TestTimeProvider();
-        var sut = new RelayTokenService(db.Context, time);
+        var sut = new RelayTokenService(db.Context, time, new ScmConsumerKindWatermarkService(db.Context, time));
         var created = await sut.CreateAsync("Instanz-A", ct);
 
         (await sut.RevokeAsync(created.Token.Id, ct)).Should().BeTrue();
@@ -85,7 +86,7 @@ public sealed class RelayTokenServiceTests
         var ct = TestContext.Current.CancellationToken;
         using var db = new StatusServerTestDb();
         var time = new TestTimeProvider();
-        var sut = new RelayTokenService(db.Context, time);
+        var sut = new RelayTokenService(db.Context, time, new ScmConsumerKindWatermarkService(db.Context, time));
         var first = await sut.CreateAsync("alt", ct);
         time.Advance(TimeSpan.FromMinutes(5));
         var second = await sut.CreateAsync("neu", ct);

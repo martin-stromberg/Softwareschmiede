@@ -3,7 +3,9 @@ using Microsoft.AspNetCore.Identity;
 using msTools.Updater;
 using Softwareschmiede.StatusContracts;
 using Softwareschmiede.StatusServer.Data;
+using Softwareschmiede.StatusServer.GitHub;
 using Softwareschmiede.StatusServer.Pages;
+using Softwareschmiede.StatusServer.Scm;
 using Softwareschmiede.StatusServer.Security;
 using Softwareschmiede.StatusServer.Update;
 
@@ -47,6 +49,9 @@ public static class AdminEndpoints
         app.MapPost("/admin/tokens", PostToken).RequireAuthorization(StatusRoles.AdminOnlyPolicy).RequireAntiforgery();
         app.MapGet("/admin/tokens/{id:long}/revoke", GetTokenRevokeConfirm).RequireAuthorization(StatusRoles.AdminOnlyPolicy);
         app.MapPost("/admin/tokens/{id:long}/revoke", PostTokenRevoke).RequireAuthorization(StatusRoles.AdminOnlyPolicy).RequireAntiforgery();
+        app.MapGet("/admin/tokens/{id:long}/consumer-kind", GetTokenConsumerKindConfirm).RequireAuthorization(StatusRoles.AdminOnlyPolicy);
+        app.MapPost("/admin/tokens/{id:long}/consumer-kind", PostTokenConsumerKind).RequireAuthorization(StatusRoles.AdminOnlyPolicy).RequireAntiforgery();
+        app.MapGet("/admin/events/errors", GetEventErrorStates).RequireAuthorization(StatusRoles.AdminOnlyPolicy);
 
         app.MapGet("/admin/settings", GetSettings).RequireAuthorization(StatusRoles.AdminOnlyPolicy);
         app.MapPost("/admin/settings/session-duration", PostSessionDuration).RequireAuthorization(StatusRoles.AdminOnlyPolicy).RequireAntiforgery();
@@ -213,18 +218,30 @@ public static class AdminEndpoints
         UserManager<ApplicationUser> userManager,
         RelayTokenService tokenService,
         RelayTokenPlaintextStore plaintextStore,
+        ScmBackfillRequestSignal backfillSignal,
         IAntiforgery antiforgery)
     {
         var form = await httpContext.Request.ReadFormAsync(httpContext.RequestAborted).ConfigureAwait(false);
         var label = form["label"].ToString().Trim();
+        // Kein stiller Classic-Rückfall mehr (#586): Die Consumer-Art muss ausdrücklich
+        // und gültig gewählt werden — fehlende wie ungültige Angaben sind
+        // Validierungsfehler mit Kontext-Rendering, niemals eine implizite Annahme.
         var consumerKindValue = form["consumerKind"].ToString();
-        if (string.IsNullOrWhiteSpace(consumerKindValue))
-            consumerKindValue = nameof(ScmWorkOrderConsumerKind.Classic);
-        var consumerKindIsValid = Enum.TryParse<ScmWorkOrderConsumerKind>(
-                consumerKindValue, ignoreCase: true, out var consumerKind)
+        ScmWorkOrderConsumerKind consumerKind = default;
+        var consumerKindIsValid = !string.IsNullOrWhiteSpace(consumerKindValue)
+            && Enum.TryParse(consumerKindValue, ignoreCase: true, out consumerKind)
             && Enum.IsDefined(consumerKind);
         if (!consumerKindIsValid)
-            consumerKind = ScmWorkOrderConsumerKind.Classic;
+        {
+            return await RenderTokensAsync(httpContext, userManager, tokenService, antiforgery,
+                string.IsNullOrWhiteSpace(consumerKindValue)
+                    ? "Bitte wählen Sie die Consumer-Art ausdrücklich aus — es gibt keinen stillen Standard."
+                    : "Die Consumer-Art ist unbekannt.",
+                isError: true,
+                formLabel: label,
+                formConsumerKind: null).ConfigureAwait(false);
+        }
+
         if (label.Length is 0 or > RelayTokenService.MaxLabelLength)
         {
             return await RenderTokensAsync(httpContext, userManager, tokenService, antiforgery,
@@ -234,17 +251,106 @@ public static class AdminEndpoints
                 formConsumerKind: consumerKind).ConfigureAwait(false);
         }
 
-        if (!consumerKindIsValid)
-        {
-            return await RenderTokensAsync(httpContext, userManager, tokenService, antiforgery,
-                "Die Consumer-Art ist unbekannt.",
-                isError: true,
-                formLabel: label).ConfigureAwait(false);
-        }
-
         var created = await tokenService.CreateAsync(label, consumerKind, httpContext.RequestAborted).ConfigureAwait(false);
+        backfillSignal.Request();
         var key = plaintextStore.Store(created.Plaintext);
         return Results.Redirect($"{PageShell.BasePath}/admin/tokens?created={key}");
+    }
+
+    private static async Task<IResult> GetTokenConsumerKindConfirm(
+        long id,
+        HttpContext httpContext,
+        UserManager<ApplicationUser> userManager,
+        RelayTokenService tokenService,
+        IAntiforgery antiforgery)
+        => await RenderTokenConsumerKindConfirmAsync(id, httpContext, userManager, tokenService, antiforgery)
+            .ConfigureAwait(false);
+
+    private static async Task<IResult> PostTokenConsumerKind(
+        long id,
+        HttpContext httpContext,
+        UserManager<ApplicationUser> userManager,
+        RelayTokenService tokenService,
+        ScmBackfillRequestSignal backfillSignal,
+        IAntiforgery antiforgery)
+    {
+        var form = await httpContext.Request.ReadFormAsync(httpContext.RequestAborted).ConfigureAwait(false);
+        if (form["confirmChange"].Count == 0)
+        {
+            return await RenderTokenConsumerKindConfirmAsync(id, httpContext, userManager, tokenService,
+                antiforgery,
+                "Bitte bestätigen Sie die Umhängung — markieren Sie dazu das Bestätigungsfeld.",
+                isError: true).ConfigureAwait(false);
+        }
+
+        var consumerKindValue = form["consumerKind"].ToString();
+        ScmWorkOrderConsumerKind consumerKind = default;
+        var consumerKindIsValid = !string.IsNullOrWhiteSpace(consumerKindValue)
+            && Enum.TryParse(consumerKindValue, ignoreCase: true, out consumerKind)
+            && Enum.IsDefined(consumerKind);
+        if (!consumerKindIsValid)
+        {
+            return await RenderTokenConsumerKindConfirmAsync(id, httpContext, userManager, tokenService,
+                antiforgery,
+                "Bitte wählen Sie die neue Consumer-Art ausdrücklich aus — es gibt keinen stillen Standard.",
+                isError: true).ConfigureAwait(false);
+        }
+
+        var changed = await tokenService.ChangeConsumerKindAsync(id, consumerKind, httpContext.RequestAborted)
+            .ConfigureAwait(false);
+        if (!changed)
+            return RedirectWithError("/admin/tokens", StatusMessages.TokenNotFound);
+
+        // Die Umhängung kann die erste aktive Generation der Zielart beginnen —
+        // die Nachrüstung des Horizonts wird sofort angestoßen statt zum nächsten Intervall.
+        backfillSignal.Request();
+        return RedirectWithMessage("/admin/tokens", StatusMessages.TokenConsumerKindChanged);
+    }
+
+    /// <summary>Lädt das Token und rendert die Bestätigungsseite der Consumer-Art-Änderung;
+    /// nicht gefundene oder bereits widerrufene Tokens landen als Fehlermeldung auf der Token-Liste.</summary>
+    private static async Task<IResult> RenderTokenConsumerKindConfirmAsync(
+        long id,
+        HttpContext httpContext,
+        UserManager<ApplicationUser> userManager,
+        RelayTokenService tokenService,
+        IAntiforgery antiforgery,
+        string? message = null,
+        bool isError = false)
+    {
+        var token = await tokenService.FindAsync(id, httpContext.RequestAborted).ConfigureAwait(false);
+        if (token is null || token.RevokedUtc is not null)
+        {
+            return await RenderTokensAsync(httpContext, userManager, tokenService, antiforgery,
+                token is null ? "Das Token wurde nicht gefunden." : "Das Token ist bereits widerrufen.",
+                isError: true).ConfigureAwait(false);
+        }
+
+        var user = await EndpointSecurityExtensions
+            .BuildUserContextAsync(httpContext, userManager, antiforgery)
+            .ConfigureAwait(false);
+        return Results.Content(
+            AdminPagesComposer.RenderTokenConsumerKindConfirm(user, token, message, isError),
+            PageShell.HtmlContentType);
+    }
+
+    private static async Task<IResult> GetEventErrorStates(
+        HttpContext httpContext,
+        UserManager<ApplicationUser> userManager,
+        ScmWorkOrderStore workOrders,
+        GitHubAppConnectionService connectionService,
+        IAntiforgery antiforgery)
+    {
+        var user = await EndpointSecurityExtensions
+            .BuildUserContextAsync(httpContext, userManager, antiforgery)
+            .ConfigureAwait(false);
+        var totalFailed = await workOrders.CountTerminalFailedAsync(httpContext.RequestAborted).ConfigureAwait(false);
+        var failedOrders = await workOrders.ListTerminalFailedAsync(200, httpContext.RequestAborted).ConfigureAwait(false);
+        var rejectionStates = await connectionService.ListWebhookRejectionStatesAsync(httpContext.RequestAborted)
+            .ConfigureAwait(false);
+        return Results.Content(
+            AdminPagesComposer.RenderEventErrorStates(user, failedOrders, totalFailed, rejectionStates),
+            PageShell.HtmlContentType);
     }
 
     private static async Task<IResult> GetTokenRevokeConfirm(
@@ -512,7 +618,7 @@ public static class AdminEndpoints
         bool isError = false,
         string? createdToken = null,
         string? formLabel = null,
-        ScmWorkOrderConsumerKind formConsumerKind = ScmWorkOrderConsumerKind.Classic)
+        ScmWorkOrderConsumerKind? formConsumerKind = null)
     {
         var user = await EndpointSecurityExtensions
             .BuildUserContextAsync(httpContext, userManager, antiforgery)
