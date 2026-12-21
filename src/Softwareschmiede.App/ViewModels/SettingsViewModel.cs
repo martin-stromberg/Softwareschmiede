@@ -137,6 +137,7 @@ public sealed class SettingsViewModel : ViewModelBase, IDisposable
     private string _remoteStatusInstanceName = string.Empty;
     private string _remoteStatusInstanceId = string.Empty;
     private string _remoteStatusToken = string.Empty;
+    private string _remoteStatusSmartToken = string.Empty;
     private string _remoteStatusConnectionText = "deaktiviert";
     private bool _isGitHubAppSetupIncomplete;
     private const string ObservationModeNeutralHint = "Diese App fragt GitHub und andere Anbieter regelmäßig selbst ab. Ereignisse, die zusätzlich über eine GitHub-App eintreffen, werden automatisch nur einmal bearbeitet.";
@@ -951,6 +952,22 @@ public sealed class SettingsViewModel : ViewModelBase, IDisposable
     /// steuert den „bereits gespeichert"-Indikator neben der PasswordBox.</summary>
     public bool HasRemoteStatusToken => !string.IsNullOrEmpty(RemoteStatusToken);
 
+    /// <summary>Das dedizierte Token für die smarte Orchestrierung (Zwei-Token-Modell);
+    /// wird im CredentialStore persistiert und über die PasswordBox eingegeben.</summary>
+    public string RemoteStatusSmartToken
+    {
+        get => _remoteStatusSmartToken;
+        set
+        {
+            if (!SetProperty(ref _remoteStatusSmartToken, value)) return;
+            OnPropertyChanged(nameof(HasRemoteStatusSmartToken));
+        }
+    }
+
+    /// <summary>Ob ein Token für die smarte Orchestrierung bekannt ist (gespeichert oder frisch
+    /// eingegeben); steuert den „bereits gespeichert"-Indikator neben der PasswordBox.</summary>
+    public bool HasRemoteStatusSmartToken => !string.IsNullOrEmpty(RemoteStatusSmartToken);
+
     /// <summary>Verständliche Statuszeile der Relay-Verbindung (aus <see cref="RemoteStatusConnectionInfo"/>).</summary>
     public string RemoteStatusConnectionText
     {
@@ -1423,6 +1440,8 @@ public sealed class SettingsViewModel : ViewModelBase, IDisposable
                 : (await _settingService.GetSettingAsync(AppSettingService.RemoteStatusInstanceIdKey, ct)) ?? string.Empty;
             RemoteStatusToken = _credentialStore.GetCredential(
                 AppSettingService.RemoteStatusRelayTokenCredentialTarget) ?? string.Empty;
+            RemoteStatusSmartToken = _credentialStore.GetCredential(
+                AppSettingService.RemoteStatusSmartOrchestrationTokenCredentialTarget) ?? string.Empty;
             RemoteStatusConnectionText = _remoteStatusInfo.BuildStatusText();
             ScmTaskCompletionWaitMinutes = (await _settingService.GetScmTaskCompletionWaitMinutesAsync(ct))
                 .ToString(System.Globalization.CultureInfo.InvariantCulture);
@@ -1981,6 +2000,28 @@ public sealed class SettingsViewModel : ViewModelBase, IDisposable
                 {
                     _logger.LogError(ex, "Das Relay-Token der Remote-Übersicht konnte nicht gespeichert werden.");
                     ErrorMessage = $"Das Relay-Token konnte nicht gespeichert werden: {ex.Message}";
+                    return;
+                }
+            }
+
+            // Das dedizierte Smart-Orchestrierungs-Token folgt exakt demselben
+            // Persistenzmuster wie das Haupttoken: leer = entfernen, sonst ersetzen.
+            if (string.IsNullOrWhiteSpace(RemoteStatusSmartToken))
+            {
+                _credentialStore.DeleteCredential(AppSettingService.RemoteStatusSmartOrchestrationTokenCredentialTarget);
+            }
+            else
+            {
+                try
+                {
+                    _credentialStore.SetCredential(
+                        AppSettingService.RemoteStatusSmartOrchestrationTokenCredentialTarget,
+                        RemoteStatusSmartToken.Trim());
+                }
+                catch (InvalidOperationException ex)
+                {
+                    _logger.LogError(ex, "Das Token für die smarte Orchestrierung konnte nicht gespeichert werden.");
+                    ErrorMessage = $"Das Token für die smarte Orchestrierung konnte nicht gespeichert werden: {ex.Message}";
                     return;
                 }
             }

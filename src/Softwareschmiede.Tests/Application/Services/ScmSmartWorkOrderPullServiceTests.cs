@@ -112,7 +112,7 @@ public sealed class SmartWorkOrderPullServiceTests
             await settings.SetScmProcessingModeAsync(smartEnabled ? Softwareschmiede.Domain.Enums.ScmProcessingMode.SmartOrchestration : Softwareschmiede.Domain.Enums.ScmProcessingMode.ClassicMonitoring, TestContext.Current.CancellationToken);
             await settings.SetRemoteStatusEnabledAsync(true, TestContext.Current.CancellationToken);
             await settings.SetRemoteStatusUrlAsync("https://status.example.org/status", TestContext.Current.CancellationToken);
-            Credentials.SetCredential(AppSettingService.RemoteStatusRelayTokenCredentialTarget, "relay-secret");
+            Credentials.SetCredential(AppSettingService.RemoteStatusSmartOrchestrationTokenCredentialTarget, "smart-secret");
         }
 
         public async ValueTask DisposeAsync()
@@ -160,6 +160,7 @@ public sealed class SmartWorkOrderPullServiceTests
         public List<ScmWorkOrderConsumerKind> ClaimConsumerKinds { get; } = [];
         public int PendingRequestCount { get; private set; }
         public string? PendingConsumerKind { get; private set; }
+        public string? LastBearerToken { get; private set; }
 
         /// <summary>Optionaler Statuscode, mit dem jeder Pending-Abruf beantwortet wird (Fehlerinjektion).</summary>
         public HttpStatusCode? PendingStatusOverride { get; set; }
@@ -174,6 +175,7 @@ public sealed class SmartWorkOrderPullServiceTests
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
+            LastBearerToken = request.Headers.Authorization?.Parameter ?? LastBearerToken;
             var body = request.Content is null ? null : await request.Content.ReadAsStringAsync(cancellationToken);
             var path = request.RequestUri?.AbsolutePath ?? string.Empty;
             if (request.Method == HttpMethod.Get && path.EndsWith("/pending", StringComparison.Ordinal))
@@ -465,6 +467,57 @@ public sealed class SmartWorkOrderPullServiceTests
         snapshot.HasError.Should().BeTrue();
         snapshot.ErrorMessage.Should().Contain("kein klassischer Pull-/Inbox-Fallback");
         snapshot.SinceUtc.Should().NotBeNull();
+    }
+
+    /// <summary>Zwei-Token-Modell (Schritt-3-Entscheidung 2026-12-22): Bei aktivem smarten Modus
+    /// und vollständig konfigurierter Verbindung, aber ohne hinterlegtes Smart-Token — selbst wenn
+    /// das Haupttoken vorhanden ist — meldet der Dienst die fehlende Hinterlegung ehrlich mit dem
+    /// manuellen Provisionierungspfad, statt eine undurchsichtige Server-Ablehnung zu erzeugen.
+    /// Ein stiller Fallback auf das Haupttoken findet nicht statt.</summary>
+    [Fact]
+    public async Task RunOnceAsync_ShouldReportMissingSmartToken_WhenOnlyMainTokenStored()
+    {
+        await using var fixture = new Fixture();
+        using (var scope = fixture.Provider.CreateScope())
+        {
+            var settings = scope.ServiceProvider.GetRequiredService<AppSettingService>();
+            await settings.SetScmProcessingModeAsync(ScmProcessingMode.SmartOrchestration, TestContext.Current.CancellationToken);
+            await settings.SetRemoteStatusEnabledAsync(true, TestContext.Current.CancellationToken);
+            await settings.SetRemoteStatusUrlAsync("https://status.example.org/status", TestContext.Current.CancellationToken);
+        }
+        fixture.Credentials.SetCredential(AppSettingService.RemoteStatusRelayTokenCredentialTarget, "haupttoken-vorhanden");
+        var harness = new SmartPullApiHarness();
+        var sut = CreateService(fixture, harness);
+
+        await sut.RunOnceAsync(TestContext.Current.CancellationToken);
+
+        harness.PendingRequestCount.Should().Be(0,
+            "ohne Smart-Token darf kein Abruf mit dem Haupttoken stattfinden — kein stiller Fallback");
+        var snapshot = fixture.Provider.GetRequiredService<SmartOrchestrationRuntimeStatus>().Snapshot();
+        snapshot.HasError.Should().BeTrue();
+        snapshot.ErrorMessage.Should().Contain("kein Token für die smarte Orchestrierung hinterlegt",
+            "die fehlende Smart-Token-Hinterlegung wird als solche benannt");
+        snapshot.ErrorMessage.Should().Contain("Administration des Status-Servers",
+            "die Anleitung beschreibt den manuellen Provisionierungspfad");
+        snapshot.ErrorMessage.Should().Contain("kein klassischer Pull-/Inbox-Fallback");
+    }
+
+    /// <summary>Auflösungstrennung im Laufzeitdienst: Der smarte Pull überträgt das Smart-Token
+    /// als Bearer-Token, selbst wenn ein abweichendes Haupttoken hinterlegt ist.</summary>
+    [Fact]
+    public async Task RunOnceAsync_ShouldTransmitSmartToken_WhenBothTokensStored()
+    {
+        await using var fixture = new Fixture();
+        await fixture.ConfigureSettingsAsync();
+        fixture.Credentials.SetCredential(AppSettingService.RemoteStatusRelayTokenCredentialTarget, "haupttoken-abweichend");
+        var harness = new SmartPullApiHarness();
+        harness.Add(CreateOrder(CreateNormalizedEvent()));
+        var sut = CreateService(fixture, harness);
+
+        await sut.RunOnceAsync(TestContext.Current.CancellationToken);
+
+        harness.LastBearerToken.Should().Be("smart-secret",
+            "der Laufzeit-Pull verwendet ausschließlich das dedizierte Smart-Token");
     }
 
     /// <summary>Der klassische, im smarten Modus ausgeblendete Schalter „Aufgaben automatisch

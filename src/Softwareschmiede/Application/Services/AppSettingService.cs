@@ -186,8 +186,17 @@ public sealed class AppSettingService
     /// <summary>Maximalwert des Snapshot-Push-Intervalls in Sekunden.</summary>
     public const int RemoteStatusMaxSnapshotIntervalSeconds = 3600;
 
-    /// <summary>CredentialStore-Ziel des Relay-Zugangstokens für die Remote-Übersicht.</summary>
+    /// <summary>CredentialStore-Ziel des Relay-Zugangstokens für die Remote-Übersicht
+    /// (Haupttoken: Snapshot-Push, klassischer Pull und Admin-API-Zugriffe).</summary>
     public const string RemoteStatusRelayTokenCredentialTarget = "Softwareschmiede:RemoteStatus:RelayToken";
+
+    /// <summary>CredentialStore-Ziel des dedizierten Tokens für die smarte Orchestrierung
+    /// (Zwei-Token-Modell, Schritt-3-Entscheidung 2026-12-22): ausschließlich der smarte
+    /// Orchestrierungs-Pull — Aktivierungsprobe und Laufzeit-Abruf — verwendet dieses Token.
+    /// Es muss auf dem Status-Server für die Consumer-Art „Smarte Orchestrierung" registriert
+    /// sein; das Haupttoken bleibt davon unberührt und kann gleichzeitig der Consumer-Art des
+    /// klassischen Pulls dienen, damit beide Modi jederzeit verlustfrei wechselbar sind.</summary>
+    public const string RemoteStatusSmartOrchestrationTokenCredentialTarget = "Softwareschmiede:RemoteStatus:SmartOrchestrationToken";
 
     private readonly SoftwareschmiedeDbContext _db;
     private readonly ILogger<AppSettingService> _logger;

@@ -522,6 +522,15 @@ public sealed class SettingsView : BaseWindowView
     /// PasswordBox sichtbar ist.</returns>
     public bool IsRemoteStatusTokenStoredHintVisible() => IsAreaVisible("RemoteStatusTokenStoredHint");
 
+    /// <returns><c>true</c>, wenn die PasswordBox des Tokens für die smarte Orchestrierung
+    /// bedienbar ist (aktivierte Remote-Übersicht).</returns>
+    public bool IsRemoteStatusSmartTokenEnabled()
+        => WaitForElement(Window, cf => cf.ByName("RemoteStatusSmartToken"), Short).IsEnabled;
+
+    /// <returns><c>true</c>, wenn der „Token bereits hinterlegt"-Indikator neben der
+    /// Smart-Orchestrierungs-PasswordBox sichtbar ist.</returns>
+    public bool IsRemoteStatusSmartTokenStoredHintVisible() => IsAreaVisible("RemoteStatusSmartTokenStoredHint");
+
     /// <returns>Der aktuelle Wert des Server-URL-Felds.</returns>
     public string GetRemoteStatusUrl()
         => WaitForElement(Window, cf => cf.ByName("RemoteStatusUrl"), Short).AsTextBox().Text;

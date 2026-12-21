@@ -36,12 +36,14 @@ public sealed class SmartOrchestrationPullProbeTests : IDisposable
         public int? ProtocolVersion { get; set; }
         public int RequestCount { get; private set; }
         public string? ConsumerKindQuery { get; private set; }
+        public string? LastBearerToken { get; private set; }
 
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
             if (NetworkFailure)
                 throw new HttpRequestException("Verbindung fehlgeschlagen");
             RequestCount++;
+            LastBearerToken = request.Headers.Authorization?.Parameter;
             ConsumerKindQuery = request.RequestUri?.Query.Split('&')
                 .Select(x => x.Split('=', 2))
                 .Where(x => x.Length == 2 && x[0] == "consumerKind")
@@ -62,7 +64,7 @@ public sealed class SmartOrchestrationPullProbeTests : IDisposable
         }
     }
 
-    private async Task<(SmartOrchestrationPullProbe Probe, ConfigurableHandler Handler)> CreateProbeAsync(bool configureConnection = true)
+    private async Task<(SmartOrchestrationPullProbe Probe, ConfigurableHandler Handler)> CreateProbeAsync(bool configureConnection = true, bool storeMainToken = false)
     {
         var db = TestDbContextFactory.CreateSqlite($"Data Source={_databasePath}");
         db.Database.Migrate();
@@ -72,7 +74,11 @@ public sealed class SmartOrchestrationPullProbeTests : IDisposable
         {
             await settings.SetRemoteStatusEnabledAsync(true, TestContext.Current.CancellationToken);
             await settings.SetRemoteStatusUrlAsync("https://status.example.org/status", TestContext.Current.CancellationToken);
-            credentials.SetCredential(AppSettingService.RemoteStatusRelayTokenCredentialTarget, "relay-secret");
+            credentials.SetCredential(AppSettingService.RemoteStatusSmartOrchestrationTokenCredentialTarget, "smart-secret");
+        }
+        if (storeMainToken)
+        {
+            credentials.SetCredential(AppSettingService.RemoteStatusRelayTokenCredentialTarget, "haupttoken-abweichend");
         }
 
         var handler = new ConfigurableHandler();
@@ -168,5 +174,51 @@ public sealed class SmartOrchestrationPullProbeTests : IDisposable
 
         result.Outcome.Should().Be(SmartOrchestrationPullProbeOutcome.PermanentFailure);
         result.Detail.Should().Contain("Protokollversion");
+    }
+
+    /// <summary>Zwei-Token-Modell (Schritt-3-Entscheidung 2026-12-22): Ist die Verbindung
+    /// vollständig konfiguriert und sogar das Haupttoken hinterlegt, aber kein Smart-Token,
+    /// ist die Probe „nicht konfiguriert" — mit der konkreten fehlenden Hinterlegung und dem
+    /// manuellen Provisionierungspfad, ohne jeden Netzaufruf. Ein stiller Fallback auf das
+    /// Haupttoken würde die fail-closed-Token-Trennung unterlaufen.</summary>
+    [Fact]
+    public async Task ProbeAsync_MainTokenWithoutSmartToken_IsNotConfiguredWithProvisioningGuidance()
+    {
+        var db = TestDbContextFactory.CreateSqlite($"Data Source={_databasePath}");
+        db.Database.Migrate();
+        var settings = new AppSettingService(db, NullLogger<AppSettingService>.Instance);
+        var credentials = new InMemoryCredentialStore();
+        var ct = TestContext.Current.CancellationToken;
+        await settings.SetRemoteStatusEnabledAsync(true, ct);
+        await settings.SetRemoteStatusUrlAsync("https://status.example.org/status", ct);
+        credentials.SetCredential(AppSettingService.RemoteStatusRelayTokenCredentialTarget, "haupttoken-vorhanden");
+        var handler = new ConfigurableHandler();
+        var probe = new SmartOrchestrationPullProbe(settings, credentials,
+            new ScmWorkOrderPullClient(new HttpClient(handler)),
+            NullLogger<SmartOrchestrationPullProbe>.Instance);
+
+        var result = await probe.ProbeAsync(ct);
+
+        result.Outcome.Should().Be(SmartOrchestrationPullProbeOutcome.NotConfigured);
+        result.Detail.Should().Contain("kein Token für die smarte Orchestrierung hinterlegt",
+            "die fehlende Smart-Token-Hinterlegung wird ehrlich als solche benannt");
+        result.Detail.Should().Contain("Administration des Status-Servers",
+            "die Anleitung beschreibt den manuellen Provisionierungspfad");
+        handler.RequestCount.Should().Be(0, "ohne Smart-Token wird gar kein Netzaufruf ausgelöst");
+    }
+
+    /// <summary>Auflösungstrennung: Die Probe sendet das Smart-Token als Bearer-Token, selbst
+    /// wenn ein abweichendes Haupttoken hinterlegt ist — Push-/Classic-Pfad und Smart-Pfad
+    /// verwenden streng getrennte Credentials.</summary>
+    [Fact]
+    public async Task ProbeAsync_BothTokensStored_UsesSmartTokenNotMainToken()
+    {
+        var (probe, handler) = await CreateProbeAsync(storeMainToken: true);
+
+        var result = await probe.ProbeAsync(TestContext.Current.CancellationToken);
+
+        result.Outcome.Should().Be(SmartOrchestrationPullProbeOutcome.Success);
+        handler.LastBearerToken.Should().Be("smart-secret",
+            "der smarte Pull-Pfad verwendet ausschließlich das dedizierte Smart-Token");
     }
 }

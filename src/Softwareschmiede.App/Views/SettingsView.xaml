@@ -1001,6 +1001,25 @@
                                            Foreground="{DynamicResource SecondaryTextBrush}"
                                            TextWrapping="Wrap"
                                            Margin="22,4,0,0" />
+                                <TextBlock Text="Token für die smarte Orchestrierung"
+                                           FontWeight="SemiBold"
+                                           Foreground="{DynamicResource PrimaryTextBrush}"
+                                           Margin="22,12,0,4" />
+                                <PasswordBox AutomationProperties.Name="RemoteStatusSmartToken"
+                                             IsEnabled="{Binding IsRemoteStatusFieldEnabled}"
+                                             Margin="22,0,0,0"
+                                             Padding="8,6"
+                                             PasswordChanged="OnRemoteStatusSmartTokenChanged" />
+                                <TextBlock Text="Ein Token ist bereits hinterlegt und wird aus Sicherheitsgründen nicht angezeigt. Neueingabe ersetzt das gespeicherte Token; das hinterlegte Token bleibt ohne Eingabe erhalten."
+                                           AutomationProperties.Name="RemoteStatusSmartTokenStoredHint"
+                                           Foreground="{DynamicResource SecondaryTextBrush}"
+                                           TextWrapping="Wrap"
+                                           Margin="22,4,0,0"
+                                           Visibility="{Binding HasRemoteStatusSmartToken, Converter={StaticResource BoolToVisibilityConverter}}" />
+                                <TextBlock Text="Eigenes Zugangstoken ausschließlich für den Abruf der smarten Orchestrierung. Es wird in der Admin-UI des Status-Servers unter „Tokens“ mit der Consumer-Art „Smarte Orchestrierung“ erzeugt (oder ein vorhandener Token wird dort auf diese Art umgestellt). Push und klassischer Abruf verwenden weiterhin das Relay-Token oben — beide Modi bleiben so jederzeit verlustfrei wechselbar. Wird im CredentialStore abgelegt."
+                                           Foreground="{DynamicResource SecondaryTextBrush}"
+                                           TextWrapping="Wrap"
+                                           Margin="22,4,0,0" />
                                 <TextBlock Text="Instanz-ID"
                                            FontWeight="SemiBold"
                                            Foreground="{DynamicResource PrimaryTextBrush}"

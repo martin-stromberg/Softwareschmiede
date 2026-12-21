@@ -66,7 +66,12 @@ public sealed class SmartOrchestrationPullProbe(
     {
         var enabled = await settings.GetRemoteStatusEnabledAsync(ct).ConfigureAwait(false);
         var url = await settings.GetRemoteStatusUrlAsync(ct).ConfigureAwait(false);
-        var token = credentialStore.GetCredential(AppSettingService.RemoteStatusRelayTokenCredentialTarget);
+        // Zwei-Token-Modell: Die Probe prüft exakt die Abholfähigkeit des produktiven
+        // smarten Pulls — folglich mit demselben dedizierten Smart-Token, niemals mit dem
+        // Haupttoken des Push-/Classic-Pfads. Ein fehlendes Smart-Token ist keine
+        // Verbindungsunmöglichkeit im Netzsinne, sondern eine fehlende Hinterlegung und
+        // wird als solche benannt (manueller Provisionierungspfad über die Server-Administration).
+        var token = RelayTokenCredentialResolution.ResolveSmartOrchestrationToken(credentialStore);
         if (!enabled || string.IsNullOrWhiteSpace(url))
         {
             return new SmartOrchestrationPullProbeResult(SmartOrchestrationPullProbeOutcome.NotConfigured,
@@ -75,7 +80,7 @@ public sealed class SmartOrchestrationPullProbe(
         if (string.IsNullOrWhiteSpace(token))
         {
             return new SmartOrchestrationPullProbeResult(SmartOrchestrationPullProbeOutcome.NotConfigured,
-                "Es ist kein Remote-Status-Relay-Token hinterlegt.");
+                "Es ist kein Token für die smarte Orchestrierung hinterlegt. Erstellen Sie in der Administration des Status-Servers einen Token der Consumer-Art „Smarte Orchestrierung“ (oder stellen Sie einen vorhandenen Token auf diese Art um) und hinterlegen Sie ihn in den Remote-Status-Einstellungen im Feld „Token für die smarte Orchestrierung“.");
         }
         if (!RemoteStatusUrlParser.TryCreateScmWorkOrderApiBaseUrl(url, out var apiBaseUrl, out var urlError) || apiBaseUrl is null)
         {

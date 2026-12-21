@@ -15,12 +15,12 @@ Dieses Dokument konsolidiert die codeverifizierten Fakten, die Optionsbewertung 
 
 - **Fakt 1:** Der Snapshot-Push ist consumer-art-agnostisch — ein Smart-Token bedient die Remote-Überwachungs-Webseite vollständig weiter.
 - **Fakt 2:** Ein einzelnes Token kann niemals beide Pull-Pfade bedienen (fail-closed-Symmetrie). Umhängen auf Smart bricht den klassischen Pull bei Rückkehr in den Classic-Modus.
-- **Fakt 3:** Der Client kennt genau eine Relay-Token-Credential-Stelle, die Push und beide Pull-Pfade gemeinsam nutzen — eine Zwei-Token-Konfiguration wäre Neuentwicklung (Credential-Stelle, Einstellungs-UI, Auflösungslogik).
+- **Fakt 3:** Der Client kannte vor der Zwei-Token-Umsetzung genau eine Relay-Token-Credential-Stelle, die Push und beide Pull-Pfade gemeinsam nutzten. **Überholt seit der Umsetzung vom 2026-12-22:** Die Zwei-Token-Konfiguration ist jetzt implementiert — zweite Credential-Stelle (`RemoteStatusSmartOrchestrationTokenCredentialTarget`), zentrale Auflösungslogik (`RelayTokenCredentialResolution`) und Einstellungs-UI.
 - **Fakt 4:** Die Consumer-Art eines Tokens ist seit Schritt 2 nachträglich änderbar — Heilung von Bestandsinstallationen ohne Token-Neuwert möglich.
 - **Fakt 5:** Es gibt keine maschinelle Token-Provisionierungs-API; Selbstprovisionierung erforderte eine Serveränderung (außerhalb Schritt 3) plus Admin-Zugang auf Anwender-Maschinen.
 - **Fakt 6:** Der serverseitige Fanout erzeugt nur Aufträge für Consumer-Arten, zu denen aktive Tokens existieren — reiner Smart-Token-Betrieb erzeugt keine Classic-Aufträge mehr.
 
-## Eskalierte Produktentscheidungen (offen, Anwenderentscheidung erforderlich)
+## Produktentscheidungen — beschlossen am 2026-12-22 (Anwenderentscheidung)
 
 ### Entscheidung 1+2 — Token-Doppelnutzung / Koexistenz der Pull-Arten
 
@@ -40,6 +40,22 @@ Dieses Dokument konsolidiert die codeverifizierten Fakten, die Optionsbewertung 
 - **Implementiert:** Funktionslose Bestandsinstallationen werden durch die Laufzeitdiagnose (AK2/AK3) automatisch erfasst — permanente Ablehnung mit Ursache und Handlungsanleitung, ohne Update-Zusatz.
 - **Offene Frage:** Genügt das, oder ist eine einmalige proaktive Migrationsführung beim Update gewünscht (z. B. geführter Hinweisdialog)?
 
-## Empfehlung des Umsetzungsstands (unverbindlich, zur Anwenderentscheidung)
+## Beschluss und Umsetzung (2026-12-22)
 
-Der implementierte Kern macht **Option 1** ohne weitere Entwicklung sofort sicher nutzbar: Der einzige verbleibende Nachteil (klassischer Pull bricht bei Rückkehr in den Classic-Modus mit einem Smart-Token) wird durch die neue Laufzeitdiagnose ehrlich, konkret und handlungsleitend gemeldet statt still zu scheitern — und die Umstellung der Token-Art ist in beiden Richtungen ohne Token-Neuwert möglich. Option 2/3 ist nur dann nötig, wenn der parallele Dauerbetrieb beider Pull-Arten in ein und derselben Installation ein reales Produktszenario ist.
+Der Anwender hat entgegen der obigen unverbindlichen Empfehlung **Option 2 — Zwei Tokens mit sauberer Trennung** gewählt:
+
+1. **Entscheidung 1+2 — Zwei Tokens (Classic + Smart), beschlossen 2026-12-22.** Das Classic-/Haupttoken bedient Push und klassischen Pull; ein zusätzliches, eigenes Smart-Token dient ausschließlich dem Orchestrierungs-Pull (Aktivierungsprobe `SmartOrchestrationPullProbe` und Laufzeit-Abruf `ScmSmartWorkOrderPullService`). Beide Modi sind jederzeit verlustfrei wechselbar, ohne die serverseitige Token-Registrierung umzuhängen. Es gibt bewusst **keinen** stillen Ein-Token-Fallback (Option 3 wurde nicht gewählt).
+2. **Entscheidung 3 — Provisionierung manuell über die Server-Administration, beschlossen 2026-12-22.** Keine Selbstprovisionierungs-API. Der Einrichtungspfad ist: Token der Consumer-Art „Smarte Orchestrierung" unter `/admin/tokens` erzeugen (oder einen vorhandenen Token auf diese Art umstellen) und in den Remote-Status-Einstellungen im Feld „Token für die smarte Orchestrierung" hinterlegen.
+3. **Entscheidung 4 — Bestandsinstallationen: automatische Laufzeitdiagnose genügt, beschlossen 2026-12-22.** Keine proaktive Migrationsführung beim Update; funktionslose Bestandsinstallationen werden weiterhin durch AK2/AK3 automatisch erfasst und mit Handlungsanleitung gemeldet.
+
+### Umgesetztes Zwei-Token-Modell (2026-12-22)
+
+- **Zentrale Auflösungslogik:** `RelayTokenCredentialResolution` (Application-Schicht) ist die einzige Zuordnungsstelle: `ResolveMainToken` für Push (`RemoteStatusRelayService`), klassischen Pull (`ScmWorkOrderPullService`) und Admin-API (`GitHubAppAdminService`); `ResolveSmartOrchestrationToken` ausschließlich für den smarten Orchestrierungs-Pull (Probe und Laufzeit). Neues Credential-Ziel `AppSettingService.RemoteStatusSmartOrchestrationTokenCredentialTarget` — keine verstreuten Sonderfälle.
+- **Einstellungs-UI:** Neues Feld „Token für die smarte Orchestrierung" im Abschnitt Remote-Übersicht — gleiches Persistenzmuster wie das Haupttoken (PasswordBox, nie wieder angezeigt, „bereits hinterlegt"-Indikator, leer = entfernen, Neueingabe = ersetzen, Windows Credential Store).
+- **Ehrliche Aktivierung ohne Smart-Token:** Die Probe meldet `NotConfigured` mit der fehlenden Smart-Token-Hinterlegung als konkreter Ursache samt manuellem Provisionierungspfad; das Gate verweigert die Aktivierung ehrlich. Auch im laufenden Betrieb wird ein fehlendes Smart-Token als eigener, von der Netzkonfiguration unterscheidbarer Zustand mit Handlungsanleitung gemeldet — es findet niemals ein Netzaufruf mit dem Haupttoken statt.
+- **Erweiterte permanente Diagnose:** Die Handlungsanleitungen der permanenten Ablehnungen (400 consumerKind = falsche/fehlende Art-Registrierung, 401/403 = ungültig/widerrufen) verweisen jetzt auf das dedizierte Smart-Token-Feld und benennen ausdrücklich, dass das Haupt-Relay-Token (Push und klassischer Abruf) unberührt bleibt.
+- **Backup-Behandlung:** Dieses Projekt kennt keinen Benutzer-Backup-/Exportmechanismus für Einstellungen — Tokens liegen ausschließlich im maschinengebundenen Windows Credential Store und waren damit schon beim Haupttoken niemals Bestandteil irgendeiner Sicherung. Das Smart-Token folgt exakt dieser bestehenden Behandlung; es gibt bewusst nichts in ein Backup aufzunehmen (konsistente Sicherheitsentscheidung: Geheimnisse verlassen die Maschine nicht über Sicherungsdateien).
+
+### Auswirkung auf die Koexistenz-Nachweise (AK5)
+
+Die ursprünglichen clientseitigen Koexistenz-Tests (`SmartTokenCoexistenceClientTests`) belegten die Ein-Token-Doppelnutzung und wurden mit dem Beschluss obsolet; sie sind zu Vertragstests des Zwei-Token-Modells umgeschrieben: getrennte Auflösung ohne Fallback, Smart-Token als Bearer im smarten Pull trotz abweichendem Haupttoken, art-agnostischer Push. Der serverseitige Koexistenz-Test (`SmartTokenCoexistenceTests`) bleibt unverändert gültig — die Serversemantik wurde nicht angetastet.

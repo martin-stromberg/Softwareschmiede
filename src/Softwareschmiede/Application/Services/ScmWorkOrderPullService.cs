@@ -77,7 +77,7 @@ public sealed class ScmWorkOrderPullService(
     {
         var enabled = await settings.GetRemoteStatusEnabledAsync(ct);
         var url = await settings.GetRemoteStatusUrlAsync(ct);
-        var token = credentialStore.GetCredential(AppSettingService.RemoteStatusRelayTokenCredentialTarget);
+        var token = RelayTokenCredentialResolution.ResolveMainToken(credentialStore);
         if (!enabled || string.IsNullOrWhiteSpace(url) || string.IsNullOrWhiteSpace(token))
             return null;
         if (!RemoteStatusUrlParser.TryCreateScmWorkOrderApiBaseUrl(url, out var apiBaseUrl, out var error) || apiBaseUrl is null)

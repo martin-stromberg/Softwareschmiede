@@ -11,18 +11,24 @@ using Softwareschmiede.Tests.Helpers;
 
 namespace Softwareschmiede.Tests.Application.Services;
 
-/// <summary>Clientseitiger Koexistenz-Vertragstest (AK5, AP5-Teil 1): Ein einzelnes Relay-Token
-/// aus dem gemeinsamen Credential-Ziel <see cref="AppSettingService.RemoteStatusRelayTokenCredentialTarget"/>
-/// bedient clientseitig beide Kanäle — den smarten Pull (hier über den Probe-Abruf der
-/// Aktivierungszertifizierung, der exakt die Verbindungsauflösung des produktiven Pull-Dienstes
-/// nutzt) und den klassischen Snapshot-Push. Der Push-Pfad ist nachweislich consumer-art-agnostisch:
-/// <see cref="IRemoteStatusRelayClient"/> kennt keinerlei Consumer-Art-Konzept, und die bestehenden
-/// <c>RemoteStatusRelayServiceTests</c> belegen, dass exakt dasselbe hinterlegte Token unverändert
-/// an <c>ConnectAsync</c> übergeben wird. Die serverseitige Koexistenz desselben Tokens belegt
-/// ergänzend <c>SmartTokenCoexistenceTests</c> im Server-Testprojekt.</summary>
+/// <summary>Clientseitiger Koexistenz-Vertragstest (AK5, Zwei-Token-Modell der Schritt-3-
+/// Anwenderentscheidung vom 2026-12-22): Die beiden Pull-/Push-Pfade verwenden streng getrennte
+/// Credentials aus <see cref="RelayTokenCredentialResolution"/> — der smarte Pull (hier über den
+/// Probe-Abruf der Aktivierungszertifizierung, der exakt die Verbindungsauflösung des produktiven
+/// Pull-Dienstes nutzt) das dedizierte Smart-Token aus
+/// <see cref="AppSettingService.RemoteStatusSmartOrchestrationTokenCredentialTarget"/>, der Push
+/// und der klassische Pull das Haupttoken aus
+/// <see cref="AppSettingService.RemoteStatusRelayTokenCredentialTarget"/>. Der Push-Pfad ist
+/// nachweislich consumer-art-agnostisch: <see cref="IRemoteStatusRelayClient"/> kennt keinerlei
+/// Consumer-Art-Konzept, und die bestehenden <c>RemoteStatusRelayServiceTests</c> belegen, dass
+/// exakt das hinterlegte Haupttoken unverändert an <c>ConnectAsync</c> übergeben wird. Damit sind
+/// beide Verarbeitungsmodi jederzeit verlustfrei wechselbar, ohne die serverseitige
+/// Token-Registrierung umhängen zu müssen. Die serverseitige Koexistenz belegt ergänzend
+/// <c>SmartTokenCoexistenceTests</c> im Server-Testprojekt.</summary>
 public sealed class SmartTokenCoexistenceClientTests
 {
-    private const string SharedToken = "ein-token-fuer-beide-kanaele";
+    private const string MainToken = "haupttoken-fuer-push-und-classic";
+    private const string SmartToken = "smart-token-fuer-orchestrierung";
 
     private sealed class CaptureHarness : HttpMessageHandler
     {
@@ -47,11 +53,12 @@ public sealed class SmartTokenCoexistenceClientTests
         }
     }
 
-    /// <summary>Das gemeinsam hinterlegte Token wird für den smarten Pull als Bearer-Token mit
-    /// deklarierter Art SmartOrchestration übertragen — es ist dieselbe Token-Konfiguration, die
-    /// der Push-Pfad verwendet (kein separates Smart-Pull-Token, keine clientseitige Art-Weiche).</summary>
+    /// <summary>Kern des Zwei-Token-Modells: Bei hinterlegten beiden Tokens überträgt der smarte
+    /// Pull das Smart-Token als Bearer-Token mit deklarierter Art SmartOrchestration — nicht das
+    /// Haupttoken des Push-/Classic-Pfads. Die Art-Deklaration erfolgt ausschließlich als
+    /// Pull-Parameter, niemals als Token-Eigenschaft.</summary>
     [Fact]
-    public async Task SharedRelayToken_SmartPullProbe_TransmitsSameTokenWithSmartDeclaration()
+    public async Task SmartPullProbe_WithBothTokensStored_TransmitsSmartTokenWithSmartDeclaration()
     {
         using var db = TestDbContextFactory.Create();
         {
@@ -64,23 +71,50 @@ public sealed class SmartTokenCoexistenceClientTests
 
             await settings.SetRemoteStatusEnabledAsync(true, ct);
             await settings.SetRemoteStatusUrlAsync("https://status.example.org/status", ct);
-            credentials.SetCredential(AppSettingService.RemoteStatusRelayTokenCredentialTarget, SharedToken);
+            credentials.SetCredential(AppSettingService.RemoteStatusRelayTokenCredentialTarget, MainToken);
+            credentials.SetCredential(AppSettingService.RemoteStatusSmartOrchestrationTokenCredentialTarget, SmartToken);
 
             var result = await probe.ProbeAsync(ct);
 
             result.Outcome.Should().Be(SmartOrchestrationPullProbeOutcome.Success);
-            harness.BearerToken.Should().Be(SharedToken,
-                "der smarte Pull nutzt exakt dasselbe hinterlegte Relay-Token wie der Push-Pfad — clientseitig existiert nur eine Token-Konfiguration");
+            harness.BearerToken.Should().Be(SmartToken,
+                "der smarte Pull nutzt ausschließlich das dedizierte Smart-Token — niemals das Haupttoken des Push-/Classic-Pfads");
             harness.ConsumerKindQuery.Should().Be(nameof(ScmWorkOrderConsumerKind.SmartOrchestration),
                 "die Art-Deklaration erfolgt ausschließlich als Pull-Parameter, nicht als Token-Eigenschaft");
         }
     }
 
+    /// <summary>Die zentrale Auflösungslogik ist die einzige Stelle der Zuordnung: Das Haupttoken
+    /// kommt aus dem Relay-Credential-Ziel, das Smart-Token aus dem Smart-Credential-Ziel —
+    /// beide unabhängig voneinander hinterlegbar und entfernbar, ohne stillen Fallback.</summary>
+    [Fact]
+    public void CredentialResolution_ResolvesBothTokensIndependentlyWithoutFallback()
+    {
+        var credentials = new InMemoryCredentialStore();
+
+        RelayTokenCredentialResolution.ResolveMainToken(credentials).Should().BeNull();
+        RelayTokenCredentialResolution.ResolveSmartOrchestrationToken(credentials).Should().BeNull();
+
+        credentials.SetCredential(AppSettingService.RemoteStatusRelayTokenCredentialTarget, MainToken);
+        RelayTokenCredentialResolution.ResolveMainToken(credentials).Should().Be(MainToken);
+        RelayTokenCredentialResolution.ResolveSmartOrchestrationToken(credentials).Should().BeNull(
+            "ein hinterlegtes Haupttoken wird niemals still als Smart-Token verwendet");
+
+        credentials.SetCredential(AppSettingService.RemoteStatusSmartOrchestrationTokenCredentialTarget, SmartToken);
+        RelayTokenCredentialResolution.ResolveSmartOrchestrationToken(credentials).Should().Be(SmartToken);
+        RelayTokenCredentialResolution.ResolveMainToken(credentials).Should().Be(MainToken,
+            "das Haupttoken bleibt für Push und klassischen Pull unverändert verfügbar");
+
+        credentials.DeleteCredential(AppSettingService.RemoteStatusSmartOrchestrationTokenCredentialTarget);
+        RelayTokenCredentialResolution.ResolveSmartOrchestrationToken(credentials).Should().BeNull();
+        RelayTokenCredentialResolution.ResolveMainToken(credentials).Should().Be(MainToken,
+            "das Entfernen des Smart-Tokens berührt den Push-/Classic-Pfad nicht — verlustfreier Moduswechsel");
+    }
+
     /// <summary>Regressionssicherung der Art-Agnostik des Push-Pfads: Die Push-Client-Abstraktion
     /// <see cref="IRemoteStatusRelayClient"/> deklariert keinerlei Consumer-Art — weder als
     /// Methodenparameter noch als Property. Damit ist clientseitig ausgeschlossen, dass der Push
-    /// je nach Token-Registrierung unterschiedlich deklariert wird; die Koexistenzfrage liegt
-    /// vollständig in der serverseitigen Token-Registrierung.</summary>
+    /// je nach Token-Registrierung unterschiedlich deklariert wird.</summary>
     [Fact]
     public void RelayClientInterface_IsConsumerKindAgnostic()
     {

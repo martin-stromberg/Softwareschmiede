@@ -158,7 +158,7 @@ public sealed class ScmProcessingModeServicePullProbeGateTests : IDisposable
         var certification = PassingCertification();
         var pullProbe = new FakeSmartOrchestrationPullProbe
         {
-            Result = new SmartOrchestrationPullProbeResult(SmartOrchestrationPullProbeOutcome.NotConfigured, "Es ist kein Remote-Status-Relay-Token hinterlegt."),
+            Result = new SmartOrchestrationPullProbeResult(SmartOrchestrationPullProbeOutcome.NotConfigured, "Es ist kein Token für die smarte Orchestrierung hinterlegt."),
         };
         var sut = CreateSut(db, admin.Object, certification.Object, pullProbe);
 
@@ -166,7 +166,9 @@ public sealed class ScmProcessingModeServicePullProbeGateTests : IDisposable
 
         result.Allowed.Should().BeFalse();
         result.Reasons.Should().ContainSingle(x => x.Contains("nicht vollständig konfiguriert", StringComparison.Ordinal)
-            && x.Contains("kein Remote-Status-Relay-Token", StringComparison.Ordinal));
+            && x.Contains("kein Token für die smarte Orchestrierung", StringComparison.Ordinal)
+            && x.Contains("dedizierte Token für die smarte Orchestrierung", StringComparison.Ordinal),
+            "die Verweigerung beschreibt im Zwei-Token-Modell die fehlende Smart-Token-Hinterlegung samt Einrichtungspfad");
     }
 
     /// <summary>AK1 — Die Probe läuft nicht, wenn die billigen Vorprüfungen bereits verweigern:

@@ -96,33 +96,52 @@ public sealed class ScmSmartWorkOrderPullService(
         // ist die alleinige Steuerung — ein ausgeblendeter Schalter, der die Orchestrierung
         // still und ohne sichtbaren Fehlerzustand stoppt, wäre ein nicht korrigierbarer Totlauf.
         var runtimeStatus = scope.ServiceProvider.GetRequiredService<SmartOrchestrationRuntimeStatus>();
-        var connection = await ResolveConnectionAsync(settings, ct);
-        if (connection is null)
+        var resolution = await ResolveConnectionAsync(settings, ct);
+        if (resolution.Connection is null)
         {
             runtimeStatus.ReportError(
-                "Die smarte Orchestrierung ist aktiv, aber die Verbindung zum Status-Server ist nicht vollständig konfiguriert oder ungültig. Es wird kein klassischer Pull-/Inbox-Fallback aktiviert.",
+                resolution.Error + " Es wird kein klassischer Pull-/Inbox-Fallback aktiviert.",
                 _time.GetUtcNow());
             return;
         }
 
-        await PullNewOrdersAsync(scope, connection, runtimeStatus, ct);
+        await PullNewOrdersAsync(scope, resolution.Connection, runtimeStatus, ct);
     }
 
-    private async Task<ConnectionContext?> ResolveConnectionAsync(AppSettingService settings, CancellationToken ct)
+    private sealed record ConnectionResolution(ConnectionContext? Connection, string Error)
+    {
+        public static ConnectionResolution Success(ConnectionContext connection) => new(connection, string.Empty);
+        public static ConnectionResolution Failure(string error) => new(null, error);
+    }
+
+    private async Task<ConnectionResolution> ResolveConnectionAsync(AppSettingService settings, CancellationToken ct)
     {
         var enabled = await settings.GetRemoteStatusEnabledAsync(ct);
         var url = await settings.GetRemoteStatusUrlAsync(ct);
-        var token = credentialStore.GetCredential(AppSettingService.RemoteStatusRelayTokenCredentialTarget);
-        if (!enabled || string.IsNullOrWhiteSpace(url) || string.IsNullOrWhiteSpace(token))
-            return null;
+        // Zwei-Token-Modell (Schritt-3-Entscheidung 2026-12-22): Der smarte Pull verwendet
+        // ausschließlich das dedizierte Smart-Token — niemals still das Haupttoken, damit
+        // beide Modi jederzeit verlustfrei wechselbar bleiben und eine fehlende Hinterlegung
+        // ehrlich als solche diagnostiziert wird statt als undurchsichtige Server-Ablehnung.
+        var token = RelayTokenCredentialResolution.ResolveSmartOrchestrationToken(credentialStore);
+        if (!enabled || string.IsNullOrWhiteSpace(url))
+        {
+            return ConnectionResolution.Failure(
+                "Die smarte Orchestrierung ist aktiv, aber die Verbindung zum Status-Server ist nicht vollständig konfiguriert oder ungültig.");
+        }
+        if (string.IsNullOrWhiteSpace(token))
+        {
+            return ConnectionResolution.Failure(
+                "Die smarte Orchestrierung ist aktiv, aber es ist kein Token für die smarte Orchestrierung hinterlegt. Erstellen Sie in der Administration des Status-Servers einen Token der Consumer-Art „Smarte Orchestrierung“ (oder stellen Sie einen vorhandenen Token auf diese Art um) und hinterlegen Sie ihn in den Remote-Status-Einstellungen im Feld „Token für die smarte Orchestrierung“.");
+        }
         if (!RemoteStatusUrlParser.TryCreateScmWorkOrderApiBaseUrl(url, out var apiBaseUrl, out var error) || apiBaseUrl is null)
         {
             logger.LogWarning("Die Status-Server-URL kann nicht für die smarte SCM-Arbeitsauftragsabholung verwendet werden: {Error}", error);
-            return null;
+            return ConnectionResolution.Failure(
+                "Die smarte Orchestrierung ist aktiv, aber die Verbindung zum Status-Server ist nicht vollständig konfiguriert oder ungültig.");
         }
 
         var instanceId = await settings.GetOrCreateRemoteStatusInstanceIdAsync(ct);
-        return new ConnectionContext(apiBaseUrl, token, instanceId);
+        return ConnectionResolution.Success(new ConnectionContext(apiBaseUrl, token, instanceId));
     }
 
     private async Task PullNewOrdersAsync(IServiceScope scope, ConnectionContext connection, SmartOrchestrationRuntimeStatus runtimeStatus, CancellationToken ct)
@@ -329,11 +348,11 @@ public sealed class ScmSmartWorkOrderPullService(
         }
 
         const string consumerKindGuidance =
-            "Handlungsempfehlung: Der hinterlegte Relay-Token ist auf dem Status-Server nicht für die Consumer-Art „Smarte Orchestrierung“ registriert. Öffnen Sie die Administration des Status-Servers und stellen Sie die Consumer-Art des Tokens auf „Smarte Orchestrierung“ um — oder erstellen Sie einen neuen Token dieser Art und hinterlegen Sie ihn in den Remote-Status-Einstellungen.";
+            "Handlungsempfehlung: Der hinterlegte Token für die smarte Orchestrierung ist auf dem Status-Server nicht für die Consumer-Art „Smarte Orchestrierung“ registriert. Öffnen Sie die Administration des Status-Servers und stellen Sie die Consumer-Art dieses Tokens auf „Smarte Orchestrierung“ um — oder erstellen Sie einen neuen Token dieser Art und hinterlegen Sie ihn in den Remote-Status-Einstellungen im Feld „Token für die smarte Orchestrierung“. Das Haupt-Relay-Token (Push und klassischer Abruf) bleibt davon unberührt.";
         const string tokenRejectedGuidance =
-            "Handlungsempfehlung: Das hinterlegte Remote-Status-Relay-Token wurde vom Status-Server abgelehnt (ungültig oder widerrufen). Hinterlegen Sie in den Remote-Status-Einstellungen ein gültiges Relay-Token, das auf dem Server für die Consumer-Art „Smarte Orchestrierung“ registriert ist.";
+            "Handlungsempfehlung: Das hinterlegte Token für die smarte Orchestrierung wurde vom Status-Server abgelehnt (ungültig oder widerrufen). Hinterlegen Sie in den Remote-Status-Einstellungen im Feld „Token für die smarte Orchestrierung“ ein gültiges Token, das auf dem Server für die Consumer-Art „Smarte Orchestrierung“ registriert ist.";
         const string genericGuidance =
-            "Handlungsempfehlung: Prüfen Sie die Remote-Status-Konfiguration und die Token-Registrierung auf dem Status-Server.";
+            "Handlungsempfehlung: Prüfen Sie die Remote-Status-Konfiguration und die Registrierung des Tokens für die smarte Orchestrierung auf dem Status-Server.";
 
         var guidance = ex is ScmWorkOrderPullApiException apiException
             ? apiException.StatusCode switch

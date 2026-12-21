@@ -124,3 +124,29 @@ Dokumentiert wird, dass der vollständige AK5-Nachweis „mit der gewählten Tok
 - Gate-Aufrufer: `SettingsViewModel` (Zeile ~1760, `ChangeModeAsync`) — keine UI-Änderung, aber Verhalten: Aktivierung kann jetzt zusätzlich verweigert werden; die bestehende Gründe-Anzeige übernimmt die neuen Gründe automatisch.
 - `ScmWorkOrderPullClient` wird zusätzlich vom Probe-Dienst verwendet — der Client selbst bleibt unverändert.
 - Der klassische `ScmWorkOrderPullService` nutzt ein eigenes, gleichnamiges Klassifizierungsmuster (Zeilen 269-270) — absichtlich **nicht** geändert (Scope-Ausschluss, auftragsfremder Befund).
+
+## Nachtrag 2026-12-22 — Anwenderentscheidungen zum Zwei-Token-Modell (AP7)
+
+Die unter „Offene Punkte" eskalierten Produktentscheidungen wurden am 2026-12-22 durch den Anwender verbindlich getroffen:
+
+1. **Token-Lösung: Zwei Tokens mit sauberer Trennung (Option 2).** Das Classic-/Haupttoken bedient Push und klassischen Pull; ein zusätzliches, eigenes Smart-Token dient ausschließlich dem Orchestrierungs-Pull (Aktivierungsprobe und Laufzeit-Abruf). Beide Modi müssen jederzeit verlustfrei wechselbar sein — ohne Umhängen der serverseitigen Token-Registrierung. Die Ein-Token-Fallback-Option 3 wurde ausdrücklich nicht gewählt: Es gibt keinen stillen Fallback auf das Haupttoken.
+2. **Provisionierung: manuell über die Server-Administration** (bereits implementiert und dokumentiert) — es wird keine Selbstprovisionierungs-API gebaut.
+3. **Bestandsinstallationen: die automatische Laufzeitdiagnose genügt** — keine proaktive Migrationsführung beim Update.
+
+### AP7 — Zwei-Token-Auflösung, Einstellungs-UI und erweiterte Diagnose (umgesetzt 2026-12-22)
+
+- **Zentrale Auflösungslogik:** `RelayTokenCredentialResolution` (Application-Schicht) ist die einzige Stelle der Zuordnung: `ResolveMainToken` (Push, klassischer Pull, Admin-API) vs. `ResolveSmartOrchestrationToken` (smarter Pull inkl. Probe). Neues Credential-Ziel `AppSettingService.RemoteStatusSmartOrchestrationTokenCredentialTarget`; alle produktiven Verbraucher beziehen ihr Token ausschließlich über diese Auflösung.
+- **Probe und Laufzeit-Pull** verwenden das Smart-Token. Ein fehlendes Smart-Token ist eine eigene, von der Netzkonfiguration unterscheidbare ehrliche Diagnose mit dem manuellen Provisionierungspfad (Token der Consumer-Art „Smarte Orchestrierung" in der Server-Administration erzeugen/umstellen und im Einstellungsfeld hinterlegen) — sowohl in der Probe (`NotConfigured`) als auch im Laufzeitstatus. Die permanenten Diagnosen (400 consumerKind, 401/403) verweisen jetzt auf das Smart-Token-Feld und benennen die Unberührtheit des Haupttokens.
+- **Aktivierung ohne Smart-Token:** wird ehrlich verweigert — die Probe meldet `NotConfigured` mit der fehlenden Hinterlegung als konkreter Ursache samt Handlungsanleitung; das Gate ergänzt den Einrichtungspfad. Kein Aktivieren auf Verdacht.
+- **Einstellungs-UI:** Neues Feld „Token für die smarte Orchestrierung" im Remote-Übersichts-Abschnitt — exakt nach dem Persistenzmuster des Haupttokens (PasswordBox, nie wieder angezeigt, „bereits hinterlegt"-Indikator, leer = entfernen, Neueingabe = ersetzen, CredentialStore). Deutsche Literale inline entsprechend der UI-Konvention dieses WPF-Projekts (kein resx in `Softwareschmiede.App`).
+- **Backup:** Das Projekt kennt keinen Benutzer-Backup-/Exportmechanismus für Einstellungen; Tokens liegen ausschließlich im maschinengebundenen Windows Credential Store — das Smart-Token folgt damit eins zu eins der Behandlung des Haupttokens. Es gibt nichts in ein Backup aufzunehmen; dokumentiert in `schritt-3-entscheidungen.md`.
+
+### Erweiterte Akzeptanzszenarien (AP7)
+
+**AS8 (Auflösungstrennung):** Bei hinterlegten beiden Tokens übertragen Probe und Laufzeit-Pull das Smart-Token als Bearer-Token — niemals das Haupttoken; Push und klassischer Pull verwenden unverändert das Haupttoken. Kein stiller Fallback in keine Richtung.
+
+**AS9 (Aktivierung ohne Smart-Token):** Vollständig konfigurierte Verbindung inkl. Haupttoken, aber ohne Smart-Token → Aktivierung wird verweigert; der Grund benennt die fehlende Smart-Token-Hinterlegung und den manuellen Einrichtungspfad.
+
+**AS10 (Laufzeit ohne Smart-Token):** Aktiver smarter Modus ohne Smart-Token → der Laufzeitstatus meldet die fehlende Hinterlegung ehrlich mit Handlungsanleitung; es findet kein Netzaufruf mit dem Haupttoken statt.
+
+**AS11 (UI-Persistenz):** Das Smart-Token kann in den Einstellungen hinterlegt, ersetzt und entfernt werden — unabhängig vom Haupttoken in beiden Richtungen; der „bereits hinterlegt"-Indikator erscheint ohne Klartextanzeige (konsolidiert im bestehenden E2E `Settings_RemoteStatusSection_TogglesAndPersists_E2E` belegt, kein eigener Testprozess).

@@ -199,12 +199,12 @@ public sealed class ScmProcessingModeService(
                 case SmartOrchestrationPullProbeOutcome.NotConfigured:
                     reasons.Add("Die Abholfähigkeit der Ereignisse kann nicht geprüft werden, weil die Verbindung zum Status-Server nicht vollständig konfiguriert ist: "
                         + pullProbeResult.Detail
-                        + " Hinterlegen Sie die Server-URL und ein Relay-Token in den Remote-Status-Einstellungen und richten Sie die Remote-Übersicht vollständig ein.");
+                        + " Richten Sie die Remote-Übersicht vollständig ein (Server-URL und Haupt-Relay-Token) und hinterlegen Sie zusätzlich das dedizierte Token für die smarte Orchestrierung — die smarte Orchestrierung wird ohne nachgewiesene Abholfähigkeit nicht aktiviert.");
                     break;
                 case SmartOrchestrationPullProbeOutcome.PermanentFailure:
                     reasons.Add("Der Probe-Abruf der Ereignisse wurde vom Status-Server dauerhaft abgelehnt — die smarte Orchestrierung könnte in dieser Konfiguration kein einziges Ereignis abholen: "
                         + pullProbeResult.Detail
-                        + " Handlungsempfehlung: Öffnen Sie die Administration des Status-Servers und prüfen Sie die Registrierung des hinterlegten Relay-Tokens. Die Consumer-Art des Tokens muss „Smarte Orchestrierung“ sein — stellen Sie sie dort um oder erstellen Sie einen neuen Token dieser Art und hinterlegen Sie ihn anschließend in den Remote-Status-Einstellungen. Aktivieren Sie die smarte Orchestrierung danach erneut.");
+                        + " Handlungsempfehlung: Öffnen Sie die Administration des Status-Servers und prüfen Sie die Registrierung des hinterlegten Tokens für die smarte Orchestrierung. Die Consumer-Art dieses Tokens muss „Smarte Orchestrierung“ sein — stellen Sie sie dort um oder erstellen Sie einen neuen Token dieser Art und hinterlegen Sie ihn anschließend in den Remote-Status-Einstellungen im Feld „Token für die smarte Orchestrierung“. Aktivieren Sie die smarte Orchestrierung danach erneut.");
                     break;
                 default:
                     reasons.Add("Die Abholfähigkeit der Ereignisse kann derzeit nicht nachgewiesen werden, weil der Status-Server nicht erreichbar ist oder mit einem vorübergehenden Fehler antwortet. "
