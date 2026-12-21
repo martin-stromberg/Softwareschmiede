@@ -79,6 +79,9 @@ builder.Services.AddHttpClient(StatusServerUpdateSourceFactory.HttpClientName, (
 builder.Services.AddSingleton<StatusServerUpdateSourceFactory>();
 builder.Services.AddSingleton<UpdateStatusMapper>();
 builder.Services.AddScoped<StatusServerUpdateService>();
+builder.Services.AddScoped<UpdateTriggerRateLimiter>();
+builder.Services.AddSingleton<McpAdminAccessValidator>();
+builder.Services.AddHttpContextAccessor();
 
 var databaseDirectory = Path.GetDirectoryName(databasePath);
 if (!string.IsNullOrEmpty(databaseDirectory))
@@ -131,6 +134,19 @@ builder.Services.AddScoped<GitHubAppMigrationDiagnosticsService>();
 builder.Services.AddScoped<GitHubAppInstallationSyncService>();
 builder.Services.AddScoped<GitHubReconciliationCheckpointStore>();
 builder.Services.AddScoped<GitHubWorkOrderReconciliationService>();
+builder.Services.AddScoped<ScmConsumerKindWatermarkService>();
+builder.Services.AddScoped<GitHubWebhookBackfillService>();
+builder.Services.AddSingleton<ScmBackfillRequestSignal>();
+builder.Services.AddHostedService<GitHubWebhookBackfillBackgroundService>();
+
+// MCP-Endpunkt (Streamable HTTP) für die maschinelle Update-Steuerung: bedarfsausgelöster
+// Trigger der Update-Prüfung/-Installation durch das Orchestrierungs-System.
+// Die Absicherung erfolgt request-seitig per Bearer-Relay-Token (Middleware unten).
+builder.Services.AddMcpServer()
+    // Stateless: Der Endpunkt ist ein reiner Befehlsauslöser ohne Sitzungszustand —
+    // keine Session-Verwaltung, kein Affinitätsbedarf hinter einem Reverse Proxy.
+    .WithHttpTransport(options => options.Stateless = true)
+    .WithTools<StatusServerUpdateTools>();
 builder.Services.AddHttpClient<GitHubReconciliationApiClient>(client =>
 {
     client.BaseAddress = new Uri("https://api.github.com/");
@@ -220,7 +236,15 @@ builder.Services.AddScoped<StatusServerCookieEvents>();
 var app = builder.Build();
 
 using (var scope = app.Services.CreateScope())
+{
     await StatusServerDatabaseInitializer.InitializeAsync(scope.ServiceProvider).ConfigureAwait(false);
+    // Bereitstellungs-Watermark des nachrüstungsfähigen Serverstands: einmalig beim
+    // ersten Start dieses Stands setzen — er begrenzt den Backfill-Horizont aller
+    // Consumer-Arten nach unten („nur Ereignisse ab Bereitstellung").
+    await scope.ServiceProvider.GetRequiredService<ScmConsumerKindWatermarkService>()
+        .EnsureDeploymentWatermarkAsync()
+        .ConfigureAwait(false);
+}
 
 // Optionaler PathBase-Betrieb hinter einem Reverse Proxy unter einem URL-Unterpfad
 // (z.B. https://example.com/softwareschmiede/) statt auf dem Domain-Root. Gesteuert
@@ -248,6 +272,48 @@ app.Use(async (context, next) =>
 await app.ApplyPersistedUpdateSettingsAsync().ConfigureAwait(false);
 
 app.UseForwardedHeaders();
+
+// MCP-Absicherung: Der /mcp-Pfad steuert den Code-Austausch und Neustart des Servers
+// und ist daher ausschließlich mit dem dedizierten Admin-Maschinentoken der
+// Server-Konfiguration (McpAdmin:Token) erreichbar — NIEMALS mit Consumer-Relay-Tokens:
+// Die Relay-Tokens werden flächendeckend an App-Installationen auf Anwender-Maschinen
+// ausgegeben und dürften den Update-Trigger nicht auslösen können (Berechtigungstrennung,
+// siehe docs/projects/projekt-ereignisverarbeitung/schritt-2-bedrohungsbetrachtung-update-trigger.md).
+// Query-Tokens werden nicht akzeptiert (kein Secret in URLs/Proxy-Logs); ohne
+// konfiguriertes Admin-Token ist der Trigger fail-closed deaktiviert.
+_ = app.Services.GetRequiredService<McpAdminAccessValidator>();
+app.UseWhen(
+    context => context.Request.Path.StartsWithSegments("/mcp"),
+    branch => branch.Use(async (context, next) =>
+    {
+        var authorization = context.Request.Headers.Authorization.ToString();
+        var token = authorization.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase)
+            ? authorization["Bearer ".Length..].Trim()
+            : null;
+        var validator = context.RequestServices.GetRequiredService<McpAdminAccessValidator>();
+        if (!validator.IsValid(token))
+        {
+            // Ein Audit-Eintrag je Fehlversuch — bewusst ohne Throttling: Fehlerhafte
+            // Orchestrierungs-Konfigurationen und Scans sind sonst forensisch unsichtbar.
+            // Der Klartext wird niemals protokolliert, nur der nicht reversible Fingerabdruck.
+            var logger = context.RequestServices.GetRequiredService<ILoggerFactory>()
+                .CreateLogger("Softwareschmiede.StatusServer.Security.McpAdminAccess");
+            var hasToken = !string.IsNullOrEmpty(token);
+            logger.LogWarning(
+                "Audit: MCP-Zugriff abgelehnt (401) — Grund {RejectionReason}, Remote-IP {RemoteIpAddress}, Token-Fingerabdruck {TokenFingerprint}.",
+                hasToken ? "ungueltig" : "fehlend",
+                context.Connection.RemoteIpAddress?.ToString() ?? "unbekannt",
+                hasToken ? McpAdminAccessValidator.Fingerprint(token!) : "kein-token");
+            context.Response.Headers.WWWAuthenticate = "Bearer";
+            context.Response.StatusCode = StatusCodes.Status401Unauthorized;
+            return;
+        }
+
+        // Audit-Identität für das Tool: Der nicht reversible Fingerabdruck des
+        // authentifizierten Tokens — die Token-Identität wird nicht verworfen.
+        context.Items[McpAdminAccessValidator.TokenFingerprintItemKey] = McpAdminAccessValidator.Fingerprint(token!);
+        await next(context).ConfigureAwait(false);
+    }));
 app.UseAuthentication();
 app.UseAuthorization();
 app.UseAntiforgery();
@@ -259,6 +325,7 @@ app.MapGitHubAppAdminEndpoints();
 app.MapGitHubWebhookEndpoints();
 app.MapScmWorkOrderEndpoints();
 app.MapRepositoryStatisticsEndpoints();
+app.MapMcp("/mcp");
 
 app.MapGet("/", async (
     HttpContext httpContext,

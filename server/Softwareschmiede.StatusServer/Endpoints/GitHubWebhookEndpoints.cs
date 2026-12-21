@@ -82,6 +82,32 @@ internal static class GitHubWebhookEndpoints
                 deliveryId,
                 eventType,
                 rawPayload.Length);
+
+            // Fehlerzustand ohne Log-Lektüre sichtbar machen: Die Ablehnung wird je
+            // Anbindung gezählt und in der Server-Administration angezeigt — aber nur,
+            // wenn die Delivery-Kennung dem GitHub-Format (GUID) entspricht. Der Endpunkt
+            // ist internetexponiert; beliebiger Scanner-Traffic mit präparierten Headern
+            // darf den Dauerfehler-Alarm nicht auslösen, ohne dass je eine echte
+            // GitHub-Zustellung verloren ging. GitHub wiederholt 4xx-Zustellungen nicht —
+            // der Verlust einer echten Zustellung ist endgültig, darum zählt der Eingang
+            // als erkennbarer Dauerfehler. Best-effort: Ein Zählfehler darf den
+            // unveränderten Eingangspfad (Antwort 401) niemals beeinflussen.
+            if (Guid.TryParse(deliveryId, out _))
+            {
+                try
+                {
+                    await connectionService.RecordWebhookRejectionAsync(connectionId, cancellationToken)
+                        .ConfigureAwait(false);
+                }
+                catch (Exception countingException) when (countingException is not OperationCanceledException)
+                {
+                    logger.LogWarning(
+                        countingException,
+                        "Die Ablehnungszählung für Anbindung {ConnectionId} konnte nicht fortgeschrieben werden.",
+                        connectionId);
+                }
+            }
+
             return Results.Unauthorized();
         }
 

@@ -504,16 +504,20 @@ public sealed class ScmWorkOrderStore
         return rows == 1;
     }
 
-    /// <summary>Entfernt Aufträge in einem Endstatus, deren Endzeitpunkt die Retention überschritten hat.</summary>
+    /// <summary>Entfernt erfolgreich abgeschlossene Aufträge, deren Endzeitpunkt die
+    /// Retention überschritten hat. Endgültig fehlgeschlagene Aufträge
+    /// (<see cref="ScmWorkOrderStatus.Failed"/> nach <see cref="MaxAttempts"/> Versuchen)
+    /// werden bewusst niemals automatisch entfernt: Sie sind ein dauerhafter
+    /// Fehlerzustand, der für den Administrator sichtbar bleiben muss (Projektregel
+    /// „kein lautloser Verlust") — die spurenbare Löschung nach 30 Tagen liefe der
+    /// Fehlersichtbarkeit in der Server-Administration zuwider.</summary>
     /// <param name="cancellationToken">Abbruchtoken.</param>
     /// <returns>Die Anzahl entfernter Aufträge.</returns>
     public async Task<int> CleanupRetainedAsync(CancellationToken cancellationToken = default)
     {
         var cutoff = _timeProvider.GetUtcNow().Subtract(TerminalRetention);
         var stale = await _db.ScmWorkOrders
-            .Where(o =>
-                (o.Status == ScmWorkOrderStatus.Completed && o.CompletedUtc != null && o.CompletedUtc <= cutoff)
-                || (o.Status == ScmWorkOrderStatus.Failed && o.FailedUtc != null && o.FailedUtc <= cutoff))
+            .Where(o => o.Status == ScmWorkOrderStatus.Completed && o.CompletedUtc != null && o.CompletedUtc <= cutoff)
             .ToListAsync(cancellationToken)
             .ConfigureAwait(false);
         if (stale.Count == 0)
@@ -522,4 +526,84 @@ public sealed class ScmWorkOrderStore
         await _db.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
         return stale.Count;
     }
+
+    /// <summary>Gibt einen endgültig fehlgeschlagenen Auftrag atomar für eine erneute
+    /// Verarbeitung frei (Administrator-Handlung nach Ursachenbehebung): Status zurück
+    /// auf <see cref="ScmWorkOrderStatus.Pending"/>, Versuchszähler zurückgesetzt,
+    /// sofort fällig. Nur Aufträge im Endstatus <see cref="ScmWorkOrderStatus.Failed"/>
+    /// werden verändert — die Bedingung steht im selben UPDATE, damit keine
+    /// Rennbedingung mit einer gleichzeitigen Endmeldung entsteht.</summary>
+    /// <param name="id">Die Auftrags-Id.</param>
+    /// <param name="cancellationToken">Abbruchtoken.</param>
+    /// <returns><see langword="true"/>, wenn der Auftrag endgültig fehlgeschlagen war
+    /// und nun wieder ansteht.</returns>
+    public async Task<bool> RequeueFailedAsync(Guid id, CancellationToken cancellationToken = default)
+    {
+        var nowMs = _timeProvider.GetUtcNow().ToUnixTimeMilliseconds();
+        var pendingStatus = ScmWorkOrderStatus.Pending.ToString();
+        var failedStatus = ScmWorkOrderStatus.Failed.ToString();
+        var rows = await _db.Database.ExecuteSqlAsync($"""
+            UPDATE "ScmWorkOrders"
+            SET "Status" = {pendingStatus},
+                "AttemptCount" = 0,
+                "NextAttemptUtc" = NULL,
+                "LeaseOwner" = NULL,
+                "LeaseUntilUtc" = NULL,
+                "FailedUtc" = NULL,
+                "UpdatedUtc" = {nowMs}
+            WHERE "Id" = {id}
+              AND "Status" = {failedStatus}
+            """, cancellationToken).ConfigureAwait(false);
+        return rows == 1;
+    }
+
+    /// <summary>Entfernt einen endgültig fehlgeschlagenen Auftrag atomar und spurenfrei
+    /// (bewusste Administrator-Quittierung, z. B. weil das Ereignis obsolet oder die
+    /// Nachrüstung bereits erfolgt ist). Nur Aufträge im Endstatus
+    /// <see cref="ScmWorkOrderStatus.Failed"/> werden gelöscht — die Bedingung steht
+    /// im selben DELETE. Die Administrator-Aktion selbst wird audit-protokolliert
+    /// (aufrufender Endpunkt); der Auftrag hinterlässt danach keine Zeile mehr.</summary>
+    /// <param name="id">Die Auftrags-Id.</param>
+    /// <param name="cancellationToken">Abbruchtoken.</param>
+    /// <returns><see langword="true"/>, wenn der Auftrag endgültig fehlgeschlagen war
+    /// und entfernt wurde.</returns>
+    public async Task<bool> DismissFailedAsync(Guid id, CancellationToken cancellationToken = default)
+    {
+        var failedStatus = ScmWorkOrderStatus.Failed.ToString();
+        var rows = await _db.Database.ExecuteSqlAsync($"""
+            DELETE FROM "ScmWorkOrders"
+            WHERE "Id" = {id}
+              AND "Status" = {failedStatus}
+            """, cancellationToken).ConfigureAwait(false);
+        return rows == 1;
+    }
+
+    /// <summary>Listet endgültig fehlgeschlagene Aufträge (Endstatus
+    /// <see cref="ScmWorkOrderStatus.Failed"/>) für die Fehlersicht der
+    /// Server-Administration, neueste zuerst.</summary>
+    /// <param name="maxCount">Die maximale Anzahl zurückgegebener Aufträge.</param>
+    /// <param name="cancellationToken">Abbruchtoken.</param>
+    /// <returns>Die endgültig fehlgeschlagenen Aufträge ohne Änderungsverfolgung.</returns>
+    public async Task<IReadOnlyList<ScmWorkOrder>> ListTerminalFailedAsync(
+        int maxCount,
+        CancellationToken cancellationToken = default)
+    {
+        if (maxCount <= 0)
+            throw new ArgumentOutOfRangeException(nameof(maxCount), "Die maximale Anzahl muss positiv sein.");
+
+        return await _db.ScmWorkOrders.AsNoTracking()
+            .Where(o => o.Status == ScmWorkOrderStatus.Failed)
+            .OrderByDescending(o => o.FailedUtc)
+            .ThenByDescending(o => o.UpdatedUtc)
+            .Take(maxCount)
+            .ToListAsync(cancellationToken)
+            .ConfigureAwait(false);
+    }
+
+    /// <summary>Zählt die endgültig fehlgeschlagenen Aufträge (Endstatus
+    /// <see cref="ScmWorkOrderStatus.Failed"/>) für die Signalanzeige der Administration.</summary>
+    /// <param name="cancellationToken">Abbruchtoken.</param>
+    /// <returns>Die Anzahl endgültig fehlgeschlagener Aufträge.</returns>
+    public Task<int> CountTerminalFailedAsync(CancellationToken cancellationToken = default)
+        => _db.ScmWorkOrders.CountAsync(o => o.Status == ScmWorkOrderStatus.Failed, cancellationToken);
 }
