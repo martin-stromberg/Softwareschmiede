@@ -179,6 +179,20 @@ public sealed class AdminTokenTests
         (await seeder.GetRelayTokenAsync("Smart-Instanz"))!.ConsumerKind
             .Should().Be(ScmWorkOrderConsumerKind.Classic);
 
+        // U4: Das Umhängen auf die bereits eingestellte Art ist ein No-Op — die Meldung
+        // benennt das ehrlich statt eine erfolgreiche Umhängung vorzutäuschen.
+        var unchangedKind = await admin.PostFormAsync($"/admin/tokens/{smart.Id}/consumer-kind",
+            [
+                new KeyValuePair<string, string>("consumerKind", "Classic"),
+                new KeyValuePair<string, string>("confirmChange", "true"),
+            ], cancellationToken: ct);
+        unchangedKind.StatusCode.Should().Be(HttpStatusCode.Redirect);
+        unchangedKind.Headers.Location!.OriginalString.Should().Be("/admin/tokens?msg=token-consumer-kind-unchanged");
+        var unchangedPage = await admin.FollowRedirectAsync(unchangedKind, ct);
+        unchangedPage.Should().Contain("bereits aktiv");
+        (await seeder.GetRelayTokenAsync("Smart-Instanz"))!.ConsumerKind
+            .Should().Be(ScmWorkOrderConsumerKind.Classic);
+
         // Widerrufene Tokens können nicht mehr umgehängt werden — die Anfrage landet
         // als Fehler-Rendering der Token-Liste.
         var revokedKind = await admin.PostFormAsync($"/admin/tokens/{entity.Id}/consumer-kind",

@@ -527,6 +527,57 @@ public sealed class ScmWorkOrderStore
         return stale.Count;
     }
 
+    /// <summary>Gibt einen endgültig fehlgeschlagenen Auftrag atomar für eine erneute
+    /// Verarbeitung frei (Administrator-Handlung nach Ursachenbehebung): Status zurück
+    /// auf <see cref="ScmWorkOrderStatus.Pending"/>, Versuchszähler zurückgesetzt,
+    /// sofort fällig. Nur Aufträge im Endstatus <see cref="ScmWorkOrderStatus.Failed"/>
+    /// werden verändert — die Bedingung steht im selben UPDATE, damit keine
+    /// Rennbedingung mit einer gleichzeitigen Endmeldung entsteht.</summary>
+    /// <param name="id">Die Auftrags-Id.</param>
+    /// <param name="cancellationToken">Abbruchtoken.</param>
+    /// <returns><see langword="true"/>, wenn der Auftrag endgültig fehlgeschlagen war
+    /// und nun wieder ansteht.</returns>
+    public async Task<bool> RequeueFailedAsync(Guid id, CancellationToken cancellationToken = default)
+    {
+        var nowMs = _timeProvider.GetUtcNow().ToUnixTimeMilliseconds();
+        var pendingStatus = ScmWorkOrderStatus.Pending.ToString();
+        var failedStatus = ScmWorkOrderStatus.Failed.ToString();
+        var rows = await _db.Database.ExecuteSqlAsync($"""
+            UPDATE "ScmWorkOrders"
+            SET "Status" = {pendingStatus},
+                "AttemptCount" = 0,
+                "NextAttemptUtc" = NULL,
+                "LeaseOwner" = NULL,
+                "LeaseUntilUtc" = NULL,
+                "FailedUtc" = NULL,
+                "UpdatedUtc" = {nowMs}
+            WHERE "Id" = {id}
+              AND "Status" = {failedStatus}
+            """, cancellationToken).ConfigureAwait(false);
+        return rows == 1;
+    }
+
+    /// <summary>Entfernt einen endgültig fehlgeschlagenen Auftrag atomar und spurenfrei
+    /// (bewusste Administrator-Quittierung, z. B. weil das Ereignis obsolet oder die
+    /// Nachrüstung bereits erfolgt ist). Nur Aufträge im Endstatus
+    /// <see cref="ScmWorkOrderStatus.Failed"/> werden gelöscht — die Bedingung steht
+    /// im selben DELETE. Die Administrator-Aktion selbst wird audit-protokolliert
+    /// (aufrufender Endpunkt); der Auftrag hinterlässt danach keine Zeile mehr.</summary>
+    /// <param name="id">Die Auftrags-Id.</param>
+    /// <param name="cancellationToken">Abbruchtoken.</param>
+    /// <returns><see langword="true"/>, wenn der Auftrag endgültig fehlgeschlagen war
+    /// und entfernt wurde.</returns>
+    public async Task<bool> DismissFailedAsync(Guid id, CancellationToken cancellationToken = default)
+    {
+        var failedStatus = ScmWorkOrderStatus.Failed.ToString();
+        var rows = await _db.Database.ExecuteSqlAsync($"""
+            DELETE FROM "ScmWorkOrders"
+            WHERE "Id" = {id}
+              AND "Status" = {failedStatus}
+            """, cancellationToken).ConfigureAwait(false);
+        return rows == 1;
+    }
+
     /// <summary>Listet endgültig fehlgeschlagene Aufträge (Endstatus
     /// <see cref="ScmWorkOrderStatus.Failed"/>) für die Fehlersicht der
     /// Server-Administration, neueste zuerst.</summary>

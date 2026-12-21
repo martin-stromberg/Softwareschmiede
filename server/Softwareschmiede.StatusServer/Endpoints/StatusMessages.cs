@@ -48,6 +48,19 @@ internal static class StatusMessages
     /// <summary>Die Consumer-Art eines Tokens wurde geändert.</summary>
     public const string TokenConsumerKindChanged = "token-consumer-kind-changed";
 
+    /// <summary>Die gewählte Consumer-Art war bereits aktiv — keine Änderung.</summary>
+    public const string TokenConsumerKindUnchanged = "token-consumer-kind-unchanged";
+
+    /// <summary>„Der Auftrag wurde erneut zur Verarbeitung freigegeben."</summary>
+    public const string WorkOrderRequeued = "work-order-requeued";
+
+    /// <summary>„Der Auftrag wurde quittiert und entfernt."</summary>
+    public const string WorkOrderDismissed = "work-order-dismissed";
+
+    /// <summary>„Der Auftrag wurde nicht gefunden oder ist nicht endgültig
+    /// fehlgeschlagen." (Fehlerschlüssel)</summary>
+    public const string WorkOrderNotFailed = "work-order-not-failed";
+
     /// <summary>„Die Update-Einstellungen wurden gespeichert."</summary>
     public const string UpdateSettingsSaved = "update-settings-saved";
 
@@ -95,6 +108,10 @@ internal static class StatusMessages
             [UserNotFound] = "Der Benutzer wurde nicht gefunden.",
             [TokenNotFound] = "Das Token wurde nicht gefunden.",
             [TokenConsumerKindChanged] = "Die Consumer-Art des Tokens wurde geändert — die Stream-Zuordnung gilt sofort.",
+            [TokenConsumerKindUnchanged] = "Keine Änderung — die gewählte Consumer-Art ist für dieses Token bereits aktiv.",
+            [WorkOrderRequeued] = "Der Auftrag wurde erneut zur Verarbeitung freigegeben.",
+            [WorkOrderDismissed] = "Der Auftrag wurde quittiert und entfernt.",
+            [WorkOrderNotFailed] = "Der Auftrag wurde nicht gefunden oder ist nicht (mehr) endgültig fehlgeschlagen.",
             [UpdateSettingsSaved] = "Die Update-Einstellungen wurden gespeichert.",
             [UpdateCheckDone] = "Die Update-Prüfung wurde abgeschlossen — den aktuellen Status zeigt die Sektion „Updates“.",
             [UpdateLockReset] = "Die Update-Sperre wurde zurückgesetzt.",

@@ -52,6 +52,9 @@ public static class AdminEndpoints
         app.MapGet("/admin/tokens/{id:long}/consumer-kind", GetTokenConsumerKindConfirm).RequireAuthorization(StatusRoles.AdminOnlyPolicy);
         app.MapPost("/admin/tokens/{id:long}/consumer-kind", PostTokenConsumerKind).RequireAuthorization(StatusRoles.AdminOnlyPolicy).RequireAntiforgery();
         app.MapGet("/admin/events/errors", GetEventErrorStates).RequireAuthorization(StatusRoles.AdminOnlyPolicy);
+        app.MapPost("/admin/events/errors/{id:guid}/requeue", PostEventErrorRequeue).RequireAuthorization(StatusRoles.AdminOnlyPolicy).RequireAntiforgery();
+        app.MapGet("/admin/events/errors/{id:guid}/dismiss", GetEventErrorDismissConfirm).RequireAuthorization(StatusRoles.AdminOnlyPolicy);
+        app.MapPost("/admin/events/errors/{id:guid}/dismiss", PostEventErrorDismiss).RequireAuthorization(StatusRoles.AdminOnlyPolicy).RequireAntiforgery();
 
         app.MapGet("/admin/settings", GetSettings).RequireAuthorization(StatusRoles.AdminOnlyPolicy);
         app.MapPost("/admin/settings/session-duration", PostSessionDuration).RequireAuthorization(StatusRoles.AdminOnlyPolicy).RequireAntiforgery();
@@ -296,6 +299,12 @@ public static class AdminEndpoints
                 isError: true).ConfigureAwait(false);
         }
 
+        // No-Op ehrlich melden: Ist die gewählte Art bereits die aktive, wird nicht
+        // geändert — die Erfolgsmeldung darf dann keine Änderung behaupten.
+        var current = await tokenService.FindAsync(id, httpContext.RequestAborted).ConfigureAwait(false);
+        if (current is not null && current.RevokedUtc is null && current.ConsumerKind == consumerKind)
+            return RedirectWithMessage("/admin/tokens", StatusMessages.TokenConsumerKindUnchanged);
+
         var changed = await tokenService.ChangeConsumerKindAsync(id, consumerKind, httpContext.RequestAborted)
             .ConfigureAwait(false);
         if (!changed)
@@ -339,7 +348,9 @@ public static class AdminEndpoints
         UserManager<ApplicationUser> userManager,
         ScmWorkOrderStore workOrders,
         GitHubAppConnectionService connectionService,
-        IAntiforgery antiforgery)
+        IAntiforgery antiforgery,
+        string? msg,
+        string? err)
     {
         var user = await EndpointSecurityExtensions
             .BuildUserContextAsync(httpContext, userManager, antiforgery)
@@ -348,8 +359,109 @@ public static class AdminEndpoints
         var failedOrders = await workOrders.ListTerminalFailedAsync(200, httpContext.RequestAborted).ConfigureAwait(false);
         var rejectionStates = await connectionService.ListWebhookRejectionStatesAsync(httpContext.RequestAborted)
             .ConfigureAwait(false);
+        var (message, isError) = StatusMessages.Resolve(msg, err);
         return Results.Content(
-            AdminPagesComposer.RenderEventErrorStates(user, failedOrders, totalFailed, rejectionStates),
+            AdminPagesComposer.RenderEventErrorStates(user, failedOrders, totalFailed, rejectionStates, message, isError),
+            PageShell.HtmlContentType);
+    }
+
+    /// <summary>Gibt einen endgültig fehlgeschlagenen Auftrag nach Ursachenbehebung
+    /// erneut zur Verarbeitung frei (nicht destruktiv, daher Inline-POST ohne
+    /// Bestätigungsseite). Die Administrator-Handlung wird audit-protokolliert.</summary>
+    private static async Task<IResult> PostEventErrorRequeue(
+        Guid id,
+        HttpContext httpContext,
+        ScmWorkOrderStore workOrders,
+        ILoggerFactory loggerFactory)
+    {
+        var requeued = await workOrders.RequeueFailedAsync(id, httpContext.RequestAborted).ConfigureAwait(false);
+        var logger = loggerFactory.CreateLogger(typeof(AdminEndpoints));
+        if (requeued)
+        {
+            logger.LogInformation(
+                "Audit: Administrator {AdminUser} hat den endgültig fehlgeschlagenen Arbeitsauftrag {WorkOrderId} erneut zur Verarbeitung freigegeben.",
+                httpContext.User.Identity?.Name ?? "unbekannt",
+                id);
+            return RedirectWithMessage("/admin/events/errors", StatusMessages.WorkOrderRequeued);
+        }
+
+        logger.LogInformation(
+            "Audit: Administrator {AdminUser} versuchte die erneute Freigabe des Arbeitsauftrags {WorkOrderId} — nicht gefunden oder nicht endgültig fehlgeschlagen.",
+            httpContext.User.Identity?.Name ?? "unbekannt",
+            id);
+        return RedirectWithError("/admin/events/errors", StatusMessages.WorkOrderNotFailed);
+    }
+
+    /// <summary>Bestätigungsseite der Quittierung (Löschung) eines endgültig
+    /// fehlgeschlagenen Auftrags — destruktive Handlung nach dem etablierten
+    /// GET → Bestätigungs-POST-Muster.</summary>
+    private static async Task<IResult> GetEventErrorDismissConfirm(
+        Guid id,
+        HttpContext httpContext,
+        UserManager<ApplicationUser> userManager,
+        ScmWorkOrderStore workOrders,
+        IAntiforgery antiforgery)
+        => await RenderEventErrorDismissConfirmAsync(id, httpContext, userManager, workOrders, antiforgery)
+            .ConfigureAwait(false);
+
+    private static async Task<IResult> PostEventErrorDismiss(
+        Guid id,
+        HttpContext httpContext,
+        UserManager<ApplicationUser> userManager,
+        ScmWorkOrderStore workOrders,
+        IAntiforgery antiforgery,
+        ILoggerFactory loggerFactory)
+    {
+        var form = await httpContext.Request.ReadFormAsync(httpContext.RequestAborted).ConfigureAwait(false);
+        if (form["confirmDismiss"].Count == 0)
+        {
+            return await RenderEventErrorDismissConfirmAsync(id, httpContext, userManager, workOrders,
+                antiforgery,
+                "Bitte bestätigen Sie die Quittierung — markieren Sie dazu das Bestätigungsfeld.",
+                isError: true).ConfigureAwait(false);
+        }
+
+        var logger = loggerFactory.CreateLogger(typeof(AdminEndpoints));
+        var dismissed = await workOrders.DismissFailedAsync(id, httpContext.RequestAborted).ConfigureAwait(false);
+        if (dismissed)
+        {
+            logger.LogInformation(
+                "Audit: Administrator {AdminUser} hat den endgültig fehlgeschlagenen Arbeitsauftrag {WorkOrderId} quittiert (gelöscht).",
+                httpContext.User.Identity?.Name ?? "unbekannt",
+                id);
+            return RedirectWithMessage("/admin/events/errors", StatusMessages.WorkOrderDismissed);
+        }
+
+        logger.LogInformation(
+            "Audit: Administrator {AdminUser} versuchte die Quittierung des Arbeitsauftrags {WorkOrderId} — nicht gefunden oder nicht endgültig fehlgeschlagen.",
+            httpContext.User.Identity?.Name ?? "unbekannt",
+            id);
+        return RedirectWithError("/admin/events/errors", StatusMessages.WorkOrderNotFailed);
+    }
+
+    /// <summary>Lädt den Auftrag und rendert die Quittierungs-Bestätigungsseite;
+    /// nicht (mehr) endgültig fehlgeschlagene Aufträge landen als Fehlermeldung
+    /// auf der Fehlersicht.</summary>
+    private static async Task<IResult> RenderEventErrorDismissConfirmAsync(
+        Guid id,
+        HttpContext httpContext,
+        UserManager<ApplicationUser> userManager,
+        ScmWorkOrderStore workOrders,
+        IAntiforgery antiforgery,
+        string? message = null,
+        bool isError = false)
+    {
+        var order = await workOrders.GetByIdAsync(id, httpContext.RequestAborted).ConfigureAwait(false);
+        if (order is null || order.Status != ScmWorkOrderStatus.Failed)
+        {
+            return RedirectWithError("/admin/events/errors", StatusMessages.WorkOrderNotFailed);
+        }
+
+        var user = await EndpointSecurityExtensions
+            .BuildUserContextAsync(httpContext, userManager, antiforgery)
+            .ConfigureAwait(false);
+        return Results.Content(
+            AdminPagesComposer.RenderWorkOrderDismissConfirm(user, order, message, isError),
             PageShell.HtmlContentType);
     }
 
