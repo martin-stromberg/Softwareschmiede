@@ -19,7 +19,8 @@ erforderlich; die Abholung folgt dem vorhandenen Schalter der SCM-Ereignisüberw
 | **Funktionsschalter** | Aktiviert/deaktiviert die Remote-Übersicht. Deaktiviert bleiben die Eingabefelder sichtbar, aber gesperrt — Instanz-ID und Verbindungsstatus bleiben einsehbar. |
 | **Server-URL** | Adresse des Status-Servers, z. B. `http://localhost:5055` oder `https://status.example.org`. `http(s)` und `ws(s)` werden akzeptiert und intern auf den Hub-Pfad `/relay` normalisiert. |
 | **Anzeigename** | Frei wählbarer Name, unter dem diese Instanz auf der Status-Seite erscheint (z. B. `Martin-PC`). |
-| **Relay-Token** | Shared Secret, mit dem sich die Instanz am Server authentifiziert. Der Token wird in der Admin-UI des Status-Servers (`/admin/tokens`) erzeugt und dort **genau einmal** im Klartext angezeigt. Er wird beim Speichern im Credential Store abgelegt und **nie wieder angezeigt** — das Feld bleibt beim erneuten Öffnen leer; der Hinweis „Token hinterlegt" zeigt an, dass bereits eines gespeichert ist. Ein neuer Eintrag überschreibt den bisherigen Token. Für die bestehende klassische App muss das Token auf dem Server die Consumer-Art **Klassische Überwachung** besitzen. |
+| **Relay-Token** | Shared Secret, mit dem sich die Instanz am Server authentifiziert. Der Token wird in der Admin-UI des Status-Servers (`/admin/tokens`) erzeugt und dort **genau einmal** im Klartext angezeigt. Er wird beim Speichern im Credential Store abgelegt und **nie wieder angezeigt** — das Feld bleibt beim erneuten Öffnen leer; der Hinweis „Token hinterlegt" zeigt an, dass bereits eines gespeichert ist. Ein neuer Eintrag überschreibt den bisherigen Token. Zum vollständigen Entfernen geben Sie zunächst beliebige Zeichen ein und leeren das Feld anschließend wieder vollständig — ein leeres Feld beim Speichern entfernt das hinterlegte Token. („Nie wieder angezeigt" bezieht sich ausschließlich auf die Anzeige: Das Token liegt zur verlustfreien Weiterverwendung verschlüsselt im Credential Store.) Für die bestehende klassische App muss das Token auf dem Server die Consumer-Art **Klassische Überwachung** besitzen. |
+| **Token für die smarte Orchestrierung** | Eigenes Shared Secret ausschließlich für den Abruf der smarten Orchestrierung (Zwei-Token-Modell). Es wird in der Admin-UI des Status-Servers (`/admin/tokens`) mit der Consumer-Art **Smarte Orchestrierung** erzeugt — oder ein vorhandener Token wird dort auf diese Art umgestellt — und wie das Relay-Token im Credential Store abgelegt und nie wieder angezeigt. Push und klassischer Abruf verwenden weiterhin das Relay-Token; weil beide Tokens dauerhaft getrennt registriert bleiben, sind beide Verarbeitungsmodi jederzeit verlustfrei wechselbar, ohne die Token-Registrierung auf dem Server umhängen zu müssen. |
 | **Instanz-ID** | Eindeutige, unveränderliche Kennung dieser Installation. Sie wird beim ersten Speichern automatisch erzeugt und ist schreibgeschützt. |
 | **Verbindungsstatus** | Ehrlicher Live-Status: `deaktiviert`, `Konfiguration unvollständig`, `Verbinde…`, `Verbunden` (inkl. Zeitpunkt des letzten Snapshot-Versands) oder `Fehler` mit Grund. Fehler werden rot dargestellt. |
 
@@ -39,10 +40,16 @@ erforderlich; die Abholung folgt dem vorhandenen Schalter der SCM-Ereignisüberw
    Arbeitsaufträge von signaturvalidierten GitHub-App-Webhooks im 60-Sekunden-
    Rhythmus ab. Im klassischen Verarbeitungsmodus deklariert die App die
    klassische Consumer-Art; passende Aufträge erscheinen in der normalen
-   SCM-Ereignisübersicht. Im smarten Verarbeitungsmodus nutzt die Instanz ein
-   Relay-Token der Consumer-Art **Smarte Orchestrierung** und verarbeitet den
+   SCM-Ereignisübersicht. Im smarten Verarbeitungsmodus verwendet die Instanz das
+   dedizierte **Token für die smarte Orchestrierung** und verarbeitet den
    getrennten smarten Auftragsstrom projektverankert; beide Ströme sind disjunkt,
    und Aufträge anderer Instanzen oder Repositories werden wieder freigegeben.
+   Für die smarte Orchestrierung ist daher ein zweiter Token in der Admin-UI des
+   Status-Servers mit der Consumer-Art **Smarte Orchestrierung** zu erzeugen und im
+   Feld **„Token für die smarte Orchestrierung“** zu hinterlegen — ohne dieses Token
+   wird die Aktivierung des smarten Modus ehrlich verweigert, und ein im laufenden
+   Betrieb fehlendes Token wird als konfigurierbarer Zustand mit Handlungsanleitung
+   gemeldet; ein stiller Fallback auf das Relay-Token findet niemals statt.
 
 ## Beobachtungsweg für GitHub-Ereignisse
 

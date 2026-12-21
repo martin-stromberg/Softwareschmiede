@@ -571,7 +571,7 @@ public sealed class ProjectOrchestrationPluginSwitchTests
             harness.Manager,
             TimeProvider.System,
             NullLogger<ScmProcessingModeService>.Instance,
-            new ScmProcessingModeTransitionLock());
+            new ScmProcessingModeTransitionLock(), new Softwareschmiede.Tests.Helpers.FakeSmartOrchestrationPullProbe());
 
         // Während der Terminierungsphase muss die alte Auswahl noch wirksam sein: Die Reihenfolge
         // wird über den Beobachtungspunkt im Zustandsmodell belegt — nach erfolgreichem Aufruf

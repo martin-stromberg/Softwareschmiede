@@ -292,7 +292,8 @@ public sealed class RealDevinOrchestrationChainTests
                     manager,
                     TimeProvider.System,
                     NullLogger<ScmProcessingModeService>.Instance,
-                    provider.GetRequiredService<ScmProcessingModeTransitionLock>());
+                    provider.GetRequiredService<ScmProcessingModeTransitionLock>(),
+                    new Softwareschmiede.Tests.Helpers.FakeSmartOrchestrationPullProbe());
 
                 // Der reale Gate-Lauf ist fester, unverkürzbarer Bestandteil dieses Tests.
                 var change = await modeService.ChangeModeAsync(ScmProcessingMode.SmartOrchestration, PluginId, ct: TestContext.Current.CancellationToken);

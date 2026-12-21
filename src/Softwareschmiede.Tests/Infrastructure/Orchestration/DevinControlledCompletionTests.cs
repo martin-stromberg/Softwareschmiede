@@ -81,7 +81,7 @@ public sealed class DevinControlledCompletionTests
                 harness.Manager,
                 TimeProvider.System,
                 NullLogger<ScmProcessingModeService>.Instance,
-                new ScmProcessingModeTransitionLock());
+                new ScmProcessingModeTransitionLock(), new Softwareschmiede.Tests.Helpers.FakeSmartOrchestrationPullProbe());
 
             // Auslöser smart → klassisch mitten im laufenden Turn: kein Abbruch, sondern Drain.
             var change = await sut.ChangeModeAsync(ScmProcessingMode.ClassicMonitoring, "github-copilot-cli", ct: TestContext.Current.CancellationToken);
