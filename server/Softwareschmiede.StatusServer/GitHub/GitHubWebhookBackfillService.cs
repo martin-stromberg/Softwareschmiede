@@ -19,7 +19,13 @@ namespace Softwareschmiede.StatusServer.GitHub;
 /// bleiben damit definitionsgemäß unverarbeitet.
 /// Die Nachrüstung ist idempotent: Die consumer-spezifischen Deduplizierungs- und
 /// Versionsschlüssel des Auftragsspeichers verhindern Doppelanlagen, sodass der Lauf
-/// beliebig oft wiederholt werden kann.</summary>
+/// beliebig oft wiederholt werden kann.
+/// Scan-Fortschritt: Jeder Beleg wird je Consumer-Art genau einmal gelesen
+/// (persistierte rowid-Hochwassermarke in den Server-Einstellungen). Der Erstlauf
+/// nach der Bereitstellung überstreicht die gesamte Vor-Horizont-Historie einmalig;
+/// die Intervall-Läufe lesen danach ausschließlich neu eingegangene Belege.
+/// Verbleibende fachliche Lücken einmalig fehlgeschlagener Transformationen schließt
+/// der Reconciliation-Abgleich als Korrektiv.</summary>
 public sealed class GitHubWebhookBackfillService
 {
     /// <summary>Seitengröße des Beleg-Scans.</summary>
@@ -83,37 +89,41 @@ public sealed class GitHubWebhookBackfillService
         var notReconstructable = 0;
         var alreadyPresent = 0;
 
-        // Offset-Paginierung über eine stabile, rein additive Tabelle: Rohbelege werden
-        // niemals gelöscht oder umsortiert (die Retention leert nur Payloads), neue
-        // Belege ordnen sich zeitlich hinten ein. Etwaige Rennbedingungen sind durch
-        // die Idempotenz der Nachrüstung (consumer-spezifische Dedupe) abgesichert.
-        for (var offset = 0; ; offset += ScanPageSize)
+        // Scan-Fortschritt je Consumer-Art als persistierter Hochwasser-Cursor der
+        // SQLite-rowid: Rohbelege werden niemals gelöscht oder umsortiert (die Retention
+        // leert nur Payloads) und die rowid wächst monoton mit der Einfügereihenfolge.
+        // Jeder Beleg wird daher je Art genau einmal gelesen — ohne den Cursor würde
+        // das 15-Minuten-Intervall den kompletten, stetig wachsenden Bestand erneut
+        // scannen und nicht rekonstruierbare Belege 96×/Tag erneut als Warning melden.
+        // Ein Abbruch mitten in der Seite lässt den Cursor auf der letzten
+        // abgeschlossenen Seite — die Wiederholung ist durch die consumer-spezifische
+        // Dedupe idempotent.
+        var cursorRowId = await GetScanCursorAsync(consumerKind, cancellationToken).ConfigureAwait(false);
+        for (; ; )
         {
             cancellationToken.ThrowIfCancellationRequested();
-            var page = await _db.GitHubWebhookDeliveries.AsNoTracking()
-                .Where(d => d.ReceivedUtc >= watermark.Value)
-                .OrderBy(d => d.ReceivedUtc)
-                .ThenBy(d => d.Id)
-                .Skip(offset)
-                .Take(ScanPageSize)
-                .Select(d => new
-                {
-                    d.ConnectionId,
-                    d.DeliveryId,
-                    d.EventType,
-                    d.RawPayload,
-                    d.ReceivedUtc,
-                })
-                .ToListAsync(cancellationToken)
-                .ConfigureAwait(false);
+            var page = await _db.Database.SqlQuery<GitHubWebhookBackfillScanRow>($"""
+                SELECT "rowid" AS "RowId", "ConnectionId", "DeliveryId", "EventType", "RawPayload", "ReceivedUtc" AS "ReceivedUtcMs"
+                FROM "GitHubWebhookDeliveries"
+                WHERE "rowid" > {cursorRowId}
+                ORDER BY "rowid"
+                LIMIT {ScanPageSize}
+                """).ToListAsync(cancellationToken).ConfigureAwait(false);
             if (page.Count == 0)
                 break;
 
+            var pageMaxRowId = cursorRowId;
             foreach (var delivery in page)
             {
-                // Defense-in-Depth: Belege vor dem Horizont werden niemals verarbeitet,
-                // auch wenn die Abfrage sie ausnahmsweise lieferte.
-                if (delivery.ReceivedUtc < watermark.Value)
+                pageMaxRowId = delivery.RowId;
+
+                // Verbindlicher Horizont: Belege vor dem Watermark werden niemals
+                // verarbeitet. Der Filter liegt bewusst in der Verarbeitungsschleife —
+                // der Cursor darf auch horizontferne Belege überstreichen, damit der
+                // Erstlauf nicht bei jeder Wiederholung die gesamte Vor-Horizont-Historie
+                // erneut liest.
+                var receivedUtc = DateTimeOffset.FromUnixTimeMilliseconds(delivery.ReceivedUtcMs);
+                if (receivedUtc < watermark.Value)
                     continue;
 
                 scanned++;
@@ -121,29 +131,20 @@ public sealed class GitHubWebhookBackfillService
                 {
                     // Die Retention leert Payloads nach 30 Tagen — der Beleg liegt dann
                     // zwar im Horizont, kann aber nicht mehr rekonstruiert werden.
-                    // Das ist kein lautloser Verlust: Er wird gezählt und geloggt.
+                    // Das ist kein lautloser Verlust: Er wird gezählt und einmalig geloggt
+                    // (der Scan-Fortschritt streicht ihn danach dauerhaft).
                     notReconstructable++;
                     continue;
                 }
 
-                bool added;
+                GitHubWebhookTransformationResult transformation;
                 try
                 {
-                    var transformation = await _transformer.TransformAsync(
+                    transformation = await _transformer.TransformAsync(
                             delivery.ConnectionId,
                             delivery.EventType,
                             delivery.RawPayload,
                             $"backfill/{delivery.DeliveryId}",
-                            cancellationToken)
-                        .ConfigureAwait(false);
-                    if (!transformation.IsSupported || transformation.WorkOrder is null)
-                    {
-                        unsupported++;
-                        continue;
-                    }
-
-                    added = await _workOrders.TryAddPendingIfAbsentAsync(
-                            transformation.WorkOrder with { ConsumerKind = consumerKind },
                             cancellationToken)
                         .ConfigureAwait(false);
                 }
@@ -155,6 +156,7 @@ public sealed class GitHubWebhookBackfillService
                 {
                     // Einzelne nicht rekonstruierbare Belege (z. B. Installation inzwischen
                     // entfernt) dürfen den Lauf nicht stoppen — gezählt statt lautlos.
+                    // Verbleibende fachliche Lücken schließt der Reconciliation-Abgleich.
                     notReconstructable++;
                     _logger.LogWarning(
                         ex,
@@ -165,11 +167,30 @@ public sealed class GitHubWebhookBackfillService
                     continue;
                 }
 
+                if (!transformation.IsSupported || transformation.WorkOrder is null)
+                {
+                    unsupported++;
+                    continue;
+                }
+
+                // Persistenzfehler der Auftragsanlage sind potenziell transient und
+                // werden bewusst NICHT als „nicht rekonstruierbar" gezählt: Sie brechen
+                // den Lauf ab, bevor der Cursor diese Seite überstreicht — der nächste
+                // Lauf versucht die Seite erneut.
+                var added = await _workOrders.TryAddPendingIfAbsentAsync(
+                        transformation.WorkOrder with { ConsumerKind = consumerKind },
+                        cancellationToken)
+                    .ConfigureAwait(false);
                 if (added)
                     created++;
                 else
                     alreadyPresent++;
             }
+
+            // Fortschritt erst nach der vollständig verarbeiteten Seite durable
+            // fortgeschrieben — ein Abbruch innerhalb der Seite wiederholt sie.
+            await SaveScanCursorAsync(consumerKind, pageMaxRowId, cancellationToken).ConfigureAwait(false);
+            cursorRowId = pageMaxRowId;
 
             if (page.Count < ScanPageSize)
                 break;
@@ -187,6 +208,63 @@ public sealed class GitHubWebhookBackfillService
         return new GitHubWebhookBackfillResult(
             consumerKind, scanned, created, alreadyPresent, unsupported, notReconstructable, WatermarkApplied: true);
     }
+
+    /// <summary>ServerSettings-Schlüssel des Scan-Fortschritts einer Consumer-Art
+    /// (rowid-Hochwassermarke des Beleg-Scans).</summary>
+    /// <param name="consumerKind">Die Consumer-Art.</param>
+    /// <returns>Den Einstellungsschlüssel des Scan-Cursors.</returns>
+    public static string ScanCursorKey(ScmWorkOrderConsumerKind consumerKind)
+        => $"ScmBackfillScanCursorRowId/{consumerKind}";
+
+    private async Task<long> GetScanCursorAsync(ScmWorkOrderConsumerKind consumerKind, CancellationToken cancellationToken)
+    {
+        var value = await _db.ServerSettings.AsNoTracking()
+            .Where(s => s.Key == ScanCursorKey(consumerKind))
+            .Select(s => s.Value)
+            .FirstOrDefaultAsync(cancellationToken)
+            .ConfigureAwait(false);
+        return long.TryParse(value, System.Globalization.NumberStyles.Integer,
+            System.Globalization.CultureInfo.InvariantCulture, out var cursor)
+            ? cursor
+            : 0L;
+    }
+
+    private async Task SaveScanCursorAsync(ScmWorkOrderConsumerKind consumerKind, long rowId, CancellationToken cancellationToken)
+    {
+        var key = ScanCursorKey(consumerKind);
+        var value = rowId.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        await _db.Database.ExecuteSqlAsync($"""
+            INSERT INTO "ServerSettings" ("Key", "Value")
+            VALUES ({key}, {value})
+            ON CONFLICT("Key") DO UPDATE SET "Value" = {value}
+            """, cancellationToken).ConfigureAwait(false);
+    }
+}
+
+/// <summary>Projektion des rohen Beleg-Scans der Fanout-Nachrüstung. Liest bewusst
+/// die physische SQLite-rowid (monoton in Einfügereihenfolge, stabil wegen der
+/// rein additiven Tabelle) und den unverarbeiteten Unix-ms-Wert von
+/// <c>ReceivedUtc</c> — die Schlüsselset-Paginierung über den Scan-Cursor arbeitet
+/// auf den Speicherwerten, nicht auf ORM-Konversionen.</summary>
+public sealed class GitHubWebhookBackfillScanRow
+{
+    /// <summary>Physische SQLite-rowid des Belegs (Scan-Fortschrittsmarke).</summary>
+    public long RowId { get; set; }
+
+    /// <summary>Serverseitige Id der GitHub-App-Anbindung.</summary>
+    public Guid ConnectionId { get; set; }
+
+    /// <summary>Normalisierte GitHub-Delivery-Kennung.</summary>
+    public string DeliveryId { get; set; } = string.Empty;
+
+    /// <summary>GitHub-Ereignistyp.</summary>
+    public string EventType { get; set; } = string.Empty;
+
+    /// <summary>Der rohe Request-Body (möglicherweise durch die Retention geleert).</summary>
+    public byte[] RawPayload { get; set; } = [];
+
+    /// <summary>UTC-Empfangszeitpunkt als Unix-Millisekunden (Speicherformat).</summary>
+    public long ReceivedUtcMs { get; set; }
 }
 
 /// <summary>Zählstatistik eines Fanout-Nachrüstungslaufs einer Consumer-Art.</summary>

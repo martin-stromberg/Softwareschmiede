@@ -70,8 +70,11 @@ public sealed class RelayTokenService
         };
         _db.RelayTokens.Add(entity);
         // Generationslogik des Backfill-Horizonts vor dem Speichern: Die Zählung
-        // aktiver Tokens der Art darf das neue Token nicht einschließen. Watermark
-        // und Token werden in demselben SaveChanges (eine Transaktion) persistiert.
+        // aktiver Tokens der Art darf das neue Token nicht einschließen. Die Watermark
+        // ist seit der Race-Korrektur ein atomarer SQL-Upsert, der sofort wirksam wird
+        // (nicht im selben SaveChanges) — bleibt das Token-Speichern danach erfolglos,
+        // steht die Watermark minimal zu früh und wird von der nächsten erfolgreichen
+        // Erst-Anlage selbstheilend nachgezogen (siehe ScmConsumerKindWatermarkService).
         await _watermarks.EnsureGenerationAsync(consumerKind, cancellationToken).ConfigureAwait(false);
         await _db.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
         return new CreatedRelayToken(entity, plaintext);

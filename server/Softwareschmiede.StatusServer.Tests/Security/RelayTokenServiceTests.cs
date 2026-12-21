@@ -96,4 +96,58 @@ public sealed class RelayTokenServiceTests
         list[0].Id.Should().Be(second.Token.Id);
         list[1].Id.Should().Be(first.Token.Id);
     }
+
+    /// <summary>M3: Zwei gleichzeitige Erst-Tokenanlagen derselben Consumer-Art in
+    /// getrennten Scopes schlagen nicht mehr mit einer ungefangenen
+    /// Schlüsselverletzung der Watermark fehl — die atomare Upsert-Fortschreibung
+    /// macht die Rennbedingung unschädlich; beide Tokens werden angelegt.</summary>
+    [Fact]
+    public async Task ConcurrentFirstTokenCreationOfSameKindSucceeds()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var path = Path.Combine(Path.GetTempPath(), $"relay-token-race-{Guid.NewGuid():N}.db");
+        try
+        {
+            await using (var setup = CreateFileContext(path))
+                await setup.Database.EnsureCreatedAsync(ct);
+
+            var results = await Task.WhenAll(
+                CreateTokenInOwnScopeAsync(path, "parallel-1", ct),
+                CreateTokenInOwnScopeAsync(path, "parallel-2", ct));
+
+            results.Should().OnlyContain(r => r, "beide parallelen Erstanlagen müssen ohne HTTP-500-Race gelingen");
+
+            await using var verification = CreateFileContext(path);
+            (await verification.RelayTokens.CountAsync(ct)).Should().Be(2);
+            (await verification.ScmConsumerKindWatermarks.CountAsync(ct)).Should().Be(1,
+                "die Watermark der Art existiert genau einmal");
+        }
+        finally
+        {
+            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+            if (File.Exists(path))
+                File.Delete(path);
+        }
+
+        static async Task<bool> CreateTokenInOwnScopeAsync(string databasePath, string label, CancellationToken cancellationToken)
+        {
+            try
+            {
+                await using var context = CreateFileContext(databasePath);
+                var time = new TestTimeProvider();
+                var service = new RelayTokenService(context, time, new ScmConsumerKindWatermarkService(context, time));
+                await service.CreateAsync(label, Softwareschmiede.StatusContracts.ScmWorkOrderConsumerKind.SmartOrchestration, cancellationToken);
+                return true;
+            }
+            catch (DbUpdateException)
+            {
+                return false;
+            }
+        }
+
+        static Softwareschmiede.StatusServer.Data.StatusServerDbContext CreateFileContext(string databasePath)
+            => new(new DbContextOptionsBuilder<Softwareschmiede.StatusServer.Data.StatusServerDbContext>()
+                .UseSqlite($"Data Source={databasePath}")
+                .Options);
+    }
 }

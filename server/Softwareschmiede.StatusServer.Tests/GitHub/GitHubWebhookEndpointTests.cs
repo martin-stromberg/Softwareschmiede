@@ -321,6 +321,133 @@ public sealed class GitHubWebhookEndpointTests
         }
     }
 
+    /// <summary>M2: Die 401-Ablehnungszählung erfasst ausschließlich Zustellungen mit
+    /// GitHub-Delivery-Format (GUID). Präparierter Internet-Traffic mit beliebiger
+    /// Kennung erzeugt zwar weiterhin die Antwort 401, aber keinen Zählerstand — der
+    /// Dauerfehler-Alarm bedeutet damit echte verlorene GitHub-Zustellungen und nicht
+    /// Hintergrundrauschen des öffentlichen Endpunkts.</summary>
+    [Fact]
+    public async Task Webhook_RejectionCounterIgnoresNonGitHubDeliveryFormats()
+    {
+        await using var factory = new StatusWebApplicationFactory();
+        using var client = factory.CreateClient();
+        var ct = TestContext.Current.CancellationToken;
+        const string secret = "webhook-secret-formats";
+        var connection = await CreateConnectionAsync(factory, 6001, secret, ct);
+
+        // Scanner-Traffic mit nicht formatierter Kennung: 401, aber keine Zählung.
+        using var scannerResponse = await client.SendAsync(
+            CreateRequest(connection.Id, Payload, "falsches-secret", "definitely-not-a-guid"), ct);
+        scannerResponse.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+
+        // Echte GitHub-formatige Zustellung mit falschem Secret: 401 und Zählung.
+        using var githubResponse = await client.SendAsync(
+            CreateRequest(connection.Id, Payload, "falsches-secret", Guid.NewGuid().ToString("D")), ct);
+        githubResponse.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+
+        await using var scope = factory.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<StatusServerDbContext>();
+        var persisted = await db.GitHubAppConnections.SingleAsync(c => c.Id == connection.Id, ct);
+        persisted.RejectedWebhookDeliveryCount.Should().Be(1,
+            "nur die GitHub-formatige Zustellung zählt als endgültig verlorenes Ereignis");
+        persisted.LastRejectedWebhookUtc.Should().NotBeNull();
+    }
+
+    /// <summary>W5: Handlungspfad der Fehlersicht — ein endgültig fehlgeschlagener
+    /// Auftrag kann als Admin erneut freigegeben (Requeue) oder über die
+    /// Bestätigungsseite quittiert (Dismiss) werden; beide Wege sind PRG-verlinkt
+    /// und wirken atomar auf den Endstatus.</summary>
+    [Fact]
+    public async Task EventErrorStatesRequeueAndDismissFlows()
+    {
+        await using var factory = new StatusWebApplicationFactory();
+        var ct = TestContext.Current.CancellationToken;
+
+        // Zwei endgültig fehlgeschlagene Aufträge seeden.
+        Guid requeueId;
+        Guid dismissId;
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<StatusServerDbContext>();
+            var timeProvider = scope.ServiceProvider.GetRequiredService<TimeProvider>();
+            var store = new ScmWorkOrderStore(db, timeProvider);
+            foreach (var seed in new[] { "requeue-order", "dismiss-order" })
+            {
+                var input = ScmWorkOrderTestData.CreateInput($"Auftrag {seed}", identitySeed: seed);
+                (await store.TryAddPendingIfAbsentAsync(input, ct)).Should().BeTrue();
+            }
+
+            var orders = await db.ScmWorkOrders.ToListAsync(ct);
+            orders.Should().HaveCount(2);
+            foreach (var order in orders)
+            {
+                order.Status = ScmWorkOrderStatus.Failed;
+                order.FailedUtc = timeProvider.GetUtcNow();
+                order.AttemptCount = ScmWorkOrderStore.MaxAttempts;
+                order.LastError = "dauerhafter Konflikt";
+            }
+
+            await db.SaveChangesAsync(ct);
+            requeueId = orders[0].Id;
+            dismissId = orders[1].Id;
+        }
+
+        using var admin = AuthTestClient.Create(factory);
+        (await admin.RegisterFirstUserAsync("admin", "Geheim-123", ct)).StatusCode.Should().Be(HttpStatusCode.Redirect);
+
+        // Die Fehlersicht bietet beide Handlungen direkt an.
+        var html = await admin.RefreshAntiforgeryAsync("/admin/events/errors", ct);
+        html.Should().Contain("Erneut freigeben");
+        html.Should().Contain("Quittieren");
+        html.Should().Contain($"/admin/events/errors/{requeueId}/requeue");
+        html.Should().Contain($"/admin/events/errors/{dismissId}/dismiss");
+        // Ehrliche Einleitung: keine falsche „bis die Ursache behoben ist"-Semantik mehr.
+        html.Should().Contain("niemals automatisch erneut verarbeitet");
+
+        // Requeue: Inline-POST → Redirect auf die Fehlersicht mit Erfolgsschlüssel.
+        var requeue = await admin.PostFormAsync($"/admin/events/errors/{requeueId}/requeue", cancellationToken: ct);
+        requeue.StatusCode.Should().Be(HttpStatusCode.Redirect);
+        requeue.Headers.Location!.OriginalString.Should().Be("/admin/events/errors?msg=work-order-requeued");
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<StatusServerDbContext>();
+            var order = await db.ScmWorkOrders.SingleAsync(o => o.Id == requeueId, ct);
+            order.Status.Should().Be(ScmWorkOrderStatus.Pending);
+            order.AttemptCount.Should().Be(0);
+        }
+
+        // Erneuter Requeue desselben Auftrags: nicht mehr Failed → Fehlerschlüssel.
+        var requeueAgain = await admin.PostFormAsync($"/admin/events/errors/{requeueId}/requeue", cancellationToken: ct);
+        requeueAgain.Headers.Location!.OriginalString.Should().Be("/admin/events/errors?err=work-order-not-failed");
+
+        // Dismiss: GET-Bestätigungsseite → POST ohne Checkbox rendert mit Fehler,
+        // POST mit Checkbox löscht den Auftrag.
+        var confirmHtml = await admin.Http.GetStringAsync($"/admin/events/errors/{dismissId}/dismiss", ct);
+        confirmHtml.Should().Contain("Auftrag quittieren");
+        confirmHtml.Should().Contain("name=\"confirmDismiss\"");
+        admin.ExtractAntiforgery(confirmHtml, "Quittierungs-Bestätigungsseite");
+
+        var unconfirmed = await admin.PostFormAsync($"/admin/events/errors/{dismissId}/dismiss", cancellationToken: ct);
+        var unconfirmedHtml = await unconfirmed.Content.ReadAsStringAsync(ct);
+        unconfirmedHtml.Should().Contain("msg err");
+        unconfirmedHtml.Should().Contain("markieren Sie dazu");
+
+        var dismissed = await admin.PostFormAsync($"/admin/events/errors/{dismissId}/dismiss",
+            [new KeyValuePair<string, string>("confirmDismiss", "true")], cancellationToken: ct);
+        dismissed.StatusCode.Should().Be(HttpStatusCode.Redirect);
+        dismissed.Headers.Location!.OriginalString.Should().Be("/admin/events/errors?msg=work-order-dismissed");
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<StatusServerDbContext>();
+            (await db.ScmWorkOrders.AnyAsync(o => o.Id == dismissId, ct)).Should().BeFalse(
+                "der quittierte Auftrag ist entfernt");
+        }
+
+        // Die Abschlussmeldungen werden auf der Fehlersicht als feste Schlüssel aufgelöst.
+        var finalPage = await admin.FollowRedirectAsync(dismissed, ct);
+        finalPage.Should().Contain("quittiert");
+    }
+
     private static async Task<GitHubAppConnectionSummary> CreateConnectionAsync(
         StatusWebApplicationFactory factory,
         long appId,

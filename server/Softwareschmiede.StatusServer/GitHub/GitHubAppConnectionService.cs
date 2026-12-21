@@ -49,12 +49,18 @@ public sealed class GitHubAppConnectionService
     /// <param name="cancellationToken">Abbruchtoken.</param>
     public async Task RecordWebhookRejectionAsync(Guid id, CancellationToken cancellationToken = default)
     {
-        var entity = await FindEntityAsync(id, cancellationToken).ConfigureAwait(false);
-        if (entity is null)
-            return;
-        entity.RejectedWebhookDeliveryCount++;
-        entity.LastRejectedWebhookUtc = _timeProvider.GetUtcNow();
-        await _db.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+        // Atomares SQL-Inkrement statt Read-Modify-Write: Gleichzeitige Ablehnungen
+        // desselben Eingangs (Scanner-Cluster, GitHub-Wiederholungsversuche mehrerer
+        // Zustellungen) dürfen sich das Hochzählen nicht wechselseitig verlieren —
+        // der Zähler soll exakt sein, nicht „mindestens so viele". Die Zeitspalte
+        // liegt im Unix-ms-Speicherformat des Kontexts.
+        var nowMs = _timeProvider.GetUtcNow().ToUnixTimeMilliseconds();
+        await _db.Database.ExecuteSqlAsync($"""
+            UPDATE "GitHubAppConnections"
+            SET "RejectedWebhookDeliveryCount" = "RejectedWebhookDeliveryCount" + 1,
+                "LastRejectedWebhookUtc" = {nowMs}
+            WHERE "Id" = {id}
+            """, cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>Listet die Webhook-Ablehnungszustände aller Anbindungen für die Fehlersicht.</summary>

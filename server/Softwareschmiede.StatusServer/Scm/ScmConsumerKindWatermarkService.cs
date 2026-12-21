@@ -38,26 +38,17 @@ public sealed class ScmConsumerKindWatermarkService
     /// <returns>Eine abgeschlossene Aufgabe.</returns>
     public async Task EnsureDeploymentWatermarkAsync(CancellationToken cancellationToken = default)
     {
-        var existing = await _db.ServerSettings.AsNoTracking()
-            .AnyAsync(s => s.Key == DeploymentWatermarkKey, cancellationToken)
-            .ConfigureAwait(false);
-        if (existing)
-            return;
-
-        _db.ServerSettings.Add(new ServerSetting
-        {
-            Key = DeploymentWatermarkKey,
-            Value = _timeProvider.GetUtcNow().ToString("O", System.Globalization.CultureInfo.InvariantCulture),
-        });
-        try
-        {
-            await _db.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
-        }
-        catch (DbUpdateException)
-        {
-            // Gleichzeitige Erstinitialisierung (Mehrfach-Scope beim Start): der erste
-            // Schreiber gewinnt, der Wert ist ohnehin idempotent derselbe Startzeitpunkt.
-        }
+        var value = _timeProvider.GetUtcNow().ToString("O", System.Globalization.CultureInfo.InvariantCulture);
+        // INSERT OR IGNORE statt Lesen-plus-Einfügen: Die SQLite-Anweisung ist atomar —
+        // gleichzeitige Erstinitialisierung (Mehrfach-Scope beim Start) erzeugt keine
+        // Schlüsselverletzung, der erste Schreiber gewinnt und der Wert bleibt der
+        // idempotent selbe Startzeitpunkt. Reale Schema-/Integritätsfehler werden
+        // bewusst nicht verschluckt: Sie werfen weiterhin und werden sichtbar, statt
+        // die Nachrüstung unbemerkt fail-closed zu deaktivieren.
+        await _db.Database.ExecuteSqlAsync($"""
+            INSERT OR IGNORE INTO "ServerSettings" ("Key", "Value")
+            VALUES ({ScmConsumerKindWatermarkService.DeploymentWatermarkKey}, {value})
+            """, cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>Liefert den Bereitstellungs-Watermark; <see langword="null"/>, wenn er
@@ -89,8 +80,14 @@ public sealed class ScmConsumerKindWatermarkService
     /// tokenlosen Zwischenzeit sind nicht nachrüstungswürdig, weil die Art in dieser
     /// Zeit nicht aktiviert war. Besteht die Generation fort (weitere aktive Tokens),
     /// bleibt die ursprüngliche Erstregistrierung stabil.
-    /// Aufrufer müssen diese Methode in derselben Transaktion wie die Token-Änderung
-    /// aufrufen; die Token-Änderung muss bereits im Änderungsnachweis des Kontexts stehen.</summary>
+    /// Der Aufrufer muss diese Methode VOR dem Speichern der Token-Änderung aufrufen —
+    /// die Zählung aktiver Tokens der Art darf die Änderung nicht einschließen.
+    /// Die Watermark-Fortschreibung selbst ist ein atomarer SQL-Upsert (sofort wirksam):
+    /// Sie kann nicht an der gleichzeitigen Erst-Tokenanlage zweier Scopes zerbrechen
+    /// (kein HTTP 500 durch Wasserzeichen-Schlüsselkonflikt). Bleibt nach dem Upsert
+    /// das Token-Speichern erfolglos, steht die Watermark minimal zu früh — die nächste
+    /// erfolgreiche Erst-Anlage ohne aktive Vorgänger zieht sie auf deren Zeitpunkt nach
+    /// (selbstheilend), sodass kein nachrüstungswürdiges Ereignis verloren geht.</summary>
     /// <param name="consumerKind">Die betroffene Consumer-Art.</param>
     /// <param name="cancellationToken">Abbruchtoken.</param>
     /// <returns>Eine abgeschlossene Aufgabe.</returns>
@@ -112,23 +109,20 @@ public sealed class ScmConsumerKindWatermarkService
         if (preexistingActive > 0)
             return;
 
-        var watermark = await _db.ScmConsumerKindWatermarks
-            .FirstOrDefaultAsync(w => w.ConsumerKind == kindKey, cancellationToken)
-            .ConfigureAwait(false);
-        if (watermark is null)
-        {
-            _db.ScmConsumerKindWatermarks.Add(new ScmConsumerKindWatermark
-            {
-                ConsumerKind = kindKey,
-                FirstRegisteredUtc = now,
-                UpdatedUtc = now,
-            });
-        }
-        else
-        {
-            watermark.FirstRegisteredUtc = now;
-            watermark.UpdatedUtc = now;
-        }
+        // Atomarer Upsert statt ORM-Entität im selben SaveChanges: Zwei gleichzeitige
+        // Erst-Tokenanlagen derselben Art würden sonst beide dieselbe Watermark-PK
+        // einfügen — das zweite SaveChanges (das zugleich den Token enthält) schlüge
+        // mit einer ungefangenen DbUpdateException als HTTP 500 fehl. Der SQLite-Upsert
+        // ist atomar und erzeugt keine Schlüsselverletzung; im Gleichzeitigkeitsfall
+        // gewinnt der letzte Schreiber mit fachlich demselben „jetzt"-Zeitpunkt.
+        // Die Zeitspalten liegen im Unix-ms-Speicherformat des Kontexts.
+        var nowMs = now.ToUnixTimeMilliseconds();
+        await _db.Database.ExecuteSqlAsync($"""
+            INSERT INTO "ScmConsumerKindWatermarks" ("ConsumerKind", "FirstRegisteredUtc", "UpdatedUtc")
+            VALUES ({kindKey}, {nowMs}, {nowMs})
+            ON CONFLICT("ConsumerKind") DO UPDATE
+            SET "FirstRegisteredUtc" = {nowMs}, "UpdatedUtc" = {nowMs}
+            """, cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>Ermittelt den effektiven Backfill-Horizont einer Consumer-Art:
