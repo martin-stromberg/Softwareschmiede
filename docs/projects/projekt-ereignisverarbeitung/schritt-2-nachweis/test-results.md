@@ -4,7 +4,7 @@
 
 `SOFTWARESCHMIEDE_SKIP_CONPTY_TESTS=1 dotnet test server/Softwareschmiede.StatusServer.Tests` (nach vollständigem Build, synchron/foreground):
 
-**Bestanden! — Fehler: 0, erfolgreich: 586, übersprungen: 4, gesamt: 590**
+**Bestanden! — Fehler: 0, erfolgreich: 601, übersprungen: 4, gesamt: 605** (Stand nach der Review-Konsolidierung, Iteration 2)
 
 Die 4 Übersprungenen sind die bekannten Live-Protokolltests (`GitHubDiscoveryLiveProtocolTests`, benötigen echte GitHub-Credentials — vorbestandenes, gewolltes Skip-Verhalten).
 
@@ -22,7 +22,7 @@ Format-Gate (`dotnet format Softwareschmiede.slnx --verify-no-changes`): **saube
 | T5 (AK4) Token-Validierung ohne stillen Default + Änderungspfad | `AdminTokenTests` — fehlende/ungültige Art → Fehlerseite ohne Anlage; Bestätigungsseite, Checkbox-Pflicht, erfolgreiche Umhängung, widerrufene Tokens nicht änderbar | ✅ |
 | T6 (AK5) Failed-Aufträge nie gelöscht | `ScmWorkOrderStoreTests.CleanupRetainedRemovesOnlyTerminalOrdersOlderThanThirtyDays` — erweitert: Failed über 30+100 Tage hinaus erhalten, Completed-Kontrolle gelöscht | ✅ |
 | T7 (AK5) 401-Zähler + Fehlersicht | `GitHubWebhookEndpointTests` — Zähler=3 nach drei 401 (404 zählt nicht), `LastRejectedWebhookUtc` gesetzt; `EventErrorStatesPageSurfacesRejectionsAndFailedOrders` — HTML-Assertionen der Admin-Seite inkl. Anbindungsname und Auftrag | ✅ |
-| T8 (AK6/AK7) MCP-Protokoll Ende-zu-Ende | `McpEndpointTests` — 401 ohne/mit ungültigem Token + WWW-Authenticate, Query-Token abgelehnt; mit gültigem Relay-Token: initialize/tools/list (`trigger_update`)/tools/call über echtes JSON-RPC/Streamable-HTTP, install-Ablehnung ohne Downtime-Bestätigung | ✅ |
+| T8 (AK6/AK7) MCP-Protokoll Ende-zu-Ende | `McpEndpointTests` — 401 ohne/mit ungültigem Token + WWW-Authenticate, Query-Token abgelehnt; mit dem konfigurierten Admin-Maschinentoken: initialize/tools/list (`trigger_update`)/tools/call über echtes JSON-RPC/Streamable-HTTP, install-Ablehnung ohne Downtime-Bestätigung | ✅ |
 | T9 (AK8) Migration zerstörungsfrei | `ScmBackfillWatermarksMigrationTests` — Altbestand erhalten, Defaults 0/null, generiertes Skript ohne DROP-Operationen, Watermark-Service auf migrierter DB wirksam; zusätzlich `RepositoryIssueStatisticsMigrationTests` (repariert: Altbestand-Seeding jetzt schema-korrekt per RoSQL) | ✅ |
 | T10 (AK9) Bestandssuite grün | gesamte Suite ohne Ausnahme grün | ✅ |
 
@@ -33,6 +33,24 @@ Format-Gate (`dotnet format Softwareschmiede.slnx --verify-no-changes`): **saube
 3. E2E-HappyPath und AdminTokenTests posteten ohne `consumerKind` → auf ausdrückliche Wahl umgestellt (beabsichtigte Verhaltensänderung).
 4. MCP-Protokolltest: `isError` ist im Erfolgsfall optional → robuste Auswertung.
 5. Fehlersicht-Test: HTML-Entity-Kodierung von Umlauten im `<h1>` berücksichtigt.
+
+## Abdeckung der Review-Konsolidierung (Iteration 2)
+
+| Befund | Test | Ergebnis |
+|--------|------|----------|
+| K1 — Trigger nur mit Admin-Maschinentoken | `McpEndpointTests.McpEndpointRejectsConsumerRelayTokens` (beide Consumer-Arten → 401), `McpEndpointIsFailClosedWithoutConfiguredAdminToken` (ohne `McpAdmin:Token` jede Anfrage 401), `McpEndpointServesTriggerUpdateToolOverRealProtocol` (Admin-Token erhält Zugang, ganzes Protokoll) | ✅ |
+| W2 — Audit-Trail des Triggers | indirekt über den Protokolltest (Tool-Pfad inkl. Fingerabdruck-Ermittlung aus dem HttpContext); Logzeilen im Tool-Code reviewfest verdrahtet | ✅ |
+| W3 — persistentes Installations-Rate-Limit | `McpEndpointTests.McpTriggerUpdateEnforcesInstallRateLimit` (Endpunkt-Pfad) + `UpdateTriggerRateLimiterTests` (Höchstzahl 3/h, rollierendes Fenster, Persistenz über Prozess-Neuinstanz) | ✅ |
+| W4 — Backfill-Scan-Fortschritt | `GitHubWebhookBackfillServiceTests` — Scan-Cursor je Consumer-Art: `BackfillScanCursorIsPerConsumerKind`, `BackfillCountsUnreconstructableDeliveriesOnlyOnce`; erneute Läufe scannen den Bestand nicht erneut | ✅ |
+| W5/U2 — Requeue/Dismiss-Handlungspfad | `ScmWorkOrderRequeueDismissTests` (atomarer Reset, Entfernung, harte Failed-Bindung, Endgültigkeit der Quittierung) + `GitHubWebhookEndpointTests.EventErrorStatesRequeueAndDismissFlows` (Endpunkt-Ende-zu-Ende: PRG-Schlüssel, Bestätigungsseite, Checkbox-Pflicht) | ✅ |
+| M1/M2 — Ablehnungszähler atomar + nur GitHub-Format | `GitHubWebhookEndpointTests.Webhook_RejectionCounterIgnoresNonGitHubDeliveryFormats` (Scanner-Traffic zählt nicht, GitHub-formatige 401 zählt) | ✅ |
+| M3 — Token-Erstanlagen-Race | `RelayTokenServiceTests.ConcurrentFirstTokenCreationOfSameKindSucceeds` — zwei gleichzeitige Erstanlagen derselben Art in getrennten Scopes/Datei-DB gelingen beide, Watermark genau einmal | ✅ |
+| U4 — No-Op-Umhängung ehrlich gemeldet | `AdminTokenTests` — Umhängung auf die bereits aktive Art → `token-consumer-kind-unchanged` mit ehrlicher Meldung statt Erfolgsbehauptung | ✅ |
+
+### Zur Laufzeit reparierte Befunde (Iteration 2)
+
+1. `WatermarkFollowsGenerationsNotIndividualTokens`: Die Watermark wird seit M3 per atomarem SQL-Upsert am EF-Change-Tracker vorbei geschrieben — die Testlesezugriffe lieferten die veraltete getrackte Entität. Auf `AsNoTracking()` umgestellt (Testartefakt, kein Produktivfehler; Produktivcode nutzt scope-frische Kontexte).
+2. Veralteter Kommentar in `RelayTokenService.CreateAsync` (Watermark/Token „in demselben SaveChanges") korrigiert — die Transaktionswirklichkeit und Selbstheilung steht jetzt im Kommentar.
 
 ## Hinweis zur Client-Testlane
 

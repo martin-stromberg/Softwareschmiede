@@ -6,6 +6,8 @@
 |---|---|---|---|
 | ModelContextProtocol.AspNetCore | 2.5.0 | **Apache-2.0** | Status-Server (ausgeliefert) |
 | ModelContextProtocol (transitiv) | 2.5.0 | **Apache-2.0** | transitiv |
+| ModelContextProtocol.Core (transitiv) | 2.5.0 | **Apache-2.0** | transitiv — ergänzt nach unabhängiger Gegenprüfung (`license-check-unabhaengig.md`), im ursprünglichen Selbstreview übersehen |
+| Microsoft.Extensions.AI.Abstractions (transitiv) | 11.1.0 | **MIT** | transitiv — ergänzt nach unabhängiger Gegenprüfung; erstmals ein Paket aus dem Microsoft-AI-Bereich im Server-Closure |
 
 Nachweis: `license type="expression">Apache-2.0` in beiden `.nuspec`-Dateien des NuGet-Cache
 (Verweis `https://licenses.nuget.org/Apache-2.0`).
@@ -33,3 +35,7 @@ hier dokumentiert als offener Hinweis für die Projektsteuerung.
 ## Ergebnis
 
 Lizenzrechtlich unbedenklich; keine Copyleft- oder Quelltext-Offenlegungspflichten.
+Apache-2.0 verlangt §4 (Beigabe des Lizenztexts, Erhalt der Copyright-Hinweise bei
+Weitergabe) — das macht die unten vermerkte Inventar-Lücke der Server-Auslieferung
+compliance-relevant und nicht nur kosmetisch; sie ist als ausstehende Verifikation in
+`../pending-verification.md` vermerkt.

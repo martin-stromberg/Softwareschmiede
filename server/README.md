@@ -21,7 +21,7 @@ Identity + SQLite).
 | `GET /access-denied` | Hinweisseite bei fehlender Berechtigung (z. B. `Ueberwacher` auf Admin-URLs) | anonym |
 | `/admin/users`, `/admin/tokens`, `/admin/settings` | Verwaltungs-UI (Benutzer, Relay-Tokens, Sitzungsdauer, Updates) | Stufe `Administration` |
 | `GET /admin/events/errors` | Fehlersicht der Ereignisverarbeitung: endgültig fehlgeschlagene Arbeitsaufträge (werden niemals automatisch gelöscht) und je Anbindung gezählte Webhook-Ablehnungen (HTTP 401 am Eingang — GitHub wiederholt solche Zustellungen nicht) | Stufe `Administration` |
-| `/mcp` | MCP-Endpunkt (Streamable HTTP, stateless) mit dem Tool `trigger_update` für die bedarfsausgelöste Update-Prüfung/-Installation durch Orchestrierungs-Systeme; die Installation erfordert `confirmDowntime=true`, weil sie den Server neu startet | ausschließlich Relay-Token (`Authorization: Bearer …`; kein Query-Token, keine Cookie-Session) |
+| `/mcp` | MCP-Endpunkt (Streamable HTTP, stateless) mit dem Tool `trigger_update` für die bedarfsausgelöste Update-Prüfung/-Installation durch Orchestrierungs-Systeme; die Installation erfordert `confirmDowntime=true`, weil sie den Server neu startet | ausschließlich das dedizierte Admin-Maschinentoken aus `McpAdmin:Token` (`Authorization: Bearer …`; **keine** Consumer-Relay-Tokens, kein Query-Token, keine Cookie-Session; ohne Konfiguration fail-closed deaktiviert) — siehe [MCP-Update-Trigger](#mcp-update-trigger-mcp) |
 | `/api/admin/github-apps` | Maschinelle Verwaltung der GitHub-App-Anbindungen (CRUD + Status, JSON; keine Server-UI) | Relay-Token (`Authorization: Bearer …`) |
 | `POST /api/github-apps/{id}/webhook` | Öffentlicher Empfang von GitHub-Webhooks einer konkreten Anbindung | anonym, ausschließlich HMAC-Signatur `X-Hub-Signature-256` |
 | `/api/scm/work-orders/v1` | Versionierte HTTP-Pull-Abholung und Statusrückmeldung von SCM-Arbeitsaufträgen | Relay-Token (`Authorization: Bearer …` oder `access_token`-Query) |
@@ -136,6 +136,7 @@ erzeugt (kein Dev-Fallback mehr).
 | `RepositoryStatistics` | `SyncWorkerEnabled` | Hintergrund-Sync-Worker (Default `true`; Testabschaltung) |
 | `RepositoryStatistics` | `ApiBaseUrl` | Interner Test-/Diagnose-Override der GitHub-API-Basisadresse des `github-statistics`-Clients; keine zugesicherte GitHub-Enterprise-Unterstützung |
 | `GitHub` | `ApiBaseUrl` | Interner Test-/Diagnose-Override nur für den read-only `github-status`-Client; keine zugesicherte GitHub-Enterprise-Unterstützung |
+| `McpAdmin` | `Token` | Dediziertes Admin-Maschinentoken des MCP-Update-Triggers (`/mcp`); ohne Wert ist der Trigger fail-closed deaktiviert. Empfohlene Mindestlänge 32 Zeichen, z. B. 32 Bytes Base64Url. Nicht ins Repo einchecken — per Umgebungsvariable `McpAdmin__Token` setzen. Details und Rotation siehe [MCP-Update-Trigger](#mcp-update-trigger-mcp) |
 | (top-level) | `PathBase` | Optionaler URL-Unterpfad-Präfix für den Betrieb hinter einem pfadbasierten Reverse Proxy (z. B. `/status` statt eigener Subdomain/Domain-Root); Default leer = unverändertes Verhalten. Siehe Abschnitt „PathBase-Betrieb" unten. |
 
 Die früheren Einträge `Relay:Tokens`, `Relay:DevToken`, `Page:Username` und
@@ -459,6 +460,7 @@ nachgerüstet:
   Nach vollständigem Widerruf aller Tokens beginnt eine spätere Neuanlage eine neue
   Generation mit neuer Watermark — Ereignisse der tokenlosen Zwischenzeit sind nicht
   nachrüstungswürdig.
+- **Aktivierungsmenge der Arten:** Als aktiviert gelten alle Arten mit mindestens einem aktiven Token — zuzüglich `Klassische Überwachung`, die **immer** als aktiviert gilt, auch ohne jedes Token. Der Fallback verhindert, dass der Bestandspfad der ausgelieferten App-Generation lautlos Ereignisse verliert, wenn zeitweise kein Classic-Token existiert (Rotation, versehentlicher Widerruf); die smarte Art kennt diesen Fallback bewusst nicht — sie gilt nur mit aktivem Token als freigeschaltet. Entscheidung E3 in `docs/projects/projekt-ereignisverarbeitung/schritt-2-entscheidungen.md`.
 - **Effektiver Horizont** ist das spätere der beiden Zeitpunkte. Der Filter gilt in
   der Datenbankabfrage und zusätzlich im Verarbeitungscode (Defense-in-Depth);
   insbesondere wird niemals bei `RepositoryLinkedUtc` begonnen. Payload-geleerte
@@ -696,6 +698,83 @@ App-Instanzen verbinden sich selbstständig neu.
   Update-Funktion enthalten sie nicht — die Seite meldet dann „unbekannt" und die
   Prüfung bleibt wirkungslos; erst Pakete aus der aktuellen Release-Pipeline sind
   update-fähig.
+
+### MCP-Update-Trigger (`/mcp`)
+
+Der bedarfsausgelöste Trigger ergänzt die Zeitplan-Automatisierung:
+Orchestrierungs-Systeme (z. B. der Projektagent) können Prüfung, Download und
+Installation über das MCP-Tool `trigger_update` anstoßen, ohne auf das nächste
+Prüfzeitfenster warten zu müssen.
+
+**Zugang — ausdrücklich kein Consumer-Relay-Token:** Der Trigger steuert den
+Code-Austausch und Neustart des internetexponierten Servers und ist deshalb an ein
+dediziertes **Admin-Maschinentoken** gebunden, das der Betreiber in der
+Server-Konfiguration hinterlegt (`McpAdmin:Token`, z. B. per Umgebungsvariable
+`McpAdmin__Token`). Die Verbraucher-Tokens der App-Installationen
+(`/admin/tokens`) berechtigen **nicht** zum Trigger — sie werden flächendeckend auf
+Anwender-Maschinen verteilt und dürfen keine Kontrolle über den Update-Zeitpunkt
+des Produktivservers erhalten. Begründung und vollständige Betrachtung:
+`docs/projects/projekt-ereignisverarbeitung/schritt-2-bedrohungsbetrachtung-update-trigger.md`.
+
+- **Fail-closed:** Ohne konfiguriertes Token lehnt `/mcp` jede Anfrage ab — der
+  Trigger ist erst betrieblich vorhanden, wenn der Betreiber ihn freischaltet.
+  Der Serverstart protokolliert den deaktivierten Zustand sowie Tokens unter der
+  empfohlenen Mindestlänge von 32 Zeichen als Warnung.
+- **Token erzeugen und rotieren:** z. B. `openssl rand -base64 32` (oder
+  `[Convert]::ToBase64String` über 32 Zufallsbytes); der Klartext liegt
+  ausschließlich in der Server-Konfiguration und beim berechtigten Aufrufer.
+  Die Rotation ist eine Konfigurationsänderung mit Server-Neustart — die
+  Consumer-Token-Verwaltung in `/admin/tokens` ist davon vollständig getrennt.
+- **Aufruf:** ausschließlich `Authorization: Bearer <token>` — kein Query-Token,
+  keine Cookie-Session. Das Tool `trigger_update` kennt die Parameter `install`
+  und `confirmDowntime`; die Installation läuft nur mit beiden auf `true`, weil
+  sie den Server neu startet.
+- **Audit:** Jeder Aufruf wird mit Token-Fingerabdruck (SHA-256, 12 Hex-Zeichen,
+  nicht reversibel), Parametern und Ergebnis protokolliert — der Klartext des
+  Tokens erscheint niemals im Log.
+- **Rate-Limit:** Installationsauslösungen sind persistent auf höchstens 3 je
+  rollierender Stunde begrenzt — persistent, weil jede Installation den Prozess
+  neu startet und ein flüchtiger Zähler damit wirkungslos wäre. Prüfung und
+  Download sind nicht begrenzt. Der Grenzwert ist bewusst knapp und nicht
+  konfigurierbar (Schutz gegen Neustart-Schleifen durch kompromittierte oder
+  fehlerhafte Automatisierung).
+
+**Release-Kanal:** Der Trigger installiert, was der in der Admin-UI gewählte Kanal
+(`Stable`/`Pre-Release`) als neueste Version anbietet — er ist selbst
+kanalagnostisch. **Projektvorgabe (projekt-ereignisverarbeitung):** Der
+produktive Server soll für dieses Projekt den **Pre-Release-Kanal** nutzen —
+einzustellen unter `/admin/settings` beim Deployment; Hintergrund in
+`docs/projects/projekt-ereignisverarbeitung/schritt-2-entscheidungen.md` (E2).
+Der Kanal ist jederzeit auf `Stable` zurückstellbar.
+
+### Migration, Rollback und Abwärtskompatibilität
+
+**Schema-Migrationen** des Servers sind grundsätzlich **strikt additiv** angelegt
+(neue Spalten mit Defaults, neue Tabellen — keine destruktiven Operationen). Das
+hat eine direkte Rollback-Konsequenz: Eine ältere Server-Version ignoriert
+unbekannte Spalten und Tabellen in der SQLite-Datenbank — SQLite erzwingt keine
+unbekannten Objekte und EF Core liest nur die ihm bekannten Felder. Der
+Datenbestand ist damit vorwärts- und rückwärts nutzbar, solange diese
+Additive-Regel gilt (sie wird je Migration testabgesichert, u. a. über
+DROP-freie generierte Migrationsskripte).
+
+**Rollback-Pfad eines Updates:**
+
+1. Das Update-Subsystem installiert nur Pakete aus dem eigenen Release-Kanal und
+   schützt beim Dateiaustausch `appsettings*.json` sowie `data/*` — der
+   Datenbestand übersteht jede Installation unverändert.
+2. Für den Rücksprung wird das Paket der vorherigen Version aus dem Release-Kanal
+   manuell eingespielt: Server stoppen, Paketdateien der Vorversion in das
+   Installationsverzeichnis entpacken (Konfiguration und `data/` dabei
+   auslassen bzw. belassen), Server starten. Wegen der additiven Migrationen
+   startet die ältere Version auf dem neueren Datenbestand ohne Anpassung.
+3. Anschließend in der Admin-UI den persistierten Update-Status prüfen und —
+   falls ein Installations-Lock liegen geblieben ist — über „Update-Sperre
+   zurücksetzen" bereinigen.
+
+Ein automatisches In-App-Rollback existiert bewusst nicht: Der Rücksprung ist ein
+seltener, operativ kontrollierter Eingriff und soll nicht maschinell auslösbar
+sein.
 
 ## Veröffentlichen
 
