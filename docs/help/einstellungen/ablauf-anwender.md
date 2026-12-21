@@ -111,9 +111,29 @@ Wird die smarte Aktivierung verweigert, nennt die Fehlermeldung die erkannten Gr
 - die GitHub-App ist nicht vollständig eingerichtet oder die Rechte-/Webhook-Migration steht noch aus,
 - mindestens ein Repository ist mehreren Projekten zugeordnet,
 - bei Copilot: die native `copilot.exe` fehlt, ist ein Shim oder weicht von der zertifizierten Version ab,
-- bei Devin: die Aktivierungsprobe ist fail-closed fehlgeschlagen — die Meldung nennt den führenden Prüfpunkt, etwa eine nicht auffindbare native Devin-Installation, fehlende oder ungültige Anmeldedaten, eine Namenskollision Ihrer eigenen MCP-Konfiguration mit dem internen Softwareschmiede-Namensraum oder einen Probe-Durchlauf ohne den erwarteten nicht-interaktiven Vertragswerkzeug-Aufruf.
+- bei Devin: die Aktivierungsprobe ist fail-closed fehlgeschlagen — die Meldung nennt den führenden Prüfpunkt, etwa eine nicht auffindbare native Devin-Installation, fehlende oder ungültige Anmeldedaten, eine Namenskollision Ihrer eigenen MCP-Konfiguration mit dem internen Softwareschmiede-Namensraum oder einen Probe-Durchlauf ohne den erwarteten nicht-interaktiven Vertragswerkzeug-Aufruf,
+- die **Abholfähigkeit der Arbeitsaufträge ist nicht nachgewiesen**: Beim Speichern führt die Anwendung einen Probe-Abruf der Pending-Schnittstelle des Status-Servers mit der deklarierten Consumer-Art der smarten Orchestrierung durch. Lehnt der Server diesen Abruf dauerhaft ab — typischerweise weil das hinterlegte Relay-Token nicht für die Consumer-Art „Smarte Orchestrierung" registriert ist oder widerrufen wurde — oder ist er vorübergehend nicht erreichbar, wird die Aktivierung verweigert. Die Meldung nennt die konkrete serverseitige Ursache und die Handlungsanleitung (siehe nächster Abschnitt). Es gibt kein „erfolgreich aktiviert" ohne nachgewiesene Abholfähigkeit.
 
 In jedem Fall bleibt der bisher wirksame Modus und die bisher wirksame Plugin-Auswahl unverändert — es entsteht niemals ein halb umgeschalteter Zustand.
+
+#### Relay-Token für die smarte Orchestrierung registrieren
+
+Der smarte Modus holt Arbeitsaufträge mit derselben Remote-Status-Verbindung ab, mit der die Instanz auch ihren Status-Snapshot an die Remote-Übersicht sendet. Voraussetzung ist, dass das hinterlegte Relay-Token auf dem Status-Server für die Consumer-Art **„Smarte Orchestrierung"** registriert ist:
+
+1. Öffnen Sie die **Server-Administration** des Status-Servers (Bereich Token-Verwaltung).
+2. Stellen Sie entweder die Consumer-Art des bestehenden Tokens auf **„Smarte Orchestrierung"** um — sie gilt sofort und der Token-Wert selbst ändert sich nicht — oder erstellen Sie einen neuen Token dieser Art und hinterlegen den neuen Wert in den Einstellungen der Remote-Übersicht.
+3. Der Snapshot-Versand an die Remote-Übersicht funktioniert mit beiden Token-Arten unverändert weiter; betroffen von der Consumer-Art ist ausschließlich der Abruf von Arbeitsaufträgen.
+
+> **Hinweis:** Ein Token bedient immer genau eine Pull-Art. Wenn Sie später in den klassischen Modus zurückwechseln, muss die Consumer-Art des Tokens entsprechend wieder auf „Klassisch" stehen — andernfalls meldet der klassische Abruf dieselbe ehrliche Diagnose.
+
+#### Laufzeitdiagnose des smarten Abrufs
+
+Während der smarte Modus aktiv ist, meldet der Laufzeitstatus Störungen des Auftragsabrufs ehrlich und unterscheidbar:
+
+- **Dauerhafte Ablehnung:** Lehnt der Server den Abruf dauerhaft ab (Consumer-Art-Konflikt, ungültiges oder widerrufenes Token), zeigt der Status die konkrete serverseitige Ursache und die Handlungsanleitung — die Meldung bleibt stehen, bis die Ursache behoben ist. Weitere Abrufe erfolgen dann **nicht im Minutentakt**, sondern in zunehmenden Abständen (2, 4, 8, 16, 32, höchstens 60 Minuten), damit eine funktionslose Konfiguration den Server nicht belastet. Die Diagnose stellt sich nach jeder Korrektur von selbst wieder her — ein Neustart ist nicht erforderlich (er beschleunigt lediglich den nächsten Versuch).
+- **Vorübergehende Unerreichbarkeit:** Bei Netzwerkstörungen oder vorübergehenden Serverfehlern meldet der Status ehrlich „nicht erreichbar" und versucht es weiter im Minutentakt; sobald ein Abruf wieder gelingt, verschwindet der Fehlerzustand sichtbar.
+
+In keinem Fall entsteht ein stiller oder automatischer Rückfall in die klassische Verarbeitung — der smarte Modus bleibt der deklarierte Zustand, bis Sie ihn selbst umstellen.
 
 #### Pluginwechsel im laufenden Betrieb
 

@@ -461,7 +461,7 @@ public sealed class SettingsViewModelTests_PluginSwitchWaitState : IDisposable
             sessionManager,
             TimeProvider.System,
             NullLogger<ScmProcessingModeService>.Instance,
-            new ScmProcessingModeTransitionLock(),
+            new ScmProcessingModeTransitionLock(), new Softwareschmiede.Tests.Helpers.FakeSmartOrchestrationPullProbe(),
             _credentialStore);
         var sut = new SettingsViewModel(
             _settingService,

@@ -1,0 +1,172 @@
+using System.Net;
+using System.Net.Http;
+using System.Text;
+using System.Text.Json;
+using FluentAssertions;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging.Abstractions;
+using Softwareschmiede.Application.Services;
+using Softwareschmiede.Infrastructure.Data;
+using Softwareschmiede.StatusContracts;
+using Softwareschmiede.Tests.Helpers;
+
+namespace Softwareschmiede.Tests.Application.Services;
+
+/// <summary>Tests des Probe-Abrufs der Abholfähigkeit der smarten Orchestrierung:
+/// alle vier Ausgänge inklusive Protokollversion-Mismatch und der seitenefektfreien
+/// Deklaration der Consumer-Art.</summary>
+public sealed class SmartOrchestrationPullProbeTests : IDisposable
+{
+    private readonly string _databasePath = Path.Combine(Path.GetTempPath(), "sws-probe-" + Guid.NewGuid().ToString("N") + ".db");
+
+    /// <summary>Entfernt die SQLite-Testdatenbank.</summary>
+    public void Dispose()
+    {
+        try { if (File.Exists(_databasePath)) File.Delete(_databasePath); }
+        catch (IOException) { }
+    }
+
+    private sealed class ConfigurableHandler : HttpMessageHandler
+    {
+        private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
+
+        public HttpStatusCode? StatusOverride { get; set; }
+        public string? ErrorText { get; set; }
+        public bool NetworkFailure { get; set; }
+        public int? ProtocolVersion { get; set; }
+        public int RequestCount { get; private set; }
+        public string? ConsumerKindQuery { get; private set; }
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            if (NetworkFailure)
+                throw new HttpRequestException("Verbindung fehlgeschlagen");
+            RequestCount++;
+            ConsumerKindQuery = request.RequestUri?.Query.Split('&')
+                .Select(x => x.Split('=', 2))
+                .Where(x => x.Length == 2 && x[0] == "consumerKind")
+                .Select(x => x[1]).FirstOrDefault();
+            if (StatusOverride is { } status)
+            {
+                return Task.FromResult(new HttpResponseMessage(status)
+                {
+                    Content = new StringContent(JsonSerializer.Serialize(new { error = ErrorText ?? "fehler" }, JsonOptions), Encoding.UTF8, "application/json"),
+                });
+            }
+
+            var version = ProtocolVersion ?? ScmWorkOrderPullProtocolVersion.Current;
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(JsonSerializer.Serialize(new ScmWorkOrderPendingResponse(version, []), JsonOptions), Encoding.UTF8, "application/json"),
+            });
+        }
+    }
+
+    private async Task<(SmartOrchestrationPullProbe Probe, ConfigurableHandler Handler)> CreateProbeAsync(bool configureConnection = true)
+    {
+        var db = TestDbContextFactory.CreateSqlite($"Data Source={_databasePath}");
+        db.Database.Migrate();
+        var settings = new AppSettingService(db, NullLogger<AppSettingService>.Instance);
+        var credentials = new InMemoryCredentialStore();
+        if (configureConnection)
+        {
+            await settings.SetRemoteStatusEnabledAsync(true, TestContext.Current.CancellationToken);
+            await settings.SetRemoteStatusUrlAsync("https://status.example.org/status", TestContext.Current.CancellationToken);
+            credentials.SetCredential(AppSettingService.RemoteStatusRelayTokenCredentialTarget, "relay-secret");
+        }
+
+        var handler = new ConfigurableHandler();
+        var probe = new SmartOrchestrationPullProbe(settings, credentials,
+            new ScmWorkOrderPullClient(new HttpClient(handler)),
+            NullLogger<SmartOrchestrationPullProbe>.Instance);
+        return (probe, handler);
+    }
+
+    /// <summary>Erfolgreiche Probe: protokollkompatible Antwort, Consumer-Art SmartOrchestration
+    /// wurde deklariert — der lesende Abruf reserviert nichts.</summary>
+    [Fact]
+    public async Task ProbeAsync_Success_DeclaresSmartConsumerKind()
+    {
+        var (probe, handler) = await CreateProbeAsync();
+
+        var result = await probe.ProbeAsync(TestContext.Current.CancellationToken);
+
+        result.Outcome.Should().Be(SmartOrchestrationPullProbeOutcome.Success);
+        result.Detail.Should().BeNull();
+        handler.ConsumerKindQuery.Should().Be("SmartOrchestration");
+        handler.RequestCount.Should().Be(1);
+    }
+
+    /// <summary>Der #586-Originalbefund: 400 mit Consumer-Art-Konflikttext ist eine permanente
+    /// Ablehnung mit dem serverseitigen Fehlerdetail im Ergebnis.</summary>
+    [Fact]
+    public async Task ProbeAsync_ConsumerKindConflict_IsPermanentWithServerDetail()
+    {
+        var (probe, handler) = await CreateProbeAsync();
+        handler.StatusOverride = HttpStatusCode.BadRequest;
+        handler.ErrorText = "consumerKind passt nicht zur serverseitig registrierten Consumer-Art des Tokens.";
+
+        var result = await probe.ProbeAsync(TestContext.Current.CancellationToken);
+
+        result.Outcome.Should().Be(SmartOrchestrationPullProbeOutcome.PermanentFailure);
+        result.Detail.Should().Contain("consumerKind passt nicht zur serverseitig registrierten Consumer-Art des Tokens",
+            "das konkrete serverseitige Fehlerdetail wird für die Ursachenangabe übernommen");
+    }
+
+    /// <summary>HTTP 401 (Token ungültig/widerrufen) ist eine permanente Ablehnung.</summary>
+    [Fact]
+    public async Task ProbeAsync_Unauthorized_IsPermanent()
+    {
+        var (probe, handler) = await CreateProbeAsync();
+        handler.StatusOverride = HttpStatusCode.Unauthorized;
+
+        var result = await probe.ProbeAsync(TestContext.Current.CancellationToken);
+
+        result.Outcome.Should().Be(SmartOrchestrationPullProbeOutcome.PermanentFailure);
+    }
+
+    /// <summary>HTTP 500 und Netzwerkfehler sind transient: keine dauerhafte Ablehnung,
+    /// aber auch kein Nachweis.</summary>
+    [Fact]
+    public async Task ProbeAsync_ServerErrorAndNetworkFailure_AreTransient()
+    {
+        var (probe, handler) = await CreateProbeAsync();
+        handler.StatusOverride = HttpStatusCode.InternalServerError;
+
+        var serverError = await probe.ProbeAsync(TestContext.Current.CancellationToken);
+        serverError.Outcome.Should().Be(SmartOrchestrationPullProbeOutcome.TransientFailure);
+
+        handler.StatusOverride = null;
+        handler.NetworkFailure = true;
+        var network = await probe.ProbeAsync(TestContext.Current.CancellationToken);
+        network.Outcome.Should().Be(SmartOrchestrationPullProbeOutcome.TransientFailure);
+    }
+
+    /// <summary>Ohne hinterlegte Verbindung/Token ist die Probe „nicht konfiguriert" —
+    /// ein strukturell unmöglicher Abruf ohne jeden Netzaufruf.</summary>
+    [Fact]
+    public async Task ProbeAsync_WithoutConfiguration_IsNotConfiguredWithoutHttpCall()
+    {
+        var (probe, handler) = await CreateProbeAsync(configureConnection: false);
+
+        var result = await probe.ProbeAsync(TestContext.Current.CancellationToken);
+
+        result.Outcome.Should().Be(SmartOrchestrationPullProbeOutcome.NotConfigured);
+        result.Detail.Should().NotBeNullOrWhiteSpace();
+        handler.RequestCount.Should().Be(0, "ohne Konfiguration wird gar kein Netzaufruf ausgelöst");
+    }
+
+    /// <summary>Eine abweichende Protokollversion des Servers ist ein permanenter Befund
+    /// mit eigener, von der Token-Ursache unterscheidbarer Diagnose.</summary>
+    [Fact]
+    public async Task ProbeAsync_ProtocolVersionMismatch_IsPermanentWithDistinctDetail()
+    {
+        var (probe, handler) = await CreateProbeAsync();
+        handler.ProtocolVersion = ScmWorkOrderPullProtocolVersion.Current + 1;
+
+        var result = await probe.ProbeAsync(TestContext.Current.CancellationToken);
+
+        result.Outcome.Should().Be(SmartOrchestrationPullProbeOutcome.PermanentFailure);
+        result.Detail.Should().Contain("Protokollversion");
+    }
+}

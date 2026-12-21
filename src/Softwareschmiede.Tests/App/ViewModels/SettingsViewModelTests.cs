@@ -1248,7 +1248,7 @@ public sealed class SettingsViewModelTests : IDisposable
             sessionManager: null!,
             TimeProvider.System,
             NullLogger<ScmProcessingModeService>.Instance,
-            new ScmProcessingModeTransitionLock());
+            new ScmProcessingModeTransitionLock(), new Softwareschmiede.Tests.Helpers.FakeSmartOrchestrationPullProbe());
         var promptService = new OrchestrationPromptService(_db, NullLogger<OrchestrationPromptService>.Instance);
         var sut = CreateSut(modeService, promptService, certification.Object);
         await ((AsyncRelayCommand)sut.LoadCommand).ExecuteAsync();
@@ -1546,7 +1546,7 @@ public sealed class SettingsViewModelTests : IDisposable
             sessionManager: null!,
             TimeProvider.System,
             NullLogger<ScmProcessingModeService>.Instance,
-            new ScmProcessingModeTransitionLock());
+            new ScmProcessingModeTransitionLock(), new Softwareschmiede.Tests.Helpers.FakeSmartOrchestrationPullProbe());
         var sut = CreateSut(modeService, new OrchestrationPromptService(_db, NullLogger<OrchestrationPromptService>.Instance), certification.Object);
         await ((AsyncRelayCommand)sut.LoadCommand).ExecuteAsync();
         sut.SelectedOrchestrationPlugin = sut.OrchestrationPluginOptions.Single(x => x.PluginId == "devin-acp");
@@ -1588,7 +1588,7 @@ public sealed class SettingsViewModelTests : IDisposable
             sessionManager: null!,
             TimeProvider.System,
             NullLogger<ScmProcessingModeService>.Instance,
-            new ScmProcessingModeTransitionLock());
+            new ScmProcessingModeTransitionLock(), new Softwareschmiede.Tests.Helpers.FakeSmartOrchestrationPullProbe());
         var sut = CreateSut(modeService, new OrchestrationPromptService(_db, NullLogger<OrchestrationPromptService>.Instance), certification.Object);
         await ((AsyncRelayCommand)sut.LoadCommand).ExecuteAsync();
         sut.SelectedProcessingMode = ScmProcessingModeOption.Smart;
@@ -1644,7 +1644,7 @@ public sealed class SettingsViewModelTests : IDisposable
             sessionManager: null!,
             TimeProvider.System,
             NullLogger<ScmProcessingModeService>.Instance,
-            new ScmProcessingModeTransitionLock());
+            new ScmProcessingModeTransitionLock(), new Softwareschmiede.Tests.Helpers.FakeSmartOrchestrationPullProbe());
         var sut = CreateSut(modeService, new OrchestrationPromptService(_db, NullLogger<OrchestrationPromptService>.Instance), certification.Object);
         await ((AsyncRelayCommand)sut.LoadCommand).ExecuteAsync();
         sut.SelectedProcessingMode = ScmProcessingModeOption.Smart;
@@ -1827,7 +1827,7 @@ public sealed class SettingsViewModelTests : IDisposable
             sessionManager: null!,
             TimeProvider.System,
             NullLogger<ScmProcessingModeService>.Instance,
-            new ScmProcessingModeTransitionLock());
+            new ScmProcessingModeTransitionLock(), new Softwareschmiede.Tests.Helpers.FakeSmartOrchestrationPullProbe());
         var sut = CreateSut(modeService, new OrchestrationPromptService(_db, NullLogger<OrchestrationPromptService>.Instance), certification.Object);
         return (sut, certification, gate);
     }

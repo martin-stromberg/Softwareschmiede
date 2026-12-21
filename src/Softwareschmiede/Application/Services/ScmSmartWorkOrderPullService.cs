@@ -31,7 +31,40 @@ public sealed class ScmSmartWorkOrderPullService(
     private const int MaxPendingOrders = 10;
     private const int LeaseDurationSeconds = 180;
 
+    /// <summary>Obergrenze der eskalierten Wartezeit zwischen zwei Abrufversuchen nach
+    /// permanenten Ablehnungen. Die Kappung ist zugleich der Heilungs-Probe-Rhythmus: Eine
+    /// server-/konfigurationsseitig behobene Ursache wird spätestens nach dieser Zeit erkannt.</summary>
+    private static readonly TimeSpan MaximumEscalatedSuspension = TimeSpan.FromMinutes(60);
+
+    // Flüchtiger Eskalationszustand für permanente Ablehnungen (AK3): RunOnceAsync läuft im
+    // PeriodicBackgroundService streng seriell; der Zustand wird dennoch unter Sperre geführt,
+    // weil Tests direkt am selben Objekt lesen. Er überlebt bewusst keinen App-Neustart —
+    // nach einem Neustart ist ein sofortiger erneuter Versuch sinnvoll (z. B. nach Korrektur).
+    private readonly object _escalationSync = new();
+    private int _permanentFailureLevel;
+    private DateTimeOffset _suspendedUntilUtc;
+
     private sealed record ConnectionContext(Uri ApiBaseUrl, string RelayToken, string InstanceId);
+
+    /// <summary>Die aktuell eskalierte Wartezeit nach permanenten Ablehnungen (Diagnose/Tests).</summary>
+    internal TimeSpan CurrentEscalatedSuspension
+    {
+        get
+        {
+            lock (_escalationSync)
+            {
+                return ComputeSuspension(_permanentFailureLevel);
+            }
+        }
+    }
+
+    private static TimeSpan ComputeSuspension(int permanentFailureLevel)
+    {
+        if (permanentFailureLevel <= 0)
+            return TimeSpan.Zero;
+        var minutes = Math.Min(Math.Pow(2, permanentFailureLevel), MaximumEscalatedSuspension.TotalMinutes);
+        return TimeSpan.FromMinutes(minutes);
+    }
 
     /// <inheritdoc/>
     public override async Task RunOnceAsync(CancellationToken ct = default)
@@ -42,6 +75,19 @@ public sealed class ScmSmartWorkOrderPullService(
         if (await settings.GetScmProcessingModeAsync(ct) != ScmProcessingMode.SmartOrchestration)
         {
             return;
+        }
+
+        // Eskalierte Behandlung permanenter Ablehnungen (AK3): Solange die Sperre läuft, wird
+        // kein weiterer Server-Aufruf ausgelöst — die minütlichen Takte kehren ohne Netzaufruf
+        // zurück. Die gemeldete Diagnose bleibt im Laufzeitstatus sichtbar (Deduplikation im
+        // SmartOrchestrationRuntimeStatus), ohne den Server und das Protokoll zu fluten.
+        lock (_escalationSync)
+        {
+            if (_permanentFailureLevel > 0 && _time.GetUtcNow() < _suspendedUntilUtc)
+            {
+                logger.LogDebug("Die smarte Arbeitsauftragsabholung ist nach permanenter Ablehnung noch bis {SuspendedUntilUtc} ausgesetzt.", _suspendedUntilUtc);
+                return;
+            }
         }
 
         // Der klassische Schalter „Aufgaben automatisch starten" (ScmMonitoringEnabled) ist eine
@@ -96,12 +142,19 @@ public sealed class ScmSmartWorkOrderPullService(
                 MaxPendingOrders, ScmWorkOrderConsumerKind.SmartOrchestration, ct);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
-        catch (Exception ex) when (IsTransientCommunicationError(ex))
+        catch (Exception ex) when (ScmWorkOrderPullErrorClassification.IsPullCommunicationError(ex))
         {
             logger.LogWarning(ex, "Die offenen smarten SCM-Arbeitsaufträge konnten nicht vom Status-Server abgerufen werden.");
-            runtimeStatus.ReportError(
-                "Der Status-Server für die smarte Orchestrierung ist derzeit nicht erreichbar oder lehnt die Anfrage ab. Es werden keine Ereignisse über den klassischen Pull-/Inbox-Weg geholt.",
-                _time.GetUtcNow());
+            if (ScmWorkOrderPullErrorClassification.IsPermanentRejection(ex))
+            {
+                ReportPermanentRejection(ex, runtimeStatus);
+            }
+            else
+            {
+                runtimeStatus.ReportError(
+                    "Der Status-Server für die smarte Orchestrierung ist derzeit nicht erreichbar (Netzwerk-/Verbindungsfehler oder vorübergehender Serverfehler). Der Abruf wird automatisch im Minutentakt wiederholt; es werden keine Ereignisse über den klassischen Pull-/Inbox-Weg geholt.",
+                    _time.GetUtcNow());
+            }
             return false;
         }
 
@@ -116,7 +169,14 @@ public sealed class ScmSmartWorkOrderPullService(
         }
 
         // Der Abruf selbst war erfolgreich und protokollkompatibel: Ein früherer Verbindungs- oder
-        // Protokollfehler ist damit geschlossen. Fehler einzelner Aufträge werden separat wieder gemeldet.
+        // Protokollfehler ist damit geschlossen — inklusive der Eskalation nach permanenten
+        // Ablehnungen, deren Ursache offensichtlich behoben wurde (AK3-Heilungspfad).
+        // Fehler einzelner Aufträge werden separat wieder gemeldet.
+        lock (_escalationSync)
+        {
+            _permanentFailureLevel = 0;
+            _suspendedUntilUtc = default;
+        }
         runtimeStatus.Clear();
 
         foreach (var order in pending.Orders)
@@ -159,12 +219,19 @@ public sealed class ScmSmartWorkOrderPullService(
                             logger.LogDebug("Der nicht lokale smarte SCM-Arbeitsauftrag {OrderId} wurde wieder freigegeben (Released={Released}).", order.OrderId, release.Released);
                         }
                         catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
-                        catch (Exception ex) when (IsTransientCommunicationError(ex))
+                        catch (Exception ex) when (ScmWorkOrderPullErrorClassification.IsPullCommunicationError(ex))
                         {
                             logger.LogWarning(ex, "Der nicht lokale smarte SCM-Arbeitsauftrag {OrderId} konnte nicht sofort freigegeben werden; der Lease-Ablauf übernimmt.", order.OrderId);
-                            runtimeStatus.ReportError(
-                                "Die Freigabe eines nicht zuständigen smarten Arbeitsauftrags konnte nicht an den Status-Server übertragen werden. Der Lease-Ablauf übernimmt; ein klassischer Fallback bleibt deaktiviert.",
-                                _time.GetUtcNow());
+                            if (ScmWorkOrderPullErrorClassification.IsPermanentRejection(ex))
+                            {
+                                ReportPermanentRejection(ex, runtimeStatus);
+                            }
+                            else
+                            {
+                                runtimeStatus.ReportError(
+                                    "Die Freigabe eines nicht zuständigen smarten Arbeitsauftrags konnte nicht an den Status-Server übertragen werden. Der Lease-Ablauf übernimmt; ein klassischer Fallback bleibt deaktiviert.",
+                                    _time.GetUtcNow());
+                            }
                         }
                         break;
 
@@ -183,14 +250,21 @@ public sealed class ScmSmartWorkOrderPullService(
                                 logger.LogDebug("Die Endmeldung des smarten SCM-Arbeitsauftrags {OrderId} wurde nicht angenommen: {Reason}", order.OrderId, completion.Reason);
                         }
                         catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
-                        catch (Exception ex) when (IsTransientCommunicationError(ex))
+                        catch (Exception ex) when (ScmWorkOrderPullErrorClassification.IsPullCommunicationError(ex))
                         {
                             // Die Lease läuft aus; der Server holt den Auftrag erneut ab und
                             // die idempotente durable Aufnahme verhindert Doppelverarbeitung.
                             logger.LogWarning(ex, "Die Endmeldung des smarten SCM-Arbeitsauftrags {OrderId} konnte nicht übertragen werden; die Lease-Ablauf-Semantik übernimmt.", order.OrderId);
-                            runtimeStatus.ReportError(
-                                "Die Endmeldung eines smarten Arbeitsauftrags konnte nicht an den Status-Server übertragen werden. Die idempotente Aufnahme verhindert Doppelverarbeitung; ein klassischer Fallback bleibt deaktiviert.",
-                                _time.GetUtcNow());
+                            if (ScmWorkOrderPullErrorClassification.IsPermanentRejection(ex))
+                            {
+                                ReportPermanentRejection(ex, runtimeStatus);
+                            }
+                            else
+                            {
+                                runtimeStatus.ReportError(
+                                    "Die Endmeldung eines smarten Arbeitsauftrags konnte nicht an den Status-Server übertragen werden. Die idempotente Aufnahme verhindert Doppelverarbeitung; ein klassischer Fallback bleibt deaktiviert.",
+                                    _time.GetUtcNow());
+                            }
                         }
 
                         if (result.Outcome == SmartIngestionOutcome.Completed && result.ProjectId is Guid projectId && !result.PolicyRejected && !result.ProjectDisabled)
@@ -219,18 +293,65 @@ public sealed class ScmSmartWorkOrderPullService(
             {
                 logger.LogDebug("Der smarte SCM-Arbeitsauftrag {OrderId} ist auf dem Status-Server nicht mehr vorhanden und wird übersprungen.", order.OrderId);
             }
-            catch (Exception ex) when (IsTransientCommunicationError(ex))
+            catch (Exception ex) when (ScmWorkOrderPullErrorClassification.IsPullCommunicationError(ex))
             {
                 logger.LogWarning(ex, "Der smarte SCM-Arbeitsauftrag {OrderId} konnte wegen eines Kommunikationsfehlers nicht verarbeitet werden.", order.OrderId);
-                runtimeStatus.ReportError(
-                    "Ein smarter Arbeitsauftrag konnte wegen eines Kommunikationsfehlers nicht verarbeitet werden. Der Server-Lease sorgt für eine erneute Zustellung; ein klassischer Pull-Fallback bleibt deaktiviert.",
-                    _time.GetUtcNow());
+                if (ScmWorkOrderPullErrorClassification.IsPermanentRejection(ex))
+                {
+                    ReportPermanentRejection(ex, runtimeStatus);
+                }
+                else
+                {
+                    runtimeStatus.ReportError(
+                        "Ein smarter Arbeitsauftrag konnte wegen eines Kommunikationsfehlers nicht verarbeitet werden. Der Server-Lease sorgt für eine erneute Zustellung; ein klassischer Pull-Fallback bleibt deaktiviert.",
+                        _time.GetUtcNow());
+                }
             }
         }
 
         return pending.Orders.Count != 0 && madeProgress;
     }
 
-    private static bool IsTransientCommunicationError(Exception ex)
-        => ex is HttpRequestException or ScmWorkOrderPullApiException or TaskCanceledException;
+    /// <summary>Meldet eine permanente serverseitige Ablehnung mit konkreter Ursache und
+    /// Handlungsanleitung (AK2) und eskaliert den Wiederholungsrhythmus (AK3): Die nächste
+    /// eskalierte Sperre beginnt ab sofort, weil eine Wiederholung ohne Korrektur garantiert
+    /// identisch scheitert. Das serverseitige Fehlerdetail stammt aus der Vertragsantwort und
+    /// ist geheimnisfrei; <see cref="SmartOrchestrationRuntimeStatus.ReportError"/> redacted
+    /// zusätzlich.</summary>
+    private void ReportPermanentRejection(Exception ex, SmartOrchestrationRuntimeStatus runtimeStatus)
+    {
+        TimeSpan suspension;
+        lock (_escalationSync)
+        {
+            _permanentFailureLevel++;
+            suspension = ComputeSuspension(_permanentFailureLevel);
+            _suspendedUntilUtc = _time.GetUtcNow() + suspension;
+        }
+
+        const string consumerKindGuidance =
+            "Handlungsempfehlung: Der hinterlegte Relay-Token ist auf dem Status-Server nicht für die Consumer-Art „Smarte Orchestrierung“ registriert. Öffnen Sie die Administration des Status-Servers und stellen Sie die Consumer-Art des Tokens auf „Smarte Orchestrierung“ um — oder erstellen Sie einen neuen Token dieser Art und hinterlegen Sie ihn in den Remote-Status-Einstellungen.";
+        const string tokenRejectedGuidance =
+            "Handlungsempfehlung: Das hinterlegte Remote-Status-Relay-Token wurde vom Status-Server abgelehnt (ungültig oder widerrufen). Hinterlegen Sie in den Remote-Status-Einstellungen ein gültiges Relay-Token, das auf dem Server für die Consumer-Art „Smarte Orchestrierung“ registriert ist.";
+        const string genericGuidance =
+            "Handlungsempfehlung: Prüfen Sie die Remote-Status-Konfiguration und die Token-Registrierung auf dem Status-Server.";
+
+        var guidance = ex is ScmWorkOrderPullApiException apiException
+            ? apiException.StatusCode switch
+            {
+                HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden => tokenRejectedGuidance,
+                // Der Vertragsbruch „consumerKind" ist die bekannte #586-Falle; ein anderes
+                // BadRequest (z. B. Client-Vertragsfehler) erhält die generische Anleitung,
+                // weil die Token-Umstellung dort nichts heilt.
+                HttpStatusCode.BadRequest when ex.Message.Contains("consumerKind", StringComparison.OrdinalIgnoreCase) => consumerKindGuidance,
+                _ => genericGuidance,
+            }
+            : genericGuidance;
+
+        var minutes = (int)Math.Round(suspension.TotalMinutes);
+        runtimeStatus.ReportError(
+            $"Der Status-Server lehnt den Abruf der smarten Orchestrierung dauerhaft ab — dies ist keine vorübergehende Störung: {ex.Message} "
+            + guidance
+            + $" Da eine Wiederholung ohne diese Korrektur garantiert erneut scheitert, wird der Abruf nicht mehr im Minutentakt wiederholt, sondern in eskalierten Abständen erneut geprüft (aktuell ca. alle {minutes} Minuten, höchstens stündlich). Nach der Korrektur heilt der Zustand ohne Neustart von selbst.",
+            _time.GetUtcNow());
+    }
 }

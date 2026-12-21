@@ -461,6 +461,9 @@ public sealed partial class App : System.Windows.Application
         // Orchestrierungs-Sessions, smarte Ingestion, zentrale Modussteuerung, Zertifizierungsgate
         // und sichtbarer offener Laufzeitfehler ohne klassischen Fallback.
         services.AddScoped<SmartOrchestrationIngestionService>();
+        // End-to-End-Probe der Abholfähigkeit der Pending-Schnittstelle für die ehrliche
+        // Aktivierungszertifizierung (Schließung der #586-Zertifizierungslücke).
+        services.AddScoped<ISmartOrchestrationPullProbe, SmartOrchestrationPullProbe>();
         services.AddScoped<ScmProcessingModeService>();
         // Prozessweite Serialisierung aller smarten Modus-/Pluginwechsel: Der scoped Modusdienst
         // teilt sich dieselbe Singleton-Sperre, damit auch Saves aus verschiedenen Scopes die

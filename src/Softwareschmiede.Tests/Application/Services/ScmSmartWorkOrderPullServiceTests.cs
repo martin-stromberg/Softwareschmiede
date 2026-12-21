@@ -8,6 +8,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
+using Microsoft.Extensions.Time.Testing;
 using Moq;
 using Softwareschmiede.Application.Services;
 using Softwareschmiede.Domain.Entities;
@@ -160,6 +161,15 @@ public sealed class SmartWorkOrderPullServiceTests
         public int PendingRequestCount { get; private set; }
         public string? PendingConsumerKind { get; private set; }
 
+        /// <summary>Optionaler Statuscode, mit dem jeder Pending-Abruf beantwortet wird (Fehlerinjektion).</summary>
+        public HttpStatusCode? PendingStatusOverride { get; set; }
+
+        /// <summary>Der serverseitige Fehlertext der Fehlerinjektion (error-Property der Vertragsantwort).</summary>
+        public string? PendingErrorText { get; set; }
+
+        /// <summary>Ob der Pending-Abruf mit einem Netzwerkfehler (statt einer HTTP-Antwort) scheitert.</summary>
+        public bool PendingNetworkFailure { get; set; }
+
         public void Add(ScmWorkOrderDto order) => _orders.Add(order.OrderId, new ServerOrder(order));
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
@@ -169,6 +179,15 @@ public sealed class SmartWorkOrderPullServiceTests
             if (request.Method == HttpMethod.Get && path.EndsWith("/pending", StringComparison.Ordinal))
             {
                 PendingRequestCount++;
+                if (PendingNetworkFailure)
+                    throw new HttpRequestException("Netzwerkfehler (Testinjektion)");
+                if (PendingStatusOverride is { } overrideStatus)
+                {
+                    return new HttpResponseMessage(overrideStatus)
+                    {
+                        Content = new StringContent(JsonSerializer.Serialize(new { error = PendingErrorText ?? "fehler" }, JsonOptions), Encoding.UTF8, "application/json"),
+                    };
+                }
                 PendingConsumerKind = request.RequestUri?.Query.Split('&')
                     .Select(x => x.Split('=', 2))
                     .Where(x => x.Length == 2 && x[0] == "consumerKind")
@@ -259,10 +278,10 @@ public sealed class SmartWorkOrderPullServiceTests
             ScmWorkOrderConsumerKind.SmartOrchestration);
     }
 
-    private static ScmSmartWorkOrderPullService CreateService(Fixture fixture, SmartPullApiHarness harness)
+    private static ScmSmartWorkOrderPullService CreateService(Fixture fixture, SmartPullApiHarness harness, TimeProvider? timeProvider = null)
         => new(
             fixture.Provider.GetRequiredService<IServiceScopeFactory>(),
-            TimeProvider.System,
+            timeProvider ?? TimeProvider.System,
             Options.Create(new ScmEventOptions()),
             fixture.StartupGate,
             new ScmWorkOrderPullClient(new HttpClient(harness)),
@@ -489,5 +508,156 @@ public sealed class SmartWorkOrderPullServiceTests
 
         harness.PendingRequestCount.Should().Be(0, "ohne interne Aktivierung wird niemals gezogen");
         harness.Completions.Should().BeEmpty();
+    }
+    /// <summary>AK2+AK4/AS4 — Die permanente fail-closed-Ablehnung (Consumer-Art-Konflikt,
+    /// der #586-Originalbefund) wird als dauerhafte Ablehnung mit konkreter Server-Ursache
+    /// und Handlungsanleitung gemeldet — nicht mehr als vermeintliche Unerreichbarkeit.</summary>
+    [Fact]
+    public async Task RunOnceAsync_PermanentConsumerKindRejection_ReportsCauseAndGuidance()
+    {
+        await using var fixture = new Fixture();
+        await fixture.ConfigureSettingsAsync();
+        var harness = new SmartPullApiHarness
+        {
+            PendingStatusOverride = System.Net.HttpStatusCode.BadRequest,
+            PendingErrorText = "consumerKind passt nicht zur serverseitig registrierten Consumer-Art des Tokens.",
+        };
+        var sut = CreateService(fixture, harness);
+        var runtimeStatus = fixture.Provider.GetRequiredService<SmartOrchestrationRuntimeStatus>();
+
+        await sut.RunOnceAsync(TestContext.Current.CancellationToken);
+
+        var snapshot = runtimeStatus.Snapshot();
+        snapshot.HasError.Should().BeTrue();
+        snapshot.ErrorMessage.Should().Contain("dauerhaft ab", "die permanente Ablehnung ist von der transienten Unerreichbarkeit unterscheidbar");
+        snapshot.ErrorMessage.Should().Contain("consumerKind passt nicht zur serverseitig registrierten Consumer-Art des Tokens",
+            "die konkrete serverseitige Ursache wird übernommen");
+        snapshot.ErrorMessage.Should().Contain("Handlungsempfehlung");
+        snapshot.ErrorMessage.Should().Contain("Smarte Orchestrierung", "die Anleitung benennt die erforderliche Consumer-Art");
+        snapshot.ErrorMessage.Should().NotContain("derzeit nicht erreichbar", "die irreführende Unerreichbarkeits-Deutung ist beseitigt");
+    }
+
+    /// <summary>AK3/AS4 — Permanente Ablehnungen werden nicht endlos im Minutentakt wiederholt:
+    /// Die Server-Aufrufe eskalieren (2 → 4 Minuten), während die Diagnose stabil sichtbar bleibt.</summary>
+    [Fact]
+    public async Task RunOnceAsync_PermanentRejection_EscalatesInsteadOfMinutelyRetry()
+    {
+        await using var fixture = new Fixture();
+        await fixture.ConfigureSettingsAsync();
+        var harness = new SmartPullApiHarness
+        {
+            PendingStatusOverride = System.Net.HttpStatusCode.BadRequest,
+            PendingErrorText = "consumerKind passt nicht zur serverseitig registrierten Consumer-Art des Tokens.",
+        };
+        var time = new FakeTimeProvider();
+        var sut = CreateService(fixture, harness, time);
+
+        await sut.RunOnceAsync(TestContext.Current.CancellationToken);
+        harness.PendingRequestCount.Should().Be(1);
+        sut.CurrentEscalatedSuspension.Should().Be(TimeSpan.FromMinutes(2), "die erste Sperre beträgt zwei Minuten");
+
+        // Die nächsten beiden Minuten-Takte dürfen keinen Server-Aufruf auslösen.
+        time.Advance(TimeSpan.FromMinutes(1));
+        await sut.RunOnceAsync(TestContext.Current.CancellationToken);
+        harness.PendingRequestCount.Should().Be(1, "während der eskalierten Sperre gibt es keinen Minutentakt-Aufruf");
+
+        time.Advance(TimeSpan.FromMinutes(1));
+        time.Advance(TimeSpan.FromSeconds(1));
+        await sut.RunOnceAsync(TestContext.Current.CancellationToken);
+        harness.PendingRequestCount.Should().Be(2, "nach Ablauf der ersten Sperre wird erneut geprüft");
+        sut.CurrentEscalatedSuspension.Should().Be(TimeSpan.FromMinutes(4), "die Eskalation verdoppelt die Wartezeit");
+
+        // Innerhalb der nun vierminütigen Sperre bleiben die Minutentakte ohne Netzaufruf.
+        for (var i = 0; i < 3; i++)
+        {
+            time.Advance(TimeSpan.FromMinutes(1));
+            await sut.RunOnceAsync(TestContext.Current.CancellationToken);
+        }
+        harness.PendingRequestCount.Should().Be(2, "die eskalierte vierminütige Sperre unterbindet drei weitere Minutentakte");
+    }
+
+    /// <summary>AK2/AS5 — Transiente Störungen werden als „Server nicht erreichbar" gemeldet
+    /// und weiterhin automatisch im Minutentakt wiederholt — ohne Eskalation.</summary>
+    [Fact]
+    public async Task RunOnceAsync_TransientFailure_ReportsUnreachableAndRetriesMinutely()
+    {
+        await using var fixture = new Fixture();
+        await fixture.ConfigureSettingsAsync();
+        var harness = new SmartPullApiHarness { PendingNetworkFailure = true };
+        var time = new FakeTimeProvider();
+        var sut = CreateService(fixture, harness, time);
+        var runtimeStatus = fixture.Provider.GetRequiredService<SmartOrchestrationRuntimeStatus>();
+
+        await sut.RunOnceAsync(TestContext.Current.CancellationToken);
+        var snapshot = runtimeStatus.Snapshot();
+        snapshot.ErrorMessage.Should().Contain("nicht erreichbar", "transiente Störungen bleiben ehrliche Unerreichbarkeits-Meldungen");
+        snapshot.ErrorMessage.Should().NotContain("dauerhaft ab");
+        sut.CurrentEscalatedSuspension.Should().Be(TimeSpan.Zero, "transiente Fehler lösen keine Eskalation aus");
+
+        time.Advance(TimeSpan.FromMinutes(1));
+        await sut.RunOnceAsync(TestContext.Current.CancellationToken);
+        harness.PendingRequestCount.Should().Be(2, "transiente Fehler werden weiterhin im Minutentakt wiederholt");
+
+        // Dasselbe gilt für serverseitige temporäre Fehler (5xx).
+        harness.PendingNetworkFailure = false;
+        harness.PendingStatusOverride = System.Net.HttpStatusCode.InternalServerError;
+        time.Advance(TimeSpan.FromMinutes(1));
+        await sut.RunOnceAsync(TestContext.Current.CancellationToken);
+        harness.PendingRequestCount.Should().Be(3);
+        sut.CurrentEscalatedSuspension.Should().Be(TimeSpan.Zero);
+    }
+
+    /// <summary>AK2 — HTTP 401 (Token ungültig/widerrufen) ist eine permanente Ablehnung
+    /// mit tokenbezogener Handlungsanleitung.</summary>
+    [Fact]
+    public async Task RunOnceAsync_UnauthorizedRejection_ReportsTokenGuidance()
+    {
+        await using var fixture = new Fixture();
+        await fixture.ConfigureSettingsAsync();
+        var harness = new SmartPullApiHarness { PendingStatusOverride = System.Net.HttpStatusCode.Unauthorized };
+        var sut = CreateService(fixture, harness);
+        var runtimeStatus = fixture.Provider.GetRequiredService<SmartOrchestrationRuntimeStatus>();
+
+        await sut.RunOnceAsync(TestContext.Current.CancellationToken);
+
+        var snapshot = runtimeStatus.Snapshot();
+        snapshot.ErrorMessage.Should().Contain("dauerhaft ab");
+        snapshot.ErrorMessage.Should().Contain("ungültig oder widerrufen");
+        snapshot.ErrorMessage.Should().Contain("Handlungsempfehlung");
+    }
+
+    /// <summary>AK3/AS6 — Heilung nach Korrektur: Nach der eskalierten Sperre gelingt der Abruf
+    /// mit dem nun korrekt registrierten Token; der Fehlerzustand wird gelöscht, die Eskalation
+    /// vollständig zurückgesetzt und der reguläre Minutentakt läuft wieder.</summary>
+    [Fact]
+    public async Task RunOnceAsync_AfterCorrection_HealsAndResetsEscalation()
+    {
+        await using var fixture = new Fixture();
+        await fixture.ConfigureSettingsAsync();
+        var harness = new SmartPullApiHarness
+        {
+            PendingStatusOverride = System.Net.HttpStatusCode.BadRequest,
+            PendingErrorText = "consumerKind passt nicht zur serverseitig registrierten Consumer-Art des Tokens.",
+        };
+        var time = new FakeTimeProvider();
+        var sut = CreateService(fixture, harness, time);
+        var runtimeStatus = fixture.Provider.GetRequiredService<SmartOrchestrationRuntimeStatus>();
+
+        await sut.RunOnceAsync(TestContext.Current.CancellationToken);
+        runtimeStatus.Snapshot().HasError.Should().BeTrue();
+
+        // Der Anwender korrigiert die Token-Registrierung; der nächste eskalierte Versuch gelingt.
+        harness.PendingStatusOverride = null;
+        harness.PendingErrorText = null;
+        time.Advance(TimeSpan.FromMinutes(2));
+        time.Advance(TimeSpan.FromSeconds(1));
+        await sut.RunOnceAsync(TestContext.Current.CancellationToken);
+
+        runtimeStatus.Snapshot().HasError.Should().BeFalse("der erfolgreiche Abruf heilt den sichtbaren Fehlerzustand ohne Neustart");
+        sut.CurrentEscalatedSuspension.Should().Be(TimeSpan.Zero, "die Eskalation ist vollständig zurückgesetzt");
+
+        time.Advance(TimeSpan.FromMinutes(1));
+        await sut.RunOnceAsync(TestContext.Current.CancellationToken);
+        harness.PendingRequestCount.Should().Be(3, "der reguläre Minutentakt läuft nach der Heilung wieder");
     }
 }

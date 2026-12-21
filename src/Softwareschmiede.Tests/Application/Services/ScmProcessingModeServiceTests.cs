@@ -34,7 +34,8 @@ public sealed class ScmProcessingModeServiceTests : IDisposable
     private static ScmProcessingModeService CreateSut(
         SoftwareschmiedeDbContext db,
         IGitHubAppAdminService admin,
-        IOrchestrationPluginCertificationService certification)
+        IOrchestrationPluginCertificationService certification,
+        ISmartOrchestrationPullProbe? pullProbe = null)
         => new(
             db,
             new AppSettingService(db, NullLogger<AppSettingService>.Instance),
@@ -43,7 +44,7 @@ public sealed class ScmProcessingModeServiceTests : IDisposable
             sessionManager: null!,
             TimeProvider.System,
             NullLogger<ScmProcessingModeService>.Instance,
-            new ScmProcessingModeTransitionLock());
+            new ScmProcessingModeTransitionLock(), pullProbe ?? new Softwareschmiede.Tests.Helpers.FakeSmartOrchestrationPullProbe());
 
     private static GitHubAppAdminConnectionsStatus CompleteStatus()
         => new(1, 1, 0, true,
@@ -423,7 +424,7 @@ public sealed class ScmProcessingModeServiceTests : IDisposable
             harness.Manager,
             TimeProvider.System,
             NullLogger<ScmProcessingModeService>.Instance,
-            new ScmProcessingModeTransitionLock());
+            new ScmProcessingModeTransitionLock(), new Softwareschmiede.Tests.Helpers.FakeSmartOrchestrationPullProbe());
 
         var beforeUtcMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
         var result = await sut.ChangeModeAsync(ScmProcessingMode.ClassicMonitoring,
