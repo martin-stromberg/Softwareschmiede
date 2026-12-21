@@ -731,13 +731,19 @@ des Produktivservers erhalten. Begründung und vollständige Betrachtung:
   sie den Server neu startet.
 - **Audit:** Jeder Aufruf wird mit Token-Fingerabdruck (SHA-256, 12 Hex-Zeichen,
   nicht reversibel), Parametern und Ergebnis protokolliert — der Klartext des
-  Tokens erscheint niemals im Log.
+  Tokens erscheint niemals im Log. Auch jede 401-Ablehnung erzeugt eine
+  Security-Warnung mit Grund (`fehlend`/`ungueltig`), Remote-IP soweit bekannt
+  und höchstens dem Fingerabdruck des vorgelegten Tokens.
 - **Rate-Limit:** Installationsauslösungen sind persistent auf höchstens 3 je
   rollierender Stunde begrenzt — persistent, weil jede Installation den Prozess
-  neu startet und ein flüchtiger Zähler damit wirkungslos wäre. Prüfung und
-  Download sind nicht begrenzt. Der Grenzwert ist bewusst knapp und nicht
-  konfigurierbar (Schutz gegen Neustart-Schleifen durch kompromittierte oder
-  fehlerhafte Automatisierung).
+  neu startet und ein flüchtiger Zähler damit wirkungslos wäre. Der Platz wird vor
+  dem Installationsanlauf reserviert; Zählung und Verzeichnung erfolgen als eine
+  atomare SQL-Anweisung, sodass auch gleichzeitige Trigger-Aufrufe die Obergrenze
+  nicht überschreiten. Meldet das Update-Subsystem eindeutig keinen gestarteten
+  Anlauf, wird die Reservierung wieder freigegeben. Prüfung und Download sind
+  nicht begrenzt. Der Grenzwert ist bewusst knapp und nicht konfigurierbar
+  (Schutz gegen Neustart-Schleifen durch kompromittierte oder fehlerhafte
+  Automatisierung).
 
 **Release-Kanal:** Der Trigger installiert, was der in der Admin-UI gewählte Kanal
 (`Stable`/`Pre-Release`) als neueste Version anbietet — er ist selbst

@@ -4,7 +4,7 @@
 
 `SOFTWARESCHMIEDE_SKIP_CONPTY_TESTS=1 dotnet test server/Softwareschmiede.StatusServer.Tests` (nach vollständigem Build, synchron/foreground):
 
-**Bestanden! — Fehler: 0, erfolgreich: 601, übersprungen: 4, gesamt: 605** (Stand nach der Review-Konsolidierung, Iteration 2)
+**Bestanden! — Fehler: 0, erfolgreich: 604, übersprungen: 4, gesamt: 608** (Stand nach der Befundkorrektur der Re-Review-Iteration 1, Iteration 3)
 
 Die 4 Übersprungenen sind die bekannten Live-Protokolltests (`GitHubDiscoveryLiveProtocolTests`, benötigen echte GitHub-Credentials — vorbestandenes, gewolltes Skip-Verhalten).
 
@@ -51,6 +51,15 @@ Format-Gate (`dotnet format Softwareschmiede.slnx --verify-no-changes`): **saube
 
 1. `WatermarkFollowsGenerationsNotIndividualTokens`: Die Watermark wird seit M3 per atomarem SQL-Upsert am EF-Change-Tracker vorbei geschrieben — die Testlesezugriffe lieferten die veraltete getrackte Entität. Auf `AsNoTracking()` umgestellt (Testartefakt, kein Produktivfehler; Produktivcode nutzt scope-frische Kontexte).
 2. Veralteter Kommentar in `RelayTokenService.CreateAsync` (Watermark/Token „in demselben SaveChanges") korrigiert — die Transaktionswirklichkeit und Selbstheilung steht jetzt im Kommentar.
+
+## Abdeckung der Re-Review-Nachzügler (Iteration 3)
+
+| Befund | Test/Nachweis | Ergebnis |
+|--------|---------------|----------|
+| N1 — 401-Ablehnungen am `/mcp` audit-protokollieren | `McpEndpointTests.McpEndpointRejectsMissingInvalidAndQueryTokens` wurde um harte Log-Assertions über einen echten im Test-Host verdrahteten `RecordingLoggerProvider` erweitert: exakt drei Warnungen für drei Ablehnungen, Unterscheidung `fehlend`/`ungueltig`, Remote-IP-Feld, Fingerabdruck des ungültigen Tokens, kein Token-Klartext — weder in formatierter Nachricht noch in strukturierten Logwerten (weder das ungültige noch das gültige Query-Token) | ✅ |
+| N2 — Rate-Limit im Gleichzeitigkeitsfall hart machen und Aussage präzisieren | `UpdateTriggerRateLimiterTests`: Reservierungs-Höchstzahl, Freigabe nicht gestarteter Anläufe, rollierendes Fenster, Altbestand der ersten CSV-Generation, Neustart-Persistenz sowie `ConcurrentReservationsNeverExceedRateLimit` (zwölf parallele Reservierungen über unabhängige SQLite-Datei-Verbindungen → exakt drei erfolgreich, keine vierte). Endpunktbeleg unverändert über `McpEndpointTests.McpTriggerUpdateEnforcesInstallRateLimit`; Bedrohungsbetrachtung §3/§4 und `server/README.md` formulieren die atomare Gleichzeitigkeitssemantik sowie den konservativen Ausnahme-Rest ehrlich | ✅ |
+
+Technische Klarstellung zu N2: Die Korrektur beschränkt sich nicht auf die Dokumentation. Das Tool reserviert den Installationsplatz nun vor dem Installationsanlauf; Zählung und Einfügung laufen in einer einzigen atomaren SQLite-Anweisung (`INSERT … SELECT`) mit je eindeutigem Einstellungsschlüssel. Nur eindeutig nicht gestartete Anläufe geben die Reservierung wieder frei; bei unklarem Ausnahmezustand bleibt sie konservativ bestehen. Kurze SQLite-Schreib-Lock-Konkurrenz wird begrenzt wiederholt, ohne die atomare Anwendungsentscheidung aufzuspalten.
 
 ## Hinweis zur Client-Testlane
 

@@ -293,6 +293,17 @@ app.UseWhen(
         var validator = context.RequestServices.GetRequiredService<McpAdminAccessValidator>();
         if (!validator.IsValid(token))
         {
+            // Ein Audit-Eintrag je Fehlversuch — bewusst ohne Throttling: Fehlerhafte
+            // Orchestrierungs-Konfigurationen und Scans sind sonst forensisch unsichtbar.
+            // Der Klartext wird niemals protokolliert, nur der nicht reversible Fingerabdruck.
+            var logger = context.RequestServices.GetRequiredService<ILoggerFactory>()
+                .CreateLogger("Softwareschmiede.StatusServer.Security.McpAdminAccess");
+            var hasToken = !string.IsNullOrEmpty(token);
+            logger.LogWarning(
+                "Audit: MCP-Zugriff abgelehnt (401) — Grund {RejectionReason}, Remote-IP {RemoteIpAddress}, Token-Fingerabdruck {TokenFingerprint}.",
+                hasToken ? "ungueltig" : "fehlend",
+                context.Connection.RemoteIpAddress?.ToString() ?? "unbekannt",
+                hasToken ? McpAdminAccessValidator.Fingerprint(token!) : "kein-token");
             context.Response.Headers.WWWAuthenticate = "Bearer";
             context.Response.StatusCode = StatusCodes.Status401Unauthorized;
             return;

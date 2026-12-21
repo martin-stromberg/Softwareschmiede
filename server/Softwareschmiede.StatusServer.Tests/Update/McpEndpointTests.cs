@@ -3,8 +3,10 @@ using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
 using FluentAssertions;
+using Microsoft.AspNetCore.Hosting;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Softwareschmiede.StatusContracts;
 using Softwareschmiede.StatusServer.Data;
 using Softwareschmiede.StatusServer.Scm;
@@ -26,7 +28,7 @@ public sealed class McpEndpointTests
     [Fact]
     public async Task McpEndpointRejectsMissingInvalidAndQueryTokens()
     {
-        await using var factory = new StatusWebApplicationFactory();
+        await using var factory = new McpLoggingWebApplicationFactory();
         using var client = factory.CreateClient();
         var ct = TestContext.Current.CancellationToken;
         client.DefaultRequestHeaders.Accept.ParseAdd("application/json");
@@ -49,6 +51,39 @@ public sealed class McpEndpointTests
             $"/mcp?access_token={factory.McpAdminToken}",
             JsonRpcContent("""{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"test","version":"1.0"}}}"""), ct);
         queryToken.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+
+        // N1: Jeder Fehlversuch hinterlässt einen Security-/Audit-Logeintrag. Der Eintrag
+        // unterscheidet fehlende von ungültigen Tokens und enthält höchstens den nicht
+        // reversiblen Fingerabdruck — niemals Token-Klartext.
+        var rejectionLogs = factory.LogProvider.Entries
+            .Where(e => e.Category == "Softwareschmiede.StatusServer.Security.McpAdminAccess"
+                && e.Level == LogLevel.Warning
+                && e.Message.Contains("MCP-Zugriff abgelehnt (401)", StringComparison.Ordinal))
+            .ToList();
+        rejectionLogs.Should().HaveCount(3, "jede der drei 401-Ablehnungen muss forensisch sichtbar sein");
+        rejectionLogs.Count(e => e.Message.Contains("Grund fehlend", StringComparison.Ordinal)).Should().Be(2,
+            "fehlender Authorization-Header und nicht akzeptiertes Query-Token sind fehlende Bearer-Tokens");
+        var invalidLog = rejectionLogs.Should().ContainSingle(
+            e => e.Message.Contains("Grund ungueltig", StringComparison.Ordinal),
+            "das vorgelegte, aber falsche Bearer-Token muss als ungültig protokolliert werden").Subject;
+        var invalidFingerprint = McpAdminAccessValidator.Fingerprint("kein-gueltiges-token");
+        invalidLog.Message.Should().Contain(invalidFingerprint);
+        invalidLog.Properties.Should().Contain(property =>
+            property.Key == "TokenFingerprint" && property.Value as string == invalidFingerprint,
+            "der strukturierte Logzustand muss ebenfalls nur den Fingerabdruck enthalten");
+        invalidLog.Message.Should().Contain("Remote-IP");
+        invalidLog.Message.Should().NotContain("kein-gueltiges-token",
+            "der Token-Klartext darf niemals im Audit-Log erscheinen");
+        rejectionLogs.Should().OnlyContain(e => !e.Message.Contains(factory.McpAdminToken!, StringComparison.Ordinal),
+            "auch das gültige Admin-Token aus dem Query-String darf nicht ins Log gelangen");
+        var structuredStringValues = rejectionLogs.SelectMany(e => e.Properties)
+            .Select(property => property.Value as string)
+            .Where(value => value is not null)
+            .ToList();
+        structuredStringValues.Should().OnlyContain(value =>
+            !value!.Contains("kein-gueltiges-token", StringComparison.Ordinal)
+            && !value.Contains(factory.McpAdminToken!, StringComparison.Ordinal),
+            "auch strukturierte Logwerte dürfen kein Token-Material enthalten");
     }
 
     /// <summary>AK7/K1-Berechtigungstrennung: Ein gültiges Consumer-Relay-Token —
@@ -200,6 +235,17 @@ public sealed class McpEndpointTests
         var installText = installJson.GetProperty("result").GetProperty("content")[0].GetProperty("text").GetString();
         installText.Should().Contain("install=rejected");
         installText.Should().Contain("rate_limit=exceeded");
+    }
+
+    private sealed class McpLoggingWebApplicationFactory : StatusWebApplicationFactory
+    {
+        public RecordingLoggerProvider LogProvider { get; } = new();
+
+        protected override void ConfigureWebHost(IWebHostBuilder builder)
+        {
+            base.ConfigureWebHost(builder);
+            builder.ConfigureLogging(logging => logging.AddProvider(LogProvider));
+        }
     }
 
     private static async Task<string> CreateRelayTokenAsync(

@@ -2,7 +2,8 @@
 
 Gefordert durch AK7 („Absicherung des Triggers + dokumentierte Bedrohungsbetrachtung").
 Die Betrachtung legt fest, **wer den Trigger auslösen darf**, und begründet die gewählten
-Schutzmaßnahmen. Stand: nach der Konsolidierung der Review-Befunde (K1/W2/W3/M5).
+Schutzmaßnahmen. Stand: nach der Konsolidierung der Review-Befunde (K1/W2/W3/M5) und der
+Minor-Nachzügler der Re-Review-Iteration (N1/N2).
 
 ## 1. Schutzgut und Wirkung des Triggers
 
@@ -77,7 +78,13 @@ Jeder Trigger-Aufruf wird mit protokolliert:
 - das **Ergebnis** je Teilschritt (Prüfung, Download, Installation) inklusive
   Fehlergründen und der Versionsnummern.
 
-Der Klartext des Tokens wird niemals protokolliert.
+Der Klartext des Tokens wird niemals protokolliert. Zusätzlich protokolliert die
+`/mcp`-Middleware jede 401-Ablehnung als Security-/Audit-Warnung — mit Grund (`fehlend`
+oder `ungueltig`), Remote-IP-Adresse, soweit die Server-Pipeline sie kennt, und bei einem
+vorgelegten Token ebenfalls nur dessen Fingerabdruck. Dadurch bleiben fehlerhafte
+Orchestrierungs-Konfigurationen und Scan-/Sondierungsversuche forensisch sichtbar; weil
+legitime Fehlversuche selten sind, wird bewusst nicht gedrosselt und damit kein einzelner
+Fehlversuch unsichtbar.
 
 ### M-C: Persistentes Rate-Limit der Installationsauslösungen (gegen T2/T3) — W3
 
@@ -85,15 +92,35 @@ Installations**starts** sind auf höchstens **3 je rollierender Stunde** begrenz
 (`UpdateTriggerRateLimiter`, Konstante `MaxInstallStartsPerHour`). Entscheidend ist
 die **persistente** Verzeichnung in der SQLite-Datenbank: Da jede Installation den
 Serverprozess neu startet, wäre ein In-Memory-Zähler wirkungslos — der Zähler überlebt
-sowohl den installationsbedingten Neustart als auch Neustart-Schleifen. Abgelaufene
-Zeitstempel werden bei der Verzeichnung abgeschnitten (rollierendes Fenster, kein
-kalendergebundener Reset). Die Begrenzung gilt ausschließlich für tatsächlich
-gestartete Installationen — Prüfung und Download bleiben unbegrenzt, weil sie keinen
-Downtime-Effekt haben und das GitHub-Rate-Limit die Prüfung bereits natürlich
-begrenzt. Der Grenzwert ist als Obergrenze bewusst knapp gewählt: Mehr als drei
-Installationen in einer Stunde ist in keinem legitimen Betriebsszenario erforderlich;
-die automatisierte Tagesinstallation (Scheduler) ist davon unberührt, weil sie nicht
-über den Trigger läuft.
+sowohl den installationsbedingten Neustart als auch Neustart-Schleifen. Das Fenster ist
+rollierend; Einträge außerhalb der vergangenen Stunde zählen schlicht nicht mehr (kein
+kalendergebundener Reset).
+
+Die Härte im Gleichzeitigkeitsfall ist seit der N2-Korrektur Teil der Konstruktion, nicht
+nur eine Erwartung: Das Tool reserviert den Installationsplatz **vor** dem
+Installationsanlauf, und Zählung plus Einfügung erfolgen in **einer einzigen atomaren
+SQLite-Anweisung (`INSERT … SELECT`)**. Jede Reservierung ist eine eigene, eindeutig
+schlüsselbelegte Zeile in `ServerSettings`; gleichzeitige Schreiber werden von SQLite
+serialisiert und können daher nicht beide denselben vermeintlich freien Platz sehen —
+auch dann nicht, wenn sie innerhalb derselben Millisekunde oder in kurz überlappenden
+Serverprozessen dieser Verzeichnungsgeneration anlaufen. Zeitstempel der ersten
+Rate-Limit-Generation (damals eine kommagetrennte Liste in einem einzelnen
+Einstellungsschlüssel) werden weiterhin mitgezählt, damit ein Versionswechsel innerhalb
+der laufenden Stunde das Limit nicht aushebelt. Eine etwaige Mischphase mit einem noch
+laufenden Prozess der alten, nicht atomaren ersten Generation kann die alte Generation
+selbstverständlich nicht nachträglich härten; der reguläre Update-Pfad beendet den alten
+Serverprozess jedoch vor dem produktiven Weiterbetrieb.
+
+Die Begrenzung gilt weiterhin ausschließlich für tatsächlich gestartete Installationen:
+Meldet das Update-Subsystem eindeutig, dass kein Installationsanlauf gestartet wurde, gibt
+das Tool die vorab reservierte Zeile wieder frei. Endet der Anlauf dagegen mit einer
+Ausnahme ohne verlässlichen Ergebnisstatus, bleibt die Reservierung bewusst konservativ
+bestehen — im Zweifel höchstens eine stündliche Sperre zu viel, niemals eine nicht
+gezählte Installation. Prüfung und Download bleiben unbegrenzt, weil sie keinen
+Downtime-Effekt haben und das GitHub-Rate-Limit die Prüfung bereits natürlich begrenzt.
+Der Grenzwert ist als Obergrenze bewusst knapp gewählt: Mehr als drei Installationen in
+einer Stunde ist in keinem legitimen Betriebsszenario erforderlich; die automatisierte
+Tagesinstallation (Scheduler) ist davon unberührt, weil sie nicht über den Trigger läuft.
 
 ### M-D: Downtime-Pflichtbestätigung (mitbestehende Maßnahme)
 
@@ -115,11 +142,15 @@ Versehen, sondern Schutzmaßnahme gegen halb angewendete Updates.
 ## 4. Verbleibende Restrisiken (bewusst akzeptiert)
 
 - **Inhaber des Admin-Maschinentokens** kann den Server weiterhin in
-  Neustart-Schleifen versetzen — allerdings begrenzt das persistente Rate-Limit die
-  Schadenshöhe auf 3 Installationen/Stunde, und der Kreis der Token-Inhaber ist auf
-  die betreiberseitige Orchestrierung eingeschränkt. Kompromittierung erfordert
-  Zugang zur Server-Konfiguration oder zur Orchestrierungs-Infrastruktur — in beiden
-  Fällen lägen ohnehin weitreichendere Kontrollmöglichkeiten vor.
+  Neustart-Schleifen versetzen — allerdings begrenzt das persistente, atomar verzeichnende
+  Rate-Limit die Schadenshöhe auf 3 gestartete Installationen je rollierender Stunde.
+  Diese Obergrenze gilt seit der N2-Korrektur auch für gleichzeitige Trigger-Aufrufe;
+  der Vorbehalt ist nicht mehr die Gleichzeitigkeit, sondern nur die übliche
+  Betriebsvoraussetzung einer intakten lokalen SQLite-Datenbank. Der Kreis der
+  Token-Inhaber ist auf die betreiberseitige Orchestrierung eingeschränkt.
+  Kompromittierung erfordert Zugang zur Server-Konfiguration oder zur
+  Orchestrierungs-Infrastruktur — in beiden Fällen lägen ohnehin weitreichendere
+  Kontrollmöglichkeiten vor.
 - Der Token-Wert steht im Klartext in der Server-Konfiguration (nicht im Repo;
   Berechtigungen der Datei sind Betreiberpflicht). Eine Hash-Speicherung ist nicht
   möglich, weil der konstantzeitige Vergleich den konfigurierten Wert benötigt —
@@ -139,10 +170,14 @@ Versehen, sondern Schutzmaßnahme gegen halb angewendete Updates.
   Admin-Maschinentoken erhält Zugang und das Tool `trigger_update` ist über das
   reale MCP-Protokoll bedienbar.
 - `McpEndpointRejectsMissingInvalidAndQueryTokens` — fehlende/falsche Tokens und
-  Query-Token erhalten 401 mit `WWW-Authenticate: Bearer`.
+  Query-Token erhalten 401 mit `WWW-Authenticate: Bearer`; zugleich ist die N1-Audit-Verdrahtung
+  belegt (je Ablehnung eine Warnung mit Grund, Remote-IP-Feld und Fingerabdruck statt Token-Klartext).
 - `McpEndpointIsFailClosedWithoutConfiguredAdminToken` — ohne `McpAdmin:Token`
   ist der Endpunkt für jede Anfrage fail-closed.
 - `McpTriggerUpdateEnforcesInstallRateLimit` — die persistente Begrenzung der
   Installationsauslösungen greift über den realen Endpunkt.
-- `UpdateTriggerRateLimiterTests` — Höchstzahl, rollierendes Fenster, Persistenz
-  über eine simulierte Prozess-Neuinstanz hinweg.
+- `UpdateTriggerRateLimiterTests` — Höchstzahl, Freigabe nicht gestarteter Anläufe,
+  rollierendes Fenster, Altbestand-Kompatibilität, Persistenz über eine simulierte
+  Prozess-Neuinstanz hinweg sowie der N2-Gleichzeitigkeitsfall
+  (`ConcurrentReservationsNeverExceedRateLimit`: zwölf parallele Reservierungen über
+  unabhängige SQLite-Verbindungen, exakt drei erfolgreich).

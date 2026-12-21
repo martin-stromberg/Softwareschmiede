@@ -92,7 +92,8 @@ public sealed class StatusServerUpdateTools
         }
 
         var rateLimiter = scope.ServiceProvider.GetRequiredService<UpdateTriggerRateLimiter>();
-        if (!await rateLimiter.IsInstallStartAllowedAsync(cancellationToken).ConfigureAwait(false))
+        var reservation = await rateLimiter.TryReserveInstallStartAsync(cancellationToken).ConfigureAwait(false);
+        if (reservation is null)
         {
             _logger.LogWarning(
                 "Audit: Update-Trigger — Admin-Token {TokenFingerprint} überschreitet das Installations-Rate-Limit ({MaxPerHour}/Stunde), abgelehnt.",
@@ -110,11 +111,15 @@ public sealed class StatusServerUpdateTools
         // die längere Prüf-/Download-Phase oben bleibt dagegen request-abbrechbar.
         var installResult = await updateService.StartInstallAsync(confirmDowntime: true, CancellationToken.None)
             .ConfigureAwait(false);
-        if (installResult.Code == msTools.Updater.AutoUpdateResultCode.InstallationStarted)
+        if (installResult.Code != msTools.Updater.AutoUpdateResultCode.InstallationStarted)
         {
-            // Nur tatsächlich angestoßene Installationen zählen gegen das Rate-Limit;
-            // die Verzeichnung ist persistent, damit der Neustart sie nicht zurücksetzt.
-            await rateLimiter.RecordInstallStartAsync(CancellationToken.None).ConfigureAwait(false);
+            // Die Reservierung wurde vorab atomar vergeben, damit gleichzeitige Aufrufe
+            // das Limit nicht überschreiten. Meldet die Bibliothek eindeutig, dass kein
+            // Installationsanlauf gestartet wurde, wird der Platz wieder freigegeben.
+            // Bei einer Ausnahme bleibt sie dagegen vorsichtshalber bestehen, weil der
+            // interne Anlaufzustand dann nicht zweifelsfrei bekannt ist (konservativ
+            // höchstens eine stündliche Sperre zu viel, niemals eine Installation zu viel).
+            await rateLimiter.ReleaseInstallStartAsync(reservation, CancellationToken.None).ConfigureAwait(false);
         }
 
         _logger.LogInformation(
