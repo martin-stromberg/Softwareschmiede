@@ -68,3 +68,11 @@ Der vorhandene Inhalt von `scm.prompt.append.general` ist ein **Worker-orientier
 - CI-Serie der Promotion fand und fixte **drei echte Produktivbugs**: Audit-Durability-Gap (`fa55edb4`), Probe-Root-Cleanup-Race (`fa55edb4`), Sammelfenster-Umgehung durch Transaktionslücke (`3f29250b`)
 - Pre-Release-Build auf staging läuft; sobald verfügbar, ist U2 (Installationsupdate) vorbereitet — Ausführung im freien Fenster nach Leitplanke 1 mit Nutzerfreigabe
 - Review-Residuen (niedrig, kein Blocker): Audit-Insert umgeht Service-Validierung (Fail-closed-Kopplung des Abschlusses an Audit-Schreibbarkeit — bewusst); Kommentar zur Busy-Spin-Begründung gilt nur bei leerem Semaphor; Cleanup-Retry cancellation-blind (10s harte Obergrenze, vertretbar); Testlücken Vollbatch-Ausnahme/recoveryOnly-Bypass
+
+
+## Nachtrag 3 — Konfiguration abgeschlossen, Korrekturen (2026-12-22)
+
+- **KORREKTUR Ergänzungsprompt-Zielfeld:** Das richtige Feld ist der in Schritt 6 geschaffene „Globale Orchestrierungs-Prompt" (Tabelle `OrchestrationPrompts`, Key `global`) — NICHT `scm.prompt.append.general` (das ist der klassische Worker-Anhänge-Prompt und wird von der Orchestrierung nicht verwendet). Nutzer hat korrekt hinterlegt; verifiziert lesend: exakt der Schritt-8-Wortlaut.
+- **Befund Reihenfolge-Abhängigkeit:** Der Per-Projekt-Schalter war in der UI erst nach der globalen Smart-Modus-Aktivierung setzbar — die in diesem Dokument beschriebene Reihenfolge war damit unmöglich. Fachlich sind beide Filter unabhängig; als Produktbefund (UX) registriert.
+- **Verifizierter Endzustand:** `scm.processing.mode = 1` (aktiv — fail-closed-Gate mit Diagnose+Pull-Probe bestanden, erledigt nebenbei Schritt-3-AK6 extern), Schalter ausschließlich am Projekt Sample-Calculator aktiv (von 23).
+- **B0 abgeschlossen:** Issue #1 im Sample-Calculator angelegt (bewusst ohne Technologie-Vorgabe — Designentscheidung im Freiraum des Nutzers, um Aufbereitungs-/Klärungsverhalten zu prüfen). Nachweisführung Teil B läuft.
