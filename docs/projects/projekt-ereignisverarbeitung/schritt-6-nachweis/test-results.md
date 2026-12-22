@@ -108,3 +108,7 @@ Offen bleibt gemäß AK3/AK7 die produktive oder reale CLI-Verifikation mit dem 
 - Kein `Softwareschmiede.App.exe`-Prozess wurde beendet oder angefasst.
 - Kein Push und kein Merge wurden ausgeführt.
 - Der AcpTestServer wurde ausschließlich als Testwerkzeug erweitert (`mcpLog`-Beobachtung); er ist kein produktiver Orchestrierungspfad.
+
+## Nachtrag Mikro-Iteration
+
+Finaler Stand nach der Re-Review-Mikro-Iteration (Commit 9a4e068b): **3909 erfolgreich, 0 fehlgeschlagen, 3 übersprungen, 3912 gesamt** — synchron gelaufen, Format-Gate sauber.
