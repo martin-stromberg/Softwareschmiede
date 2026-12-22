@@ -46,7 +46,7 @@ Der vorhandene Inhalt von `scm.prompt.append.general` ist ein **Worker-orientier
 
 1. **U1 — Bestandsklärung:** Bestätigen, welche Installation die produktive Testinstallation ist (Desktop-Verzeichnis vs. andere Bereitstellung; DLL-Stand 2026-12-04 vs. DB-Migrationen 2026-12-16 ist inkonsistent).
 2. **U2 — Installation aktualisieren:** Auf ein Pre-Release mit Stand ≥ allen Schritt-1–8-Merges (Migrationen bis mindestens `20261222062838`). Ggf. muss vorher ein Pre-Release vom aktuellen staging erzeugt werden — der Agent kann den Merge-/Release-Stand prüfen und melden, ob ein ausreichendes Pre-Release existiert.
-3. **U3 — GitHub-App-Installation erweitern** (siehe `e4-app-installation.md`).
+3. ~~U3 — GitHub-App-Installation erweitern~~ **ENTFÄLLT** (Nutzerbestätigung 2026-12-22: App ist für alle Repositories installiert).
 4. **U4 — Smart-Token hinterlegen:** In der Server-Administration (serverseitig) liegt/entsteht ein Token der Consumer-Art „Smarte Orchestrierung"; dieses in den Remote-Status-Einstellungen der App im Feld „Token für die smarte Orchestrierung" eintragen.
 5. **U5 — Projekt anlegen:** Sample-Calculator als Projekt mit GitHub-Repository `https://github.com/martin-stromberg/Sample-Calculator` anlegen/verknüpfen; `SmartOrchestrationEnabled` nur dort aktivieren; bei allen übrigen Projekten deaktiviert lassen.
 6. **U6 — Ergänzungsprompt setzen** (nach Klärung des Konfliktpunkts oben): globaler Text = Schritt-8-Wortlaut; optional projektbezogener Prompt am Sample-Calculator mit Realtest-Anleitung.

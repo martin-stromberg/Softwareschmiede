@@ -31,3 +31,7 @@
 ## Wichtige Einschränkung für die Verarbeitungswirkung
 
 Webhook-Ereignisse werden erst dann für die **smarte** Consumer-Art aufgefächert, wenn mindestens ein Smart-Orchestration-Token existiert und der Smart-Modus aktiv ist (Backfill-Horizont: keine nachträgliche Kopie älterer Ereignisse — Befund #586/K2). Konsequenz für das Drehbuch: **Issue #1 darf erst angelegt werden, wenn die Testinstallation vollständig vorbereitet ist** (Smart-Token hinterlegt, Modus aktiv), sonst verwaist das erste Ereignis.
+
+## KORREKTUR / Auflösung (2026-12-22, Nutzerbestätigung)
+
+**E4 entfällt vollständig:** Die GitHub-App ist mit Zugriff auf **alle Repositories** installiert (Nutzerbestätigung). Das Sample-Calculator ist automatisch abgedeckt — es ist keine Installationserweiterung nötig. Die oben dokumentierte „erforderliche Nutzerhandlung" war zudem in ihrem konkreten UI-Pfad (github.com/settings/installations) vom Agenten ungeprüft übernommen und vom Nutzer als nicht zutreffend beanstandet — der Pfad ist damit als unbelegt gestrichen. Verbleibende Verifikation: Webhook-Eingang des ersten realen Ereignisses (im Drehbuch ohnehin beobachtet) plus serverseitiger Eingangsnachweis in `GitHubWebhookDeliveries`.
