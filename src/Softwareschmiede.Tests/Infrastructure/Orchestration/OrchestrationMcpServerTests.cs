@@ -62,6 +62,7 @@ public sealed class OrchestrationMcpServerTests
             services.AddScoped<AppSettingService>();
             services.AddScoped<ProjectOrchestrationService>();
             services.AddScoped<ProjectOrchestrationAuditService>();
+            services.AddScoped<PluginActivationService>();
             services.AddScoped<OrchestrationMcpToolService>();
             Provider = services.BuildServiceProvider();
             using (var scope = Provider.CreateScope())

@@ -186,6 +186,8 @@ Ereignismeldungen werden dem richtigen Projekt zugeordnet, die Ausführung erfol
 4. **Kein Endlos-Loop mehr:** Ein Ereignis ohne zuständiges Projekt wird nach einer definierten, endlichen Behandlung abgeschlossen — mit anwendersichtbarem Vermerk — statt unbegrenzt erneut geliefert und freigegeben zu werden. — Verifikation: `[lokal verifizierbar]`
 5. Ereignisse ohne passendes lokales Projekt bzw. mit gescheiterter Zuordnung (inkl. Mehrfachzuordnungs-Konflikt) sind für den Anwender nachvollziehbar sichtbar; die bestehende handlungsleitende Konfliktdiagnose bleibt erhalten (Regressionsschutz). — Verifikation: `[lokal verifizierbar]`
 
+**Umsetzungsstand 2026-01-05:** Alle fünf lokal verifizierbaren Akzeptanzkriterien sind implementiert und durch die vollständigen Client-/Server-Testlanes belegt. Die Lifecycle-Entscheidung zum NotApplicable-Endverhalten wurde ohne Contract-Ausbau getroffen: Ein Release ist die Nichtzuständigkeitsmeldung, zählt als Zustellversuch und endet nach der bestehenden Maximalversuchszahl als sichtbarer, requeue-fähiger terminaler `Failed`-Zustand. Details und Nachweise: `docs/features/projekt-ereignisverarbeitung-schritt-5-projektzuordnung/`.
+
 **Abhängigkeiten:** 3
 
 **Betroffene fachliche Bereiche:** WPF-Anwendung/Orchestrierung (Plugin-Auflösung, Ausführungs-Gateway, Ingestion/Projektzuordnung, Anwender-Sichtbarkeit)

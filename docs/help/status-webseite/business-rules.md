@@ -195,9 +195,18 @@ App-Instanzen genau einen Gewinner. Der Verlierer erhält 409 ohne Auftragsdaten
 - Eine Lease besitzt eine begrenzte Laufzeit. Nach ihrem Ablauf darf eine andere
   Instanz denselben Auftrag übernehmen; der bisherige Besitzer verliert damit
   das Recht auf Freigabe oder Endmeldung.
-- Derselbe Claim-Endpunkt erneuert die Lease des aktuellen Besitzers. Ein
-  explizites Release stellt den Auftrag ohne Versuchszähler wieder auf
-  `Pending`.
+- Derselbe Claim-Endpunkt erneuert die Lease des aktuellen Besitzers; diese
+  eigene gültige Verlängerung zählt nicht als Zustellversuch. Die Übernahme
+  einer abgelaufenen Lease zählt dagegen, weil die vorherige Zustellung ohne
+  Endmeldung verloren ging. Ein explizites Release ist die
+  Nichtzuständigkeitsmeldung der Instanz: Es zählt als Zustellversuch, stellt
+  den Auftrag sofort wieder auf `Pending` (andere Instanzen bleiben ohne
+  Zusatzverzögerung abholberechtigt) und sperrt zugleich den freigebenden
+  Besitzer gestaffelt für erneute eigene Reservierungen, damit eine einzelne
+  nicht zuständige Instanz das Versuchsbudget nicht in Sekunden verbrauchen
+  kann. Erreicht die Zählung über Releases, Verarbeitungsfehler und verlorene
+  Zustellungen hinweg die maximale Versuchszahl, endet der Auftrag terminal
+  `Failed` statt unbegrenzt erneut zugestellt zu werden.
 - Endmeldungen sind owner- und zustandsgebunden. `Failed` benötigt eine
   Diagnose; der Server entscheidet nach der Retry-Staffel, ob der Auftrag
   erneut fällig wird oder dauerhaft fehlschlägt.

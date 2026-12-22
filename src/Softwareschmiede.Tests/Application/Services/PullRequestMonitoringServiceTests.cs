@@ -383,6 +383,10 @@ public sealed class PullRequestMonitoringServiceTests
         services.AddSingleton(pluginManager.Object);
         services.AddSingleton(credentials.Object);
         services.AddSingleton(new PluginSettingsService(credentials.Object, NullLogger<PluginSettingsService>.Instance));
+        services.AddSingleton<Microsoft.Extensions.Logging.ILogger<AppSettingService>>(NullLogger<AppSettingService>.Instance);
+        services.AddSingleton<Microsoft.Extensions.Logging.ILogger<PluginActivationService>>(NullLogger<PluginActivationService>.Instance);
+        services.AddScoped<AppSettingService>();
+        services.AddScoped<PluginActivationService>();
         services.AddSingleton<Microsoft.Extensions.Logging.ILogger<PullRequestReferenceService>>(NullLogger<PullRequestReferenceService>.Instance);
         services.AddScoped<PullRequestReferenceService>();
         services.AddScoped<LogService>(_ => new LogService(db, NullLogger<LogService>.Instance));

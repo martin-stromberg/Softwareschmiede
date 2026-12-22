@@ -66,6 +66,7 @@ internal sealed class OrchestrationSessionHarness : IAsyncDisposable
         services.AddScoped<ProjectOrchestrationEventStore>();
         services.AddScoped<ProjectOrchestrationAuditService>();
         services.AddScoped<OrchestrationPromptService>();
+        services.AddScoped<PluginActivationService>();
         services.AddScoped<OrchestrationMcpToolService>();
         Provider = services.BuildServiceProvider();
         using (var scope = Provider.CreateScope())

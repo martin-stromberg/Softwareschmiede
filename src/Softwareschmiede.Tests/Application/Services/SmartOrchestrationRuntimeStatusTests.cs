@@ -63,4 +63,49 @@ public sealed class SmartOrchestrationRuntimeStatusTests
         status.Snapshot().QuarantineSinceUtc.Should().Be(later,
             "eine geänderte Meldung ist ein neuer Zustand mit eigenem Sichtbarkeitszeitpunkt");
     }
+
+    /// <summary>Ereignisscharfe Zuordnungsprobleme bleiben nebeneinander sichtbar, behalten den
+    /// ersten Sichtbarkeitszeitpunkt und werden durch eine erfolgreiche Zuordnung einzeln gelöscht.</summary>
+    [Fact]
+    public void AssignmentProblems_AreEventScopedVisibleAndClearIndividually()
+    {
+        var first = DateTimeOffset.Parse("2026-01-01T12:00:00Z");
+        var later = first.AddMinutes(5);
+        var status = new SmartOrchestrationRuntimeStatus();
+
+        status.ReportAssignmentProblem("ev-1", "Ereignis ev-1 ist keinem aktiven lokalen Projekt zugeordnet.", first);
+        status.ReportAssignmentProblem("ev-2", "Ereignis ev-2 ist konfliktbehaftet.", later);
+        var snapshot = status.Snapshot();
+        snapshot.HasAssignmentProblems.Should().BeTrue();
+        snapshot.AssignmentProblemCount.Should().Be(2);
+        snapshot.AssignmentSinceUtc.Should().Be(first);
+        snapshot.AssignmentMessage.Should().Contain("ev-1").And.Contain("ev-2");
+
+        status.ClearAssignmentProblem("ev-1");
+        snapshot = status.Snapshot();
+        snapshot.AssignmentProblemCount.Should().Be(1);
+        snapshot.AssignmentMessage.Should().Contain("ev-2").And.NotContain("ev-1");
+
+        status.ClearAssignmentProblem("ev-2");
+        status.Snapshot().HasAssignmentProblems.Should().BeFalse();
+    }
+
+    /// <summary>Viele verschiedene Ereignisse derselben Ursache lassen den Speicher nicht unbegrenzt
+    /// wachsen: Die ereignisscharfen Einträge sind hart begrenzt und verdrängen die ältesten Meldungen.</summary>
+    [Fact]
+    public void AssignmentProblems_AreBoundedAndEvictOldest()
+    {
+        var start = DateTimeOffset.Parse("2026-01-01T12:00:00Z");
+        var status = new SmartOrchestrationRuntimeStatus();
+
+        for (var index = 0; index < SmartOrchestrationRuntimeStatus.MaxAssignmentProblems + 20; index++)
+        {
+            status.ReportAssignmentProblem($"ev-{index}", $"Ereignis ev-{index} ist nicht zugeordnet.", start.AddMinutes(index));
+        }
+
+        var snapshot = status.Snapshot();
+        snapshot.AssignmentProblemCount.Should().Be(SmartOrchestrationRuntimeStatus.MaxAssignmentProblems);
+        snapshot.AssignmentMessage.Should().NotContain("ev-0", "die älteste Meldung wurde verdrängt");
+        snapshot.AssignmentMessage.Should().Contain("und");
+    }
 }

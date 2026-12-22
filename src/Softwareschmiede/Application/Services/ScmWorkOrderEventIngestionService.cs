@@ -35,7 +35,7 @@ public sealed record ScmWorkOrderIngestionResult(ScmWorkOrderIngestionKind Kind,
 /// <see cref="ScmEventStore.AcceptPushedObservationAsync"/>.</summary>
 public sealed class ScmWorkOrderEventIngestionService(
     SoftwareschmiedeDbContext db,
-    IPluginManager pluginManager,
+    PluginActivationService pluginActivation,
     AppSettingService settings,
     ScmEventTaskResolver taskResolver,
     ScmEventStore eventStore,
@@ -61,7 +61,12 @@ public sealed class ScmWorkOrderEventIngestionService(
         }
 
         var eventRepository = observation.Reference.Repository;
-        var plugin = pluginManager.GetSourceCodeManagementPlugins()
+        // Aktivierungsbewusste Provider-Auflösung wie im smarten Pfad: Ein installiertes, aber
+        // deaktiviertes SCM-Plugin wird auch im klassischen Ereigniskern nicht benutzt — die
+        // ausdrückliche Anwenderentscheidung gilt consumerübergreifend. Die Instanz ist für
+        // Aufträge dieses Providers dann schlicht nicht zuständig (Freigabe wie bislang bei
+        // fehlendem Plugin); fehlende Aktivierungseinträge gelten weiterhin als aktiviert.
+        var plugin = (await pluginActivation.GetEnabledSourceCodeManagementPluginsAsync(ct))
             .FirstOrDefault(x => string.Equals(x.PluginPrefix, eventRepository.ProviderPrefix, StringComparison.OrdinalIgnoreCase));
         if (plugin is not IScmEventSource source)
         {

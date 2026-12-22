@@ -15,7 +15,7 @@ partial class StatusServerDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261221065402_ScmBackfillWatermarksAndWebhookRejections";
+    public override string LastMigrationId => "20261222032312_ScmWorkOrderReleaseFairness";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -988,6 +988,26 @@ partial class StatusServerDbContextModelSnapshot : ModelSnapshot
                 b.ToTable("ScmWorkOrderEventStreams");
             });
 
+        modelBuilder.Entity("Softwareschmiede.StatusServer.Scm.ScmWorkOrderReleaseBackoff", b =>
+            {
+                b.Property<Guid>("WorkOrderId")
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("Owner")
+                    .HasMaxLength(200)
+                    .HasColumnType("TEXT");
+
+                b.Property<long>("BackoffUntilUtc")
+                    .HasColumnType("INTEGER");
+
+                b.Property<int>("ReleaseCount")
+                    .HasColumnType("INTEGER");
+
+                b.HasKey("WorkOrderId", "Owner");
+
+                b.ToTable("ScmWorkOrderReleaseBackoffs");
+            });
+
         modelBuilder.Entity("Microsoft.AspNetCore.Identity.IdentityRoleClaim<string>", b =>
             {
                 b.HasOne("Microsoft.AspNetCore.Identity.IdentityRole", null)
@@ -1125,6 +1145,15 @@ partial class StatusServerDbContextModelSnapshot : ModelSnapshot
                 b.HasOne("Softwareschmiede.StatusServer.Data.GitHubAppConnection", null)
                     .WithMany()
                     .HasForeignKey("ConnectionId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+            });
+
+        modelBuilder.Entity("Softwareschmiede.StatusServer.Scm.ScmWorkOrderReleaseBackoff", b =>
+            {
+                b.HasOne("Softwareschmiede.StatusServer.Scm.ScmWorkOrder", null)
+                    .WithMany()
+                    .HasForeignKey("WorkOrderId")
                     .OnDelete(DeleteBehavior.Cascade)
                     .IsRequired();
             });

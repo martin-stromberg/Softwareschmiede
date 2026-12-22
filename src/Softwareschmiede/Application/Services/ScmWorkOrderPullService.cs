@@ -238,6 +238,8 @@ public sealed class ScmWorkOrderPullService(
                         var release = await client.ReleaseAsync(connection.ApiBaseUrl, connection.RelayToken,
                             order.OrderId, connection.InstanceId, ct);
                         logger.LogDebug("Der nicht lokale SCM-Arbeitsauftrag {OrderId} wurde wieder freigegeben (Released={Released}).", order.OrderId, release.Released);
+                        if (string.Equals(release.OrderStatus, "Failed", StringComparison.OrdinalIgnoreCase))
+                            logger.LogWarning("Der SCM-Arbeitsauftrag {OrderId} ist mit dieser Freigabe serverseitig terminal fehlgeschlagen; nach der Ursachenbehebung ist eine erneute Freigabe in der Server-Administration erforderlich.", order.OrderId);
                     }
                     catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
                     catch (Exception ex) when (ScmWorkOrderPullErrorClassification.IsPullCommunicationError(ex))
