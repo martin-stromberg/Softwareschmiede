@@ -54,3 +54,10 @@ Der vorhandene Inhalt von `scm.prompt.append.general` ist ein **Worker-orientier
 8. **U8 — Bereitschaft melden:** Danach beginnt der Agent mit Teil B (Drehbuch B0). Wichtig: Issue #1 wird erst nach dieser Meldung angelegt (Backfill-Horizont, siehe e4-Dokument).
 
 **Was der Agent bei gegebener Freigabe selbst übernehmen könnte** (alternativ zu U5/U6): Das direkte Schreiben in die SQLite-Datenbank der laufenden Installation ist **nicht** zulässig (Konfigurationsintegrität, laufende Instanz, EF-Migrationen). Die Konfiguration muss über die UI der Anwendung erfolgen — der Agent kann dabei höchstens die exakten Texte/Schritte liefern (geschehen hiermit). Ausnahme: nichts.
+
+## Nachtrag 2026-12-22 — Entscheidungen und Promotion-Stand
+
+- **Ergänzungsprompt-Konflikt (N3/U6): ENTSCHIEDEN — Ersetzen.** Der alte Worker-Prompt wird durch den Schritt-8-Wortlaut ersetzt („Beachte den Skill `softwareschmiede-scm-events` und folge seinen Anweisungen. Er enthält dein verbindliches fachliches Regelwerk für den Umgang mit den SCM-Ereignissen dieses Repositorys.").
+- **Update-Vorgehen (U2): ENTSCHIEDEN — Der Agent prüft laufend selbst die aktiven Ausführungen** (lesend, über die SQLite-Datenbank: `Aufgaben` mit `LaufStatus='Laeuft'` und frischem `LastActivityUtc`-/Heartbeat-Zeitstempel, millisekundenbasiert) und schlägt ein geeignetes Fenster vor; die finale Freigabe liegt beim Nutzer.
+- **Promotion vorbereitet:** Branch `projekt-ereignisverarbeitung` (77 Commits, Schritte 1–8) auf origin gepusht, PR #589 gegen `staging` erstellt. Nach Merge entsteht das Pre-Release, das die Testinstallation für Teil B benötigt.
+- **Offene Auslegungsfrage an den Nutzer (noch unbeantwortet):** Gelten `WartetAufEingabe`-Aufgaben (Heartbeat frisch, aber keine aktive Berechnung) als blockierende „laufende Ausführungen" im Sinne der Leitplanke, oder nur `Laeuft`-Aufgaben?
