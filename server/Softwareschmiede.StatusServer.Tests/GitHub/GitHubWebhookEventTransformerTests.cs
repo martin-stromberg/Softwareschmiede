@@ -94,6 +94,11 @@ public sealed class GitHubWebhookEventTransformerTests
         issueResult.WorkOrder.Observation.ContentKind.Should().Be(ScmContentKind.IssueComment);
         issueResult.WorkOrder.Observation.RemoteCommentId.Should().Be("881");
         issueResult.WorkOrder.ReferenceNodeId.Should().Be("I_kwDOTestIssue");
+        // Inhaltskennungen des Kommentars im normalisierten Ereignis: Die Knotenkennung adressiert
+        // GraphQL-/Review-Ziele, die numerische Kennung die REST-Reaktionsendpunkte der Kommentare.
+        issueResult.WorkOrder.Observation.NormalizedEvent.Should().NotBeNull();
+        issueResult.WorkOrder.Observation.NormalizedEvent!.ContentNodeId.Should().Be("IC_kwDOTestComment");
+        issueResult.WorkOrder.Observation.NormalizedEvent.ContentDatabaseId.Should().Be(881);
 
         var pullResult = await transformer.TransformAsync(
             connectionId,

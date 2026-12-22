@@ -75,3 +75,36 @@ Die folgenden Punkte dürfen nicht stillschweigend entschieden werden:
 5. **Ereignistabelle:** kontrolliertes, hostverwaltetes Schreiben einer einzigen Datei im leeren Session-Workspace erlauben, ein MCP-internes Ledger-Werkzeug einführen oder den Skill so anpassen, dass keine echte Datei mehr erforderlich ist?
 6. **Gating der Schreibwerkzeuge:** müssen sie wie `list_project_events` bei deaktivierter smarter Orchestrierung/fehlendem Regelwerk/Zwischenprompt-Session gesperrt sein und/oder der Projektpause unterliegen?
 7. **Kommentarreaktions-Adressierung:** Das normalisierte Ereignis enthält aktuell keine eigene Kommentar-Node-ID. Soll der normalisierte Ereignisvertrag additiv um eine Inhalts-/Kommentar-Node-ID erweitert werden, oder soll `reaction_add` zunächst nur Issue-/PR-Objekte adressieren?
+
+## Bereits entschiedene Produktfragen (Anwenderentscheidungen vom 2026-12-22, verbindlich)
+
+Die sieben oben offenen Produktfragen plus die Assignment-Granularität wurden vor Implementierungsbeginn entschieden und sind in `plan.md` unter „Verbindliche Anwenderentscheidungen" verankert: genau vier Schreibwerkzeuge mit Selbstzuweisung; Bestätigungsschranke für `comment_add`/`issue_body_update`/`issue_assign`, nicht für `reaction_add`; additive v1-Erweiterung ohne v2; RawPayload-Korrektur im selben Schritt mit ausgabeseitiger Filterung persistierter Alt-Ereignisse; persistentes MCP-internes Ledger statt Tabellendatei mit minimaler Skill-Anpassung; alle vier Gating-Sperren (deaktivierter Smart-Modus, fehlendes Regelwerk, Zwischenprompt-Session, Projektpause); additive Erweiterung des normalisierten Ereignisvertrags um Kommentar-/Inhalts-IDs; Assignment auf Issues beschränkt.
+
+## Erweiterter Scope: Delegationsaufklärung statt impliziter Initialprompt-Quersubvention (Anwenderentscheidung, 2026-12-22)
+
+### Vollständig diagnostizierter Produktivdefekt
+
+`start_issue_task` startet Prozess und ACP-Handshake der Worker-Session, aber niemand komponiert je den initialen Arbeitsauftrag-Prompt. Initialprompts kamen historisch ausschließlich zufällig aus der klassischen SCM-Ingestion (Assignment/Trigger-Keyword) — eine implizite Quersubvention, die bei orchestrierten Projekten ohne klassische Trigger reißt. Live bewiesen am Sample-Calculator Issue #1: Die Worker-Session wartete stundenlang ohne Arbeitsauftrag (`LastActivityUtc=NULL`); der Orchestrierer hätte `send_prompt` aufrufen müssen, wurde aber nie darauf hingewiesen — die Werkzeugbeschreibung von `start_issue_task` versprach sogar irreführend „stößt ihre Verarbeitung an".
+
+### Bindende Nutzerentscheidung (wörtlich)
+
+„Letztlich muss es der Orchestrierer veranlassen. Ich würde aber erwarten, dass dies nicht zu start an die einzelnen Events gekoppelt ist. Dem Orchestrierer muss die Möglichkeit erklärt werden, dass KI-Sessions über die Schnittstelle gesteuert werden können und dass er dadurch Aufgabenausführungen delegieren kann."
+
+### Umsetzung daraus — Vertrags-/Erklärungsarbeit, kein Host-Automatismus
+
+1. **Kein** hostseitiger Automatismus und **keine** Kopplung der Arbeitsauftrags-Zustellung an den Sessionstart oder an einzelne Events: Die Delegation bleibt alleinige fachliche Entscheidung des Orchestrierers.
+2. Die Werkzeugbeschreibungen der drei `start_*_task`-Werkzeuge werden korrigiert: Sie starten nur die Session; der Orchestrierer muss den initialen Arbeitsauftrag per `send_prompt` zustellen.
+3. Die Systemprompt-Komposition (`OrchestrationPromptComposer`) erklärt dem Orchestrierer explizit die Session-Steuerung über die MCP-Schnittstelle (`send_prompt`, `start_*_task`, `start_cli`/`stop_cli`, `complete_work_item`, `get_work_item_status`) und das Delegationsmodell — inklusive der Pflicht zur Zustellung des initialen Arbeitsauftrags nach dem Sessionstart und Guidance zum Prompt-Inhalt (in sich abgeschlossener Auftrag, weil die Worker-Session weder Ereignis noch Regelwerk kennt).
+4. Der Skill `softwareschmiede-scm-events` wird minimal um das Delegations-Regelwerk ergänzt; kanonischer Entwurf (`docs/features/projekt-ereignisverarbeitung-schritt-8-event-skill/skill-entwurf/SKILL.md`) und anwendereigene Ablage (`%USERPROFILE%\.agents\skills\softwareschmiede-scm-events\SKILL.md`) werden synchron gehalten. Die bereits beschlossene Ledger-statt-Tabellendatei-Anpassung ist Teil derselben Skill-Überarbeitung.
+5. Die `send_prompt`-Beschreibung wird entsprechend präzisiert.
+
+### Verbindliche Abnahmeentscheidung zum Live-Nachweis
+
+Der Live-Lauf der produktiven Orchestrierung wird **nicht** manuell angestoßen: Der authentische Vollautomatik-Nachweis (Webhook → Orchestrierer → Delegation → Worker-Bearbeitung ohne jede manuelle Intervention) erfolgt erst nach Installation des Fixes mit einem frischen, natürlich eingehenden Issue. Ein künstlich getriggerter Lauf würde die Beweiskraft des Nachweises untergraben, weil nicht mehr unterschieden werden kann, ob die Kette von selbst ansprang.
+
+## Ergänzte Akzeptanzkriterien auf Anforderungsebene
+
+10. Die Werkzeugbeschreibungen der `start_*_task`-Werkzeuge und von `send_prompt` in `tools/list` beschreiben die Delegationsemantik wahrheitsgemäß; kein Text verspricht mehr ein automatisches „Anstoßen" der Verarbeitung.
+11. Der anwendungsverwaltete Orchestrierer-Systemprompt erklärt die Session-Steuerung, die Delegationspflicht nach dem Sessionstart und die Anforderungen an den initialen Arbeitsauftrag — ohne einen hostseitigen Automatismus anzudeuten.
+12. Der Skill `softwareschmiede-scm-events` enthält das Delegations-Regelwerk und die Ledger-Verwaltung; kanonischer Entwurf und anwendereigene Ablage sind inhaltsgleich.
+13. Es entsteht kein Codepfad, der beim Sessionstart oder bei Ereigniseingang automatisch Arbeitsauftrags-Prompts komponiert oder zustellt.

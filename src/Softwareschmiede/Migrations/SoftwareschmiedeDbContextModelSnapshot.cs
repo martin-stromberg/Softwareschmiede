@@ -15,7 +15,7 @@ partial class SoftwareschmiedeDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261222062838_AddOrchestrationSessionFingerprint";
+    public override string LastMigrationId => "20261222162418_AddOrchestrationEventLedger";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -1008,6 +1008,53 @@ partial class SoftwareschmiedeDbContextModelSnapshot : ModelSnapshot
                 b.HasIndex("ProjectId", "Status");
 
                 b.ToTable("ProjectOrchestrationEvents");
+            });
+
+        modelBuilder.Entity("Softwareschmiede.Domain.Entities.ProjectOrchestrationEventLedgerEntry", b =>
+            {
+                b.Property<Guid>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("TEXT");
+
+                b.Property<long>("CreatedUtc")
+                    .HasColumnType("INTEGER");
+
+                b.Property<string>("EventKey")
+                    .IsRequired()
+                    .HasMaxLength(700)
+                    .HasColumnType("TEXT");
+
+                b.Property<long?>("LocalSequence")
+                    .HasColumnType("INTEGER");
+
+                b.Property<string>("Note")
+                    .HasMaxLength(4000)
+                    .HasColumnType("TEXT");
+
+                b.Property<Guid>("ProjectId")
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("Status")
+                    .IsRequired()
+                    .HasMaxLength(32)
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("UpdatedBySessionId")
+                    .IsRequired()
+                    .HasMaxLength(128)
+                    .HasColumnType("TEXT");
+
+                b.Property<long>("UpdatedUtc")
+                    .HasColumnType("INTEGER");
+
+                b.HasKey("Id");
+
+                b.HasIndex("ProjectId", "EventKey")
+                    .IsUnique();
+
+                b.HasIndex("ProjectId", "Status");
+
+                b.ToTable("ProjectOrchestrationEventLedgerEntries");
             });
 
         modelBuilder.Entity("Softwareschmiede.Domain.Entities.ProjectOrchestrationProcessedEventMarker", b =>
@@ -2026,6 +2073,17 @@ partial class SoftwareschmiedeDbContextModelSnapshot : ModelSnapshot
             });
 
         modelBuilder.Entity("Softwareschmiede.Domain.Entities.ProjectOrchestrationEvent", b =>
+            {
+                b.HasOne("Softwareschmiede.Domain.Entities.Project", "Project")
+                    .WithMany()
+                    .HasForeignKey("ProjectId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+
+                b.Navigation("Project");
+            });
+
+        modelBuilder.Entity("Softwareschmiede.Domain.Entities.ProjectOrchestrationEventLedgerEntry", b =>
             {
                 b.HasOne("Softwareschmiede.Domain.Entities.Project", "Project")
                     .WithMany()

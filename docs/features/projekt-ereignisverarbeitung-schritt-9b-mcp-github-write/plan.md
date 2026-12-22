@@ -174,3 +174,17 @@ Keine. Die acht zuvor offenen Produktentscheidungen wurden am 2026-12-22 durch d
 5. Gewählte Ledger-/Tabellenlösung umsetzen bzw. Skill-Anpassung dokumentieren.
 6. Tests in kleinen Iterationen, Protokollabnahme, vollständige stabile Lane.
 7. Reviews, Dokumentation/README/Release Notes, Abschlusscommit.
+
+## Nachträgliche Scope-Erweiterung: Delegationsaufklärung (Anwenderentscheidung 2026-12-22, nach Implementierungsbeginn)
+
+Nach dem vollständig diagnostizierten Produktivdefekt des fehlenden initialen Arbeitsauftrag-Prompts (Sample-Calculator Issue #1, Worker-Session stundenlang ohne Auftrag, `LastActivityUtc=NULL`) wird der Schritt um reine Vertrags-/Erklärungsarbeit erweitert — ausdrücklich **kein** Host-Automatismus und **keine** Event-Kopplung:
+
+1. **Werkzeugbeschreibungen** der drei `start_*_task`-Werkzeuge und von `send_prompt` in `McpToolContract.cs`: wahrheitsgemäße Delegationssemantik (Sessionstart ohne Arbeitsauftrag; Zustellung ausschließlich über `send_prompt`).
+2. **Systemprompt** (`OrchestrationPromptComposer.BuildSystemPrompt`): neuer Abschnitt „KI-Sessions steuern und Aufgabenausführungen delegieren" — Steuerungswerkzeuge, Delegationspflicht nach dem Start, Guidance zum Prompt-Inhalt, Bestätigungsrundtrip, kein Automatismus.
+3. **Skill** `softwareschmiede-scm-events`: neuer Abschnitt „Delegation von Aufgabenausführungen" plus Ledger-Verwaltung; kanonischer Entwurf und `%USERPROFILE%\.agents\skills\`-Ablage synchron.
+4. **Vertragsdoku** `docs/contracts/internal-mcp-tools-v1.md`: Delegationsemantik bei `start_issue_task`/`send_prompt`, Vertragsgeschichte der additiven v1-Erweiterung.
+
+### Akzeptanzszenario Delegation
+
+- `tools/list` zeigt die korrigierten Beschreibungen; ein Prompt-Composer-Test belegt die verbindlichen Delegationsinhalte des Systemprompts; kein Codepfad komponiert Initialprompts beim Sessionstart automatisch (Suche nach Prompt-Komposition im Startpfad als negativer Nachweis).
+- Live-Nachweis: **nicht** manuell anstoßen — authentischer Vollautomatik-Nachweis erst nach Installation mit frischem Issue (verbindliche Anwenderentscheidung, in `requirement.md` verankert).

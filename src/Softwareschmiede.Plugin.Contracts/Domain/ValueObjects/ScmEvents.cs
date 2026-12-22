@@ -150,7 +150,9 @@ public sealed record ScmNormalizedEvent(
     string RawPayloadSha256,
     ScmPullRequestEventContext? PullRequest,
     ScmSecurityAlertEventContext? SecurityAlert,
-    ScmWorkflowRunEventContext? WorkflowRun);
+    ScmWorkflowRunEventContext? WorkflowRun,
+    string? ContentNodeId = null,
+    long? ContentDatabaseId = null);
 
 /// <summary>Text und Identität einer gemeinsamen Remoteversion. Bei serverseitig normalisierten
 /// Zustandsereignissen kann <see cref="Body"/> leer sein; die fachlichen Zusatzdaten liegen dann

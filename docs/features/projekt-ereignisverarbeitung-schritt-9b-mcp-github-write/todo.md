@@ -13,20 +13,20 @@ Branch: `projekt-ereignisverarbeitung-schritt-9b-mcp-github-write`
 | [x] | 5a | Offene Punkte prüfen und ggf. Planung wiederholen | `plan.md` (aktualisiert) |
 | [x] | 5b | Plan gegen Anforderung und Testbedarf prüfen (Unteragent) | `plan-check.md` |
 | [x] | 5c | Planungscommit | – |
-| [ ] | 6 | Implementierung (Unteragent) | Codeänderungen |
-| [ ] | 7 | Plan-Review (Unteragent, bedingt) | `review.md` |
-| [ ] | 8 | Usability-Review (Unteragent, bei UI-Änderungen) | `review-usability.md` |
-| [ ] | 9 | Code-Review (Unteragent) | `review-code.md` |
-| [ ] | 9b | Lizenzprüfung der Abhängigkeiten (Unteragent) | `license-check.md` |
-| [ ] | 10 | Tests ausführen inkl. Sichtprüfung der Abnahme-Screenshots (Unteragent) | `test-results.md` |
-| [ ] | – | Iteration oder Abschluss entscheiden | – |
-| [ ] | 11 | Folgeaufgaben dokumentieren (bei Schleifenabbruch) | `continue.md` |
-| [ ] | 12 | Dokumentation erstellen (Unteragent) | `docs/help/` |
-| [ ] | 12b | README aktualisieren (Unteragent) | `README.md` |
-| [ ] | 12c | Release Notes aktualisieren (Unteragent) | `docs/RELEASE_NOTES.md` |
+| [x] | 6 | Implementierung (direkt, dokumentierte Abweichung) | Codeänderungen |
+| [x] | 7 | Plan-Review (direkt, dokumentierte Abweichung) | `review.md` |
+| [x] | 8 | Usability-Review — nicht anwendbar, keine UI-Änderung | `review-usability.md` |
+| [x] | 9 | Code-Review (direkt, dokumentierte Abweichung) | `review-code.md` |
+| [x] | 9b | Lizenzprüfung — keine Manifeständerung im Branch | `license-check.md` |
+| [x] | 10 | Tests ausgeführt (stabile Lane grün: 3927/3930, 0 Fehler); keine UI-Screenshots anwendbar | `test-results.md` |
+| [x] | – | Abschluss entschieden | – |
+| [x] | 11 | Kein Schleifenabbruch — externe Verifikation in `ergebnis.md` registriert | `ergebnis.md` |
+| [x] | 12 | Dokumentation erstellt | `docs/help/projekte/orchestrierung-betrieb.md` |
+| [x] | 12b | README aktualisiert | `README.md` |
+| [x] | 12c | Release Notes aktualisiert | `docs/RELEASE_NOTES.md` |
 | [ ] | – | Feature-Verzeichnis löschen | – |
 | [ ] | – | Commit durchführen | – |
 
 Hinweis zur Ausführung: Diese Instanz ist selbst ein Devin-Subagent und hat kein Werkzeug zum Start weiterer Subagenten. Die Lifecycle-Schritte werden daher direkt ausgeführt; diese technische Abweichung wird im Abschluss dokumentiert.
 
-Status 2026-12-22: Schritt 5a ist erreicht und blockiert implementierungsseitig zwingend auf die im Abschnitt „Offene Punkte“ von `plan.md` vorgezeigten Produktentscheidungen des Anwenders. Die Implementierung wurde entsprechend noch nicht begonnen.
+Status 2026-12-22 (final): Alle Schritte abgeschlossen; siehe `ergebnis.md` für den Gesamtnachweis, die registrierte externe Verifikation und die dokumentierten Abweichungen. Das Feature-Verzeichnis wird mit dem Abschlusscommit entfernt; die Artefakte bleiben über die Git-Historie auffindbar.
