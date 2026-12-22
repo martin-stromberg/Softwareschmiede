@@ -1963,6 +1963,97 @@ public sealed class OrchestrationMcpToolServiceTests
         requests.Should().BeEmpty();
     }
 
+    /// <summary>issue_body_update validiert die positive Issue-Nummer lokal: 0 und negative Werte
+    /// erzeugen weder eine Bestätigung noch einen Provideraufruf.</summary>
+    [Theory]
+    [InlineData(0)]
+    [InlineData(-7)]
+    public async Task IssueBodyUpdate_NonPositiveIssueNumber_ValidationFailedBeforeConfirmation(int issueNumber)
+    {
+        using var harness = new Harness();
+        var projectId = await harness.AddProjectAsync();
+        await harness.AddRepositoryAsync(projectId);
+        var (plugin, requests, _) = CreateWriteCapablePlugin();
+        harness.PluginManager.ScmPlugins.Add(plugin.Object);
+        var ct = TestContext.Current.CancellationToken;
+
+        var result = await harness.Service.ExecuteAsync(harness.Session(projectId), "issue_body_update", new JsonObject
+        {
+            ["requestId"] = "invalid-number",
+            ["repositoryNodeId"] = "owner/repo",
+            ["issueNumber"] = issueNumber,
+            ["body"] = "Neue Beschreibung",
+        }, null, ct);
+
+        ErrorCode(result).Should().Be("VALIDATION_FAILED");
+        requests.Should().BeEmpty();
+        (await harness.Db.OrchestrationMcpConfirmations.CountAsync(ct)).Should().Be(0,
+            "fachlich ungültige Aufrufe dürfen keine Bestätigungsphase eröffnen");
+    }
+
+    /// <summary>Die Audit-Kopie kürzt große body-Nutzlasten auf 2000 Zeichen inklusive
+    /// Trunkierungsmarkierung, statt die Auditzeile bis zur Transportgrenze wachsen zu lassen.</summary>
+    [Fact]
+    public async Task CommentAdd_LargeBody_AuditTruncatesBodyWithMarker()
+    {
+        using var harness = new Harness();
+        var projectId = await harness.AddProjectAsync();
+        await harness.AddRepositoryAsync(projectId);
+        var (plugin, requests, _) = CreateWriteCapablePlugin();
+        harness.PluginManager.ScmPlugins.Add(plugin.Object);
+        var ct = TestContext.Current.CancellationToken;
+        var arguments = CommentArgs("audit-large-body");
+        arguments["body"] = new string('x', 2000) + "EINDEUTIGES-ENDE";
+
+        var challenge = await harness.Service.ExecuteAsync(harness.Session(projectId), "comment_add", arguments, null, ct);
+
+        ErrorCode(challenge).Should().Be("CONFIRMATION_REQUIRED");
+        requests.Should().BeEmpty();
+        var entry = await harness.Db.ProjectOrchestrationAuditEntries.SingleAsync(x => x.ToolName == "comment_add", ct);
+        var parameters = JsonNode.Parse(entry.RedactedParameters!)!.AsObject();
+        var auditedBody = parameters["body"]!.GetValue<string>();
+        auditedBody.Length.Should().Be(2000);
+        auditedBody.Should().EndWith("[…gekürzt]");
+        auditedBody.Should().NotContain("EINDEUTIGES-ENDE");
+    }
+
+    /// <summary>Eine einmalige Bestätigung wird bei pausierter Orchestrierung nicht verbrannt:
+    /// Dieselbe Bestätigung kann nach Aufheben der Pause mit neuer requestId erneut zur
+    /// tatsächlichen Ausführung verwendet werden.</summary>
+    [Fact]
+    public async Task CommentAdd_ConfirmedWhilePaused_DoesNotConsumeConfirmation()
+    {
+        using var harness = new Harness();
+        var projectId = await harness.AddProjectAsync();
+        await harness.AddRepositoryAsync(projectId);
+        var (plugin, requests, _) = CreateWriteCapablePlugin();
+        harness.PluginManager.ScmPlugins.Add(plugin.Object);
+        var session = harness.Session(projectId);
+        var ct = TestContext.Current.CancellationToken;
+
+        var challenge = await harness.Service.ExecuteAsync(session, "comment_add", CommentArgs("pause-c1"), null, ct);
+        ErrorCode(challenge).Should().Be("CONFIRMATION_REQUIRED");
+        var confirmationId = challenge["error"]!["details"]!["confirmationId"]!.GetValue<string>();
+        var confirmation = await harness.Db.OrchestrationMcpConfirmations.SingleAsync(ct);
+
+        var orchestration = new ProjectOrchestrationService(harness.Db, NullLogger<ProjectOrchestrationService>.Instance);
+        await orchestration.SetPausedAsync(projectId, true, null, ct);
+        var paused = await harness.Service.ExecuteAsync(session, "comment_add",
+            CommentArgs("pause-c2", confirm: true, confirmationId), null, ct);
+
+        ErrorCode(paused).Should().Be("PAUSED");
+        requests.Should().BeEmpty();
+        confirmation.ConsumedUtc.Should().BeNull("die Pause liegt vor dem Ausführungspunkt und darf die Bestätigung nicht verbrauchen");
+
+        await orchestration.SetPausedAsync(projectId, false, null, ct);
+        var executed = await harness.Service.ExecuteAsync(session, "comment_add",
+            CommentArgs("pause-c3", confirm: true, confirmationId), null, ct);
+
+        executed["ok"]!.GetValue<bool>().Should().BeTrue();
+        requests.Should().ContainSingle();
+        confirmation.ConsumedUtc.Should().NotBeNull();
+    }
+
     /// <summary>reaction_add benötigt keine Bestätigung: Die zustandsbasiert idempotente Reaktion
     /// auf die Referenzbeschreibung wird unmittelbar ausgeführt; Kommentarziele werden über die
     /// ingestierten normalisierten Ereignisse auf die numerische Provider-Kennung aufgelöst.</summary>

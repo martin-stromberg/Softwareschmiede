@@ -98,6 +98,11 @@ public sealed partial class GitHubPlugin
         var issue = await EventApiAsync(client, repository.Host, "GET",
             $"{RepositoryEndpoint(repository)}/issues/{request.Reference.Number}", null, false, ct);
         if (issue.ValueKind != JsonValueKind.Object) throw Permanent("Unvollständige GitHub-Antwort.");
+        // Der REST-Endpunkt /issues/{number} adressiert numerisch auch Pull Requests; ein PATCH
+        // würde dort die PR-Beschreibung verändern. Der MCP-Vertrag erlaubt Body-Updates jedoch
+        // ausschließlich für echte Issues, daher wird bereits im Reconcile fail-closed abgelehnt.
+        if (Object(issue, "pull_request").ValueKind == JsonValueKind.Object)
+            throw Permanent("Die Referenz ist kein Issue.");
         return (String(issue, "body") ?? string.Empty).Contains(request.Marker, StringComparison.Ordinal)
             ? new(Required(issue, "id"), SafeResponseUrl(request, issue), true)
             : null;

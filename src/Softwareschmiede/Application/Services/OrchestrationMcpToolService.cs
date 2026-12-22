@@ -35,6 +35,10 @@ public sealed class OrchestrationMcpToolService(
     /// <summary>Kontrollierte Ablaufdauer von Bestätigungen (5 Minuten, einmalig verwendbar).</summary>
     public static readonly TimeSpan ConfirmationLifetime = TimeSpan.FromMinutes(5);
 
+    /// <summary>Maximale UTF-16-Länge eines im Audit abgelegten body-Werts inklusive Markierung.</summary>
+    private const int AuditBodyCharacterLimit = 2000;
+    private const string AuditTruncationMarker = "[…gekürzt]";
+
     /// <summary>Verbindlicher Untrusted-Hinweis in lesenden Werkzeugergebnissen mit extern
     /// beeinflussbaren Textfeldern. Er ergänzt die strukturelle <c>untrusted</c>-Markierung um
     /// eine unmittelbar im Ergebnis stehende, natürlichsprachliche Einordnung für das Modell.</summary>
@@ -47,6 +51,7 @@ public sealed class OrchestrationMcpToolService(
         public string? RepositoryNodeId { get; set; }
         public string? ConfirmationId { get; set; }
         public bool ConfirmationUsed { get; set; }
+        public OrchestrationMcpConfirmation? ValidatedConfirmation { get; set; }
         public string Outcome { get; set; } = "Success";
         public string? ErrorCode { get; set; }
     }
@@ -65,7 +70,7 @@ public sealed class OrchestrationMcpToolService(
         {
             // LLM-seitige Korrelationsschlüssel werden ausschließlich zu Diagnosezwecken redigiert
             // abgelegt — die serverseitige Batch-/Korrelationsführung bleibt davon unberührt.
-            parameters["_meta"] = McpJsonUtilities.Redact(correlationMeta, []);
+            parameters["_meta"] = CopyAuditValue("_meta", McpJsonUtilities.Redact(correlationMeta, []));
         }
 
         JsonObject result;
@@ -488,18 +493,20 @@ public sealed class OrchestrationMcpToolService(
     private async Task<JsonObject> DispatchMutatingAsync(
         McpSessionContext session, McpToolContract.ToolDefinition tool, JsonObject arguments, ExecutionState state, CancellationToken ct)
     {
-        var confirm = arguments["confirm"]?.GetValue<bool>() == true;
-        if (confirm)
+        // Die Bestätigung wird zwar zentral früh verifiziert (stabile CONFIRMATION_INVALID-
+        // Semantik), aber bewusst nicht zentral verbraucht: Gating, Pausen- und fachliche
+        // Vorprüfungen der einzelnen Werkzeuge laufen zuerst. Erst unmittelbar vor der
+        // tatsächlichen Ausführung konsumiert der jeweilige Werkzeugpfad die Bestätigung —
+        // ein pausiertes oder fachlich abgelehntes Vorhaben darf sie nicht wirkungslos verbrennen.
+        if (arguments["confirm"]?.GetValue<bool>() == true)
         {
-            var confirmationError = await ConsumeConfirmationAsync(session, tool.Name, arguments, state, ct);
+            var confirmationError = await ValidateConfirmationAsync(session, tool.Name, arguments, state, ct);
             if (confirmationError is not null)
             {
                 state.Outcome = "Error";
                 state.ErrorCode = McpToolResults.GetErrorCode(confirmationError);
                 return confirmationError;
             }
-
-            state.ConfirmationUsed = true;
         }
 
         var result = await InvokeMutatingAsync(session, tool, arguments, state, ct);
@@ -518,7 +525,10 @@ public sealed class OrchestrationMcpToolService(
         return result;
     }
 
-    private async Task<JsonObject?> ConsumeConfirmationAsync(
+    /// <summary>Verifiziert eine Bestätigung vollständig, ohne sie zu konsumieren. Der spätere
+    /// Ausführungspunkt verwendet die hier an den Aufrufzustand gebundene, bereits gegen Werkzeug
+    /// und Nutzlast geprüfte Entität.</summary>
+    private async Task<JsonObject?> ValidateConfirmationAsync(
         McpSessionContext session, string toolName, JsonObject arguments, ExecutionState state, CancellationToken ct)
     {
         var confirmationIdText = arguments["confirmationId"]?.GetValue<string>();
@@ -556,8 +566,35 @@ public sealed class OrchestrationMcpToolService(
             return ErrorResult("CONFIRMATION_INVALID", "Die Nutzlast weicht von der bestätigten Aktion ab.", false);
         }
 
+        state.ValidatedConfirmation = entry;
+        return null;
+    }
+
+    /// <summary>Konsumiert eine zuvor verifizierte Nutzlast erst am Ausführungspunkt eines
+    /// Werkzeugs. Nur dieser Punkt markiert die Bestätigung im Audit als verwendet; Validierungs-
+    /// oder Gating-Fehler davor lassen sie für einen späteren zulässigen Ausführungsversuch offen.</summary>
+    private async Task<JsonObject?> ConsumeConfirmationForExecutionAsync(
+        string toolName, ExecutionState state, CancellationToken ct)
+    {
+        var entry = state.ValidatedConfirmation;
+        if (entry is null || !string.Equals(entry.ToolName, toolName, StringComparison.Ordinal))
+        {
+            return ErrorResult("CONFIRMATION_INVALID", "Die Bestätigung gehört nicht zu dieser Ausführung.", false);
+        }
+
+        if (entry.ConsumedUtc.HasValue)
+        {
+            return ErrorResult("CONFIRMATION_INVALID", "Die Bestätigung ist einmalig und wurde bereits verwendet.", false);
+        }
+
+        if (entry.ExpiresUtc <= timeProvider.GetUtcNow())
+        {
+            return ErrorResult("CONFIRMATION_EXPIRED", "Die Bestätigung ist abgelaufen. Wiederhole die Aktion mit einer neuen requestId.", true);
+        }
+
         entry.ConsumedUtc = timeProvider.GetUtcNow();
         await db.SaveChangesAsync(ct);
+        state.ConfirmationUsed = true;
         return null;
     }
 
@@ -947,6 +984,11 @@ public sealed class OrchestrationMcpToolService(
             });
         }
 
+        if (await ConsumeConfirmationForExecutionAsync(tool.Name, state, ct) is { } stopConfirmationError)
+        {
+            return stopConfirmationError;
+        }
+
         await execution.StopCliAsync(workItem.Id, ct);
         return SuccessResult(result =>
         {
@@ -980,6 +1022,15 @@ public sealed class OrchestrationMcpToolService(
             return ErrorResult("OPEN_TODOS",
                 string.Format(CultureInfo.InvariantCulture, WorkItemService.OpenTodosErrorMessageFormat, Math.Max(openCount, 1)),
                 false);
+        }
+
+        if (running)
+        {
+            var completeConfirmationError = await ConsumeConfirmationForExecutionAsync(tool.Name, state, ct);
+            if (completeConfirmationError is not null)
+            {
+                return completeConfirmationError;
+            }
         }
 
         try
@@ -1070,6 +1121,11 @@ public sealed class OrchestrationMcpToolService(
             return await CreateConfirmationRequiredAsync(session, tool, arguments, workItem.Id, state, ct);
         }
 
+        if (await ConsumeConfirmationForExecutionAsync(tool.Name, state, ct) is { } promptConfirmationError)
+        {
+            return promptConfirmationError;
+        }
+
         if (!await execution.SendPromptAsync(workItem.Id, promptText, ct))
         {
             return ErrorResult("INTERNAL_ERROR", "Der Prompt konnte nicht zugestellt werden.", true);
@@ -1158,6 +1214,15 @@ public sealed class OrchestrationMcpToolService(
             return await CreateConfirmationRequiredAsync(session, tool, arguments, Guid.Empty, state, ct);
         }
 
+        if (requiresConfirmation)
+        {
+            var scmConfirmationError = await ConsumeConfirmationForExecutionAsync(tool.Name, state, ct);
+            if (scmConfirmationError is not null)
+            {
+                return scmConfirmationError;
+            }
+        }
+
         try
         {
             ScmResponseResult result;
@@ -1197,7 +1262,14 @@ public sealed class OrchestrationMcpToolService(
         var actionId = "mcp-" + ComputePayloadHash(arguments);
         if (tool.Name == "issue_body_update")
         {
-            var reference = new ScmEventReference(repository, ScmReferenceKind.Issue, GetInt(arguments, "issueNumber"));
+            var issueNumber = GetInt(arguments, "issueNumber");
+            if (issueNumber <= 0)
+            {
+                return new ResponseRequestBuild(null,
+                    ErrorResult("VALIDATION_FAILED", "issueNumber muss eine positive Issue-Nummer sein.", false));
+            }
+
+            var reference = new ScmEventReference(repository, ScmReferenceKind.Issue, issueNumber);
             return new ResponseRequestBuild(
                 new ScmResponseRequest(reference, actionId, ScmResponseKind.IssueBodyUpdate,
                     Body: arguments["body"]!.GetValue<string>()),
@@ -1924,10 +1996,62 @@ public sealed class OrchestrationMcpToolService(
         var copy = new JsonObject();
         foreach (var (key, value) in arguments)
         {
-            copy[key] = IsSensitiveKey(key) ? "[REDACTED]" : value?.DeepClone();
+            copy[key] = IsSensitiveKey(key) ? "[REDACTED]" : CopyAuditValue(key, value);
         }
 
         return copy;
+    }
+
+    /// <summary>Kopiert einen Auditwert und begrenzt insbesondere potenziell sehr große
+    /// body-Nutzlasten. Die Kürzung ist explizit markiert, damit eine Auditzeile nicht als
+    /// vollständige Originalnutzlast missverstanden wird.</summary>
+    private static JsonNode? CopyAuditValue(string key, JsonNode? value)
+    {
+        if (value is null)
+        {
+            return null;
+        }
+
+        if (string.Equals(key, "body", StringComparison.OrdinalIgnoreCase)
+            && value is JsonValue jsonValue
+            && jsonValue.TryGetValue<string>(out var text))
+        {
+            return JsonValue.Create(TruncateAuditBody(text));
+        }
+
+        if (value is JsonObject objectValue)
+        {
+            var objectCopy = new JsonObject();
+            foreach (var (childKey, childValue) in objectValue)
+            {
+                objectCopy[childKey] = CopyAuditValue(childKey, childValue);
+            }
+
+            return objectCopy;
+        }
+
+        if (value is JsonArray arrayValue)
+        {
+            var arrayCopy = new JsonArray();
+            foreach (var childValue in arrayValue)
+            {
+                arrayCopy.Add(CopyAuditValue(key, childValue));
+            }
+
+            return arrayCopy;
+        }
+
+        return value.DeepClone();
+    }
+
+    private static string TruncateAuditBody(string value)
+    {
+        if (value.Length <= AuditBodyCharacterLimit)
+        {
+            return value;
+        }
+
+        return string.Concat(value.AsSpan(0, AuditBodyCharacterLimit - AuditTruncationMarker.Length), AuditTruncationMarker);
     }
 
     private static bool IsSensitiveKey(string key)
