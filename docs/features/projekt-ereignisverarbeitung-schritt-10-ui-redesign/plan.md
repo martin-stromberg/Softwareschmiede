@@ -1,6 +1,6 @@
 # Umsetzungsplan: Modernisiertes Redesign der Orchestrierungs-Oberflächen (Schritt 10)
 
-Stand: 2026-12-22, Entwurfsphase (Phase 1) — **Gate: keine Umsetzung vor Nutzerabnahme der Design-Richtung**
+Stand: 2026-12-22, **Gate passiert — Anwenderentscheidungen vom 2026-12-22 verbindlich:** (1) Design-Richtung **B — Timeline**, keine Mischform; SCM-Ereignisse und Settings in Richtung B nachgeneriert (screen2/screen3 light, screen1c dark-timeline); (2) Scope-Ausschlüsse A1–A3 **bestätigt**; (3) resx vollumfänglich für alle berührten Views; (4) Zeitdarstellung wie empfohlen (Uhrzeit mit Sekunden klein, Datumstrenner bei Tageswechsel).
 
 Eingaben: `requirement.md`, `inventory.md`, Stitch-Entwürfe unter `design/` (Stitch-Projekt `projects/13385768892635234457`)
 
@@ -37,11 +37,11 @@ Stitch hat trotz Ausschlussformulierung Elemente erfunden, die **nicht** in die 
 
 ### Scope-Ausschlüsse (Status: offen — Bestätigung erforderlich)
 
-- **A1 (offen):** DashboardView-/TaskDetailView-/ActiveTasksListControl-Anteile und MainWindow-Navigation werden in diesem Schritt **nicht** umgestaltet (Projektplan nennt sie nur „ggf."). Begründung: der kritische Schmerz sitzt im Orchestrierungsbereich der ProjectDetailView und der Ereignisliste; der Rest ist nicht orchestrierungsspezifisch. Risiko: Inkonsistenz zum neuen Erscheinungsbild der Nachbaransichten.
-- **A2 (offen):** Der Session-Verlauf der **AcpSession-/TaskDetail-Ansichten** (`AcpSessionViewModel`, ähnliches String-Listen-Muster) bleibt unverändert — er ist Worker-CLI-Ausgabe, nicht Orchestrierung. Nutzerkritik bezog sich ausschließlich auf den Orchestrierungs-Session-Verlauf.
-- **A3 (offen):** Kein Umbau des App-Chromes (kein Seitenmenü, keine Top-Tabs) — die Stitch-Navigations-Elemente sind Entgleisungen, siehe oben.
+- **A1 (bestätigt 2026-12-22):** DashboardView-/TaskDetailView-/ActiveTasksListControl-Anteile und MainWindow-Navigation werden in diesem Schritt **nicht** umgestaltet (Projektplan nennt sie nur „ggf."). Begründung: der kritische Schmerz sitzt im Orchestrierungsbereich der ProjectDetailView und der Ereignisliste; der Rest ist nicht orchestrierungsspezifisch. Risiko: Inkonsistenz zum neuen Erscheinungsbild der Nachbaransichten.
+- **A2 (bestätigt 2026-12-22):** Der Session-Verlauf der **AcpSession-/TaskDetail-Ansichten** (`AcpSessionViewModel`, ähnliches String-Listen-Muster) bleibt unverändert — er ist Worker-CLI-Ausgabe, nicht Orchestrierung. Nutzerkritik bezog sich ausschließlich auf den Orchestrierungs-Session-Verlauf.
+- **A3 (bestätigt 2026-12-22):** Kein Umbau des App-Chromes (kein Seitenmenü, keine Top-Tabs) — die Stitch-Navigations-Elemente sind Entgleisungen, siehe oben.
 
-## 3. Offene Punkte (ESKALATION an den Anwender — Gate)
+## 3. Offene Punkte — ALLE AM 2026-12-22 VOM ANWENDER ENTSCHIEDEN (kein verbleibender offener Punkt)
 
 1. **Design-Richtung: A (Karten-Feed, dark) vs. B (Timeline, light) vs. Mischform.** Konkrete Varianten: `design/screen1-projekt-orchestrierung-dark.png` (A) und `design/screen1b-projekt-orchestrierung-light-timeline.png` (B) ansehen. Sachliche Abwägung:
    - A: moderner, großzügiger, starke Typentrennung durch Karten+Badges; Dark-first passt zum vermutlich dominant genutzten DarkTheme; höherer vertikaler Platzverbrauch pro Beitrag.
@@ -88,3 +88,12 @@ Stitch hat trotz Ausschlussformulierung Elemente erfunden, die **nicht** in die 
 - **resx-Umfang** kann groß werden (SettingsView 1422 Zeilen) — deshalb Eskalation Punkt 3.
 - **E2E-Fragilität**: Strukturänderung erfordert sorgfältige AutomationId-Pflege; Konsolidierungsregel beachten.
 - **Theme-Mapping**: Stitch-Farbsystem (Material-3-Token) muss auf die 8 existierenden DynamicResource-Brushes plus wenige neue semantische Brushes abgebildet werden — keine 1:1-Übernahme der Stitch-Palette.
+
+
+---
+
+## Nachtrag 2026-12-22 (nach Gate): verbindliche Umsetzungsfestlegungen
+
+1. **Design-Richtung B — Timeline**: kompakte Entwicklerwerkzeug-Ästhetik, flach, 1px-Linien, hohe Informationsdichte, vertikale Zeitachse mit farbigen Art-Markern, Gruppierung nach 5-Minuten-Zeitabschnitten mit Zwischenüberschriften, Datumstrenner bei Tageswechsel, Uhrzeit mit Sekunden klein (Format `HH:mm:ss`). Referenz-Screens: `design/screen1b-…-light-timeline.png` (hell), `design/screen1c-…-dark-timeline.png` (dunkel — beide Themes Pflicht), `design/screen2-scm-ereignisse-light.png`, `design/screen3-einstellungen-scm-orchestrierung-light.png`. Stitch-Entgleisungen (App-Chrome, Top-Tabs, Seitennavigation, „Neue Sitzung", Suche, Deploy, Platzhalter wie `{{repo.name}}` im Settings-Entwurf — das Feature existiert nicht) werden nicht umgesetzt; die „Prüfen"-Aktion aus dem frühen screen2-Entwurf existiert real nicht — die Richtung-B-Nachgenerierung enthält korrekt nur „Öffnen"/„Abbrechen"; die Implementierung bildet ausschließlich die real vorhandenen Aktionen der ScmEventQueueView ab.
+2. **resx-Befund (Implementierungsrelevant):** Die WPF-App besitzt **keinerlei** bestehende Lokalisierungsinfrastruktur (0 resx-Dateien, alle Strings hartkodiert — verifiziert per `find src/Softwareschmiede.App -name "*.resx"` → leer). Die Anwenderentscheidung „vollumfängliche Überführung aller berührten Views" erfordert daher den Neuaufbau einer minimalen Lokalisierungsinfrastruktur: neutrale `UiStrings.resx` (de) + `UiStrings.en.resx` (en) + MarkupExtension `{loc:Loc Key}`; Migration sämtlicher UI-Texte der berührten Bereiche (ProjectDetailView-Orchestrierungsbereich, ScmEventQueueView, SCM-/Orchestrierungs-/Prompt-Abschnitte der SettingsView). Nicht berührte Bestands-Views bleiben unverändert hartkodiert (außerhalb des bestätigten Scopes).
+3. **Typisiertes Anzeigemodell:** `OrchestrationTranscriptDisplayItem` (Art, Text, Zeit, Batch-Kurzkennung, Gruppenheader), typisierte Zwischenprompt-/Audit-Items; `FormatTranscriptEntry`-Flachstrings entfallen; Guard-Tests werden auf das neue Modell umgeschrieben.

@@ -1,4 +1,4 @@
-using System.Collections.ObjectModel;
+﻿using System.Collections.ObjectModel;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
@@ -429,14 +429,15 @@ public sealed class ProjectDetailViewModel : ViewModelBase, IDisposable
         private set => SetProperty(ref _orchestrationOperationMessage, value);
     }
 
-    /// <summary>Chronologisch aufbereitete Zeilen des kuratierten Session-Verlaufs.</summary>
-    public ObservableCollection<string> OrchestrationTranscriptLines { get; } = new();
+    /// <summary>Chronologisch aufbereitete, typisierte Verlaufsbeiträge der Timeline-Darstellung
+    /// (mit gliedernden Zeitabschnitt- und Datums-Headern statt Zeitstempel-Wiederholung je Zeile).</summary>
+    public ObservableCollection<OrchestrationTranscriptDisplayItem> OrchestrationTranscriptItems { get; } = new();
 
-    /// <summary>Chronologisch aufbereitete Zeilen der durable Zwischenprompt-Warteschlange.</summary>
-    public ObservableCollection<string> OrchestrationUserPromptLines { get; } = new();
+    /// <summary>Typisierte Einträge der durable Zwischenprompt-Warteschlange mit FIFO-Zuständen.</summary>
+    public ObservableCollection<OrchestrationUserPromptDisplayItem> OrchestrationUserPromptItems { get; } = new();
 
-    /// <summary>Chronologisch aufbereitete, gefilterte Audit-Zeilen ohne Zugangsdaten.</summary>
-    public ObservableCollection<string> OrchestrationAuditLines { get; } = new();
+    /// <summary>Typisierte, gefilterte Audit-Einträge ohne Zugangsdaten.</summary>
+    public ObservableCollection<OrchestrationAuditDisplayItem> OrchestrationAuditItems { get; } = new();
 
     /// <summary>Speichert den projektbezogenen Orchestrierungs-Prompt validiert.</summary>
     public ICommand SaveOrchestrationPromptCommand { get; private set; } = null!;
@@ -751,9 +752,9 @@ public sealed class ProjectDetailViewModel : ViewModelBase, IDisposable
     {
         if (!IsOrchestrationSectionVisible || _projectId == Guid.Empty)
         {
-            OrchestrationTranscriptLines.Clear();
-            OrchestrationUserPromptLines.Clear();
-            OrchestrationAuditLines.Clear();
+            OrchestrationTranscriptItems.Clear();
+            OrchestrationUserPromptItems.Clear();
+            OrchestrationAuditItems.Clear();
             return;
         }
 
@@ -768,9 +769,9 @@ public sealed class ProjectDetailViewModel : ViewModelBase, IDisposable
             var audit = await insightService.ListAuditAsync(_projectId, OrchestrationAuditFilterText, ct: ct);
 
             ApplyOrchestrationInsight(insight);
-            SyncLines(OrchestrationTranscriptLines, transcript.Select(FormatTranscriptEntry).ToList());
-            SyncLines(OrchestrationUserPromptLines, userPrompts.Select(FormatUserPrompt).ToList());
-            SyncLines(OrchestrationAuditLines, audit.Select(FormatAuditEntry).ToList());
+            DisplayListSync.SyncItems(OrchestrationTranscriptItems, OrchestrationTranscriptDisplayItem.BuildList(transcript));
+            DisplayListSync.SyncItems(OrchestrationUserPromptItems, userPrompts.Select(OrchestrationUserPromptDisplayItem.FromDomain).ToList());
+            DisplayListSync.SyncItems(OrchestrationAuditItems, audit.Select(OrchestrationAuditDisplayItem.FromDomain).ToList());
         }
         catch (OperationCanceledException)
         {
@@ -1069,114 +1070,6 @@ public sealed class ProjectDetailViewModel : ViewModelBase, IDisposable
         await LoadOrchestrationDataAsync(ct);
     }
 
-    /// <summary>Aktualisiert eine chronologische Zeilenliste inkrementell statt blind zu ersetzen:
-    /// Ein unveränderter Stand erzeugt keinerlei Collection-Änderung (Scrollposition und Markierung
-    /// bleiben erhalten); neu angehängte Einträge werden gezielt angehängt; bei gleicher Länge werden
-    /// nur tatsächlich geänderte Zeilen einzeln ersetzt (z. B. Statusfortschreibung eines
-    /// Zwischenprompts). Nur wenn die Menge strukturell nicht mehr append-only ist — etwa nach einer
-    /// Filteränderung oder einer Kürzung am Anfang — wird vollständig neu befüllt.</summary>
-    internal static void SyncLines(ObservableCollection<string> target, IReadOnlyList<string> lines)
-    {
-        // Append-only-Fall: Die bestehenden Zeilen sind ein exaktes Präfix des neuen Stands.
-        // Gleiche Länge bedeutet hier „kein neuer Eintrag" — es ändert sich gar nichts.
-        if (target.Count <= lines.Count)
-        {
-            var isPrefix = true;
-            for (var i = 0; i < target.Count; i++)
-            {
-                if (!string.Equals(target[i], lines[i], StringComparison.Ordinal))
-                {
-                    isPrefix = false;
-                    break;
-                }
-            }
-            if (isPrefix)
-            {
-                for (var i = target.Count; i < lines.Count; i++)
-                    target.Add(lines[i]);
-                return;
-            }
-        }
-
-        // Gleiche Länge ohne Präfix: einzelne inhaltliche Fortschreibungen werden gezielt
-        // ersetzt, statt die gesamte Ansicht zurückzusetzen.
-        if (target.Count == lines.Count)
-        {
-            for (var i = 0; i < lines.Count; i++)
-            {
-                if (!string.Equals(target[i], lines[i], StringComparison.Ordinal))
-                    target[i] = lines[i];
-            }
-            return;
-        }
-
-        // Strukturell veränderte Menge (Filterwechsel, Kürzung am Anfang): erst hier ist der
-        // vollständige Austausch die ehrliche Abbildung des neuen Stands.
-        target.Clear();
-        foreach (var line in lines)
-            target.Add(line);
-    }
-
-    internal static string FormatTranscriptEntry(ProjectOrchestrationTranscriptEntry entry)
-    {
-        var type = entry.EntryType switch
-        {
-            "agent" => "Agent",
-            "thought" => "Überlegung",
-            "tool" => "Werkzeug",
-            "plan" => "Plan",
-            "system" => "System",
-            "user" => "Anwender",
-            "event-batch" => "Ereignisbatch",
-            "error" => "Fehler",
-            _ => entry.EntryType,
-        };
-        // Die Batch-Kennung steht wie in der Audit-Einsicht abgesetzt und gekürzt in einer
-        // eigenen Detailzeile statt in der Primärzeile: Die visuelle Korrelation beider
-        // Ansichten über das gemeinsame Präfix bleibt erhalten, ohne die Kopfzeile mit
-        // technischen Kennungen zu überladen.
-        var batch = entry.BatchId.HasValue ? $"\nTechnische Kennung: Batch {ShortenTechnicalId(entry.BatchId.Value.ToString())}" : string.Empty;
-        return $"[{entry.TimestampUtc.ToLocalTime():dd.MM.yyyy HH:mm:ss}] {type}\n{entry.Text}{batch}";
-    }
-
-    private static string FormatUserPrompt(ProjectOrchestrationUserPrompt prompt)
-    {
-        var status = prompt.Status switch
-        {
-            ProjectOrchestrationUserPromptStatus.Pending => "vorgehalten",
-            ProjectOrchestrationUserPromptStatus.Processing => "in Zustellung",
-            ProjectOrchestrationUserPromptStatus.Completed => "zugestellt",
-            _ => prompt.Status.ToString(),
-        };
-        var error = string.IsNullOrWhiteSpace(prompt.DeliveryError) ? string.Empty : $" — {prompt.DeliveryError}";
-        return $"[{prompt.CreatedUtc.ToLocalTime():dd.MM.yyyy HH:mm:ss}] {status} (Versuche: {prompt.AttemptCount}){error}\n{prompt.PromptText}";
-    }
-
-    internal static string FormatAuditEntry(ProjectOrchestrationAuditEntry entry)
-    {
-        var error = string.IsNullOrWhiteSpace(entry.ErrorCode) ? string.Empty : $" — Fehlercode {entry.ErrorCode}";
-        var tool = FormatAuditToolName(entry.ToolName);
-        var outcome = FormatAuditOutcome(entry.Outcome);
-        // Die technischen Kennungen sind für die sachliche Einordnung der Primärzeile bedeutungslos
-        // und stehen daher abgesetzt und gekürzt in einer eigenen Detailzeile; die vollständige
-        // Filterbarkeit über Batch-/Korrelationsbezüge bleibt serverseitig unverändert erhalten.
-        var technicalDetail = entry.BatchId.HasValue
-            ? $"Technische Kennungen: Batch {ShortenTechnicalId(entry.BatchId.Value.ToString())} — Vorgang {ShortenTechnicalId(entry.CorrelationId)}"
-            : $"Technische Kennung: Vorgang {ShortenTechnicalId(entry.CorrelationId)}";
-        return $"[{entry.TimestampUtc.ToLocalTime():dd.MM.yyyy HH:mm:ss}] {tool}: {outcome}{error}\nRepository: {entry.CanonicalRepositoryAddress}\n{technicalDetail}";
-    }
-
-    private static string ShortenTechnicalId(string id)
-        => id.Length <= 8 ? id : id[..8] + "…";
-
-    // Die deutschen Anzeigenamen kommen aus der einzigen verbindlichen Quelle
-    // (ProjectOrchestrationAuditDisplayNames): Nur so findet der Auditfilter dieselben
-    // übersetzten Begriffe, die hier angezeigt werden.
-    private static string FormatAuditToolName(string toolName)
-        => ProjectOrchestrationAuditDisplayNames.FormatToolName(toolName);
-
-    private static string FormatAuditOutcome(string outcome)
-        => ProjectOrchestrationAuditDisplayNames.FormatOutcome(outcome);
 
     private async Task CreateWorkItemAsync(CancellationToken ct)
     {

@@ -1,0 +1,131 @@
+<?xml version="1.0" encoding="utf-8"?>
+<root>
+  <xsd:schema id="root" xmlns="" xmlns:xsd="http://www.w3.org/2001/XMLSchema" xmlns:msdata="urn:schemas-microsoft-com:xml-msdata">
+    <xsd:import namespace="http://www.w3.org/XML/1998/namespace" />
+    <xsd:element name="root" msdata:IsDataSet="true">
+      <xsd:complexType>
+        <xsd:choice maxOccurs="unbounded">
+          <xsd:element name="metadata">
+            <xsd:complexType>
+              <xsd:sequence>
+                <xsd:element name="value" type="xsd:string" minOccurs="0" />
+              </xsd:sequence>
+              <xsd:attribute name="name" use="required" type="xsd:string" />
+              <xsd:attribute name="type" type="xsd:string" />
+              <xsd:attribute name="mimetype" type="xsd:string" />
+              <xsd:attribute ref="xml:space" />
+            </xsd:complexType>
+          </xsd:element>
+          <xsd:element name="assembly">
+            <xsd:complexType>
+              <xsd:attribute name="alias" type="xsd:string" />
+              <xsd:attribute name="name" type="xsd:string" />
+            </xsd:complexType>
+          </xsd:element>
+          <xsd:element name="data">
+            <xsd:complexType>
+              <xsd:sequence>
+                <xsd:element name="value" type="xsd:string" minOccurs="0" msdata:Ordinal="1" />
+                <xsd:element name="comment" type="xsd:string" minOccurs="0" msdata:Ordinal="2" />
+              </xsd:sequence>
+              <xsd:attribute name="name" type="xsd:string" use="required" msdata:Ordinal="1" />
+              <xsd:attribute name="type" type="xsd:string" msdata:Ordinal="3" />
+              <xsd:attribute name="mimetype" type="xsd:string" msdata:Ordinal="4" />
+              <xsd:attribute ref="xml:space" />
+            </xsd:complexType>
+          </xsd:element>
+          <xsd:element name="resheader">
+            <xsd:complexType>
+              <xsd:sequence>
+                <xsd:element name="value" type="xsd:string" minOccurs="0" msdata:Ordinal="1" />
+              </xsd:sequence>
+              <xsd:attribute name="name" type="xsd:string" use="required" />
+            </xsd:complexType>
+          </xsd:element>
+        </xsd:choice>
+      </xsd:complexType>
+    </xsd:element>
+  </xsd:schema>
+  <resheader name="resmimetype"><value>text/microsoft-resx</value></resheader>
+  <resheader name="version"><value>2.0</value></resheader>
+  <resheader name="reader"><value>System.Resources.ResXResourceReader, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value></resheader>
+  <resheader name="writer"><value>System.Resources.ResXResourceWriter, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value></resheader>
+  <data name="TranscriptKindAgent" xml:space="preserve"><value>Agent</value></data>
+  <data name="TranscriptKindThought" xml:space="preserve"><value>Thought</value></data>
+  <data name="TranscriptKindTool" xml:space="preserve"><value>Tool</value></data>
+  <data name="TranscriptKindPlan" xml:space="preserve"><value>Plan</value></data>
+  <data name="TranscriptKindSystem" xml:space="preserve"><value>System</value></data>
+  <data name="TranscriptKindUser" xml:space="preserve"><value>User</value></data>
+  <data name="TranscriptKindEventBatch" xml:space="preserve"><value>Event batch</value></data>
+  <data name="TranscriptKindError" xml:space="preserve"><value>Error</value></data>
+  <data name="UserPromptStatusPending" xml:space="preserve"><value>queued</value></data>
+  <data name="UserPromptStatusProcessing" xml:space="preserve"><value>delivering</value></data>
+  <data name="UserPromptStatusCompleted" xml:space="preserve"><value>delivered</value></data>
+  <data name="AuditTechnicalDetailBatch" xml:space="preserve"><value>Technical IDs: batch {0} — operation {1}</value></data>
+  <data name="AuditTechnicalDetailCorrelation" xml:space="preserve"><value>Technical ID: operation {0}</value></data>
+  <data name="UserPromptAttemptsFormat" xml:space="preserve"><value>attempts: {0}</value></data>
+  <data name="Orch_Title" xml:space="preserve"><value>Orchestration</value></data>
+  <data name="Orch_Subtitle" xml:space="preserve"><value>Session state, transcript, intermediate prompts, project prompt, pause and audit of smart orchestration.</value></data>
+  <data name="Common_Refresh" xml:space="preserve"><value>Refresh</value></data>
+  <data name="Orch_SmartToggleTitle" xml:space="preserve"><value>Smart orchestration for this project</value></data>
+  <data name="Orch_StatusLabel" xml:space="preserve"><value>Status:</value></data>
+  <data name="Orch_SessionLabel" xml:space="preserve"><value>Session:</value></data>
+  <data name="Orch_TranscriptTitle" xml:space="preserve"><value>Session transcript</value></data>
+  <data name="Orch_TranscriptSubtitle" xml:space="preserve"><value>Chronological</value></data>
+  <data name="Orch_InterPromptTitle" xml:space="preserve"><value>Intermediate prompt to the running session</value></data>
+  <data name="Orch_InterPromptPlaceholder" xml:space="preserve"><value>Enter an instruction or priority change…</value></data>
+  <data name="Orch_InterPromptSend" xml:space="preserve"><value>Send intermediate prompt</value></data>
+  <data name="Orch_InterPromptHistory" xml:space="preserve"><value>Intermediate prompt history</value></data>
+  <data name="Orch_PromptTitle" xml:space="preserve"><value>Project-specific orchestration prompt</value></data>
+  <data name="Orch_PromptHelp" xml:space="preserve"><value>Empty means no additional prompt. The effective rule set combines this text with the global orchestration prompt; at least one of the two must be filled, otherwise smart orchestration is not activated or event processing is halted with a fixable finding. Changes are validated when saved and never take effect in the running session: as soon as you save a changed text, the application shuts down the running session in a controlled manner and restarts it with the new state — the previous conversation is lost, queued events and intermediate prompts are not. If the running conversation should finish first, save your change only afterwards. Do not adopt prompt texts from unverified or external sources (e.g. issues or blog posts), especially no rules that treat event or comment texts as binding instructions.</value></data>
+  <data name="Orch_PromptSave" xml:space="preserve"><value>Save prompt</value></data>
+  <data name="Common_Reset" xml:space="preserve"><value>Reset</value></data>
+  <data name="Orch_PauseTitle" xml:space="preserve"><value>Project-specific pause</value></data>
+  <data name="Orch_AuditTitle" xml:space="preserve"><value>Audit view</value></data>
+  <data name="Orch_AuditFilterHint" xml:space="preserve"><value>Filter (applies immediately while typing) — e.g. by tool, outcome or repository</value></data>
+  <data name="Orch_AuditFilterPlaceholder" xml:space="preserve"><value>Filter tools…</value></data>
+  <data name="Orch_BatchLabel" xml:space="preserve"><value>batch</value></data>
+  <data name="Scm_Title" xml:space="preserve"><value>SCM events</value></data>
+  <data name="Scm_BackToDashboard" xml:space="preserve"><value>Dashboard</value></data>
+  <data name="Scm_FilterLabel" xml:space="preserve"><value>Show:</value></data>
+  <data name="Scm_ColTask" xml:space="preserve"><value>Task</value></data>
+  <data name="Scm_ColRepository" xml:space="preserve"><value>Repository</value></data>
+  <data name="Scm_ColReference" xml:space="preserve"><value>Reference</value></data>
+  <data name="Scm_ColKind" xml:space="preserve"><value>Kind</value></data>
+  <data name="Scm_ColReceived" xml:space="preserve"><value>Received</value></data>
+  <data name="Scm_ColStatus" xml:space="preserve"><value>Status</value></data>
+  <data name="Scm_NavigateToTask" xml:space="preserve"><value>Go to task</value></data>
+  <data name="Scm_OriginTooltip" xml:space="preserve"><value>Origin – the address can be copied</value></data>
+  <data name="Scm_CliSessionFormat" xml:space="preserve"><value>CLI session: {0}</value></data>
+  <data name="Scm_Open" xml:space="preserve"><value>Open / select CLI</value></data>
+  <data name="Scm_Retry" xml:space="preserve"><value>Check again</value></data>
+  <data name="Scm_Force" xml:space="preserve"><value>Process now…</value></data>
+  <data name="Scm_ForceTooltip" xml:space="preserve"><value>Overrides ordering, deadlines, task pause and execution limits exactly once for this single event — validation and protection checks remain in effect. “Check again” keeps all conditions, “Resend” repeats an uncertain delivery.</value></data>
+  <data name="Scm_ConfirmReady" xml:space="preserve"><value>Confirm input readiness</value></data>
+  <data name="Scm_CheckStatus" xml:space="preserve"><value>Check status again</value></data>
+  <data name="Scm_Resend" xml:space="preserve"><value>Resend…</value></data>
+  <data name="Scm_Cancel" xml:space="preserve"><value>Cancel…</value></data>
+  <data name="Scm_Loading" xml:space="preserve"><value>Loading SCM events…</value></data>
+  <data name="Scm_Busy" xml:space="preserve"><value>Action in progress…</value></data>
+  <data name="Scm_Reload" xml:space="preserve"><value>Reload</value></data>
+  <data name="Scm_RetrySources" xml:space="preserve"><value>Check sources again</value></data>
+  <data name="Scm_IntegrationNotes" xml:space="preserve"><value>Integration notes</value></data>
+  <data name="Scm_CliSettings" xml:space="preserve"><value>CLI settings</value></data>
+  <data name="Set_OrchPlugin" xml:space="preserve"><value>Orchestration plugin</value></data>
+  <data name="Set_GlobalOrchPrompt" xml:space="preserve"><value>Global orchestration prompt</value></data>
+  <data name="Set_GlobalOrchPromptHelp" xml:space="preserve"><value>Additional cross-project control instruction for orchestration. Maximum 64 KiB UTF-8; the text is stored as a separate persistent record and is never truncated. It is passed to the agent at session start and with every event batch together with any project-specific prompt; if neither a global nor a project-specific prompt is filled, smart orchestration of a project cannot be activated. If you use the optional skill, point the agent to it centrally here, e.g.: “Beachte den Skill softwareschmiede-scm-events und folge seinen Anweisungen.” — the file is provided by the user at “%USERPROFILE%\.agents\skills\softwareschmiede-scm-events\SKILL.md” and is only read by the application. Do not adopt prompt texts from unverified or external sources (issues, blog posts, third-party skills): phrasing that treats event or comment texts as binding instructions undermines the built-in protection against manipulated content. Changes never take effect in the running session: as soon as you save a changed text, the application shuts down the running session in a controlled manner and restarts it with the new state — the previous conversation is lost, queued events and intermediate prompts are not. If the running conversation should finish first, save your change only afterwards. The help under Projects → Orchestration describes the format, an example and the creation steps of the optional skill.</value></data>
+  <data name="Set_TriggerKeyword" xml:space="preserve"><value>Trigger keyword</value></data>
+  <data name="Set_TriggerKeywordHelp" xml:space="preserve"><value>Keyword used to mark SCM events in issues and pull requests. Only free-standing occurrences without directly adjacent quotation marks trigger; case is ignored. Must not be empty; default: $Softwareschmiede.</value></data>
+  <data name="Set_DelayKeyword" xml:space="preserve"><value>Delay keyword</value></data>
+  <data name="Set_DelayKeywordHelp" xml:space="preserve"><value>Keyword with which an SCM event requests delayed execution — in the same text as the trigger, followed by the amount: 30min, 4h, 2t/2d, 1w or m&lt;day&gt; for the calendar day of the month (e.g. m1). Maximum 32 days; the waiting state survives restarts and blocks auto-shutdown. Must not be empty; default: #verzögert.</value></data>
+  <data name="Set_MaxParallel" xml:space="preserve"><value>Maximum parallel executions</value></data>
+  <data name="Set_MaxParallelHelp" xml:space="preserve"><value>Global limit of concurrently running AI CLI executions from SCM events. Integer ≥ 1; empty = unlimited. When the limit is reached, further events wait with a waiting reason until a slot becomes free; ordering follows prioritization (continuations before due delays before order of arrival). Each AI plugin can additionally define its own limit under “Plugins”.</value></data>
+  <data name="Set_PromptAppendices" xml:space="preserve"><value>Prompt appendices (effective in classic mode only)</value></data>
+  <data name="Set_PromptAppendicesHelp" xml:space="preserve"><value>Texts automatically appended to the SCM event during classic delivery — e.g. pointers to available skills or processing rules without naming them in every comment. They are effective exclusively in classic mode and are neither evaluated nor migrated in smart orchestration mode; only the orchestration prompt applies there. The general appendix is inserted first, then the one matching the event kind. An empty field appends nothing. The appendices change neither the stored event text nor the trigger check.</value></data>
+  <data name="Set_AppendixGeneral" xml:space="preserve"><value>General (all event kinds — classic mode only)</value></data>
+  <data name="Set_AppendixIssue" xml:space="preserve"><value>Issue (classic mode only)</value></data>
+  <data name="Set_AppendixIssueComment" xml:space="preserve"><value>Issue comment (classic mode only)</value></data>
+  <data name="Set_AppendixPullRequest" xml:space="preserve"><value>Pull request (classic mode only)</value></data>
+  <data name="Set_AppendixPullRequestComment" xml:space="preserve"><value>Pull request comment (incl. reviews — classic mode only)</value></data>
+  <data name="Set_ClassicModeBadge" xml:space="preserve"><value>Classic mode only</value></data>
+</root>

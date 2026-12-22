@@ -27,15 +27,27 @@ public sealed class OrchestrationPromptUiTextTests
         xaml.Should().NotContain("`softwareschmiede-scm-events`", "technische Bezeichner werden in der Oberfläche nicht als Markdown-Code literalisiert");
     }
 
-    /// <summary>Die Projektdetailansicht erklärt das kombinierte Regelwerk und den behebbaren Aktivierungsbefund.</summary>
+    /// <summary>Die Projektdetailansicht erklärt das kombinierte Regelwerk und den behebbaren
+    /// Aktivierungsbefund. Seit der resx-Überführung steht der erklärende Hilfetext in den
+    /// lokalisierten Ressourcen; die View verweist über die Lokalisierungserweiterung darauf.</summary>
     [Fact]
     public void ProjectDetailView_ShouldExplainCombinedRulebookAndActivationFinding()
     {
         var xaml = ReadAppView("ProjectDetailView.xaml");
+        var resx = ReadAppLocalization("UiStrings.resx");
 
-        xaml.Should().Contain("Das wirksame Regelwerk kombiniert diesen Text mit dem globalen Orchestrierungs-Prompt");
-        xaml.Should().Contain("mindestens einer der beiden muss gefüllt sein");
-        xaml.Should().Contain("nicht aktiviert beziehungsweise die Ereignisverarbeitung mit einem behebbaren Befund angehalten");
+        xaml.Should().Contain("{loc:Loc Orch_PromptHelp}", "die View bindet den lokalisierten Hilfetext des Orchestrierungs-Prompts");
+        resx.Should().Contain("Das wirksame Regelwerk kombiniert diesen Text mit dem globalen Orchestrierungs-Prompt");
+        resx.Should().Contain("mindestens einer der beiden muss gefüllt sein");
+        resx.Should().Contain("nicht aktiviert beziehungsweise die Ereignisverarbeitung mit einem behebbaren Befund angehalten");
+    }
+
+    private static string ReadAppLocalization(string fileName)
+    {
+        var root = LocateRepositoryRoot();
+        var path = Path.Combine(root, "src", "Softwareschmiede.App", "Localization", fileName);
+        File.Exists(path).Should().BeTrue("die geprüfte Lokalisierungsquelle muss im Repository vorhanden sein: " + path);
+        return File.ReadAllText(path);
     }
 
     private static string ReadAppView(string fileName)
