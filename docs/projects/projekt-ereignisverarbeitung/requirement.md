@@ -177,3 +177,16 @@ Aufgenommen als Kandidat für einen späteren Projektabschnitt bzw. einen zusät
 
 
 **Klarstellung (2026-12-22):** Mit der Mehr-Sessions-Fähigkeit entfällt die Begrenzung auf eine orchestrierte Session pro Aufgabe (die heutige `ALREADY_ACTIVE`-Dedupe verliert in diesem Zusammenhang ihre Daseinsberechtigung in ihrer jetzigen Form — die Ausprägung der Zusammenarbeit mit der Zweck-Adressierbarkeit ist Teil des späteren Entwicklungsschritts). Benutzergestartete Sessions erhalten als Zweck die Kennung „Benutzersitzung" — sie sind damit von orchestrierten Zwecksessions (Umsetzung, Review etc.) unterscheidbar und werden bei der Zweck-basierten Wiederfindung/Adressierung berücksichtigt.
+
+
+### Ergänzende Anforderung: Periodisches Reevaluierungs-Ereignis („Ping") für den Orchestrierer (2026-12-22)
+
+Der Orchestrierer wird heute ausschließlich durch eingehende SCM-Ereignisse geweckt. Stirbt oder hängt eine gestartete Worker-Session still (ohne dass ein SCM-Ereignis entsteht), gibt es keinen Auslöser, der den Orchestrierer zur Lageprüfung aufweckt — die Aufgabe kann unbemerkt stehen bleiben. Zusätzlich zeigte der Projektverlauf selbst das allgemeine Problem: Bereits angestoßene Bearbeitungen können unbemerkt abreißen, wenn niemand von außen nachfragt.
+
+**Anforderung:** Ein periodisches, systemerzeugtes Reevaluierungs-Ereignis (kein GitHub-Ereignis) erreicht den Orchestrierungs-Host in sinnvollem Abstand und gibt ihm Gelegenheit zu prüfen, ob gestartete Aufgaben/Sessions noch bearbeitet werden — und ggf. zu handeln (send_prompt als Stupser, kontrollierter Neustart der Session, Eskalation per Kommentar, oder bewusstes Nichtstun mit Dokumentation in seiner Ereignisverwaltungs-Tabelle).
+
+**Zu klärende Ausprägungspunkte im späteren Entwicklungsschritt:**
+- Abstand und Ressourcenverantwortung (kein Dauerfeuer; der Ping darf selbst keine Kosten-/Lastfalle werden)
+- Wechselwirkung mit dem Batching (Pings sammeln sich nicht sinnlos; ein Ping bei leerer Lage ist ein no-op)
+- Unterscheidbarkeit von SCM-Ereignissen (der Orchestrierer muss den Ping als systeminternen Anlass erkennen — er löst keine Kommentare/Reaktionen an GitHub aus)
+- Verhältnis zum bestehenden Schritt-4-Watchdog: Der Watchdog garantiert die Kontinuität des Host-Turns; der Ping ist die fachliche Lageprüfung durch den Orchestrierer selbst — komplementäre Ebenen, keine Doppelung
