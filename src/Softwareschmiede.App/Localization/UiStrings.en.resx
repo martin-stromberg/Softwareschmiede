@@ -128,4 +128,11 @@
   <data name="Set_AppendixPullRequest" xml:space="preserve"><value>Pull request (classic mode only)</value></data>
   <data name="Set_AppendixPullRequestComment" xml:space="preserve"><value>Pull request comment (incl. reviews — classic mode only)</value></data>
   <data name="Set_ClassicModeBadge" xml:space="preserve"><value>Classic mode only</value></data>
+  <data name="Scm_CliSessionPrefix" xml:space="preserve"><value>CLI session: </value></data>
+  <data name="Set_AutoStartTasks" xml:space="preserve"><value>Start tasks automatically</value></data>
+  <data name="Set_AutoStartTasksHelp" xml:space="preserve"><value>When disabled, no SCM sources are queried and no tasks are started automatically. Events already received are preserved and can still be opened, checked or cancelled manually. The change takes effect without a restart.</value></data>
+  <data name="Set_MonitoringMode" xml:space="preserve"><value>Monitoring mode</value></data>
+  <data name="Set_MonitoringModeHelp" xml:space="preserve"><value>“Benutzerkonto” monitors the registered project repositories directly and reacts to the trigger keyword. “Separates Konto” instead monitors the GitHub notifications of a separate account and reacts to mentions (@accountname); this requires a dedicated token with the scopes notifications and repo under Plugins → GitHub → Authentication.</value></data>
+  <data name="Set_ProbeCancel" xml:space="preserve"><value>Cancel probe</value></data>
+  <data name="Set_TechDetailsSupport" xml:space="preserve"><value>Technical details for support</value></data>
 </root>

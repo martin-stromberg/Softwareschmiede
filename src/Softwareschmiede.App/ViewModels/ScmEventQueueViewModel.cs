@@ -443,6 +443,18 @@ public sealed record ScmEventQueueItem(Guid Id, Guid TaskId, string TaskTitle, s
         ScmIncomingEventStatus.VerarbeitungUngeklärt => "Verarbeitung ungeklärt",
         _ => status
     };
+    /// <summary>Semantische Tonlage des Status für die farbliche Kennzeichnung in Liste und Detail:
+    /// <c>success</c> final verarbeitet, <c>active</c> in aktiver Zustellung/Bearbeitung,
+    /// <c>attention</c> ungewiss/ungeklärt (manuelle Klärung), <c>neutral</c> wartend/aufgenommen/abgebrochen.
+    /// Abgeleitet ausschließlich aus dem verbindlichen Statuswert — Anzeige und Farbe können nie auseinanderlaufen.</summary>
+    public string StatusTone => Status switch
+    {
+        ScmIncomingEventStatus.Verarbeitet => "success",
+        ScmIncomingEventStatus.InBearbeitung or ScmIncomingEventStatus.Zugestellt or ScmIncomingEventStatus.ZustellungVorbereitet => "active",
+        ScmIncomingEventStatus.ZustellungUngewiss or ScmIncomingEventStatus.VerarbeitungUngeklärt => "attention",
+        _ => "neutral",
+    };
+
     /// <summary>Mindestens eine Outbox-Aktion (z. B. Screenshot-Nachweis oder Wartehinweis) ist noch
     /// nicht abgeschlossen; erst dann darf ein „Verarbeitet"-Ereignis bewusst erneut geprüft werden.</summary>
     public bool CanRetryProcessed => IsProcessed && HasOpenActions;

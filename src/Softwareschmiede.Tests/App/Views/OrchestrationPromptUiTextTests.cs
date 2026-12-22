@@ -8,23 +8,28 @@ namespace Softwareschmiede.Tests.App.Views;
 /// sowie die Skill-Ablage werden an den tatsächlichen Pflegestellen erklärt.</summary>
 public sealed class OrchestrationPromptUiTextTests
 {
-    /// <summary>Die Einstellungen kennzeichnen alle klassischen Anhänge eindeutig und erklären Regelwerkpflicht sowie Skill-Ablage.</summary>
+    /// <summary>Die Einstellungen kennzeichnen alle klassischen Anhänge eindeutig und erklären
+    /// Regelwerkpflicht sowie Skill-Ablage. Seit der resx-Überführung stehen die Texte in den
+    /// lokalisierten Ressourcen; die View verweist über die Lokalisierungserweiterung darauf.</summary>
     [Fact]
     public void SettingsView_ShouldMarkAllClassicAppendicesAndExplainSmartRulebook()
     {
         var xaml = ReadAppView("SettingsView.xaml");
+        var resx = ReadAppLocalization("UiStrings.resx");
 
-        xaml.Should().Contain("Prompt-Anhänge (wirken nur im klassischen Modus)");
-        xaml.Should().Contain("Allgemein (alle Ereignisarten — wirkt nur im klassischen Modus)");
-        xaml.Should().Contain("Issue (wirkt nur im klassischen Modus)");
-        xaml.Should().Contain("Issue-Kommentar (wirkt nur im klassischen Modus)");
-        xaml.Should().Contain("Pull Request (wirkt nur im klassischen Modus)");
-        xaml.Should().Contain("Pull-Request-Kommentar (inkl. Reviews — wirkt nur im klassischen Modus)");
-        xaml.Should().Contain("im smarten Orchestrierungsmodus weder ausgewertet noch migriert");
-        xaml.Should().Contain("wenn weder ein globaler noch ein projektbezogener Prompt gefüllt ist, ist die smarte Orchestrierung eines Projekts nicht aktivierbar");
-        xaml.Should().Contain("softwareschmiede-scm-events");
-        xaml.Should().Contain("%USERPROFILE%\\.agents\\skills\\softwareschmiede-scm-events\\SKILL.md");
-        xaml.Should().NotContain("`softwareschmiede-scm-events`", "technische Bezeichner werden in der Oberfläche nicht als Markdown-Code literalisiert");
+        xaml.Should().Contain("{loc:Loc Set_PromptAppendices}", "die View bindet den lokalisierten Anhangsbereich");
+        xaml.Should().Contain("{loc:Loc Set_GlobalOrchPromptHelp}", "die View bindet die lokalisierte Regelwerkerklärung");
+        resx.Should().Contain("Prompt-Anhänge (wirken nur im klassischen Modus)");
+        resx.Should().Contain("Allgemein (alle Ereignisarten — wirkt nur im klassischen Modus)");
+        resx.Should().Contain("Issue (wirkt nur im klassischen Modus)");
+        resx.Should().Contain("Issue-Kommentar (wirkt nur im klassischen Modus)");
+        resx.Should().Contain("Pull Request (wirkt nur im klassischen Modus)");
+        resx.Should().Contain("Pull-Request-Kommentar (inkl. Reviews — wirkt nur im klassischen Modus)");
+        resx.Should().Contain("im smarten Orchestrierungsmodus weder ausgewertet noch migriert");
+        resx.Should().Contain("wenn weder ein globaler noch ein projektbezogener Prompt gefüllt ist, ist die smarte Orchestrierung eines Projekts nicht aktivierbar");
+        resx.Should().Contain("softwareschmiede-scm-events");
+        resx.Should().Contain("%USERPROFILE%\\.agents\\skills\\softwareschmiede-scm-events\\SKILL.md");
+        resx.Should().NotContain("`softwareschmiede-scm-events`", "technische Bezeichner werden in der Oberfläche nicht als Markdown-Code literalisiert");
     }
 
     /// <summary>Die Projektdetailansicht erklärt das kombinierte Regelwerk und den behebbaren

@@ -128,4 +128,11 @@
   <data name="Set_AppendixPullRequest" xml:space="preserve"><value>Pull Request (wirkt nur im klassischen Modus)</value></data>
   <data name="Set_AppendixPullRequestComment" xml:space="preserve"><value>Pull-Request-Kommentar (inkl. Reviews — wirkt nur im klassischen Modus)</value></data>
   <data name="Set_ClassicModeBadge" xml:space="preserve"><value>Nur klassischer Modus</value></data>
+  <data name="Scm_CliSessionPrefix" xml:space="preserve"><value>CLI-Session: </value></data>
+  <data name="Set_AutoStartTasks" xml:space="preserve"><value>Aufgaben automatisch starten</value></data>
+  <data name="Set_AutoStartTasksHelp" xml:space="preserve"><value>Bei deaktivierter Funktion werden keine SCM-Sources abgefragt und keine Aufgaben automatisch gestartet. Bereits eingegangene Ereignisse bleiben erhalten und können weiterhin manuell geöffnet, geprüft oder abgebrochen werden. Die Änderung wirkt ohne Neustart.</value></data>
+  <data name="Set_MonitoringMode" xml:space="preserve"><value>Überwachungsmodus</value></data>
+  <data name="Set_MonitoringModeHelp" xml:space="preserve"><value>„Benutzerkonto“ überwacht die registrierten Projekt-Repositories direkt und reagiert auf das Trigger-Keyword. „Separates Konto“ überwacht stattdessen die GitHub-Benachrichtigungen eines separaten Kontos und reagiert auf Erwähnungen (@Kontoname); dafür ist unter Plugins → GitHub → Authentifizierung ein eigener Token mit den Scopes notifications und repo erforderlich.</value></data>
+  <data name="Set_ProbeCancel" xml:space="preserve"><value>Probe abbrechen</value></data>
+  <data name="Set_TechDetailsSupport" xml:space="preserve"><value>Technische Details für den Support</value></data>
 </root>
