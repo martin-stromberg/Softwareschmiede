@@ -61,3 +61,10 @@ Der vorhandene Inhalt von `scm.prompt.append.general` ist ein **Worker-orientier
 - **Update-Vorgehen (U2): ENTSCHIEDEN — Der Agent prüft laufend selbst die aktiven Ausführungen** (lesend, über die SQLite-Datenbank: `Aufgaben` mit `LaufStatus='Laeuft'` und frischem `LastActivityUtc`-/Heartbeat-Zeitstempel, millisekundenbasiert) und schlägt ein geeignetes Fenster vor; die finale Freigabe liegt beim Nutzer.
 - **Promotion vorbereitet:** Branch `projekt-ereignisverarbeitung` (77 Commits, Schritte 1–8) auf origin gepusht, PR #589 gegen `staging` erstellt. Nach Merge entsteht das Pre-Release, das die Testinstallation für Teil B benötigt.
 - **Offene Auslegungsfrage an den Nutzer (noch unbeantwortet):** Gelten `WartetAufEingabe`-Aufgaben (Heartbeat frisch, aber keine aktive Berechnung) als blockierende „laufende Ausführungen" im Sinne der Leitplanke, oder nur `Laeuft`-Aufgaben?
+
+## Nachtrag 2 — Promotion durchgeführt (2026-12-22)
+
+- PR #589 nach staging **gemergt** (Merge-Commit, 13:52 UTC) — nach unabhängigem Review der drei CI-Fix-Commits (Freigabe, nur niedrige Hinweise)
+- CI-Serie der Promotion fand und fixte **drei echte Produktivbugs**: Audit-Durability-Gap (`fa55edb4`), Probe-Root-Cleanup-Race (`fa55edb4`), Sammelfenster-Umgehung durch Transaktionslücke (`3f29250b`)
+- Pre-Release-Build auf staging läuft; sobald verfügbar, ist U2 (Installationsupdate) vorbereitet — Ausführung im freien Fenster nach Leitplanke 1 mit Nutzerfreigabe
+- Review-Residuen (niedrig, kein Blocker): Audit-Insert umgeht Service-Validierung (Fail-closed-Kopplung des Abschlusses an Audit-Schreibbarkeit — bewusst); Kommentar zur Busy-Spin-Begründung gilt nur bei leerem Semaphor; Cleanup-Retry cancellation-blind (10s harte Obergrenze, vertretbar); Testlücken Vollbatch-Ausnahme/recoveryOnly-Bypass
