@@ -44,7 +44,8 @@ internal sealed class OrchestrationSessionHarness : IAsyncDisposable
         TimeSpan? sessionDisposeTimeout = null,
         TimeSpan? turnTimeout = null,
         TimeSpan? watchdogInterval = null,
-        Func<string, Task>? hostCleanupFailureHook = null)
+        Func<string, Task>? hostCleanupFailureHook = null,
+        TimeSpan? eventBatchCollectionWindow = null)
     {
         var services = new ServiceCollection();
         _databasePath = Path.Combine(Path.GetTempPath(), "sws-orch-host-" + Guid.NewGuid().ToString("N") + ".db");
@@ -117,7 +118,12 @@ internal sealed class OrchestrationSessionHarness : IAsyncDisposable
             null,
             turnTimeout,
             watchdogInterval,
-            hostCleanupFailureHook);
+            hostCleanupFailureHook,
+            // Das Harness bleibt standardmäßig bei der alten, unverzögerten Zustellung, damit die
+            // große bestehende Orchestrierungssuite nicht je Batch real um das produktive
+            // Sammelfenster verlängert wird. Die neuen Schritt-7-Tests injizieren ihr positives
+            // Kurzfenster ausdrücklich.
+            eventBatchCollectionWindow ?? TimeSpan.Zero);
     }
 
     /// <summary>Der dem Manager übergebene sichtbare Laufzeitstatus der smarten Orchestrierung;
