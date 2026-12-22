@@ -223,6 +223,12 @@ public sealed class RecordingOrchestrationAgentBackend : IOrchestrationAgentBack
             }
         }
 
+        public Task CancelActiveTurnAsync(CancellationToken ct)
+        {
+            Append($"session/cancel session={SessionId} plugin={pluginId}");
+            return Task.CompletedTask;
+        }
+
         public ValueTask DisposeAsync()
         {
             _disposed = true;

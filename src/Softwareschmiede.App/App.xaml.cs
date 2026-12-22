@@ -293,6 +293,11 @@ public sealed partial class App : System.Windows.Application
         services.AddDbContext<SoftwareschmiedeDbContext>(options =>
         {
             options.UseSqlite($"Data Source={dbPath}");
+            // Lock-Resilienz der produktiven Persistenz: Busy-Timeout je Verbindung und WAL je
+            // Datenbankdatei (interceptorseitig beim Verbindungsoeffnen) — die smarte Orchestrierung
+            // erzeugt echte nebenlaeufige Schreibkonkurrenz, die ohne diese Haertung endogen mit
+            // "database is locked" scheiterte statt die kurze Sperre abzuwarten.
+            options.AddInterceptors(new SqliteHardeningConnectionInterceptor());
             if (updateTestContext is not null)
                 options.AddInterceptors(new UpdateSettingsReadFailureInterceptor(updateTestContext));
         });
@@ -507,7 +512,14 @@ public sealed partial class App : System.Windows.Application
                     credentialStore: sp.GetService<ICredentialStore>()));
             services.AddSingleton<IOrchestrationAgentBackendFactory, OrchestrationAgentBackendFactory>();
         }
-        services.AddSingleton<ProjectOrchestrationSessionManager>();
+        services.AddSingleton<ProjectOrchestrationSessionManager>(sp => new ProjectOrchestrationSessionManager(
+            sp.GetRequiredService<IServiceScopeFactory>(),
+            sp.GetRequiredService<IOrchestrationMcpServer>(),
+            sp.GetRequiredService<IOrchestrationAgentBackendFactory>(),
+            sp.GetRequiredService<ILoggerFactory>(),
+            sp.GetRequiredService<ILogger<ProjectOrchestrationSessionManager>>(),
+            runtimeStatus: sp.GetRequiredService<SmartOrchestrationRuntimeStatus>(),
+            watchdogInterval: ProjectOrchestrationSessionManager.DefaultWatchdogInterval));
         services.AddSingleton<OrchestrationRetentionService>();
         services.AddHostedService(sp => sp.GetRequiredService<OrchestrationRetentionService>());
         services.AddSingleton<ScmSmartWorkOrderPullService>();

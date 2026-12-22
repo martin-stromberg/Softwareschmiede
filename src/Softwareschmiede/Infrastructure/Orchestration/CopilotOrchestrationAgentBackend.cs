@@ -148,6 +148,13 @@ public sealed class CopilotOrchestrationAgentBackend : IOrchestrationAgentBacken
             await inner.PromptAsync(SessionId, prompt, ct).ConfigureAwait(false);
         }
 
+        public async Task CancelActiveTurnAsync(CancellationToken ct)
+        {
+            if (SessionId is null)
+                return;
+            await inner.CancelTurnAsync(SessionId, ct).ConfigureAwait(false);
+        }
+
         public IReadOnlyList<OrchestratedAcpUpdateObservation> DrainUpdates()
             => inner.DrainUpdates();
 

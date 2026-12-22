@@ -361,6 +361,15 @@ internal sealed class OrchestratedAcpSession : IAsyncDisposable
         }, ct).ConfigureAwait(false);
     }
 
+    /// <summary>Sendet die protokollgemäße <c>session/cancel</c>-Notification für einen aktiven
+    /// Turn. Der Aufruf ist bewusst nur die kooperative Vorstufe des Teardowns; Prozessende und
+    /// Tokenwiderruf bleiben die verbindliche Beendigungssicherung.</summary>
+    internal Task CancelTurnAsync(string sessionId, CancellationToken ct)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        return _connection.SendNotificationAsync("session/cancel", AcpProtocol.SessionCancelParams(sessionId), ct);
+    }
+
     private static void KillProcessTreeIfRunning(Process process)
     {
         try

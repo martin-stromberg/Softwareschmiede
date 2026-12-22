@@ -38,6 +38,13 @@ public interface IOrchestrationAgentSession : IAsyncDisposable
     /// signalisiert — die Zustellung gilt dann als nicht quittiert.</summary>
     Task SendPromptAndWaitTurnEndAsync(string prompt, CancellationToken ct);
 
+    /// <summary>Bricht den aktuell aktiven Turn protokollkorrekt ab (best effort). Die Methode
+    /// ersetzt niemals den anschließenden Session-Teardown: Sie gibt dem Agenten nur die
+    /// protokollgemäße Gelegenheit, den Remote-Turn zu beenden, bevor Prozessende und
+    /// Tokenwiderruf den endgültigen sicheren Zustand herstellen. Ohne aktiven Turn oder
+    /// Session-ID ist sie ein No-op.</summary>
+    Task CancelActiveTurnAsync(CancellationToken ct);
+
     /// <summary>Entnimmt alle seit der letzten Entnahme beobachteten ACP-Session-Updates.
     /// Die methode ist bewusst destruktiv lesend: Der Orchestrierungshost persistiert die
     /// kuratierten Updates durable und verhindert so sowohl Verlust als auch doppelte

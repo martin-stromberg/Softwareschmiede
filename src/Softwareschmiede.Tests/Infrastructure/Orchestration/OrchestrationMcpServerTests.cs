@@ -205,6 +205,30 @@ public sealed class OrchestrationMcpServerTests
         body.Should().Contain("TOKEN_REVOKED");
     }
 
+    /// <summary>N1 — Durable Widerrufs-Wirkung: Eine verspätete Erstregistrierung desselben
+    /// Sessionzugangs nach dem bereits vollzogenen Widerruf (zeitlich gekappter, verwaister
+    /// backend-start, dessen Registrierung erst nach dem Teardown eintrifft) wird fail-closed
+    /// abgelehnt. Der Widerruf eines noch nicht existierenden Zugangs wäre sonst ein No-op und
+    /// die späte Registrierung danach wirksam. Ein frischer, nie widerrufener Sessionzugang
+    /// bleibt unberührt zulässig.</summary>
+    [Fact]
+    public async Task StartSession_AfterRevocationOfSameSession_IsRefused()
+    {
+        using var harness = new ServerHarness();
+        var ct = TestContext.Current.CancellationToken;
+        await harness.Server.StartSessionAsync(harness.ProjectId, "session-spaet", ct);
+        await harness.Server.EndSessionAsync(harness.ProjectId, "session-spaet", ct);
+
+        var act = () => harness.Server.StartSessionAsync(harness.ProjectId, "session-spaet", ct);
+        await act.Should().ThrowAsync<InvalidOperationException>(
+            "die verspätete Erstregistrierung nach dem Widerruf darf keinen wirksamen Zugang mehr erzeugen");
+
+        // Ein frischer Sessionzugang desselben Projekts (neuer Schlüssel je Sessionstart) ist
+        // weiterhin zulässig — die Widerrufs-Dauerhaftigkeit bindet ausschließlich den widerrufenen Schlüssel.
+        var fresh = await harness.Server.StartSessionAsync(harness.ProjectId, "session-frisch", ct);
+        fresh.BearerToken.Should().NotBeNullOrWhiteSpace();
+    }
+
     /// <summary>Harter Serververlust: Ein nicht widerrufener Token einer früheren Servergeneration
     /// (z. B. nach Absturz/Kill des Hosts ohne kooperativen Teardown) authentifiziert an einem neu
     /// aufgebauten Server niemals — er wird mit UNAUTHORIZED statt mit einem Handshake-Erfolg beantwortet,

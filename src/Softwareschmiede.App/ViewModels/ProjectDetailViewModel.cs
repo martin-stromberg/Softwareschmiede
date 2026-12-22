@@ -893,6 +893,7 @@ public sealed class ProjectDetailViewModel : ViewModelBase, IDisposable
             lines.Add(
                 "Sessionfehler: Ein Orchestrierungsschritt ist fehlgeschlagen. Die Session wird automatisch kontrolliert neu aufgebaut; durable vorgehaltene Ereignisse und Zwischenprompts gehen nicht verloren. "
                 + "Sie müssen nichts manuell wiederholen. Tritt der Fehler wiederholt auf, prüfen Sie das ausgewählte Orchestrierungs-Plugin und dessen Verbindung. "
+                + "Bleibt die automatische Verarbeitung dauerhaft unterbrochen, erscheint eine ausführliche Meldung mit weiteren Schritten unter „Einstellungen → Automatisierung → Aufgaben ausführen“. "
                 + $"Technische Ursache: {insight.LastUnhandledError}");
         }
         if (!string.IsNullOrWhiteSpace(insight.LastUserPromptError))

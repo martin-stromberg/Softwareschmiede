@@ -600,7 +600,11 @@ public sealed class SettingsViewModel : ViewModelBase, IDisposable
     /// Verweigerungsgründe zu überschreiben.</summary>
     private void UpdateSmartOrchestrationRuntimeLines()
     {
-        if (!IsSmartOrchestrationSelected)
+        // Laufzeitdiagnose beschreibt den tatsächlich wirksamen gespeicherten Modus — nicht den
+        // möglicherweise ungespeicherten Auswahlentwurf in der ComboBox. Sonst würde ein bloßes
+        // probehalberes Umschalten der Auswahl eine weiterhin aktive Störung falsch als gesund
+        // oder bereits abgeschaltet erscheinen lassen.
+        if (_persistedProcessingMode != ScmProcessingMode.SmartOrchestration)
         {
             SmartOrchestrationRuntimeErrorText = string.Empty;
             return;
@@ -625,6 +629,11 @@ public sealed class SettingsViewModel : ViewModelBase, IDisposable
             var quarantineSince = runtimeError.QuarantineSinceUtc?.ToLocalTime().ToString("g") ?? "unbekannt";
             runtimeLines.Add($"Quarantäne seit {quarantineSince}: {runtimeError.QuarantineMessage}");
         }
+        if (runtimeError?.HasHostContinuity == true)
+        {
+            var continuitySince = runtimeError.HostContinuitySinceUtc?.ToLocalTime().ToString("g") ?? "unbekannt";
+            runtimeLines.Add($"Verarbeitungsunterbrechung — erkannt seit {continuitySince}: {runtimeError.HostContinuityMessage}");
+        }
         SmartOrchestrationRuntimeErrorText = string.Join(Environment.NewLine, runtimeLines);
     }
 
@@ -634,7 +643,10 @@ public sealed class SettingsViewModel : ViewModelBase, IDisposable
     /// skalare Property-Änderungen der Bindung selbständig. Die Aktualisierung berührt nur die
     /// Laufzeitzeilen — niemals die gerade angezeigten Gate-/Verweigerungsgründe.</summary>
     private void OnSmartOrchestrationRuntimeStatusChanged(object? sender, EventArgs e)
-        => UpdateSmartOrchestrationRuntimeLines();
+    {
+        UpdateSmartOrchestrationRuntimeLines();
+        OnPropertyChanged(nameof(WorkItemsExecuteStatusText));
+    }
 
     /// <summary>Feste Auswahlliste der SCM-Beobachtungsmodi (Steuerwert + Anzeige-Label).</summary>
     public IReadOnlyList<ScmObservationModeOption> ObservationModeOptions => ScmObservationModeOption.All;
@@ -895,7 +907,9 @@ public sealed class SettingsViewModel : ViewModelBase, IDisposable
 
     /// <summary>Statuszeile des „Aufgaben ausführen“-Bereichs im Ausklapp-Header.</summary>
     public string WorkItemsExecuteStatusText => _persistedProcessingMode == ScmProcessingMode.SmartOrchestration
-        ? "aktiviert (smart)"
+        ? _smartOrchestrationRuntimeStatus?.Snapshot().HasHostContinuity == true
+            ? "aktiviert (smart) — Verarbeitungsunterbrechung"
+            : "aktiviert (smart)"
         : IsScmMonitoringEnabled ? "aktiviert" : "deaktiviert";
 
     /// <summary>Statuszeile des „Aufgaben beenden“-Bereichs im Ausklapp-Header.</summary>
@@ -1877,6 +1891,8 @@ public sealed class SettingsViewModel : ViewModelBase, IDisposable
             // Die globale Runtime-Diagnose muss unmittelbar der nun wirksamen Plugin-Auswahl
             // folgen; sonst zeigt sie bis zum erneuten Laden weiterhin das abgelöste Plugin an.
             _smartOrchestrationRuntimeStatus?.SetActivePlugin(_persistedOrchestrationPluginId);
+            UpdateSmartOrchestrationRuntimeLines();
+            OnPropertyChanged(nameof(WorkItemsExecuteStatusText));
             // Die Statuszeile des wirksamen gespeicherten Stands folgt dem erfolgreichen Speichern
             // unmittelbar — nach einer Verweigerung oder einem Abbruch zeigt sie weiterhin den
             // unveränderten bisherigen Stand, weil dieser Pfad dann nicht erreicht wird.
