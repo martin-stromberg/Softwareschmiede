@@ -1827,4 +1827,539 @@ public sealed class OrchestrationMcpToolServiceTests
         }, null, ct);
         exact["ok"]!.GetValue<bool>().Should().BeTrue();
     }
+
+    // ---------- SCM-Schreibwerkzeuge ----------
+
+    /// <summary>Registriert ein Ereignis-Plugin mit Antwort- und Zuweisungsfähigkeit und liefert
+    /// die aufgefangenen Antwortanfragen zur fachlichen Prüfung zurück.</summary>
+    private static (Mock<IGitPlugin> Plugin, List<ScmResponseRequest> Requests, List<ScmEventReference> Assignments) CreateWriteCapablePlugin(
+        Func<ScmResponseRequest, ScmResponseResult>? responseFactory = null)
+    {
+        var plugin = CreateEventPlugin();
+        var requests = new List<ScmResponseRequest>();
+        plugin.As<IScmEventResponder>()
+            .Setup(x => x.ExecuteResponseAsync(It.IsAny<ScmResponseRequest>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((ScmResponseRequest request, CancellationToken _) =>
+            {
+                requests.Add(request);
+                return responseFactory?.Invoke(request) ?? new ScmResponseResult("remote-1", "https://github.com/owner/repo/issues/42#issuecomment-1");
+            });
+        var assignments = new List<ScmEventReference>();
+        plugin.As<IScmIssueAssignmentWriter>()
+            .Setup(x => x.AssignViewerToIssueAsync(It.IsAny<ScmEventReference>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((ScmEventReference reference, CancellationToken _) =>
+            {
+                assignments.Add(reference);
+                return new ScmResponseResult("issue-node-1", "https://github.com/owner/repo/issues/42");
+            });
+        return (plugin, requests, assignments);
+    }
+
+    private static JsonObject CommentArgs(string requestId, bool confirm = false, string? confirmationId = null) => new()
+    {
+        ["requestId"] = requestId,
+        ["repositoryNodeId"] = "owner/repo",
+        ["referenceKind"] = "issue",
+        ["number"] = 42,
+        ["body"] = "Kommentartext",
+        ["confirm"] = confirm,
+        ["confirmationId"] = confirmationId,
+    };
+
+    /// <summary>comment_add läuft über die zweiphasige Bestätigungsschranke: Die erste Anfrage
+    /// schreibt nichts, die bestätigte Folgeanfrage führt genau einen Provider-Schreibvorgang mit
+    /// deterministischer Aktions-ID, korrekter Referenz und Marker-tragendem Text aus; die
+    /// Idempotenzwiederholung schreibt nicht erneut.</summary>
+    [Fact]
+    public async Task CommentAdd_ConfirmationFlow_WritesOnceWithDeterministicAction()
+    {
+        using var harness = new Harness();
+        var projectId = await harness.AddProjectAsync();
+        await harness.AddRepositoryAsync(projectId);
+        var (plugin, requests, _) = CreateWriteCapablePlugin();
+        harness.PluginManager.ScmPlugins.Add(plugin.Object);
+        var session = harness.Session(projectId);
+        var ct = TestContext.Current.CancellationToken;
+
+        var challenge = await harness.Service.ExecuteAsync(session, "comment_add", CommentArgs("c1"), null, ct);
+        ErrorCode(challenge).Should().Be("CONFIRMATION_REQUIRED");
+        requests.Should().BeEmpty("die Challenge darf keinen öffentlichen Schreibvorgang auslösen");
+        var confirmationId = challenge["error"]!["details"]!["confirmationId"]!.GetValue<string>();
+
+        var confirmed = await harness.Service.ExecuteAsync(session, "comment_add", CommentArgs("c2", confirm: true, confirmationId), null, ct);
+        confirmed["ok"]!.GetValue<bool>().Should().BeTrue();
+        confirmed["result"]!["written"]!.GetValue<bool>().Should().BeTrue();
+        confirmed["result"]!["alreadyExisted"]!.GetValue<bool>().Should().BeFalse();
+        requests.Should().HaveCount(1);
+        var request = requests[0];
+        request.Kind.Should().Be(ScmResponseKind.Comment);
+        request.Body.Should().Be("Kommentartext");
+        request.Reference.Kind.Should().Be(ScmReferenceKind.Issue);
+        request.Reference.Number.Should().Be(42);
+        request.ActionId.Should().StartWith("mcp-");
+        request.ActionId.Should().MatchRegex(@"\Amcp-[0-9a-f]{64}\z", "die Aktions-ID ist der kanonische Nutzlast-Hash");
+
+        // Idempotenzwiederholung desselben bestätigten Aufrufs: gespeicherte Antwort, kein Zweitschreiben.
+        var replay = await harness.Service.ExecuteAsync(session, "comment_add", CommentArgs("c2", confirm: true, confirmationId), null, ct);
+        replay["ok"]!.GetValue<bool>().Should().BeTrue();
+        requests.Should().HaveCount(1);
+    }
+
+    /// <summary>Eine Bestätigung bindet an die exakte Nutzlast: Ein veränderter Kommentartext wird
+    /// mit CONFIRMATION_INVALID zurückgewiesen und löst keinen Schreibvorgang aus.</summary>
+    [Fact]
+    public async Task CommentAdd_PayloadMismatch_RejectesConfirmedWrite()
+    {
+        using var harness = new Harness();
+        var projectId = await harness.AddProjectAsync();
+        await harness.AddRepositoryAsync(projectId);
+        var (plugin, requests, _) = CreateWriteCapablePlugin();
+        harness.PluginManager.ScmPlugins.Add(plugin.Object);
+        var session = harness.Session(projectId);
+        var ct = TestContext.Current.CancellationToken;
+
+        var challenge = await harness.Service.ExecuteAsync(session, "comment_add", CommentArgs("cm1"), null, ct);
+        var confirmationId = challenge["error"]!["details"]!["confirmationId"]!.GetValue<string>();
+        var tampered = CommentArgs("cm2", confirm: true, confirmationId);
+        tampered["body"] = "veränderter Text";
+        var result = await harness.Service.ExecuteAsync(session, "comment_add", tampered, null, ct);
+
+        ErrorCode(result).Should().Be("CONFIRMATION_INVALID");
+        requests.Should().BeEmpty();
+    }
+
+    /// <summary>Die Ereigniskontext-Sperren gelten für alle SCM-Schreibwerkzeuge und das Ledger:
+    /// Zwischenprompt-Sessions, deaktivierte Orchestrierung und pausierte Projekte schreiben nichts.</summary>
+    [Fact]
+    public async Task ScmWriteTools_Gating_EnforcedBeforeAnyWrite()
+    {
+        using var harness = new Harness();
+        var projectId = await harness.AddProjectAsync();
+        await harness.AddRepositoryAsync(projectId);
+        var (plugin, requests, _) = CreateWriteCapablePlugin();
+        harness.PluginManager.ScmPlugins.Add(plugin.Object);
+        var ct = TestContext.Current.CancellationToken;
+
+        // Zwischenprompt-Session: keine regelwerkverankerte Ereignisbearbeitung.
+        var promptOnly = await harness.Service.ExecuteAsync(
+            harness.Session(projectId, userPromptOnly: true), "comment_add", CommentArgs("g1"), null, ct);
+        ErrorCode(promptOnly).Should().Be("ORCHESTRATION_SESSION_NOT_GOVERNED");
+
+        // Deaktivierte smarte Orchestrierung.
+        var project = await harness.Db.Projects.FirstAsync(x => x.Id == projectId, ct);
+        project.SmartOrchestrationEnabled = false;
+        await harness.Db.SaveChangesAsync(ct);
+        var disabled = await harness.Service.ExecuteAsync(harness.Session(projectId), "comment_add", CommentArgs("g2"), null, ct);
+        ErrorCode(disabled).Should().Be("ORCHESTRATION_DISABLED");
+        project.SmartOrchestrationEnabled = true;
+        await harness.Db.SaveChangesAsync(ct);
+
+        // Pausierte Orchestrierung.
+        var orchestration = new ProjectOrchestrationService(harness.Db, NullLogger<ProjectOrchestrationService>.Instance);
+        await orchestration.SetPausedAsync(projectId, true, null, ct);
+        var paused = await harness.Service.ExecuteAsync(harness.Session(projectId), "comment_add", CommentArgs("g3"), null, ct);
+        ErrorCode(paused).Should().Be("PAUSED");
+
+        requests.Should().BeEmpty();
+    }
+
+    /// <summary>issue_body_update validiert die positive Issue-Nummer lokal: 0 und negative Werte
+    /// erzeugen weder eine Bestätigung noch einen Provideraufruf.</summary>
+    [Theory]
+    [InlineData(0)]
+    [InlineData(-7)]
+    public async Task IssueBodyUpdate_NonPositiveIssueNumber_ValidationFailedBeforeConfirmation(int issueNumber)
+    {
+        using var harness = new Harness();
+        var projectId = await harness.AddProjectAsync();
+        await harness.AddRepositoryAsync(projectId);
+        var (plugin, requests, _) = CreateWriteCapablePlugin();
+        harness.PluginManager.ScmPlugins.Add(plugin.Object);
+        var ct = TestContext.Current.CancellationToken;
+
+        var result = await harness.Service.ExecuteAsync(harness.Session(projectId), "issue_body_update", new JsonObject
+        {
+            ["requestId"] = "invalid-number",
+            ["repositoryNodeId"] = "owner/repo",
+            ["issueNumber"] = issueNumber,
+            ["body"] = "Neue Beschreibung",
+        }, null, ct);
+
+        ErrorCode(result).Should().Be("VALIDATION_FAILED");
+        requests.Should().BeEmpty();
+        (await harness.Db.OrchestrationMcpConfirmations.CountAsync(ct)).Should().Be(0,
+            "fachlich ungültige Aufrufe dürfen keine Bestätigungsphase eröffnen");
+    }
+
+    /// <summary>Die Audit-Kopie kürzt große body-Nutzlasten auf 2000 Zeichen inklusive
+    /// Trunkierungsmarkierung, statt die Auditzeile bis zur Transportgrenze wachsen zu lassen.</summary>
+    [Fact]
+    public async Task CommentAdd_LargeBody_AuditTruncatesBodyWithMarker()
+    {
+        using var harness = new Harness();
+        var projectId = await harness.AddProjectAsync();
+        await harness.AddRepositoryAsync(projectId);
+        var (plugin, requests, _) = CreateWriteCapablePlugin();
+        harness.PluginManager.ScmPlugins.Add(plugin.Object);
+        var ct = TestContext.Current.CancellationToken;
+        var arguments = CommentArgs("audit-large-body");
+        arguments["body"] = new string('x', 2000) + "EINDEUTIGES-ENDE";
+
+        var challenge = await harness.Service.ExecuteAsync(harness.Session(projectId), "comment_add", arguments, null, ct);
+
+        ErrorCode(challenge).Should().Be("CONFIRMATION_REQUIRED");
+        requests.Should().BeEmpty();
+        var entry = await harness.Db.ProjectOrchestrationAuditEntries.SingleAsync(x => x.ToolName == "comment_add", ct);
+        var parameters = JsonNode.Parse(entry.RedactedParameters!)!.AsObject();
+        var auditedBody = parameters["body"]!.GetValue<string>();
+        auditedBody.Length.Should().Be(2000);
+        auditedBody.Should().EndWith("[…gekürzt]");
+        auditedBody.Should().NotContain("EINDEUTIGES-ENDE");
+    }
+
+    /// <summary>Eine einmalige Bestätigung wird bei pausierter Orchestrierung nicht verbrannt:
+    /// Dieselbe Bestätigung kann nach Aufheben der Pause mit neuer requestId erneut zur
+    /// tatsächlichen Ausführung verwendet werden.</summary>
+    [Fact]
+    public async Task CommentAdd_ConfirmedWhilePaused_DoesNotConsumeConfirmation()
+    {
+        using var harness = new Harness();
+        var projectId = await harness.AddProjectAsync();
+        await harness.AddRepositoryAsync(projectId);
+        var (plugin, requests, _) = CreateWriteCapablePlugin();
+        harness.PluginManager.ScmPlugins.Add(plugin.Object);
+        var session = harness.Session(projectId);
+        var ct = TestContext.Current.CancellationToken;
+
+        var challenge = await harness.Service.ExecuteAsync(session, "comment_add", CommentArgs("pause-c1"), null, ct);
+        ErrorCode(challenge).Should().Be("CONFIRMATION_REQUIRED");
+        var confirmationId = challenge["error"]!["details"]!["confirmationId"]!.GetValue<string>();
+        var confirmation = await harness.Db.OrchestrationMcpConfirmations.SingleAsync(ct);
+
+        var orchestration = new ProjectOrchestrationService(harness.Db, NullLogger<ProjectOrchestrationService>.Instance);
+        await orchestration.SetPausedAsync(projectId, true, null, ct);
+        var paused = await harness.Service.ExecuteAsync(session, "comment_add",
+            CommentArgs("pause-c2", confirm: true, confirmationId), null, ct);
+
+        ErrorCode(paused).Should().Be("PAUSED");
+        requests.Should().BeEmpty();
+        confirmation.ConsumedUtc.Should().BeNull("die Pause liegt vor dem Ausführungspunkt und darf die Bestätigung nicht verbrauchen");
+
+        await orchestration.SetPausedAsync(projectId, false, null, ct);
+        var executed = await harness.Service.ExecuteAsync(session, "comment_add",
+            CommentArgs("pause-c3", confirm: true, confirmationId), null, ct);
+
+        executed["ok"]!.GetValue<bool>().Should().BeTrue();
+        requests.Should().ContainSingle();
+        confirmation.ConsumedUtc.Should().NotBeNull();
+    }
+
+    /// <summary>reaction_add benötigt keine Bestätigung: Die zustandsbasiert idempotente Reaktion
+    /// auf die Referenzbeschreibung wird unmittelbar ausgeführt; Kommentarziele werden über die
+    /// ingestierten normalisierten Ereignisse auf die numerische Provider-Kennung aufgelöst.</summary>
+    [Fact]
+    public async Task ReactionAdd_DescriptionAndCommentTarget_ExecuteWithoutConfirmation()
+    {
+        using var harness = new Harness();
+        var projectId = await harness.AddProjectAsync();
+        await harness.AddRepositoryAsync(projectId);
+        var (plugin, requests, _) = CreateWriteCapablePlugin();
+        harness.PluginManager.ScmPlugins.Add(plugin.Object);
+        var session = harness.Session(projectId);
+        var ct = TestContext.Current.CancellationToken;
+        harness.Db.ProjectOrchestrationEvents.Add(new ProjectOrchestrationEvent
+        {
+            Id = Guid.NewGuid(),
+            ProjectId = projectId,
+            LocalSequence = 1,
+            EventKey = "k1",
+            EventType = "test",
+            Kind = "test",
+            NormalizedPayload = """{"kind":"issueCommentAdded","contentNodeId":"IC_node_1","contentDatabaseId":987654}""",
+            OccurredUtc = DateTimeOffset.UtcNow,
+            IngestedUtc = DateTimeOffset.UtcNow,
+            Status = ProjectOrchestrationEventStatus.Pending,
+        });
+        await harness.Db.SaveChangesAsync(ct);
+
+        var description = await harness.Service.ExecuteAsync(session, "reaction_add", new JsonObject
+        {
+            ["requestId"] = "r1",
+            ["repositoryNodeId"] = "owner/repo",
+            ["referenceKind"] = "issue",
+            ["number"] = 42,
+            ["reaction"] = "+1",
+        }, null, ct);
+        description["ok"]!.GetValue<bool>().Should().BeTrue("Reaktionen sind ohne Bestätigungsschranke ausführbar");
+        requests.Should().HaveCount(1);
+        requests[0].ContentKind.Should().Be(ScmContentKind.Description);
+        requests[0].Reaction.Should().Be("+1");
+
+        var comment = await harness.Service.ExecuteAsync(session, "reaction_add", new JsonObject
+        {
+            ["requestId"] = "r2",
+            ["repositoryNodeId"] = "owner/repo",
+            ["referenceKind"] = "issue",
+            ["number"] = 42,
+            ["reaction"] = "eyes",
+            ["targetKind"] = "issueComment",
+            ["targetNodeId"] = "IC_node_1",
+        }, null, ct);
+        comment["ok"]!.GetValue<bool>().Should().BeTrue();
+        requests.Should().HaveCount(2);
+        requests[1].ContentKind.Should().Be(ScmContentKind.IssueComment);
+        requests[1].RemoteCommentId.Should().Be("987654", "die numerische Provider-Kennung stammt aus der ingestierten Ereignisnutzlast");
+
+        // Unbekanntes Kommentarziel: ehrliches NOT_FOUND statt eines Schreibens auf ein falsches Ziel.
+        var unknown = await harness.Service.ExecuteAsync(session, "reaction_add", new JsonObject
+        {
+            ["requestId"] = "r3",
+            ["repositoryNodeId"] = "owner/repo",
+            ["referenceKind"] = "issue",
+            ["number"] = 42,
+            ["reaction"] = "eyes",
+            ["targetKind"] = "issueComment",
+            ["targetNodeId"] = "unbekannt",
+        }, null, ct);
+        ErrorCode(unknown).Should().Be("NOT_FOUND");
+        requests.Should().HaveCount(2);
+
+        // Ungültige targetKind-Werte sind VALIDATION_FAILED.
+        var invalid = await harness.Service.ExecuteAsync(session, "reaction_add", new JsonObject
+        {
+            ["requestId"] = "r4",
+            ["repositoryNodeId"] = "owner/repo",
+            ["referenceKind"] = "issue",
+            ["number"] = 42,
+            ["reaction"] = "eyes",
+            ["targetKind"] = "quatsch",
+            ["targetNodeId"] = "IC_node_1",
+        }, null, ct);
+        ErrorCode(invalid).Should().Be("VALIDATION_FAILED");
+    }
+
+    /// <summary>issue_body_update ersetzt die Beschreibung über den bestätigten Antwortvertrag;
+    /// issue_assign weist das Ereigniskonto über die Plugin-Fähigkeit zu. Fehlt die Fähigkeit,
+    /// ist das VALIDATION_FAILED — die fachliche Prüfung greift vor der Bestätigungsschranke.</summary>
+    [Fact]
+    public async Task IssueBodyUpdateAndAssign_ConfirmedFlow_ExecuteProviderCapability()
+    {
+        using var harness = new Harness();
+        var projectId = await harness.AddProjectAsync();
+        await harness.AddRepositoryAsync(projectId);
+        var (plugin, requests, assignments) = CreateWriteCapablePlugin();
+        harness.PluginManager.ScmPlugins.Add(plugin.Object);
+        var session = harness.Session(projectId);
+        var ct = TestContext.Current.CancellationToken;
+
+        JsonObject BodyArgs(string requestId, bool confirm = false, string? confirmationId = null) => new()
+        {
+            ["requestId"] = requestId,
+            ["repositoryNodeId"] = "owner/repo",
+            ["issueNumber"] = 42,
+            ["body"] = "Neue Beschreibung",
+            ["confirm"] = confirm,
+            ["confirmationId"] = confirmationId,
+        };
+        var bodyChallenge = await harness.Service.ExecuteAsync(session, "issue_body_update", BodyArgs("b1"), null, ct);
+        ErrorCode(bodyChallenge).Should().Be("CONFIRMATION_REQUIRED");
+        var bodyConfirmation = bodyChallenge["error"]!["details"]!["confirmationId"]!.GetValue<string>();
+        var bodyResult = await harness.Service.ExecuteAsync(session, "issue_body_update",
+            BodyArgs("b2", confirm: true, bodyConfirmation), null, ct);
+        bodyResult["ok"]!.GetValue<bool>().Should().BeTrue();
+        requests.Should().ContainSingle();
+        requests[0].Kind.Should().Be(ScmResponseKind.IssueBodyUpdate);
+        requests[0].Body.Should().Be("Neue Beschreibung");
+        requests[0].Reference.Kind.Should().Be(ScmReferenceKind.Issue);
+
+        JsonObject AssignArgs(string requestId, bool confirm = false, string? confirmationId = null) => new()
+        {
+            ["requestId"] = requestId,
+            ["repositoryNodeId"] = "owner/repo",
+            ["issueNumber"] = 42,
+            ["confirm"] = confirm,
+            ["confirmationId"] = confirmationId,
+        };
+        var assignChallenge = await harness.Service.ExecuteAsync(session, "issue_assign", AssignArgs("a1"), null, ct);
+        ErrorCode(assignChallenge).Should().Be("CONFIRMATION_REQUIRED");
+        assignments.Should().BeEmpty();
+        var assignConfirmation = assignChallenge["error"]!["details"]!["confirmationId"]!.GetValue<string>();
+        var assignResult = await harness.Service.ExecuteAsync(session, "issue_assign",
+            AssignArgs("a2", confirm: true, assignConfirmation), null, ct);
+        assignResult["ok"]!.GetValue<bool>().Should().BeTrue();
+        assignments.Should().ContainSingle();
+        assignments[0].Kind.Should().Be(ScmReferenceKind.Issue);
+        assignments[0].Number.Should().Be(42);
+
+        // Plugin ohne Fähigkeiten: VALIDATION_FAILED bereits ohne erzeugte Bestätigung.
+        var plainPlugin = CreateEventPlugin();
+        harness.PluginManager.ScmPlugins.Clear();
+        harness.PluginManager.ScmPlugins.Add(plainPlugin.Object);
+        var incapable = await harness.Service.ExecuteAsync(session, "issue_assign", AssignArgs("a3"), null, ct);
+        ErrorCode(incapable).Should().Be("VALIDATION_FAILED");
+    }
+
+    /// <summary>Typisierte Providerfehler werden mit ehrlicher Wiederholbarkeit abgebildet:
+    /// Berechtigungsfehler sind nicht wiederholbar, Ratelimits schon; die AlreadyExisted-Meldung
+    /// des Providers wird als idempotenter Erfolg durchgereicht.</summary>
+    [Fact]
+    public async Task ScmWrite_ProviderFailuresAndReconcile_MapToHonestResults()
+    {
+        using var harness = new Harness();
+        var projectId = await harness.AddProjectAsync();
+        await harness.AddRepositoryAsync(projectId);
+        var ct = TestContext.Current.CancellationToken;
+
+        var permissionPlugin = CreateEventPlugin();
+        permissionPlugin.As<IScmEventResponder>()
+            .Setup(x => x.ExecuteResponseAsync(It.IsAny<ScmResponseRequest>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new ScmProviderException(ScmProviderFailureKind.Permission, "GitHub-Schreibberechtigung fehlt."));
+        harness.PluginManager.ScmPlugins.Add(permissionPlugin.Object);
+        // reaction_add ohne Bestätigungsfluss isoliert die Fehlerabbildung.
+        JsonObject ReactionArgs(string requestId) => new()
+        {
+            ["requestId"] = requestId,
+            ["repositoryNodeId"] = "owner/repo",
+            ["referenceKind"] = "issue",
+            ["number"] = 42,
+            ["reaction"] = "+1",
+        };
+        var permission = await harness.Service.ExecuteAsync(harness.Session(projectId), "reaction_add", ReactionArgs("pf1"), null, ct);
+        ErrorCode(permission).Should().Be("SCM_PERMISSION_DENIED");
+        permission["error"]!["retryable"]!.GetValue<bool>().Should().BeFalse();
+
+        permissionPlugin.As<IScmEventResponder>()
+            .Setup(x => x.ExecuteResponseAsync(It.IsAny<ScmResponseRequest>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new ScmProviderException(ScmProviderFailureKind.RateLimit, "Ratelimit", DateTimeOffset.UtcNow.AddMinutes(3), outcomeUncertain: true));
+        var rateLimited = await harness.Service.ExecuteAsync(harness.Session(projectId), "reaction_add", ReactionArgs("pf2"), null, ct);
+        ErrorCode(rateLimited).Should().Be("SCM_PROVIDER_ERROR");
+        rateLimited["error"]!["retryable"]!.GetValue<bool>().Should().BeTrue();
+        rateLimited["error"]!["details"]!["outcomeUncertain"]!.GetValue<bool>().Should().BeTrue();
+
+        permissionPlugin.As<IScmEventResponder>()
+            .Setup(x => x.ExecuteResponseAsync(It.IsAny<ScmResponseRequest>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new ScmResponseResult("remote-9", null, AlreadyExisted: true));
+        var reconciled = await harness.Service.ExecuteAsync(harness.Session(projectId), "reaction_add", ReactionArgs("pf3"), null, ct);
+        reconciled["ok"]!.GetValue<bool>().Should().BeTrue();
+        reconciled["result"]!["alreadyExisted"]!.GetValue<bool>().Should().BeTrue();
+        reconciled["result"]!["written"]!.GetValue<bool>().Should().BeFalse();
+    }
+
+    /// <summary>Ohne includeRawPayload trägt das normalisierte Ereignis keinen eingebetteten
+    /// Rohpayload mehr; der Nachweis-Hash bleibt erhalten und die explizite Option liefert weiterhin alles.</summary>
+    [Fact]
+    public async Task ListProjectEvents_RawPayloadScrubbedUnlessRequested()
+    {
+        using var harness = new Harness();
+        var projectId = await harness.AddProjectAsync();
+        var ct = TestContext.Current.CancellationToken;
+        harness.Db.ProjectOrchestrationEvents.Add(new ProjectOrchestrationEvent
+        {
+            Id = Guid.NewGuid(),
+            ProjectId = projectId,
+            LocalSequence = 1,
+            EventKey = "k1",
+            EventType = "test",
+            Kind = "test",
+            NormalizedPayload = """{"kind":"test","rawPayload":"geheim-roh","rawPayloadSha256":"abc","nested":{"rawPayload":"tief"}}""",
+            OccurredUtc = DateTimeOffset.UtcNow,
+            IngestedUtc = DateTimeOffset.UtcNow,
+            Status = ProjectOrchestrationEventStatus.Pending,
+        });
+        await harness.Db.SaveChangesAsync(ct);
+
+        var scrubbed = await harness.Service.ExecuteAsync(harness.Session(projectId), "list_project_events", new JsonObject(), null, ct);
+        var normalized = scrubbed["result"]!["events"]![0]!["normalizedEvent"]!;
+        normalized["rawPayload"].Should().BeNull("der eingebettete Rohpayload folgt dem Schalter");
+        normalized["nested"]!["rawPayload"].Should().BeNull("verschachtelte Rohpayloads werden ebenfalls entfernt");
+        normalized["rawPayloadSha256"]!.GetValue<string>().Should().Be("abc", "der inhaltsfreie Nachweis bleibt erhalten");
+
+        var full = await harness.Service.ExecuteAsync(harness.Session(projectId), "list_project_events", new JsonObject
+        {
+            ["includeRawPayload"] = true,
+        }, null, ct);
+        full["result"]!["events"]![0]!["normalizedEvent"]!["rawPayload"]!.GetValue<string>().Should().Be("geheim-roh");
+    }
+
+    // ---------- Ereignis-Ledger ----------
+
+    /// <summary>Das Ledger bildet den vollständigen Lebenszyklus ab: Erstanlage, Aktualisierung
+    /// mit Feldsemantik, Statusvalidierung, gefilterte Auflistung, Projektbindung und zustandsbasiert
+    /// idempotentes Löschen.</summary>
+    [Fact]
+    public async Task EventLedger_FullLifecycle_EnforcedAndProjectBound()
+    {
+        using var harness = new Harness();
+        var projectId = await harness.AddProjectAsync();
+        var otherProject = await harness.AddProjectAsync("Fremd");
+        var session = harness.Session(projectId);
+        var ct = TestContext.Current.CancellationToken;
+
+        JsonObject UpsertArgs(string requestId, string key, string status) => new()
+        {
+            ["requestId"] = requestId,
+            ["eventKey"] = key,
+            ["status"] = status,
+        };
+
+        // Erstanlage.
+        var created = await harness.Service.ExecuteAsync(session, "upsert_event_ledger_entry", UpsertArgs("l1", "key-1", "inProgress"), null, ct);
+        created["ok"]!.GetValue<bool>().Should().BeTrue();
+        created["result"]!["created"]!.GetValue<bool>().Should().BeTrue();
+
+        // Ungültige Statuswerte werden serverseitig zurückgewiesen.
+        var invalid = await harness.Service.ExecuteAsync(session, "upsert_event_ledger_entry", UpsertArgs("l2", "key-1", "erledigt"), null, ct);
+        ErrorCode(invalid).Should().Be("VALIDATION_FAILED");
+
+        // Aktualisierung mit Vermerk; die Idempotenzwiederholung liefert die gespeicherte Antwort.
+        var update = UpsertArgs("l3", "key-1", "completed");
+        update["note"] = "Abschlussvermerk";
+        var updated = await harness.Service.ExecuteAsync(session, "upsert_event_ledger_entry", (JsonObject)update.DeepClone(), null, ct);
+        updated["result"]!["created"]!.GetValue<bool>().Should().BeFalse();
+        var replay = await harness.Service.ExecuteAsync(session, "upsert_event_ledger_entry", (JsonObject)update.DeepClone(), null, ct);
+        replay["ok"]!.GetValue<bool>().Should().BeTrue();
+        (await harness.Db.ProjectOrchestrationEventLedgerEntries.CountAsync(ct)).Should().Be(1, "die Wiederholung erzeugt keinen zweiten Eintrag");
+
+        // Auflistung mit und ohne Statusfilter.
+        await harness.Service.ExecuteAsync(session, "upsert_event_ledger_entry", UpsertArgs("l4", "key-2", "discarded"), null, ct);
+        var all = await harness.Service.ExecuteAsync(session, "list_event_ledger", new JsonObject(), null, ct);
+        all["result"]!["entries"]!.AsArray().Should().HaveCount(2);
+        var filtered = await harness.Service.ExecuteAsync(session, "list_event_ledger", new JsonObject { ["status"] = "completed" }, null, ct);
+        var entries = filtered["result"]!["entries"]!.AsArray();
+        entries.Should().HaveCount(1);
+        entries[0]!["eventKey"]!.GetValue<string>().Should().Be("key-1");
+        entries[0]!["note"]!.GetValue<string>().Should().Be("Abschlussvermerk");
+        entries[0]!["updatedBySessionId"]!.GetValue<string>().Should().Be("session-1");
+
+        // Projektbindung: Das fremde Projekt sieht und löscht keine Einträge dieses Projekts.
+        var foreign = await harness.Service.ExecuteAsync(harness.Session(otherProject), "list_event_ledger", new JsonObject(), null, ct);
+        foreign["result"]!["entries"]!.AsArray().Should().BeEmpty();
+        var foreignDelete = await harness.Service.ExecuteAsync(harness.Session(otherProject), "delete_event_ledger_entry", new JsonObject
+        {
+            ["requestId"] = "f1",
+            ["eventKey"] = "key-1",
+        }, null, ct);
+        foreignDelete["result"]!["deleted"]!.GetValue<bool>().Should().BeFalse();
+        (await harness.Db.ProjectOrchestrationEventLedgerEntries.CountAsync(ct)).Should().Be(2, "fremde Projekte löschen keine Einträge");
+
+        // Löschen ist zustandsbasiert idempotent.
+        var deleted = await harness.Service.ExecuteAsync(session, "delete_event_ledger_entry", new JsonObject
+        {
+            ["requestId"] = "l5",
+            ["eventKey"] = "key-1",
+        }, null, ct);
+        deleted["result"]!["deleted"]!.GetValue<bool>().Should().BeTrue();
+        var deleteAgain = await harness.Service.ExecuteAsync(session, "delete_event_ledger_entry", new JsonObject
+        {
+            ["requestId"] = "l6",
+            ["eventKey"] = "key-1",
+        }, null, ct);
+        deleteAgain["result"]!["deleted"]!.GetValue<bool>().Should().BeFalse();
+        deleteAgain["result"]!["alreadyAbsent"]!.GetValue<bool>().Should().BeTrue();
+
+        // Zwischenprompt-Sessions sind auch vom Ledger ausgeschlossen.
+        var promptOnly = await harness.Service.ExecuteAsync(
+            harness.Session(projectId, userPromptOnly: true), "list_event_ledger", new JsonObject(), null, ct);
+        ErrorCode(promptOnly).Should().Be("ORCHESTRATION_SESSION_NOT_GOVERNED");
+    }
 }
