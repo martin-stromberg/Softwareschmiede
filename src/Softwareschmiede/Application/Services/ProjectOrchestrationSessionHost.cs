@@ -708,8 +708,10 @@ public sealed class ProjectOrchestrationSessionHost : IAsyncDisposable
                             }
                         }
 
-                        if (completionPersisted)
-                            await RecordLifecycleAuditAsync("session-controlled-completion", null, null).ConfigureAwait(false);
+                        // Die Endmeldung 'session-controlled-completion' ist seit der atomaren
+                        // Schreibweise Teil des durable Abschlussübergangs selbst
+                        // (CompleteControlledCompletionAsync) und wird hier nicht mehr separat
+                        // nachträglich geschrieben.
                     }
                     else
                     {
@@ -1053,13 +1055,28 @@ public sealed class ProjectOrchestrationSessionHost : IAsyncDisposable
             return (false, true, null, null);
         }
 
-        var (batchId, events) = await store.CreateDeliveryBatchAsync(
+        // Die Fensterentscheidung ist atomar in die Batchbildungstransaktion eingebettet: Ein
+        // Ereignis, dessen durable Aufnahme in die Lücke zwischen der vorgelagerten
+        // Fensterbewertung und diesem Aufruf fällt, umgeht das Sammelfenster damit nicht mehr.
+        var creation = await store.CreateDeliveryBatchWithCollectionWindowAsync(
             _projectId,
             ProjectOrchestrationEventStore.MaximumBatchEvents,
             ProjectOrchestrationEventStore.MaximumBatchNormalizedPayloadUtf8Bytes,
+            _eventBatchCollectionWindow,
             ct,
             recoveryOnly: completing).ConfigureAwait(false);
-        return (false, false, batchId, events);
+        if (creation.WithheldByCollectionWindow)
+        {
+            // Die Batchbildung wurde unterdrückt, weil das älteste frische Ereignis noch im
+            // Sammelfenster liegt. Die erneute vollständige Bewertung trifft das durable
+            // Ereignis jetzt nachweisbar im Pending-Stand an und wartet die verbleibende,
+            // am Aufnahmezeitpunkt verankerte Fensterdauer, statt in den ungebundenen
+            // Leerlauftakt zu fallen — ein Busy-Spin entsteht nicht, weil genau dieses
+            // Warten den Schleifendurchlauf bis zum Deadline-Ende blockiert.
+            return (false, true, null, null);
+        }
+
+        return (false, false, creation.BatchId, creation.Events);
     }
 
     /// <summary>Wartet vor der Batchbildung frischer Ereignisse höchstens bis zum festen,
@@ -1988,6 +2005,26 @@ public sealed class ProjectOrchestrationSessionHost : IAsyncDisposable
             project.OrchestrationSessionId = null;
             project.OrchestrationSessionPluginId = null;
             project.OrchestrationSessionFingerprint = null;
+            // Die Endmeldung des kontrollierten Abschlusses ist Teil desselben durable Übergangs
+            // und wird deshalb atomar in derselben Transaktion geschrieben: Ein separater
+            // nachträglicher Audit-Schreibversuch hinterließe ein unüberbrückbares Fenster, in dem
+            // der Abschluss bereits als vollzogen sichtbar ist, seine verbindliche Endmeldung aber
+            // noch fehlt — bei einem Anwendungsende in diesem Fenster ginge sie unwiederbringlich
+            // verloren, weil der bereits abgeschlossene Übergang nicht erneut behandelt wird.
+            var canonical = await db.GitRepositories.AsNoTracking()
+                .Where(x => x.ProjectId == _projectId && x.Active)
+                .Select(x => x.CanonicalAddress ?? x.RepositoryUrl)
+                .FirstOrDefaultAsync().ConfigureAwait(false) ?? "unbekannt";
+            db.ProjectOrchestrationAuditEntries.Add(new ProjectOrchestrationAuditEntry
+            {
+                ProjectId = _projectId,
+                CanonicalRepositoryAddress = canonical,
+                SessionId = _sessionKey,
+                ToolName = "orchestration_session",
+                Outcome = "session-controlled-completion",
+                CorrelationId = Guid.NewGuid().ToString("N"),
+                TimestampUtc = DateTimeOffset.UtcNow,
+            });
             await db.SaveChangesAsync(CancellationToken.None).ConfigureAwait(false);
             _logger.LogInformation("Kontrollierter Orchestrierungsabschluss für Projekt {ProjektId} abgeschlossen.", _projectId);
             return true;
