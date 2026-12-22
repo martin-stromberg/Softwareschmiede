@@ -36,14 +36,16 @@ public sealed class RepositoryIssueStatisticsMigrationTests
             // 2. Repräsentative Bestandsdaten einfügen.
             await using (var seedContext = CreateContext(connectionString))
             {
-                seedContext.GitHubAppConnections.Add(new GitHubAppConnection
-                {
-                    Id = connectionId,
-                    Name = "Test-App",
-                    AppId = 12345,
-                    CreatedUtc = DateTimeOffset.UnixEpoch,
-                    UpdatedUtc = DateTimeOffset.UnixEpoch,
-                });
+                // Die Anbindung wird — wie die übrigen Altbestände unten — über rohes SQL
+                // mit dem damaligen Spaltenstand eingefügt: Das aktuelle Modell trägt inzwischen
+                // die Spalten der Webhook-Ablehnungszählung, die es im Pre-Feature-Schema nicht gab.
+                await seedContext.Database.ExecuteSqlAsync($$"""
+                    INSERT INTO "GitHubAppConnections" (
+                        "Id", "Name", "AppId", "CreatedUtc", "UpdatedUtc"
+                    ) VALUES (
+                        {{connectionId}}, 'Test-App', 12345, 0, 0
+                    )
+                    """, cancellationToken: TestContext.Current.CancellationToken);
                 seedContext.GitHubAppInstallations.Add(new GitHubAppInstallation
                 {
                     Id = installationRowId,

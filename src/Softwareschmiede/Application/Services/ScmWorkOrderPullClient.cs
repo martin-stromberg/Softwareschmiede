@@ -58,13 +58,17 @@ public sealed class ScmWorkOrderPullClient
             $"{orderId:D}/claims", relayToken,
             new ScmWorkOrderClaimRequest(instanceId, leaseDurationSeconds, consumerKind), allowConflict: true, cancellationToken);
 
-    /// <summary>Gibt eine eigene Reservierung ohne Endstatus wieder frei.</summary>
+    /// <summary>Gibt eine eigene Reservierung als Nichtzuständigkeitsmeldung wieder frei.
+    /// Der Server zählt die Freigabe als Zustellversuch, dämpft die erneute Reservierung durch
+    /// dieselbe Instanz und kann den Auftrag nach der maximalen Versuchszahl terminal als
+    /// fehlgeschlagen markieren (sichtbar im <c>OrderStatus</c> der Antwort aktueller Server).</summary>
     public Task<ScmWorkOrderReleaseResponse> ReleaseAsync(
         Uri apiBaseUrl, string relayToken, Guid orderId, string instanceId,
         CancellationToken cancellationToken = default)
         => ReleaseAsync(apiBaseUrl, relayToken, orderId, instanceId, ScmWorkOrderConsumerKind.Classic, cancellationToken);
 
-    /// <summary>Gibt eine eigene Reservierung mit deklarierter Consumer-Art ohne Endstatus wieder frei.</summary>
+    /// <summary>Gibt eine eigene Reservierung mit deklarierter Consumer-Art als Nichtzuständigkeitsmeldung wieder frei
+    /// (endliche Zustellversuchs-Zählung und instanzbezogene Dämpfung serverseitig).</summary>
     public Task<ScmWorkOrderReleaseResponse> ReleaseAsync(
         Uri apiBaseUrl, string relayToken, Guid orderId, string instanceId,
         ScmWorkOrderConsumerKind consumerKind, CancellationToken cancellationToken = default)
@@ -107,7 +111,21 @@ public sealed class ScmWorkOrderPullClient
         using var response = await _httpClient.SendAsync(request, cancellationToken).ConfigureAwait(false);
         if (response.IsSuccessStatusCode || (allowConflict && response.StatusCode == HttpStatusCode.Conflict))
         {
-            var value = await response.Content.ReadFromJsonAsync<T>(JsonOptions, cancellationToken).ConfigureAwait(false);
+            T? value;
+            try
+            {
+                value = await response.Content.ReadFromJsonAsync<T>(JsonOptions, cancellationToken).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
+            catch (Exception ex) when (ex is JsonException or NotSupportedException)
+            {
+                // Eine nicht parsebare Erfolgsantwort ist ein Kommunikations-/Vertragsfehler und
+                // muss in der Fehlerklassifizierung landen — sonst entkommt sie jeder Diagnose
+                // und erzeugt einen stillen Minutentakt ohne Laufzeitstatus. Der Erfolgsstatuscode
+                // ist keine permanente Ablehnung, die Klassifizierung behandelt ihn transient.
+                throw new ScmWorkOrderPullApiException(response.StatusCode,
+                    "Der Status-Server hat eine nicht auswertbare Vertragsantwort gesendet (die Antwort ist kein gültiges JSON der erwarteten Struktur).");
+            }
             return value ?? throw new ScmWorkOrderPullApiException(response.StatusCode,
                 "Der Status-Server hat eine leere oder ungültige Vertragsantwort gesendet.");
         }
@@ -125,6 +143,12 @@ public sealed class ScmWorkOrderPullClient
         throw new ScmWorkOrderPullApiException(response.StatusCode, message);
     }
 
+    /// <summary>Maximale Länge des serverseitigen Fehlerdetails, das in Ausnahmemeldungen und
+    /// damit in UI und Protokoll übernommen wird. Der Server kontrolliert diesen Text vollständig:
+    /// Ohne Begrenzung könnte ein fehlerhafter oder kompromittierter Server beliebig lange Texte
+    /// in die Anwender-Oberfläche und die Protokolldateien einschleusen.</summary>
+    private const int MaxServerErrorDetailLength = 300;
+
     private static async Task<string?> ReadErrorDetailAsync(HttpResponseMessage response, CancellationToken cancellationToken)
     {
         try
@@ -133,14 +157,43 @@ public sealed class ScmWorkOrderPullClient
             if (string.IsNullOrWhiteSpace(body))
                 return null;
             using var document = JsonDocument.Parse(body);
+            // Nicht-objektartiges JSON (Array, Zeichenfolge, Zahl) hat keine Fehler-Properties —
+            // ein ungeprüfter TryGetProperty-Zugriff würfe eine InvalidOperationException, die
+            // die eigentliche HTTP-Fehlerausnahme maskieren und der Klassifizierung entziehen würde.
+            if (document.RootElement.ValueKind != JsonValueKind.Object)
+                return null;
             foreach (var property in new[] { "error", "detail", "title" })
                 if (document.RootElement.TryGetProperty(property, out var value) && value.ValueKind == JsonValueKind.String)
-                    return value.GetString();
+                    return SanitizeServerControlledText(value.GetString());
         }
         catch (JsonException)
         {
             // Dann bleibt die generische Statuscode-Meldung.
         }
         return null;
+    }
+
+    /// <summary>Bereinigt einen serverkontrollierten Freitext für die Übernahme in UI und
+    /// Protokoll: Kontrollzeichen (außer Zeilenumbrüchen) werden entfernt und die Länge wird
+    /// gekappt. So können weder Layout-/Protokollflut noch unsichtbare Steuersequenzen aus einer
+    /// kompromittierten Serverantwort in die Anwendung gelangen. Gilt für Fehlerdetails
+    /// (über <c>ReadErrorDetailAsync</c>) ebenso wie für Freitexte erfolgreicher
+    /// Vertragsantworten (z. B. das Reason-Feld der Completion-Antwort, das die
+    /// Laufzeitdienste ins Protokoll übernehmen).</summary>
+    internal static string? SanitizeServerControlledText(string? detail)
+    {
+        if (string.IsNullOrWhiteSpace(detail))
+            return null;
+        var cleaned = new string(detail.Where(c => !char.IsControl(c) || c is '\n' or '\r').ToArray()).Trim();
+        if (cleaned.Length == 0)
+            return null;
+        // Geheimnis-Redaktion bereits an der Quelle: Die Relay-Tokens sind über die zentrale
+        // Credential-Auflösung prozessweit im Redactor registriert. Würde der Server das Token
+        // im Fehlertext spiegeln, gelangte es sonst über die Ausnahmemeldung in UI und Protokoll —
+        // die Quell-Redaktion deckt beide Wege ab, nicht nur die redigierende Statussicht.
+        cleaned = Softwareschmiede.Infrastructure.Orchestration.OrchestrationSecretRedactor.Redact(cleaned);
+        return cleaned.Length <= MaxServerErrorDetailLength
+            ? cleaned
+            : cleaned[..MaxServerErrorDetailLength] + " …";
     }
 }

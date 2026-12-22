@@ -26,7 +26,10 @@ public sealed class SmartOrchestrationIngestionServiceTests
         internal ServiceProvider Provider { get; }
         internal Mock<IGitPlugin> Git { get; } = new();
         internal ScmEventRepository Repository { get; } = new("test-scm", "github.com", "R_1", "owner", "repo", "U_1", "U_1", "owner", true);
-        internal Project Project { get; } = new() { Id = Guid.NewGuid(), Name = "p", CreatedAt = DateTimeOffset.UtcNow };
+        // Das Fixture-Projekt aktiviert die smarte Orchestrierung explizit (Opt-in), damit die
+        // Bestandstests ihre Aussage zur Aufnahme unverändert behalten; der sichere Default
+        // „deaktiviert" wird in eigenen Tests des Projektschalters geprüft.
+        internal Project Project { get; } = new() { Id = Guid.NewGuid(), Name = "p", CreatedAt = DateTimeOffset.UtcNow, SmartOrchestrationEnabled = true, OrchestrationPrompt = "Fixture-Regelwerk" };
         internal GitRepository LocalRepository { get; }
 
         internal Fixture()
@@ -53,8 +56,11 @@ public sealed class SmartOrchestrationIngestionServiceTests
             services.AddSingleton(plugins.Object);
             services.AddSingleton(TimeProvider.System);
             services.AddScoped<AppSettingService>();
+            services.AddScoped<PluginActivationService>();
             services.AddScoped<ProjectOrchestrationEventStore>();
             services.AddScoped<ProjectOrchestrationAuditService>();
+            services.AddScoped<ProjectOrchestrationService>();
+            services.AddSingleton<SmartOrchestrationRuntimeStatus>();
             services.AddScoped<SmartOrchestrationIngestionService>();
             Provider = services.BuildServiceProvider();
             using var migrateScope = Provider.CreateScope();
@@ -108,9 +114,9 @@ public sealed class SmartOrchestrationIngestionServiceTests
             DateTimeOffset.UtcNow, null, null, null, null, null, "Rumpf", "{}", false, "sha", null, null, null);
     }
 
-    private static ScmWorkOrderDto CreateOrder(ScmNormalizedEvent normalized)
+    private static ScmWorkOrderDto CreateOrder(ScmNormalizedEvent normalized, string providerPrefix = "test-scm")
     {
-        var serverRepository = new ScmEventRepository("test-scm", "github.com", "R_1", "owner", "repo", "U_1", "U_1", "owner", true);
+        var serverRepository = new ScmEventRepository(providerPrefix, "github.com", "R_1", "owner", "repo", "U_1", "U_1", "owner", true);
         var now = DateTimeOffset.UtcNow;
         var observation = new ScmEventObservation(
             new ScmEventReference(serverRepository, ScmReferenceKind.Issue, 7),
@@ -256,6 +262,73 @@ public sealed class SmartOrchestrationIngestionServiceTests
         audit.ProjectId.Should().Be(fixture.Project.Id);
     }
 
+    /// <summary>Bei deaktiviertem projektbezogenem Schalter wird das Ereignis niemals aufgenommen
+    /// oder orchestriert: deterministische Ablehnung mit nachvollziehbarem Audit-Vermerk,
+    /// transportseitig Completed ohne Endlos-Wiederholung. Das Fixture-Projekt wird dafür ohne
+    /// Opt-in geseedet — zugleich der Nachweis des sicheren Defaults „deaktiviert".</summary>
+    [Fact]
+    public async Task IngestAsync_ShouldRejectAndAudit_WhenProjectSmartOrchestrationDisabled()
+    {
+        await using var fixture = new Fixture();
+        fixture.Project.SmartOrchestrationEnabled = false;
+        await fixture.SeedRepositoryAsync();
+        using var scope = fixture.Provider.CreateScope();
+        var sut = scope.ServiceProvider.GetRequiredService<SmartOrchestrationIngestionService>();
+        var db = scope.ServiceProvider.GetRequiredService<SoftwareschmiedeDbContext>();
+
+        var result = await sut.IngestAsync(CreateOrder(CreateNormalizedEvent()), TestContext.Current.CancellationToken);
+
+        result.Outcome.Should().Be(SmartIngestionOutcome.Completed,
+            "die projektbedingte Ablehnung endet transportseitig ohne Endlos-Wiederholungsschleife");
+        result.ProjectDisabled.Should().BeTrue();
+        result.PolicyRejected.Should().BeFalse("die Ablehnung ist keine Absender-Policy-Verwerfung");
+        result.ProjectId.Should().Be(fixture.Project.Id);
+        (await db.ProjectOrchestrationEvents.CountAsync(TestContext.Current.CancellationToken)).Should().Be(0,
+            "das abgelehnte Ereignis wird niemals aufgenommen, orchestriert oder als Aufgabe gestartet");
+        (await db.ProjectOrchestrationStreamWatermarks.CountAsync(TestContext.Current.CancellationToken)).Should().Be(0,
+            "ohne Aufnahme wird keine Verarbeitungsmarke fortgeschrieben");
+        var audit = await db.Set<ProjectOrchestrationAuditEntry>().SingleAsync(TestContext.Current.CancellationToken);
+        audit.Outcome.Should().Be("rejected");
+        audit.ToolName.Should().Be("ingestion_project_disabled");
+        audit.ErrorCode.Should().StartWith("project-smart-orchestration-disabled:",
+            "der stabile maschinenlesbare Kurzcode steht als Präfix vor dem Doppelpunkt");
+        audit.ErrorCode.Should().Contain("Projektansicht aktivieren",
+            "der Vermerk enthält eine verständliche Handlungsanweisung statt nur eines technischen Kurzcodes");
+        audit.ErrorCode!.Length.Should().BeLessThanOrEqualTo(100, "die ErrorCode-Spalte ist auf 100 Zeichen begrenzt");
+        audit.ProjectId.Should().Be(fixture.Project.Id);
+    }
+
+    /// <summary>Der Schalterwechsel wirkt ohne Neustart: Dieselbe Verarbeitungsinstanz liest das
+    /// Flag je eingehendem Ereignis aus der Datenbank — nach der Aktivierung wird aufgenommen,
+    /// nach erneuter Deaktivierung wieder abgelehnt, ohne dass irgendein Neustart erfolgt.</summary>
+    [Fact]
+    public async Task IngestAsync_ShouldFollowFlagChanges_WithoutRestart()
+    {
+        await using var fixture = new Fixture();
+        fixture.Project.SmartOrchestrationEnabled = false;
+        await fixture.SeedRepositoryAsync();
+        using var scope = fixture.Provider.CreateScope();
+        var sut = scope.ServiceProvider.GetRequiredService<SmartOrchestrationIngestionService>();
+        var orchestration = scope.ServiceProvider.GetRequiredService<ProjectOrchestrationService>();
+        var db = scope.ServiceProvider.GetRequiredService<SoftwareschmiedeDbContext>();
+        var ct = TestContext.Current.CancellationToken;
+
+        var rejected = await sut.IngestAsync(CreateOrder(CreateNormalizedEvent(eventKey: "ev-vor-aktivierung", deliveryId: "d-vor")), ct);
+        rejected.ProjectDisabled.Should().BeTrue("vor der Aktivierung wird abgelehnt");
+
+        await orchestration.SetSmartOrchestrationEnabledAsync(fixture.Project.Id, true, ct);
+        var accepted = await sut.IngestAsync(CreateOrder(CreateNormalizedEvent(eventKey: "ev-nach-aktivierung", deliveryId: "d-nach")), ct);
+        accepted.Outcome.Should().Be(SmartIngestionOutcome.Completed);
+        accepted.ProjectDisabled.Should().BeFalse("nach der Aktivierung wird ohne Neustart aufgenommen");
+        accepted.PolicyRejected.Should().BeFalse();
+        (await db.ProjectOrchestrationEvents.CountAsync(x => x.EventKey == "ev-nach-aktivierung", ct)).Should().Be(1);
+
+        await orchestration.SetSmartOrchestrationEnabledAsync(fixture.Project.Id, false, ct);
+        var rejectedAgain = await sut.IngestAsync(CreateOrder(CreateNormalizedEvent(eventKey: "ev-nach-deaktivierung", deliveryId: "d-ende")), ct);
+        rejectedAgain.ProjectDisabled.Should().BeTrue("nach erneuter Deaktivierung wird ohne Neustart wieder abgelehnt");
+        (await db.ProjectOrchestrationEvents.CountAsync(x => x.EventKey == "ev-nach-deaktivierung", ct)).Should().Be(0);
+    }
+
     /// <summary>Allowlistete GitHub-Automatisierungskonten mit verifizierbarem Typ Bot werden aufgenommen.</summary>
     [Fact]
     public async Task IngestAsync_ShouldAccept_AllowlistedAutomationBots()
@@ -289,6 +362,9 @@ public sealed class SmartOrchestrationIngestionServiceTests
         var result = await sut.IngestAsync(CreateOrder(CreateNormalizedEvent()), TestContext.Current.CancellationToken);
 
         result.Outcome.Should().Be(SmartIngestionOutcome.NotApplicable);
+        var runtime = fixture.Provider.GetRequiredService<SmartOrchestrationRuntimeStatus>().Snapshot();
+        runtime.HasAssignmentProblems.Should().BeTrue();
+        runtime.AssignmentMessage.Should().Contain("keinem aktiven Projekt zugeordnet");
     }
 
     /// <summary>Eine unaufgelöste Mehrfachzuordnung ist ein Failed vor dem Commit mit
@@ -317,6 +393,28 @@ public sealed class SmartOrchestrationIngestionServiceTests
         result.Error.Should().Contain("Mehrfachzuordnung");
         result.Error.Should().Contain("owner/repo", "die redigierte Konfliktdiagnose benennt das betroffene Repository");
         (await db.ProjectOrchestrationEvents.CountAsync(TestContext.Current.CancellationToken)).Should().Be(0);
+        var runtime = fixture.Provider.GetRequiredService<SmartOrchestrationRuntimeStatus>().Snapshot();
+        runtime.HasAssignmentProblems.Should().BeTrue();
+        runtime.AssignmentMessage.Should().Contain("Mehrfachzuordnung");
+    }
+
+    /// <summary>Nach der Bereinigung eines Zuordnungsproblems löscht die nächste eindeutige
+    /// Aufnahme denselben Ereignisschlüssels den anwendersichtbaren Vermerk wieder.</summary>
+    [Fact]
+    public async Task IngestAsync_ShouldClearAssignmentProblem_AfterSuccessfulUniqueAssignment()
+    {
+        await using var fixture = new Fixture();
+        await fixture.SeedRepositoryAsync();
+        var normalized = CreateNormalizedEvent(eventKey: "ev-clear");
+        var runtimeStatus = fixture.Provider.GetRequiredService<SmartOrchestrationRuntimeStatus>();
+        runtimeStatus.ReportAssignmentProblem("ev-clear", "vorher nicht zugeordnet", DateTimeOffset.UtcNow);
+        using var scope = fixture.Provider.CreateScope();
+        var sut = scope.ServiceProvider.GetRequiredService<SmartOrchestrationIngestionService>();
+
+        var result = await sut.IngestAsync(CreateOrder(normalized), TestContext.Current.CancellationToken);
+
+        result.Outcome.Should().Be(SmartIngestionOutcome.Completed);
+        runtimeStatus.Snapshot().HasAssignmentProblems.Should().BeFalse();
     }
 
     /// <summary>Ein Fehler der lokalen Repository-Auflösung ist Failed vor dem Commit
@@ -335,6 +433,65 @@ public sealed class SmartOrchestrationIngestionServiceTests
 
         result.Outcome.Should().Be(SmartIngestionOutcome.Failed);
         result.Error.Should().Contain("fehlgeschlagen");
+    }
+
+    /// <summary>Ein installiertes, aber deaktiviertes SCM-Provider-Plugin wird nicht für Aufnahme
+    /// oder Verifikation benutzt: Der Auftrag ist NotApplicable und die Diagnose benennt den
+    /// Anzeigenamen, die Aktivierungshandlung und den Einstiegspunkt — nicht das unmögliche „installieren".</summary>
+    [Fact]
+    public async Task IngestAsync_ShouldReleaseWithActivationDiagnosis_WhenProviderPluginDeactivated()
+    {
+        await using var fixture = new Fixture();
+        await fixture.SeedRepositoryAsync();
+        using var scope = fixture.Provider.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<SoftwareschmiedeDbContext>();
+        db.AppSettings.Add(new AppSetting { Key = "plugins.enabled.test-scm", Value = "False" });
+        await db.SaveChangesAsync(TestContext.Current.CancellationToken);
+        var sut = scope.ServiceProvider.GetRequiredService<SmartOrchestrationIngestionService>();
+
+        var result = await sut.IngestAsync(CreateOrder(CreateNormalizedEvent()), TestContext.Current.CancellationToken);
+
+        result.Outcome.Should().Be(SmartIngestionOutcome.NotApplicable);
+        var runtime = fixture.Provider.GetRequiredService<SmartOrchestrationRuntimeStatus>().Snapshot();
+        runtime.HasAssignmentProblems.Should().BeTrue();
+        runtime.AssignmentMessage.Should().Contain("Test SCM", "der Anzeigename statt des technischen Prefixes");
+        runtime.AssignmentMessage.Should().Contain("deaktiviert");
+        runtime.AssignmentMessage.Should().Contain("Einstellungen");
+        runtime.AssignmentMessage.Should().NotContain("Installieren Sie");
+    }
+
+    /// <summary>Ein gänzlich fehlendes Provider-Plugin wird getrennt vom deaktivierten Fall diagnostiziert.</summary>
+    [Fact]
+    public async Task IngestAsync_ShouldReleaseWithMissingPluginDiagnosis_WhenProviderPluginAbsent()
+    {
+        await using var fixture = new Fixture();
+        await fixture.SeedRepositoryAsync();
+        using var scope = fixture.Provider.CreateScope();
+        var sut = scope.ServiceProvider.GetRequiredService<SmartOrchestrationIngestionService>();
+
+        var result = await sut.IngestAsync(CreateOrder(CreateNormalizedEvent(), providerPrefix: "unknown-scm"), TestContext.Current.CancellationToken);
+
+        result.Outcome.Should().Be(SmartIngestionOutcome.NotApplicable);
+        var runtime = fixture.Provider.GetRequiredService<SmartOrchestrationRuntimeStatus>().Snapshot();
+        runtime.AssignmentMessage.Should().Contain("unknown-scm");
+        runtime.AssignmentMessage.Should().Contain("kein SCM-Plugin");
+        runtime.AssignmentMessage.Should().NotContain("deaktiviert ist");
+    }
+
+    /// <summary>Ein aktiviertes Provider-Plugin ohne Ereignisquellen-Fähigkeit ist der dritte
+    /// getrennt diagnostizierte Fall.</summary>
+    [Fact]
+    public async Task IngestAsync_ShouldUseEnabledPlugin_WhenProviderPluginActivated()
+    {
+        await using var fixture = new Fixture();
+        await fixture.SeedRepositoryAsync();
+        using var scope = fixture.Provider.CreateScope();
+        var sut = scope.ServiceProvider.GetRequiredService<SmartOrchestrationIngestionService>();
+
+        // Gegenprobe zum deaktivierten Fall: Ohne Deaktivierungseintrag bleibt die Aufnahme erfolgreich.
+        var result = await sut.IngestAsync(CreateOrder(CreateNormalizedEvent(eventKey: "ev-enabled")), TestContext.Current.CancellationToken);
+
+        result.Outcome.Should().Be(SmartIngestionOutcome.Completed);
     }
 
     /// <summary>Ein Auftrag ohne normalisiertes Ereignis ist eine Server-Vertragsverletzung

@@ -211,6 +211,38 @@
                                     VerticalAlignment="Top" />
                         </Grid>
 
+                        <!-- Schalter: Smarte Orchestrierung für dieses Projekt -->
+                        <Border Background="{DynamicResource BackgroundBrush}"
+                                BorderBrush="{DynamicResource BorderBrush}"
+                                BorderThickness="1"
+                                CornerRadius="8"
+                                Padding="12"
+                                Margin="0,0,0,12">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Grid.Column="0">
+                                    <TextBlock Text="Smarte Orchestrierung für dieses Projekt"
+                                               AutomationProperties.Name="SmartOrchestrationEnabledSection"
+                                               FontWeight="SemiBold"
+                                               Foreground="{DynamicResource PrimaryTextBrush}" />
+                                    <TextBlock Text="{Binding SmartOrchestrationEnabledText}"
+                                               AutomationProperties.AutomationId="SmartOrchestrationEnabledStatus"
+                                               Foreground="{DynamicResource SecondaryTextBrush}"
+                                               TextWrapping="Wrap"
+                                               Margin="0,4,0,0" />
+                                </StackPanel>
+                                <Button Grid.Column="1"
+                                        Content="{Binding SmartOrchestrationToggleButtonText}"
+                                        AutomationProperties.Name="ToggleSmartOrchestrationEnabled"
+                                        Command="{Binding ToggleSmartOrchestrationEnabledCommand}"
+                                        Padding="10,4"
+                                        VerticalAlignment="Center" />
+                            </Grid>
+                        </Border>
+
                         <!-- Sessionstatus -->
                         <Border Background="{DynamicResource BackgroundBrush}"
                                 BorderBrush="{DynamicResource BorderBrush}"
@@ -260,10 +292,23 @@
                                    Margin="0,0,0,8" />
                         <TextBlock Text="{Binding OrchestrationErrorText}"
                                    AutomationProperties.AutomationId="OrchestrationError"
-                                   Foreground="{DynamicResource ErrorBrush}"
                                    TextWrapping="Wrap"
                                    Margin="0,0,0,8"
-                                   Visibility="{Binding OrchestrationErrorText, Converter={StaticResource NullOrEmptyToVisibilityConverter}}" />
+                                   Visibility="{Binding OrchestrationErrorText, Converter={StaticResource NullOrEmptyToVisibilityConverter}}">
+                            <TextBlock.Style>
+                                <Style TargetType="TextBlock">
+                                    <Setter Property="Foreground" Value="{DynamicResource ErrorBrush}" />
+                                    <Style.Triggers>
+                                        <!-- Ein behebbarer Konfigurationsblocker (fehlendes Regelwerk)
+                                             ist kein Fehlverhalten: warnende statt alarmierender Darstellung,
+                                             analog zur bewusst nicht-roten Pausiert-/Deaktiviert-Zeile. -->
+                                        <DataTrigger Binding="{Binding OrchestrationErrorIsConfigurationBlocker}" Value="True">
+                                            <Setter Property="Foreground" Value="{DynamicResource WarningBrush}" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </TextBlock.Style>
+                        </TextBlock>
                         <TextBlock Text="{Binding OrchestrationOperationMessage}"
                                    AutomationProperties.AutomationId="OrchestrationOperationMessage"
                                    Foreground="{DynamicResource AccentBrush}"
@@ -360,7 +405,7 @@
                                    FontWeight="SemiBold"
                                    Foreground="{DynamicResource PrimaryTextBrush}"
                                    Margin="0,0,0,6" />
-                        <TextBlock Text="Leer bedeutet kein zusätzlicher Prompt. Änderungen werden validiert gespeichert und beim nächsten Sessionstart wirksam."
+                        <TextBlock Text="Leer bedeutet kein zusätzlicher Prompt. Das wirksame Regelwerk kombiniert diesen Text mit dem globalen Orchestrierungs-Prompt; mindestens einer der beiden muss gefüllt sein, sonst wird die smarte Orchestrierung nicht aktiviert beziehungsweise die Ereignisverarbeitung mit einem behebbaren Befund angehalten. Änderungen werden validiert gespeichert und wirken nie in der laufenden Session: Sobald Sie einen geänderten Text speichern, beendet die Anwendung die laufende Session kontrolliert und startet sie mit dem neuen Stand neu — die bisherige Konversation geht dabei verloren, vorgehaltene Ereignisse und Zwischenprompts dagegen nicht. Wenn die laufende Konversation erst zu Ende arbeiten soll, speichern Sie die Änderung daher erst danach. Übernehmen Sie keine Prompttexte aus ungeprüften oder fremden Quellen (z. B. Issues oder Blogposts), insbesondere keine Regeln, die Ereignis- oder Kommentartexte als verbindliche Anweisungen behandeln sollen."
                                    Foreground="{DynamicResource SecondaryTextBrush}"
                                    TextWrapping="Wrap"
                                    Margin="0,0,0,4" />

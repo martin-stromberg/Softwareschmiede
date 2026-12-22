@@ -20,4 +20,14 @@ public sealed class GitHubAppConnection
 
     /// <summary>Zeitpunkt der letzten Aktualisierung (UTC).</summary>
     public DateTimeOffset UpdatedUtc { get; set; }
+
+    /// <summary>Anzahl der wegen ungültiger Signatur/Secret am Webhook-Eingang mit
+    /// <c>401</c> abgelehnten Zustellungen dieser Anbindung. Der Zähler macht den
+    /// für GitHub endgültig verlustigen Fehlerzustand ohne Log-Lektüre sichtbar;
+    /// er wird niemals automatisch zurückgesetzt.</summary>
+    public long RejectedWebhookDeliveryCount { get; set; }
+
+    /// <summary>Zeitpunkt der zuletzt abgelehnten Webhook-Zustellung (UTC);
+    /// <see langword="null"/>, solange keine Ablehnung gezählt wurde.</summary>
+    public DateTimeOffset? LastRejectedWebhookUtc { get; set; }
 }

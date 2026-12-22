@@ -28,19 +28,20 @@
 
 ## Globaler SCM-Verarbeitungsmodus
 
-**Beschreibung:** Eingehende SCM-Ereignisse werden global entweder klassisch überwacht oder smart projektverankert orchestriert. Der Modus steht über den klassischen Dimensionen Beobachtungsweg und Kontomodus.
+**Beschreibung:** Eingehende SCM-Ereignisse werden global entweder klassisch überwacht oder dem smarten projektverankerten Verarbeitungsweg zugeführt. Der Modus steht über den klassischen Dimensionen Beobachtungsweg und Kontomodus. Die globale smarte Aktivierung ist notwendige, aber nicht hinreichende Bedingung: Jedes Projekt benötigt zusätzlich seinen eigenen aktivierten Schalter `SmartOrchestrationEnabled`.
 
 **Bedingungen:**
 
 - Standard- und Migrationswert ist `ClassicMonitoring`; fehlende oder unbekannte Persistenzwerte sind klassisch
 - Smarte Aktivierung ist nur zulässig, wenn die GitHub-App vollständig eingerichtet ist, die Rechte-/Webhook-Migrationsdiagnose erfolgreich und ohne fehlende Voraussetzungen vorliegt, keine Repository-Mehrfachzuordnung besteht und das ausgewählte Orchestrierungs-Plugin zertifiziert nachweisbar ist
-- In Version 1 ist ausschließlich `github-copilot-cli` mit nativer Copilot CLI 1.0.125 zertifiziert; npm-/cmd-Shims oder abweichende Versionen werden nicht akzeptiert
-- Der globale Orchestrierungs-Prompt ist optional, aber auf höchstens 64 KiB UTF-8 begrenzt
+- Der v1-Katalog enthält `github-copilot-cli` mit versionsfester nativer Copilot CLI 1.0.125 sowie `devin-acp` mit kompatibilitätsbasierter Aktivierungsprobe; unbekannte Plugins, Shims, abweichende Copilot-Versionen oder eine nicht bestandene Devin-Probe werden nicht akzeptiert
+- Der globale Orchestrierungs-Prompt ist auf höchstens 64 KiB UTF-8 begrenzt; für die Ereignisverarbeitung eines Projekts muss er oder der projektbezogene Prompt nichtleer sein
 
 **Verhalten:**
 
 - Eine verweigerte smarte Aktivierung zeigt alle erkannten Gründe und verändert den bisher wirksamen Modus nicht; es entsteht keine halb gespeicherte Modusentscheidung
-- Im smarten Modus sind klassischer Pull-/Inbox-Abruf, Kontomodus, Trigger-/Verzögerungs-Keyword und klassische Prompt-Anhänge außer Kraft und ausgeblendet; ihre persistierten Werte bleiben erhalten
+- Im smarten Modus sind klassischer Pull-/Inbox-Abruf, Kontomodus, Trigger-/Verzögerungs-Keyword und klassische Prompt-Anhänge außer Kraft und ausgeblendet; die `scm.prompt.append.*`-Anhänge werden weder ausgewertet noch migriert, ihre persistierten Werte bleiben aber erhalten
+- Auch im global aktivierten smarten Modus werden Ereignisse deaktivierter Projekte nicht verarbeitet; sie werden an der projektbezogenen Ingestion nachvollziehbar abgelehnt. Der sichere Default `false` gilt für Bestands- und Neuprojekte, die Aktivierung ist bewusster Opt-in in der Projektdetailansicht und wirkt ohne Neustart
 - Ein smarter Laufzeitfehler wird sichtbar gemeldet und führt niemals zu klassischem Pull-Fallback oder automatischem Moduswechsel
 - Beim smart→klassisch-Wechsel wird zuerst der klassische Modus samt Resume-Watermark durable gespeichert, danach der kontrollierte Orchestrierungsabschluss gestartet. Klassische `sinceUtc`-Berechnungen fallen nicht vor diesen Watermark zurück
 - Bereits laufende bzw. wegen Kommunikationsfehler/Neustart rückgestellte zugestellte Orchestrierungsereignisse werden abgeschlossen; neue, niemals zugestellte Pending-Ereignisse werden im Drain nicht mehr gestartet. Externe CLI-/Aufgabenläufe außerhalb der Orchestrierungssession werden nicht beendet
@@ -49,7 +50,7 @@
 
 - `ScmProcessingModeService` — einzige produktive Schreibstelle, Gating, Übergangsorchestrierung und Anzeigetext
 - `AppSettingService.GetScmProcessingModeAsync()` — fail-safe klassische Auswertung und eingeschränkte Legacy-Kompatibilität des internen Schalters ohne expliziten produktiven Wert
-- `OrchestrationPluginCertificationService` — fail-closed native Copilot-Probe
+- `OrchestrationPluginCertificationService` — fail-closed pluginspezifische Zertifizierung (native Copilot-Versionsprobe oder Devin-Aktivierungsprobe)
 - `SmartOrchestrationIngestionService` — monotone `ProjectOrchestrationStreamWatermark`-Fortschreibung
 - `ProjectOrchestrationSessionManager.BeginControlledCompletionAsync()` / `ProjectOrchestrationSessionHost.BeginControlledCompletion()` — persistenter bzw. in-memory Drain
 - `ScmEventMonitoringService`, `ScmWorkOrderPullService`, `ScmSmartWorkOrderPullService` — harte modusbasierte Ein-/Aus-Schlüsse

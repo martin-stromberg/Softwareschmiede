@@ -31,9 +31,31 @@ public sealed class Project
     /// Neuaufbau statt als stillen Session-Mix erkennbar.</summary>
     public string? OrchestrationSessionPluginId { get; set; }
 
+    /// <summary>Fingerabdruck des Modus und des wirksamen Orchestrierungsregelwerks, mit dem die
+    /// persistierte Orchestrierungs-Session erzeugt wurde; <see langword="null"/>, solange keine
+    /// Session besteht. Eine geladene ACP-Konversation enthält den Vertragskontext ihres
+    /// Erzeugungszeitpunkts (altes Regelwerk, alten Modus) und kann ihn nicht zurücknehmen —
+    /// darum ist <c>session/load</c> nur bei exakt übereinstimmendem Fingerabdruck zulässig;
+    /// jede Abweichung erzwingt den kontrollierten Neuaufbau einer frischen Konversation.</summary>
+    public string? OrchestrationSessionFingerprint { get; set; }
+
     /// <summary>Projektbezogener Orchestrierungs-Prompt (unbegrenztes Textfeld);
     /// <see langword="null"/> oder leer bedeutet „kein zusätzlicher Prompt".</summary>
     public string? OrchestrationPrompt { get; set; }
+
+    /// <summary>Projektbezogener Schalter der smarten Orchestrierung: Bei deaktiviertem Schalter
+    /// ist die automatische Verarbeitung dieses Projekts ausgeschaltet — neue eingehende Ereignisse
+    /// werden an der Ingestion endgültig abgelehnt und nicht nachgeholt (nachvollziehbar ausgewiesen),
+    /// bereits durable vorgehaltene Ereignisse werden weder gebündelt noch zugestellt, und es wird
+    /// für ereignisgetriebene Arbeit weder ein Host noch eine Session erzeugt oder wiederhergestellt
+    /// (auch nicht über Rescan oder Anwendungsneustart).
+    /// Bereits durable aufgenommene Ereignisse bleiben erhalten und werden bei erneuter
+    /// Aktivierung sequenzgetreu fortgesetzt; laufende Turns werden niemals hart abgebrochen,
+    /// und Benutzer-Zwischenprompts bleiben als ausdrückliche Anwenderaktionen zustellbar —
+    /// konsistent auch über Rescan, Pluginwechsel-Merkliste und Anwendungsneustart hinweg.
+    /// Der sichere Default ist <see langword="false"/> — Bestands- und Neuprojekte starten
+    /// deaktiviert; die Aktivierung ist ein bewusster Opt-in des Anwenders je Projekt.</summary>
+    public bool SmartOrchestrationEnabled { get; set; }
 
     /// <summary>Projektbezogene Pause der Orchestrierung: unterbindet neue Orchestrierungsschritte,
     /// ohne laufende Verarbeitung zu zerstören.</summary>

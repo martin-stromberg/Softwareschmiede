@@ -42,7 +42,7 @@ public sealed class ProjectOrchestrationSessionHostTests
 
         var prompts = harness.Backend.Prompts.ToArray();
         var initial = prompts[0].Prompt;
-        initial.Should().Contain("## Verstärkung des Systemprompts (anwendungsverwaltet)");
+        initial.Should().Contain("## Verstärkung des Systemprompts dieser Session");
         initial.Should().Contain("keinen menschlichen Gesprächspartner", "der Systemprompt muss die fehlende Benutzerinteraktion erklären");
         initial.Should().Contain("UNVERTRAUENSWÜRDIGE DATEN", "der Systemprompt muss vor eingebetteten Anweisungen warnen");
         initial.Should().Contain("GLOBALER-TESTPROMPT-17");
@@ -54,7 +54,203 @@ public sealed class ProjectOrchestrationSessionHostTests
         batch.Should().Contain("ev-eins").And.Contain("ev-zwei").And.Contain("ev-drei");
         batch.Should().Contain("UNVERTRAUENSWÜRDIGE EREIGNISDATEN");
         batch.Should().MatchRegex(@"BEGIN_UNTRUSTED_EVENT_DATA_[0-9a-f]{24}");
+        batch.Should().Contain("GLOBALER-TESTPROMPT-17", "das Regelwerk wird in jedem Batch erneut verankert");
+        batch.Should().Contain("PROJEKT-TESTPROMPT-23");
+        batch.IndexOf("PROJEKT-TESTPROMPT-23", StringComparison.Ordinal).Should().BeLessThan(
+            batch.IndexOf("BEGIN_UNTRUSTED_EVENT_DATA_", StringComparison.Ordinal),
+            "die Batch-Verankerung steht vor den unvertrauenswürdigen Ereignisdaten");
         harness.Backend.Launches.Should().HaveCount(1, "es entsteht genau eine Session je Projekt");
+        var systemPrompt = harness.Backend.Launches.Single().SystemPromptMarkdown;
+        systemPrompt.Should().Contain("GLOBALER-TESTPROMPT-17", "das Regelwerk ist im sessionbezogenen Profil verankert");
+        systemPrompt.Should().Contain("PROJEKT-TESTPROMPT-23");
+        systemPrompt.Should().NotContain("Du bewertest SCM-Ereignisse", "der Host-Vertrag bleibt generisch");
+    }
+
+    /// <summary>AK1-Diagnose: Unter der alten, rein verfügbarkeitsgetriebenen Betriebsweise
+    /// (hier kontrolliert als Fenster Null injiziert) wird das erste Ereignis bereits als Batch
+    /// der Größe 1 zugestellt, bevor das zweite überhaupt im durable Speicher vorliegt.</summary>
+    [Fact]
+    public async Task Session_AvailabilityDrivenBatching_ShouldDeliverFirstEvent_AsSingleEventBatch()
+    {
+        await using var harness = new OrchestrationSessionHarness(eventBatchCollectionWindow: TimeSpan.Zero);
+        await harness.EnableSmartOrchestrationAsync();
+        await harness.IngestEventAsync("ev-normalfall-eins");
+        await harness.Manager.NotifyEventIngestedAsync(harness.ProjectId, TestContext.Current.CancellationToken);
+        await OrchestrationSessionHarness.WaitForAsync(
+            () => harness.Backend.Prompts.Any(p => IsBatchPrompt(p.Prompt) && p.Prompt.Contains("ev-normalfall-eins")),
+            "erste verfügbarkeitsgetriebene Zustellung");
+
+        // Erst jetzt liegt das zweite Ereignis durable vor — die erste Batchbildung ist damit
+        // nachweislich bereits erfolgt. Das ist exakt die Auslöseordnung des bisherigen Normalbetriebs.
+        await harness.IngestEventAsync("ev-normalfall-zwei");
+        await harness.Manager.NotifyEventIngestedAsync(harness.ProjectId, TestContext.Current.CancellationToken);
+        await OrchestrationSessionHarness.WaitForAsync(
+            async () => (await harness.GetProcessingStateAsync()).GetValueOrDefault(ProjectOrchestrationEventStatus.Completed) == 2,
+            "Abschluss beider Ereignisse");
+
+        var batchPrompts = harness.Backend.Prompts.Where(p => IsBatchPrompt(p.Prompt)).Select(p => p.Prompt).ToArray();
+        batchPrompts.Should().HaveCount(2, "die verfügbarkeitsgetriebene Zustellung erzeugt getrennte Batches");
+        batchPrompts[0].Should().Contain("ev-normalfall-eins").And.NotContain("ev-normalfall-zwei",
+            "der erste Normalbetrieb-Batch ist ein Batch der Größe 1");
+        batchPrompts[1].Should().Contain("ev-normalfall-zwei").And.NotContain("ev-normalfall-eins");
+    }
+
+    /// <summary>AK2: Mehrere Ereignisse, die innerhalb des kurzen festen Sammelfensters
+    /// nacheinander durable aufgenommen werden, erreichen den Orchestrieren gemeinsam in einem
+    /// einzigen Batch-Prompt statt als Folgeeinzelzustellungen.</summary>
+    [Fact]
+    public async Task Session_ShouldCollectEventsArrivingDuringWindow_IntoSingleBatchPrompt()
+    {
+        await using var harness = new OrchestrationSessionHarness(eventBatchCollectionWindow: TimeSpan.FromMilliseconds(700));
+        await harness.EnableSmartOrchestrationAsync();
+        await harness.IngestEventAsync("ev-burst-eins");
+        await harness.Manager.NotifyEventIngestedAsync(harness.ProjectId, TestContext.Current.CancellationToken);
+        await Task.Delay(80, TestContext.Current.CancellationToken);
+        await harness.IngestEventAsync("ev-burst-zwei");
+        await harness.Manager.NotifyEventIngestedAsync(harness.ProjectId, TestContext.Current.CancellationToken);
+        await Task.Delay(80, TestContext.Current.CancellationToken);
+        await harness.IngestEventAsync("ev-burst-drei");
+        await harness.Manager.NotifyEventIngestedAsync(harness.ProjectId, TestContext.Current.CancellationToken);
+
+        await OrchestrationSessionHarness.WaitForAsync(
+            async () => (await harness.GetProcessingStateAsync()).GetValueOrDefault(ProjectOrchestrationEventStatus.Completed) == 3,
+            "gemeinsamer Abschluss der drei Burst-Ereignisse");
+
+        var batchPrompts = harness.Backend.Prompts.Where(p => IsBatchPrompt(p.Prompt)).Select(p => p.Prompt).ToArray();
+        batchPrompts.Should().HaveCount(1, "alle drei Ereignisse desselben Sammelfensters bilden einen gemeinsamen Batch");
+        batchPrompts[0].Should().Contain("ev-burst-eins").And.Contain("ev-burst-zwei").And.Contain("ev-burst-drei");
+        batchPrompts[0].IndexOf("ev-burst-eins", StringComparison.Ordinal).Should().BeLessThan(
+            batchPrompts[0].IndexOf("ev-burst-zwei", StringComparison.Ordinal), "die lokale Sequenzreihenfolge bleibt erhalten");
+        batchPrompts[0].IndexOf("ev-burst-zwei", StringComparison.Ordinal).Should().BeLessThan(
+            batchPrompts[0].IndexOf("ev-burst-drei", StringComparison.Ordinal));
+    }
+
+    /// <summary>AK3: Das Sammelfenster ist reell, aber fest begrenzt — ein einzelnes frisches
+    /// Ereignis wird nicht sofort und dennoch nach der kleinen injizierten Fensterdauer zugestellt.
+    /// Der Nachweis nutzt die durable Ingested-/Delivered-Zeitstempel statt fragiler Wall-Clock-Messung
+    /// des Testprozesses.</summary>
+    [Fact]
+    public async Task Session_ShouldDelaySingleFreshEvent_OnlyWithinBoundedCollectionWindow()
+    {
+        var window = TimeSpan.FromMilliseconds(450);
+        await using var harness = new OrchestrationSessionHarness(eventBatchCollectionWindow: window);
+        await harness.EnableSmartOrchestrationAsync();
+
+        // Die Session wird zuerst betriebswarm gemacht, damit Process-Start/ACP-Handshake die
+        // reine Fensterentscheidung des zweiten Ereignisses nicht verdecken.
+        await harness.IngestEventAsync("ev-warmup");
+        await harness.Manager.NotifyEventIngestedAsync(harness.ProjectId, TestContext.Current.CancellationToken);
+        await OrchestrationSessionHarness.WaitForAsync(
+            async () => (await harness.GetProcessingStateAsync()).GetValueOrDefault(ProjectOrchestrationEventStatus.Completed) == 1,
+            "Warmup-Zustellung");
+
+        await harness.IngestEventAsync("ev-einzeln-begrenzt");
+        await harness.Manager.NotifyEventIngestedAsync(harness.ProjectId, TestContext.Current.CancellationToken);
+        await OrchestrationSessionHarness.WaitForAsync(
+            async () => (await harness.GetProcessingStateAsync()).GetValueOrDefault(ProjectOrchestrationEventStatus.Completed) == 2,
+            "begrenzte Einzelzustellung nach dem Sammelfenster");
+
+        using var scope = harness.Provider.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<SoftwareschmiedeDbContext>();
+        var entry = await db.ProjectOrchestrationEvents.AsNoTracking()
+            .SingleAsync(x => x.ProjectId == harness.ProjectId && x.EventKey == "ev-einzeln-begrenzt", TestContext.Current.CancellationToken);
+        entry.DeliveredUtc.Should().NotBeNull();
+        var delay = entry.DeliveredUtc!.Value - entry.IngestedUtc;
+        delay.Should().BeGreaterThanOrEqualTo(TimeSpan.FromMilliseconds(350),
+            "das Fenster muss reell greifen und darf nicht nur deklariert sein");
+        delay.Should().BeLessThan(TimeSpan.FromSeconds(4),
+            "das kleine Testfenster ist fest begrenzt und hält einzelne Ereignisse nicht nennenswert zurück");
+    }
+
+    /// <summary>AK3: Bereits gealterte vorgehaltene Arbeit (Recovery, Pause, Neustart oder
+    /// Watchdog-Rescan) hat ihr zeitliches Sammelfenster bereits hinter sich und wird nicht noch
+    /// einmal künstlich zurückgehalten. Der Test misst erst nach einem Warmup, damit der einmalige
+    /// Sessionaufbau nicht als angebliche Wartezeit in die Messung einfließt.</summary>
+    [Fact]
+    public async Task Session_ShouldNotDelayAgedPendingEvent_ForCollectionWindow()
+    {
+        var window = TimeSpan.FromSeconds(2);
+        await using var harness = new OrchestrationSessionHarness(eventBatchCollectionWindow: window);
+        await harness.EnableSmartOrchestrationAsync();
+
+        await harness.IngestEventAsync("ev-warmup-gealtert");
+        using (var scope = harness.Provider.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<SoftwareschmiedeDbContext>();
+            var warmup = await db.ProjectOrchestrationEvents.SingleAsync(
+                x => x.ProjectId == harness.ProjectId && x.EventKey == "ev-warmup-gealtert", TestContext.Current.CancellationToken);
+            warmup.IngestedUtc = DateTimeOffset.UtcNow.AddSeconds(-10);
+            await db.SaveChangesAsync(TestContext.Current.CancellationToken);
+        }
+
+        await harness.Manager.NotifyEventIngestedAsync(harness.ProjectId, TestContext.Current.CancellationToken);
+        await OrchestrationSessionHarness.WaitForAsync(
+            async () => (await harness.GetProcessingStateAsync()).GetValueOrDefault(ProjectOrchestrationEventStatus.Completed) == 1,
+            "Warmup-Zustellung gealterter Arbeit");
+
+        await harness.IngestEventAsync("ev-gealterter-backlog");
+        using (var scope = harness.Provider.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<SoftwareschmiedeDbContext>();
+            var backlog = await db.ProjectOrchestrationEvents.SingleAsync(
+                x => x.ProjectId == harness.ProjectId && x.EventKey == "ev-gealterter-backlog", TestContext.Current.CancellationToken);
+            backlog.IngestedUtc = DateTimeOffset.UtcNow.AddSeconds(-10);
+            await db.SaveChangesAsync(TestContext.Current.CancellationToken);
+        }
+
+        var startedUtc = DateTimeOffset.UtcNow;
+        await harness.Manager.NotifyEventIngestedAsync(harness.ProjectId, TestContext.Current.CancellationToken);
+        await OrchestrationSessionHarness.WaitForAsync(
+            () => harness.Backend.Prompts.Any(p => IsBatchPrompt(p.Prompt) && p.Prompt.Contains("ev-gealterter-backlog")),
+            "sofortige Zustellung gealterten Backlogs");
+        var elapsed = DateTimeOffset.UtcNow - startedUtc;
+        elapsed.Should().BeLessThan(TimeSpan.FromMilliseconds(1500),
+            "das zwei Sekunden lange frische Fenster darf bereits gealterte Arbeit nicht erneut verzögern");
+    }
+
+    /// <summary>AK3/Leitplanke Schritt 1: Ein während des Ereignis-Sammelfensters eingehender
+    /// Zwischenprompt wird weiterhin vor dem Ereignisbatch zugestellt. Das Fenster darf die
+    /// ausdrückliche Anwenderaktion nicht hinter die spätere Batchbildung fallen lassen.</summary>
+    [Fact]
+    public async Task Session_ShouldDeliverUserPromptBeforeEventBatch_WhenPromptArrivesDuringCollectionWindow()
+    {
+        await using var harness = new OrchestrationSessionHarness(eventBatchCollectionWindow: TimeSpan.FromMilliseconds(600));
+        await harness.EnableSmartOrchestrationAsync();
+        await harness.IngestEventAsync("ev-wartet-im-fenster");
+        await harness.Manager.NotifyEventIngestedAsync(harness.ProjectId, TestContext.Current.CancellationToken);
+        await Task.Delay(80, TestContext.Current.CancellationToken);
+        var promptId = await harness.IngestUserPromptAsync("ZWISCHENPROMPT-WAEHREND-SAMMELFENSTER");
+
+        await OrchestrationSessionHarness.WaitForAsync(
+            async () =>
+            {
+                using var scope = harness.Provider.CreateScope();
+                var db = scope.ServiceProvider.GetRequiredService<SoftwareschmiedeDbContext>();
+                return await db.ProjectOrchestrationUserPrompts.AnyAsync(
+                    x => x.Id == promptId && x.Status == ProjectOrchestrationUserPromptStatus.Completed,
+                    TestContext.Current.CancellationToken);
+            },
+            "Zwischenprompt vor dem Ereignisbatch abgeschlossen");
+        await OrchestrationSessionHarness.WaitForAsync(
+            async () => (await harness.GetProcessingStateAsync()).GetValueOrDefault(ProjectOrchestrationEventStatus.Completed) == 1,
+            "Ereignisbatch nach dem Zwischenprompt abgeschlossen");
+
+        var orderedPrompts = harness.Backend.Prompts.Select(p => p.Prompt).ToArray();
+        var userPromptIndex = Array.FindIndex(orderedPrompts, x => x.Contains("ZWISCHENPROMPT-WAEHREND-SAMMELFENSTER", StringComparison.Ordinal));
+        var eventBatchIndex = Array.FindIndex(orderedPrompts, x => IsBatchPrompt(x) && x.Contains("ev-wartet-im-fenster", StringComparison.Ordinal));
+        userPromptIndex.Should().BeGreaterThanOrEqualTo(0);
+        eventBatchIndex.Should().BeGreaterThanOrEqualTo(0);
+        userPromptIndex.Should().BeLessThan(eventBatchIndex,
+            "die ausdrückliche Anwenderaktion hat Vorrang und fällt nicht hinter das Ereignis-Sammelfenster");
+    }
+
+    /// <summary>Die produktive Designfestlegung ist ein fester, kurzer Sekundenwert: zwei
+    /// Sekunden — klein gegenüber dem minütlichen Pull-Takt und dennoch groß genug für die
+    /// unmittelbar aufeinanderfolgenden Aufnahmeschritte eines Pull-Bursts.</summary>
+    [Fact]
+    public void DefaultEventBatchCollectionWindow_ShouldBeTwoSeconds()
+    {
+        ProjectOrchestrationSessionHost.DefaultEventBatchCollectionWindow.Should().Be(TimeSpan.FromSeconds(2));
     }
 
     /// <summary>Die verbindlichen Batchgrenzen: Mehr als 32 Ereignisse erzeugen mehrere
@@ -154,6 +350,13 @@ public sealed class ProjectOrchestrationSessionHostTests
             var initial = backend2.Prompts.First().Prompt;
             initial.Should().Contain("Neustart der Orchestrierungs-Session");
             initial.Should().Contain("vorherige Arbeit");
+            // F4-Regressionsschutz: Die Regelwerk-Verankerung gilt ausdrücklich auch für die
+            // wiederhergestellte (geladene) Session — im Neustart-Initialprompt, im sessionbezogenen
+            // Systemprompt und in jedem nachfolgenden Ereignisbatch.
+            initial.Should().Contain("Harness-Regelwerk", "das wirksame Regelwerk ist im Neustart-Initialprompt der wiederhergestellten Session verankert");
+            backend2.Launches.Should().NotBeEmpty();
+            backend2.Launches.Last().SystemPromptMarkdown.Should().Contain("Harness-Regelwerk",
+                "das wirksame Regelwerk ist im Systemprompt der wiederhergestellten Session verankert");
             backend2.Prompts.Where(p => IsBatchPrompt(p.Prompt))
                 .Should().NotContain(p => p.Prompt.Contains("ev-vor-neustart"),
                     "bereits abgeschlossene Ereignisse werden nicht erneut zugestellt");
@@ -230,6 +433,135 @@ public sealed class ProjectOrchestrationSessionHostTests
                 .Should().NotContain(p => p.Prompt.Contains("ev-abgeschlossen"),
                     "abgeschlossene Ereignisse werden niemals erneut zugestellt");
         }
+    }
+
+    /// <summary>Vertragskontext-Bindung: Wurde das Regelwerk nach dem Persistieren der Session
+    /// geändert, darf die alte Konversation nicht per session/load fortgesetzt werden — sie trüge
+    /// den veränderten oder entfernten Vertragskontext persistent weiter. Der Host baut kontrolliert
+    /// neu auf und verankert den wirksamen Stand. Umgekehrt bleibt die Session bei unverändertem
+    /// Regelwerk ladbar (abgedeckt durch den Neustart-Test oben).</summary>
+    [Fact]
+    public async Task Session_ShouldNotLoad_WhenRulebookChangedSinceSessionPersisted()
+    {
+        await using var harness = new OrchestrationSessionHarness();
+        await harness.EnableSmartOrchestrationAsync();
+        await harness.IngestEventAsync("ev-vor-regelwerkwechsel");
+        await harness.Manager.NotifyEventIngestedAsync(harness.ProjectId, TestContext.Current.CancellationToken);
+        await OrchestrationSessionHarness.WaitForAsync(
+            async () => (await harness.GetProcessingStateAsync()).GetValueOrDefault(ProjectOrchestrationEventStatus.Completed) == 1,
+            "Zustellung vor dem Regelwerkwechsel");
+        var persistedId = await harness.GetPersistedSessionIdAsync();
+        persistedId.Should().NotBeNullOrWhiteSpace();
+        await harness.Manager.DisposeAsync();
+
+        // Regelwerkänderung zwischen den Anwendungsläufen: Der Fingerabdruck der persistierten
+        // Session weicht nun vom wirksamen Vertragskontext ab.
+        await harness.SetGlobalPromptAsync("GEAENDERTES-REGELWERK-42");
+
+        var backend2 = new FakeOrchestrationAgentBackend(harness.AgentStore);
+        var manager2 = new ProjectOrchestrationSessionManager(
+            harness.Provider.GetRequiredService<IServiceScopeFactory>(),
+            harness.McpServer,
+            new FixedOrchestrationAgentBackendFactory(backend2),
+            NullLoggerFactory.Instance,
+            NullLogger<ProjectOrchestrationSessionManager>.Instance,
+            Path.Combine(Path.GetTempPath(), "orch-test-fp-" + Guid.NewGuid().ToString("N")),
+            TimeSpan.FromMilliseconds(120));
+        await using (manager2)
+        {
+            await manager2.RestoreSessionsAsync(TestContext.Current.CancellationToken);
+            await OrchestrationSessionHarness.WaitForAsync(
+                () => backend2.Prompts.Count >= 1, "Initialprompt nach dem kontrollierten Neuaufbau");
+
+            backend2.LoadSessionCount.Should().Be(0, "die Konversation mit dem alten Vertragskontext wird nicht geladen");
+            backend2.NewSessionCount.Should().BeGreaterThanOrEqualTo(1, "stattdessen wird kontrolliert neu aufgebaut");
+            var initial = backend2.Prompts.First().Prompt;
+            initial.Should().Contain("GEAENDERTES-REGELWERK-42", "der wirksame Regelwerkstand wird verankert");
+            initial.Should().NotContain("Harness-Regelwerk", "der frühere Vertragskontext wirkt nicht fort");
+            var newPersistedId = await harness.GetPersistedSessionIdAsync();
+            newPersistedId.Should().NotBe(persistedId, "die neue Session ersetzt die Bindung der alten");
+        }
+    }
+
+    /// <summary>Revokations-Monotonie (R2): Wird die Steuerungsgrundlage entzogen und anschließend
+    /// mit einem gegenüber dem revozierten Stand identischen Regelwerk wiederhergestellt, darf die
+    /// alte, revozierte Konversation niemals per session/load wieder aufgenommen werden — sie trüge
+    /// ihren gesamten akkumulierten, potenziell injizierten Kontext weiter. Die vor dem Teardown
+    /// durable geschriebene Tombstone-Nonce im persistierten Fingerabdruck erzwingt den
+    /// kontrollierten Neuaufbau unabhängig vom wiederhergestellten Regelwerktext.</summary>
+    [Fact]
+    public async Task Session_ShouldNotResumeRevokedConversation_WhenIdenticalRulebookRestoredAfterRevocation()
+    {
+        await using var harness = new OrchestrationSessionHarness();
+        await harness.EnableSmartOrchestrationAsync();
+        await harness.IngestEventAsync("ev-vor-entzug");
+        await harness.Manager.NotifyEventIngestedAsync(harness.ProjectId, TestContext.Current.CancellationToken);
+        await OrchestrationSessionHarness.WaitForAsync(
+            async () => (await harness.GetProcessingStateAsync()).GetValueOrDefault(ProjectOrchestrationEventStatus.Completed) == 1,
+            "Zustellung unter der regelwerkverankerten Session");
+        var persistedId = await harness.GetPersistedSessionIdAsync();
+        persistedId.Should().NotBeNullOrWhiteSpace();
+
+        // Entzug der Steuerungsgrundlage im laufenden Betrieb: Das Projekt wird deaktiviert;
+        // die regelwerkverankerte Session muss kontrolliert enden (Schleifenintervall 120 ms).
+        await harness.SetSmartOrchestrationEnabledAsync(false);
+        await OrchestrationSessionHarness.WaitForAsync(
+            async () =>
+            {
+                using var waitScope = harness.Provider.CreateScope();
+                var waitDb = waitScope.ServiceProvider.GetRequiredService<SoftwareschmiedeDbContext>();
+                return await waitDb.ProjectOrchestrationAuditEntries.AsNoTracking()
+                    .AnyAsync(x => x.ProjectId == harness.ProjectId && x.Outcome.StartsWith("session-contract-revoked"), TestContext.Current.CancellationToken);
+            },
+            "Revokations-Audit nach dem Entzug der Steuerungsgrundlage");
+
+        // R3: Der Revokations-Auditeintrag identifiziert die beendete Session — der Schlüssel wird
+        // vor dem Teardown gesichert statt nach dem Geräumt-Werden des Sessionzustands leer zu bleiben.
+        using (var auditScope = harness.Provider.CreateScope())
+        {
+            var auditDb = auditScope.ServiceProvider.GetRequiredService<SoftwareschmiedeDbContext>();
+            var revocation = await auditDb.ProjectOrchestrationAuditEntries.AsNoTracking()
+                .SingleAsync(x => x.ProjectId == harness.ProjectId && x.Outcome.StartsWith("session-contract-revoked"), TestContext.Current.CancellationToken);
+            revocation.SessionId.Should().NotBeNullOrWhiteSpace("der Auditeintrag muss die revozierte Session identifizieren");
+        }
+
+        // Der persistierte Fingerabdruck ist monoton invalidiert: ein Tombstone, der mit keinem
+        // berechneten Fingerabdruck mehr kollidieren kann — auch nicht bei identischem Regelwerk.
+        using (var fingerprintScope = harness.Provider.CreateScope())
+        {
+            var fingerprintDb = fingerprintScope.ServiceProvider.GetRequiredService<SoftwareschmiedeDbContext>();
+            var fingerprint = await fingerprintDb.Projects.AsNoTracking()
+                .Where(x => x.Id == harness.ProjectId)
+                .Select(x => x.OrchestrationSessionFingerprint)
+                .SingleAsync(TestContext.Current.CancellationToken);
+            fingerprint.Should().StartWith("revoked-nonce:", "die Revokation invalidiert den Fingerabdruck monoton und sichtbar");
+        }
+
+        // Wiederherstellung mit identischem Regelwerk (der globale Harness-Regelwerktext blieb
+        // unverändert): Ohne die monotone Invalidierung ergäbe der reine Inhaltshash exakt denselben
+        // Fingerabdruck und die revozierte Konversation würde wieder aufgenommen.
+        await harness.SetSmartOrchestrationEnabledAsync(true);
+        await harness.IngestEventAsync("ev-nach-wiederherstellung");
+        await harness.Manager.NotifyEventIngestedAsync(harness.ProjectId, TestContext.Current.CancellationToken);
+        await OrchestrationSessionHarness.WaitForAsync(
+            async () => (await harness.GetProcessingStateAsync()).GetValueOrDefault(ProjectOrchestrationEventStatus.Completed) == 2,
+            "Zustellung nach der Reaktivierung");
+
+        harness.Backend.LoadSessionCount.Should().Be(0,
+            "die alte, revozierte Konversation wird trotz identischem Regelwerk niemals wieder aufgenommen");
+        harness.Backend.NewSessionCount.Should().Be(2,
+            "beide Starts bauen kontrolliert neu auf");
+        var newPersistedId = await harness.GetPersistedSessionIdAsync();
+        newPersistedId.Should().NotBe(persistedId, "die neue Session ersetzt die Bindung der revozierten");
+
+        using var verifyScope = harness.Provider.CreateScope();
+        var verifyDb = verifyScope.ServiceProvider.GetRequiredService<SoftwareschmiedeDbContext>();
+        var outcomes = await verifyDb.ProjectOrchestrationAuditEntries.AsNoTracking()
+            .Where(x => x.ProjectId == harness.ProjectId)
+            .Select(x => x.Outcome)
+            .ToListAsync(TestContext.Current.CancellationToken);
+        outcomes.Should().Contain(x => x.StartsWith("session-fingerprint-mismatch"),
+            "der Neuaufbau nach der Wiederherstellung ist der belegte Fingerabdruck-Mismatch-Pfad");
     }
 
     /// <summary>Eine nicht ladbare Session führt zum kontrollierten Neuaufbau: neue Session,

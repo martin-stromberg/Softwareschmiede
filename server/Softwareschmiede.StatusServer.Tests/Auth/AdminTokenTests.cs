@@ -40,9 +40,33 @@ public sealed class AdminTokenTests
         invalidHtml.Should().Contain("value=\"SmartOrchestration\" selected");
         invalidHtml.Should().Contain("value=\"" + invalidLabelText + "\"");
 
+        // Fehlende Consumer-Art → Validierungsfehler mit Kontext-Rendering, kein Token,
+        // kein stiller Classic-Rückfall (Projektregel #586).
+        var missingKind = await admin.PostFormAsync("/admin/tokens",
+            [new KeyValuePair<string, string>("label", "Ohne-Art")], cancellationToken: ct);
+        var missingKindHtml = await missingKind.Content.ReadAsStringAsync(ct);
+        missingKindHtml.Should().Contain("msg err");
+        missingKindHtml.Should().Contain("ausdrücklich");
+        missingKindHtml.Should().Contain("value=\"Ohne-Art\"");
+        (await seeder.CountRelayTokensAsync()).Should().Be(0);
+
+        // Ungültige Consumer-Art → ebenfalls Validierungsfehler ohne Anlage.
+        var invalidKind = await admin.PostFormAsync("/admin/tokens",
+            [
+                new KeyValuePair<string, string>("label", "Falsche-Art"),
+                new KeyValuePair<string, string>("consumerKind", "Quatsch"),
+            ], cancellationToken: ct);
+        var invalidKindHtml = await invalidKind.Content.ReadAsStringAsync(ct);
+        invalidKindHtml.Should().Contain("msg err");
+        invalidKindHtml.Should().Contain("unbekannt");
+        (await seeder.CountRelayTokensAsync()).Should().Be(0);
+
         // Erfolg → Redirect auf die Liste mit einmaligem ?created=-Schlüssel.
         var created = await admin.PostFormAsync("/admin/tokens",
-            [new KeyValuePair<string, string>("label", "Instanz-A")], cancellationToken: ct);
+            [
+                new KeyValuePair<string, string>("label", "Instanz-A"),
+                new KeyValuePair<string, string>("consumerKind", "Classic"),
+            ], cancellationToken: ct);
         created.StatusCode.Should().Be(HttpStatusCode.Redirect);
         var createdLocation = created.Headers.Location!.OriginalString;
         createdLocation.Should().StartWith("/admin/tokens?created=");
@@ -115,5 +139,68 @@ public sealed class AdminTokenTests
         var unknownPage = await admin.FollowRedirectAsync(unknown, ct);
         unknownPage.Should().Contain("msg err");
         unknownPage.Should().Contain("nicht gefunden");
+
+        // Nachträgliche Consumer-Art-Änderung: Das Smart-Token wird über die
+        // Bestätigungsseite (GET) + Pflichtbestätigung auf Classic umgehängt.
+        var smart = await seeder.GetRelayTokenAsync("Smart-Instanz");
+        smart.Should().NotBeNull();
+        var kindConfirmHtml = await admin.Http.GetStringAsync($"/admin/tokens/{smart!.Id}/consumer-kind", ct);
+        kindConfirmHtml.Should().Contain("Consumer-Art ändern");
+        kindConfirmHtml.Should().Contain("Smarte Orchestrierung");
+        kindConfirmHtml.Should().Contain("name=\"confirmChange\"");
+        admin.ExtractAntiforgery(kindConfirmHtml, "Consumer-Art-Bestätigungsseite");
+
+        // POST ohne Pflicht-Checkbox → Fehler-Rendering, keine Änderung.
+        var unconfirmedKind = await admin.PostFormAsync($"/admin/tokens/{smart.Id}/consumer-kind",
+            [new KeyValuePair<string, string>("consumerKind", "Classic")], cancellationToken: ct);
+        var unconfirmedKindHtml = await unconfirmedKind.Content.ReadAsStringAsync(ct);
+        unconfirmedKindHtml.Should().Contain("msg err");
+        unconfirmedKindHtml.Should().Contain("markieren Sie dazu");
+        (await seeder.GetRelayTokenAsync("Smart-Instanz"))!.ConsumerKind
+            .Should().Be(ScmWorkOrderConsumerKind.SmartOrchestration);
+
+        // POST ohne ausdrückliche Neuwahl → Validierungsfehler, keine Änderung.
+        var missingNewKind = await admin.PostFormAsync($"/admin/tokens/{smart.Id}/consumer-kind",
+            [new KeyValuePair<string, string>("confirmChange", "true")], cancellationToken: ct);
+        var missingNewKindHtml = await missingNewKind.Content.ReadAsStringAsync(ct);
+        missingNewKindHtml.Should().Contain("msg err");
+        missingNewKindHtml.Should().Contain("ausdrücklich");
+        (await seeder.GetRelayTokenAsync("Smart-Instanz"))!.ConsumerKind
+            .Should().Be(ScmWorkOrderConsumerKind.SmartOrchestration);
+
+        // POST mit Bestätigung und gültiger Art → Redirect, die Umhängung greift sofort.
+        var changedKind = await admin.PostFormAsync($"/admin/tokens/{smart.Id}/consumer-kind",
+            [
+                new KeyValuePair<string, string>("consumerKind", "Classic"),
+                new KeyValuePair<string, string>("confirmChange", "true"),
+            ], cancellationToken: ct);
+        changedKind.StatusCode.Should().Be(HttpStatusCode.Redirect);
+        changedKind.Headers.Location!.OriginalString.Should().Be("/admin/tokens?msg=token-consumer-kind-changed");
+        (await seeder.GetRelayTokenAsync("Smart-Instanz"))!.ConsumerKind
+            .Should().Be(ScmWorkOrderConsumerKind.Classic);
+
+        // U4: Das Umhängen auf die bereits eingestellte Art ist ein No-Op — die Meldung
+        // benennt das ehrlich statt eine erfolgreiche Umhängung vorzutäuschen.
+        var unchangedKind = await admin.PostFormAsync($"/admin/tokens/{smart.Id}/consumer-kind",
+            [
+                new KeyValuePair<string, string>("consumerKind", "Classic"),
+                new KeyValuePair<string, string>("confirmChange", "true"),
+            ], cancellationToken: ct);
+        unchangedKind.StatusCode.Should().Be(HttpStatusCode.Redirect);
+        unchangedKind.Headers.Location!.OriginalString.Should().Be("/admin/tokens?msg=token-consumer-kind-unchanged");
+        var unchangedPage = await admin.FollowRedirectAsync(unchangedKind, ct);
+        unchangedPage.Should().Contain("bereits aktiv");
+        (await seeder.GetRelayTokenAsync("Smart-Instanz"))!.ConsumerKind
+            .Should().Be(ScmWorkOrderConsumerKind.Classic);
+
+        // Widerrufene Tokens können nicht mehr umgehängt werden — die Anfrage landet
+        // als Fehler-Rendering der Token-Liste.
+        var revokedKind = await admin.PostFormAsync($"/admin/tokens/{entity.Id}/consumer-kind",
+            [
+                new KeyValuePair<string, string>("consumerKind", "SmartOrchestration"),
+                new KeyValuePair<string, string>("confirmChange", "true"),
+            ], cancellationToken: ct);
+        revokedKind.StatusCode.Should().Be(HttpStatusCode.Redirect);
+        revokedKind.Headers.Location!.OriginalString.Should().Be("/admin/tokens?err=token-not-found");
     }
 }

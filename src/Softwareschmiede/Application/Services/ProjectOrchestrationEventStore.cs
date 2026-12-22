@@ -147,6 +147,41 @@ public sealed class ProjectOrchestrationEventStore(SoftwareschmiedeDbContext db,
     /// <summary>Verbindliches maximales Byte-Budget normalisierten JSONs je Zustell-Batch (1 MiB).</summary>
     public const int MaximumBatchNormalizedPayloadUtf8Bytes = 1024 * 1024;
 
+    /// <summary>Rein lesender Momentaufnahme der aktuell zustellbaren Pending-Ereignisse für
+    /// die zeitlich begrenzte Sammelfenster-Entscheidung des Zustell-Hosts. Der Snapshot ändert
+    /// keinen Lifecycle-Status; die eigentliche Batchbildung bleibt ausschließlich der
+    /// transaktionale <see cref="CreateDeliveryBatchAsync(Guid, int, int, CancellationToken, bool)"/>-Pfad.</summary>
+    /// <param name="Count">Anzahl aktuell zustellbarer Pending-Ereignisse.</param>
+    /// <param name="OldestIngestedUtc">Durable Aufnahmezeitpunkt des ältesten zustellbaren Pending-Ereignisses.</param>
+    public sealed record PendingBatchingSnapshot(int Count, DateTimeOffset OldestIngestedUtc);
+
+    /// <summary>Liest Anzahl und ältesten Aufnahmezeitpunkt der aktuell zustellbaren
+    /// Pending-Ereignisse eines Projekts. Die Filterlogik entspricht der späteren Batchbildung;
+    /// insbesondere berücksichtigt <paramref name="recoveryOnly"/> denselben Ausschluss neuer,
+    /// niemals zugestellter Pending-Ereignisse im kontrollierten Abschluss.</summary>
+    public async Task<PendingBatchingSnapshot?> GetPendingBatchingSnapshotAsync(
+        Guid projectId, bool recoveryOnly = false, CancellationToken ct = default)
+    {
+        var query = db.ProjectOrchestrationEvents.AsNoTracking()
+            .Where(x => x.ProjectId == projectId && x.Status == ProjectOrchestrationEventStatus.Pending);
+        if (recoveryOnly)
+        {
+            query = query.Where(x => x.ProcessingError == RedeliveryUncertaintyMarker);
+        }
+
+        var count = await query.CountAsync(ct);
+        if (count == 0)
+        {
+            return null;
+        }
+
+        var oldestIngestedUtc = await query
+            .OrderBy(x => x.LocalSequence)
+            .Select(x => x.IngestedUtc)
+            .FirstAsync(ct);
+        return new PendingBatchingSnapshot(count, oldestIngestedUtc);
+    }
+
     /// <summary>Durable Wiederzustellungsmarkierung am Ereignis: Eine frühere Zustellung wurde
     /// nicht quittiert oder der Verarbeitungsstand ist nach einem Neustart ungeklärt — die
     /// Wiederzustellung erhält deshalb verbindlich den Recovery-Hinweis auf mögliche
@@ -178,6 +213,41 @@ public sealed class ProjectOrchestrationEventStore(SoftwareschmiedeDbContext db,
     /// einen Eigenbatch, damit die Zustellung niemals verklemmt.</summary>
     public async Task<(Guid? BatchId, IReadOnlyList<ProjectOrchestrationEvent> Events)> CreateDeliveryBatchAsync(
         Guid projectId, int maxEvents, int maxNormalizedPayloadUtf8Bytes, CancellationToken ct = default, bool recoveryOnly = false)
+    {
+        var outcome = await CreateDeliveryBatchCoreAsync(projectId, maxEvents, maxNormalizedPayloadUtf8Bytes, collectionWindow: null, ct, recoveryOnly).ConfigureAwait(false);
+        return (outcome.BatchId, outcome.Events);
+    }
+
+    /// <summary>Ergebnis der fensterbewussten Batchbildung: neben Batch-ID und Ereignissen der
+    /// Vermerk, ob die Bildung ausschließlich wegen des noch laufenden Sammelfensters des ältesten
+    /// frischen Ereignisses unterblieben ist (die Ereignisse bleiben dann unverändert vorgehalten).</summary>
+    public sealed record DeliveryBatchCreation(
+        Guid? BatchId,
+        IReadOnlyList<ProjectOrchestrationEvent> Events,
+        bool WithheldByCollectionWindow);
+
+    /// <summary>Fensterbewusste Batchbildung für den Zustell-Host: Die Entscheidung, ob das
+    /// Sammelfenster des ältesten frischen Ereignisses bereits abgelaufen ist, fällt atomar in
+    /// derselben Transaktion wie die eigentliche Batchbildung. Ohne diese Kopplung kann ein
+    /// Ereignis, dessen durable Aufnahme in die Lücke zwischen der vorgelagerten Fensterbewertung
+    /// und der Batchbildung fällt, das Fenster vollständig umgehen und sofort als Einzelbatch
+    /// zugestellt werden — auf hochparallelen Maschinen ein reell beobachtbarer Vertragsbruch
+    /// der Burst-Sammelgarantie. Besteht der Kandidatenbestand aus Arbeit, deren ältestes
+    /// Ereignis noch im Fenster liegt, wird kein Batch gebildet; ein gemischter Bestand mit
+    /// bereits gealtertem ältestem Ereignis wird dagegen vollständig gebündelt, weil das Fenster
+    /// dieses Bestands bereits abgelaufen ist und frische Folgeereignisse definitionsgemäß zum
+    /// selben Burst gehören.</summary>
+    public async Task<DeliveryBatchCreation> CreateDeliveryBatchWithCollectionWindowAsync(
+        Guid projectId,
+        int maxEvents,
+        int maxNormalizedPayloadUtf8Bytes,
+        TimeSpan collectionWindow,
+        CancellationToken ct = default,
+        bool recoveryOnly = false)
+        => await CreateDeliveryBatchCoreAsync(projectId, maxEvents, maxNormalizedPayloadUtf8Bytes, collectionWindow, ct, recoveryOnly).ConfigureAwait(false);
+
+    private async Task<DeliveryBatchCreation> CreateDeliveryBatchCoreAsync(
+        Guid projectId, int maxEvents, int maxNormalizedPayloadUtf8Bytes, TimeSpan? collectionWindow, CancellationToken ct, bool recoveryOnly)
     {
         if (maxEvents is < 1 or > MaximumBatchEvents)
             throw new InvalidOperationException("Ein Ereignis-Batch umfasst verbindlich höchstens 32 Ereignisse.");
@@ -216,11 +286,25 @@ public sealed class ProjectOrchestrationEventStore(SoftwareschmiedeDbContext db,
         if (pending.Count == 0)
         {
             await transaction.CommitAsync(ct);
-            return (null, []);
+            return new DeliveryBatchCreation(null, [], false);
+        }
+
+        var now = DateTimeOffset.UtcNow;
+        if (!recoveryOnly && collectionWindow.HasValue && collectionWindow.Value > TimeSpan.Zero
+            && candidates.Count < maxEvents
+            && pending[0].IngestedUtc.Add(collectionWindow.Value) > now)
+        {
+            // Das älteste ausgewählte Ereignis (erster Kandidat der lokalen Zustellsequenz) liegt
+            // noch innerhalb seines Sammelfensters: Der Batch wird atomar mit dieser Feststellung
+            // nicht gebildet, damit kein frisches Ereignis das Fenster über die Lücke zwischen
+            // vorgelagerter Fensterbewertung und Batchbildung umgehen kann. Der Bestand bleibt
+            // unverändert vorgehalten; der Zustell-Host bewertet die verbleibende Fensterdauer
+            // erneut und bildet den Batch nach dem festen, nicht gleitenden Deadline-Ende.
+            await transaction.CommitAsync(ct);
+            return new DeliveryBatchCreation(null, [], true);
         }
 
         var batchId = Guid.NewGuid();
-        var now = DateTimeOffset.UtcNow;
         foreach (var entry in pending)
         {
             entry.BatchId = batchId;
@@ -231,7 +315,7 @@ public sealed class ProjectOrchestrationEventStore(SoftwareschmiedeDbContext db,
         await db.SaveChangesAsync(ct);
         await transaction.CommitAsync(ct);
         logger.LogDebug("Zustell-Batch {BatchId} für Projekt {ProjektId} mit {Anzahl} Ereignissen gebildet.", batchId, projectId, pending.Count);
-        return (batchId, pending);
+        return new DeliveryBatchCreation(batchId, pending, false);
     }
 
     /// <summary>Markiert alle Ereignisse eines Zustell-Batches als in Verarbeitung.</summary>

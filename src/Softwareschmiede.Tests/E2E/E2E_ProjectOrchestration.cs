@@ -36,17 +36,56 @@ public partial class End2EndTest
             Assert.Null(mainWindow.FindFirstDescendant(cf => cf.ByName("OrchestrationSection")));
             CaptureEvidence(mainWindow, "orch-01-hidden-classic.png");
 
+            // Sicherer Default: Ein neu angelegtes Projekt startet mit deaktiviertem Schalter
+            // der smarten Orchestrierung — die Aktivierung ist bewusster Opt-in des Anwenders.
+            await using (var verifyDb = OpenTestDbContext())
+            {
+                var created = await verifyDb.Projects.SingleAsync(x => x.Name == projectName, TestContext.Current.CancellationToken);
+                Assert.False(created.SmartOrchestrationEnabled, "neu angelegte Projekte starten mit deaktivierter smarter Orchestrierung (sicherer Default)");
+            }
+
             var projectId = await SeedOrchestrationFixtureAsync(projectName);
 
-            // Der Neustart simuliert zugleich die Wiederherstellung durable vorgehaltener Arbeit.
-            // Das explizit instrumentierte Backend startet keinen externen Agentenprozess.
+            // Der Neustart simuliert die Wiederherstellung durable vorgehaltener Arbeit bei
+            // noch deaktiviertem Projektschalter: Die Neustart-Wiederherstellung erzeugt weder
+            // einen Host noch eine Session und stellt das vorgehaltene Ereignis nicht zu —
+            // der Schalter gilt vollständig downstream, nicht nur an der Ingestion.
             mainWindow = RestartAppPreservingDatabase();
-            await WaitForFileTextAsync(recordingPath, "e2e-event-initial");
+            await Task.Delay(2500, TestContext.Current.CancellationToken);
+            var recordingBeforeActivation = File.Exists(recordingPath)
+                ? await File.ReadAllTextAsync(recordingPath, TestContext.Current.CancellationToken)
+                : string.Empty;
+            Assert.DoesNotContain("e2e-event-initial", recordingBeforeActivation, StringComparison.Ordinal);
+            await using (var verifyDb = OpenTestDbContext())
+            {
+                var pendingBeforeActivation = await verifyDb.ProjectOrchestrationEvents
+                    .SingleAsync(x => x.ProjectId == projectId && x.EventKey == "e2e-event-initial", TestContext.Current.CancellationToken);
+                Assert.Equal(ProjectOrchestrationEventStatus.Pending, pendingBeforeActivation.Status);
+            }
+
             NavigateToProjects(mainWindow);
             OpenProject(mainWindow, projectName);
 
             var section = WaitForElement(mainWindow, cf => cf.ByName("OrchestrationSection"), Medium);
             AssertWithinWindow(mainWindow, section, "Orchestrierungsbereich im smarten Modus");
+
+            // Projektschalter: Der deaktivierte sichere Default ist sichtbar und verständlich
+            // beschriftet; die Aktivierung erfolgt als bewusster Opt-in über die UI und wird
+            // ohne Neustart persistent wirksam. Erst sie setzt den durable Bestand fort.
+            var toggleSection = WaitForElement(mainWindow, cf => cf.ByName("SmartOrchestrationEnabledSection"), Medium);
+            AssertWithinWindow(mainWindow, toggleSection, "Schalter der smarten Orchestrierung");
+            Assert.Contains("nicht verarbeitet", WaitForTextValue(mainWindow, "SmartOrchestrationEnabledStatus", "nicht verarbeitet"), StringComparison.Ordinal);
+            ClickButton(mainWindow, "ToggleSmartOrchestrationEnabled");
+            Assert.Contains("werden orchestriert", WaitForTextValue(mainWindow, "SmartOrchestrationEnabledStatus", "werden orchestriert"), StringComparison.Ordinal);
+            Assert.Contains("Projekt aktiviert", WaitForTextValue(mainWindow, "OrchestrationOperationMessage", "Projekt aktiviert"), StringComparison.Ordinal);
+            await WaitForFileTextAsync(recordingPath, "e2e-event-initial");
+            await using (var verifyDb = OpenTestDbContext())
+            {
+                Assert.True((await verifyDb.Projects.SingleAsync(x => x.Id == projectId, TestContext.Current.CancellationToken)).SmartOrchestrationEnabled,
+                    "die Aktivierung über die UI wird ohne Neustart persistent wirksam");
+            }
+
+            CaptureEvidence(mainWindow, "orch-02b-smart-toggle-active.png");
             Assert.Equal("Aktiv", WaitForTextValue(mainWindow, "OrchestrationStatus", "Aktiv"));
             Assert.Contains("e2e-", ReadElementText(mainWindow, "OrchestrationSessionId"), StringComparison.Ordinal);
             Assert.Contains("vorgehaltene Ereignisse", ReadElementText(mainWindow, "OrchestrationActivity"), StringComparison.Ordinal);
@@ -159,6 +198,20 @@ public partial class End2EndTest
             Assert.Contains("e2e/repo", filteredAudit, StringComparison.Ordinal);
             Assert.Contains("Batch", filteredAudit, StringComparison.Ordinal);
             CaptureEvidence(mainWindow, "orch-07-audit-filter.png");
+
+            // Deaktivierung: Der Schalter wirkt in beide Richtungen ohne Neustart; der
+            // deaktivierte Zustand ist verständlich ausgewiesen und persistent.
+            WaitForElement(mainWindow, cf => cf.ByName("OrchestrationAuditFilter"), Short).AsTextBox().Text = string.Empty;
+            ClickButton(mainWindow, "ToggleSmartOrchestrationEnabled");
+            Assert.Contains("nicht verarbeitet", WaitForTextValue(mainWindow, "SmartOrchestrationEnabledStatus", "nicht verarbeitet"), StringComparison.Ordinal);
+            Assert.Contains("Projekt deaktiviert", WaitForTextValue(mainWindow, "OrchestrationOperationMessage", "Projekt deaktiviert"), StringComparison.Ordinal);
+            await using (var verifyDb = OpenTestDbContext())
+            {
+                Assert.False((await verifyDb.Projects.SingleAsync(x => x.Id == projectId, TestContext.Current.CancellationToken)).SmartOrchestrationEnabled,
+                    "die Deaktivierung über die UI wird ohne Neustart persistent wirksam");
+            }
+
+            CaptureEvidence(mainWindow, "orch-08-smart-toggle-disabled.png");
         }
         finally
         {
@@ -194,7 +247,7 @@ public partial class End2EndTest
             var projectName = "Pluginwechsel E2E " + Guid.NewGuid().ToString("N")[..8];
             NavigateToProjects(mainWindow);
             CreateAndOpenProject(mainWindow, projectName);
-            var projectId = await SeedOrchestrationFixtureAsync(projectName);
+            var projectId = await SeedOrchestrationFixtureAsync(projectName, enableSmartOrchestration: true);
 
             // Zuerst läuft die Copilot-Strecke ungehalten: Der initiale Systemprompt-Turn und der
             // Ereignis-Batch werden regulär quittiert, e2e-event-initial ist unter Copilot abgeschlossen.
@@ -362,11 +415,35 @@ public partial class End2EndTest
     }
 
 
-    private async Task<Guid> SeedOrchestrationFixtureAsync(string projectName)
+    private async Task<Guid> SeedOrchestrationFixtureAsync(string projectName, bool enableSmartOrchestration = false)
     {
         await using var db = OpenTestDbContext();
         var project = await db.Projects.SingleAsync(x => x.Name == projectName, TestContext.Current.CancellationToken);
         project.OrchestrationPrompt = "PROJEKTPROMPT-E2E";
+        // Diese konsolidierte UI-Abnahme setzt später den projektbezogenen Prompt bewusst auf
+        // leer zurück, während das Projekt aktiviert bleibt und weitere Ereignisse zugestellt
+        // werden sollen. Das globale Regelwerk hält die DF-4-Voraussetzung dann wirksam; die
+        // projektbezogene Prompt-Aufbewahrung bleibt dennoch real geprüft.
+        var globalPrompt = db.OrchestrationPrompts.SingleOrDefault(x => x.Key == OrchestrationPrompt.GlobalKey);
+        if (globalPrompt is null)
+        {
+            db.OrchestrationPrompts.Add(new OrchestrationPrompt
+            {
+                Key = OrchestrationPrompt.GlobalKey,
+                PromptText = "GLOBALPROMPT-E2E",
+            });
+        }
+        else
+        {
+            globalPrompt.PromptText = "GLOBALPROMPT-E2E";
+            globalPrompt.UpdatedUtc = DateTimeOffset.UtcNow;
+        }
+
+        // Der projektbezogene Schalter gilt seit der vollständigen Downstream-Wirkung auch für
+        // durable Bestände: Szenarien, die die Orchestrierungsverarbeitung selbst prüfen,
+        // aktivieren ihn als Fixture-Vorgabe; die Schalterabnahme selbst startet bewusst
+        // deaktiviert (sicherer Default).
+        project.SmartOrchestrationEnabled = enableSmartOrchestration;
         UpsertSettingInContext(db, AppSettingService.ScmProcessingModeKey, "1");
         db.ProjectOrchestrationEvents.Add(new ProjectOrchestrationEvent
         {

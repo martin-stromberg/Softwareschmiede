@@ -137,6 +137,7 @@ public sealed class SettingsViewModel : ViewModelBase, IDisposable
     private string _remoteStatusInstanceName = string.Empty;
     private string _remoteStatusInstanceId = string.Empty;
     private string _remoteStatusToken = string.Empty;
+    private string _remoteStatusSmartToken = string.Empty;
     private string _remoteStatusConnectionText = "deaktiviert";
     private bool _isGitHubAppSetupIncomplete;
     private const string ObservationModeNeutralHint = "Diese App fragt GitHub und andere Anbieter regelmäßig selbst ab. Ereignisse, die zusätzlich über eine GitHub-App eintreffen, werden automatisch nur einmal bearbeitet.";
@@ -581,8 +582,8 @@ public sealed class SettingsViewModel : ViewModelBase, IDisposable
         IsProcessingModeWarning = false;
         SmartOrchestrationGateDiagnosticsText = null;
         SmartOrchestrationGateText = IsDevinPluginSelected
-            ? "Voraussetzungen beim Speichern: vollständig eingerichtete und migrierte GitHub-App, keine Repository-Mehrfachzuordnungen sowie eine bestandene Aktivierungsprobe der installierten Devin CLI. Bei Verweigerung bleibt der bisher wirksame Modus unverändert."
-            : "Voraussetzungen beim Speichern: vollständig eingerichtete und migrierte GitHub-App, keine Repository-Mehrfachzuordnungen sowie die zertifizierte native GitHub Copilot CLI. Bei Verweigerung bleibt der bisher wirksame Modus unverändert.";
+            ? "Voraussetzungen beim Speichern: vollständig eingerichtete und migrierte GitHub-App, keine Repository-Mehrfachzuordnungen, ein im Abschnitt „Remote-Übersicht“ hinterlegtes Token für die smarte Orchestrierung mit gelingendem Probe-Abruf sowie eine bestandene Aktivierungsprobe der installierten Devin CLI. Bei Verweigerung bleibt der bisher wirksame Modus unverändert."
+            : "Voraussetzungen beim Speichern: vollständig eingerichtete und migrierte GitHub-App, keine Repository-Mehrfachzuordnungen, ein im Abschnitt „Remote-Übersicht“ hinterlegtes Token für die smarte Orchestrierung mit gelingendem Probe-Abruf sowie die zertifizierte native GitHub Copilot CLI. Bei Verweigerung bleibt der bisher wirksame Modus unverändert.";
         OrchestrationPluginExplanationText = BuildOrchestrationPluginExplanationText();
         ProcessingModeHintText = IsDevinPluginSelected
             ? "Eingehende SCM-Ereignisse werden projektverankert durch die Devin CLI orchestriert. Klassischer Pull-/Inbox-Abruf, Kontomodus, Trigger-Keyword und klassische Prompt-Anhänge sind in diesem Modus vollständig außer Kraft — auch bei einem Serverausfall gibt es keinen Fallback."
@@ -599,7 +600,11 @@ public sealed class SettingsViewModel : ViewModelBase, IDisposable
     /// Verweigerungsgründe zu überschreiben.</summary>
     private void UpdateSmartOrchestrationRuntimeLines()
     {
-        if (!IsSmartOrchestrationSelected)
+        // Laufzeitdiagnose beschreibt den tatsächlich wirksamen gespeicherten Modus — nicht den
+        // möglicherweise ungespeicherten Auswahlentwurf in der ComboBox. Sonst würde ein bloßes
+        // probehalberes Umschalten der Auswahl eine weiterhin aktive Störung falsch als gesund
+        // oder bereits abgeschaltet erscheinen lassen.
+        if (_persistedProcessingMode != ScmProcessingMode.SmartOrchestration)
         {
             SmartOrchestrationRuntimeErrorText = string.Empty;
             return;
@@ -624,6 +629,16 @@ public sealed class SettingsViewModel : ViewModelBase, IDisposable
             var quarantineSince = runtimeError.QuarantineSinceUtc?.ToLocalTime().ToString("g") ?? "unbekannt";
             runtimeLines.Add($"Quarantäne seit {quarantineSince}: {runtimeError.QuarantineMessage}");
         }
+        if (runtimeError?.HasHostContinuity == true)
+        {
+            var continuitySince = runtimeError.HostContinuitySinceUtc?.ToLocalTime().ToString("g") ?? "unbekannt";
+            runtimeLines.Add($"Verarbeitungsunterbrechung — erkannt seit {continuitySince}: {runtimeError.HostContinuityMessage}");
+        }
+        if (runtimeError?.HasAssignmentProblems == true)
+        {
+            var assignmentSince = runtimeError.AssignmentSinceUtc?.ToLocalTime().ToString("g") ?? "unbekannt";
+            runtimeLines.Add($"Nicht zugeordnete Ereignisse — erkannt seit {assignmentSince}. Diese Ereignisse werden nicht verarbeitet (es entsteht keine Aufgabe und keine KI-Ausführung), solange die Zuordnung fehlt: {runtimeError.AssignmentMessage}");
+        }
         SmartOrchestrationRuntimeErrorText = string.Join(Environment.NewLine, runtimeLines);
     }
 
@@ -633,7 +648,10 @@ public sealed class SettingsViewModel : ViewModelBase, IDisposable
     /// skalare Property-Änderungen der Bindung selbständig. Die Aktualisierung berührt nur die
     /// Laufzeitzeilen — niemals die gerade angezeigten Gate-/Verweigerungsgründe.</summary>
     private void OnSmartOrchestrationRuntimeStatusChanged(object? sender, EventArgs e)
-        => UpdateSmartOrchestrationRuntimeLines();
+    {
+        UpdateSmartOrchestrationRuntimeLines();
+        OnPropertyChanged(nameof(WorkItemsExecuteStatusText));
+    }
 
     /// <summary>Feste Auswahlliste der SCM-Beobachtungsmodi (Steuerwert + Anzeige-Label).</summary>
     public IReadOnlyList<ScmObservationModeOption> ObservationModeOptions => ScmObservationModeOption.All;
@@ -894,7 +912,9 @@ public sealed class SettingsViewModel : ViewModelBase, IDisposable
 
     /// <summary>Statuszeile des „Aufgaben ausführen“-Bereichs im Ausklapp-Header.</summary>
     public string WorkItemsExecuteStatusText => _persistedProcessingMode == ScmProcessingMode.SmartOrchestration
-        ? "aktiviert (smart)"
+        ? _smartOrchestrationRuntimeStatus?.Snapshot().HasHostContinuity == true
+            ? "aktiviert (smart) — Verarbeitungsunterbrechung"
+            : "aktiviert (smart)"
         : IsScmMonitoringEnabled ? "aktiviert" : "deaktiviert";
 
     /// <summary>Statuszeile des „Aufgaben beenden“-Bereichs im Ausklapp-Header.</summary>
@@ -950,6 +970,22 @@ public sealed class SettingsViewModel : ViewModelBase, IDisposable
     /// <summary>Ob ein Relay-Token bekannt ist (gespeichert oder frisch eingegeben);
     /// steuert den „bereits gespeichert"-Indikator neben der PasswordBox.</summary>
     public bool HasRemoteStatusToken => !string.IsNullOrEmpty(RemoteStatusToken);
+
+    /// <summary>Das dedizierte Token für die smarte Orchestrierung (Zwei-Token-Modell);
+    /// wird im CredentialStore persistiert und über die PasswordBox eingegeben.</summary>
+    public string RemoteStatusSmartToken
+    {
+        get => _remoteStatusSmartToken;
+        set
+        {
+            if (!SetProperty(ref _remoteStatusSmartToken, value)) return;
+            OnPropertyChanged(nameof(HasRemoteStatusSmartToken));
+        }
+    }
+
+    /// <summary>Ob ein Token für die smarte Orchestrierung bekannt ist (gespeichert oder frisch
+    /// eingegeben); steuert den „bereits gespeichert"-Indikator neben der PasswordBox.</summary>
+    public bool HasRemoteStatusSmartToken => !string.IsNullOrEmpty(RemoteStatusSmartToken);
 
     /// <summary>Verständliche Statuszeile der Relay-Verbindung (aus <see cref="RemoteStatusConnectionInfo"/>).</summary>
     public string RemoteStatusConnectionText
@@ -1423,6 +1459,8 @@ public sealed class SettingsViewModel : ViewModelBase, IDisposable
                 : (await _settingService.GetSettingAsync(AppSettingService.RemoteStatusInstanceIdKey, ct)) ?? string.Empty;
             RemoteStatusToken = _credentialStore.GetCredential(
                 AppSettingService.RemoteStatusRelayTokenCredentialTarget) ?? string.Empty;
+            RemoteStatusSmartToken = _credentialStore.GetCredential(
+                AppSettingService.RemoteStatusSmartOrchestrationTokenCredentialTarget) ?? string.Empty;
             RemoteStatusConnectionText = _remoteStatusInfo.BuildStatusText();
             ScmTaskCompletionWaitMinutes = (await _settingService.GetScmTaskCompletionWaitMinutesAsync(ct))
                 .ToString(System.Globalization.CultureInfo.InvariantCulture);
@@ -1858,6 +1896,8 @@ public sealed class SettingsViewModel : ViewModelBase, IDisposable
             // Die globale Runtime-Diagnose muss unmittelbar der nun wirksamen Plugin-Auswahl
             // folgen; sonst zeigt sie bis zum erneuten Laden weiterhin das abgelöste Plugin an.
             _smartOrchestrationRuntimeStatus?.SetActivePlugin(_persistedOrchestrationPluginId);
+            UpdateSmartOrchestrationRuntimeLines();
+            OnPropertyChanged(nameof(WorkItemsExecuteStatusText));
             // Die Statuszeile des wirksamen gespeicherten Stands folgt dem erfolgreichen Speichern
             // unmittelbar — nach einer Verweigerung oder einem Abbruch zeigt sie weiterhin den
             // unveränderten bisherigen Stand, weil dieser Pfad dann nicht erreicht wird.
@@ -1981,6 +2021,33 @@ public sealed class SettingsViewModel : ViewModelBase, IDisposable
                 {
                     _logger.LogError(ex, "Das Relay-Token der Remote-Übersicht konnte nicht gespeichert werden.");
                     ErrorMessage = $"Das Relay-Token konnte nicht gespeichert werden: {ex.Message}";
+                    return;
+                }
+            }
+
+            // Das dedizierte Smart-Orchestrierungs-Token folgt exakt demselben
+            // Persistenzmuster wie das Haupttoken: leer = entfernen, sonst ersetzen.
+            // Bekannte, dem Haupttoken-Muster entsprechende Unschärfe (bewusst akzeptiert):
+            // Scheitert das Speichern eines Tokens, wurde der vorherige Teil der Einstellungen
+            // bereits persistiert, der nachfolgende noch nicht — ein erneutes Speichern nach der
+            // Fehlermeldung heilt den Zustand vollständig, ein inkonsistenter Endzustand
+            // entsteht nicht.
+            if (string.IsNullOrWhiteSpace(RemoteStatusSmartToken))
+            {
+                _credentialStore.DeleteCredential(AppSettingService.RemoteStatusSmartOrchestrationTokenCredentialTarget);
+            }
+            else
+            {
+                try
+                {
+                    _credentialStore.SetCredential(
+                        AppSettingService.RemoteStatusSmartOrchestrationTokenCredentialTarget,
+                        RemoteStatusSmartToken.Trim());
+                }
+                catch (InvalidOperationException ex)
+                {
+                    _logger.LogError(ex, "Das Token für die smarte Orchestrierung konnte nicht gespeichert werden.");
+                    ErrorMessage = $"Das Token für die smarte Orchestrierung konnte nicht gespeichert werden: {ex.Message}";
                     return;
                 }
             }

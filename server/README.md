@@ -20,6 +20,8 @@ Identity + SQLite).
 | `GET /profile`, `POST /profile/password`, `POST /profile/theme` | Eigenes Profil / Passwort ändern / Anzeige-Theme wählen | angemeldet |
 | `GET /access-denied` | Hinweisseite bei fehlender Berechtigung (z. B. `Ueberwacher` auf Admin-URLs) | anonym |
 | `/admin/users`, `/admin/tokens`, `/admin/settings` | Verwaltungs-UI (Benutzer, Relay-Tokens, Sitzungsdauer, Updates) | Stufe `Administration` |
+| `GET /admin/events/errors` | Fehlersicht der Ereignisverarbeitung: endgültig fehlgeschlagene Arbeitsaufträge (werden niemals automatisch gelöscht) und je Anbindung gezählte Webhook-Ablehnungen (HTTP 401 am Eingang — GitHub wiederholt solche Zustellungen nicht) | Stufe `Administration` |
+| `/mcp` | MCP-Endpunkt (Streamable HTTP, stateless) mit dem Tool `trigger_update` für die bedarfsausgelöste Update-Prüfung/-Installation durch Orchestrierungs-Systeme; die Installation erfordert `confirmDowntime=true`, weil sie den Server neu startet | ausschließlich das dedizierte Admin-Maschinentoken aus `McpAdmin:Token` (`Authorization: Bearer …`; **keine** Consumer-Relay-Tokens, kein Query-Token, keine Cookie-Session; ohne Konfiguration fail-closed deaktiviert) — siehe [MCP-Update-Trigger](#mcp-update-trigger-mcp) |
 | `/api/admin/github-apps` | Maschinelle Verwaltung der GitHub-App-Anbindungen (CRUD + Status, JSON; keine Server-UI) | Relay-Token (`Authorization: Bearer …`) |
 | `POST /api/github-apps/{id}/webhook` | Öffentlicher Empfang von GitHub-Webhooks einer konkreten Anbindung | anonym, ausschließlich HMAC-Signatur `X-Hub-Signature-256` |
 | `/api/scm/work-orders/v1` | Versionierte HTTP-Pull-Abholung und Statusrückmeldung von SCM-Arbeitsaufträgen | Relay-Token (`Authorization: Bearer …` oder `access_token`-Query) |
@@ -47,7 +49,13 @@ geschlossen und weitere Benutzer legt ausschließlich die Administration über
   **Klartext wird genau einmal** angezeigt und gehört in die App-Einstellungen
   (Remote-Übersicht); gespeichert wird nur der SHA-256-Hash. Die Consumer-Art
   trennt spätere klassische und smarte SCM-Transportströme serverseitig; für die
-  bestehende App ist `Klassische Überwachung` die richtige Wahl. Der Widerruf läuft über eine eigene
+  bestehende App ist `Klassische Überwachung` die richtige Wahl. Die Art muss bei der
+  Anlage **ausdrücklich gewählt** werden — es gibt keinen stillen Standard; fehlende oder
+  ungültige Angaben sind ein Validierungsfehler. Sie ist nachträglich über eine eigene
+  Bestätigungsseite änderbar (mit Warnung und Pflichtbestätigung): Die Umhängung gilt
+  sofort, Abrufe mit der bisherigen Art werden danach fail-closed abgelehnt, und die
+  Nachrüstung verpasster Ereignisse der neuen Art beginnt frühestens am Umhängezeitpunkt —
+  niemals historisch. Der Widerruf läuft über eine eigene
   Bestätigungsseite mit Pflicht-Bestätigung (Checkbox) — ohne Markierung wird
   nichts widerrufen. Widerrufene Tokens bleiben zur
   Nachvollziehbarkeit in der Liste, berechtigen aber nicht mehr zum `/relay`-Connect.
@@ -128,6 +136,7 @@ erzeugt (kein Dev-Fallback mehr).
 | `RepositoryStatistics` | `SyncWorkerEnabled` | Hintergrund-Sync-Worker (Default `true`; Testabschaltung) |
 | `RepositoryStatistics` | `ApiBaseUrl` | Interner Test-/Diagnose-Override der GitHub-API-Basisadresse des `github-statistics`-Clients; keine zugesicherte GitHub-Enterprise-Unterstützung |
 | `GitHub` | `ApiBaseUrl` | Interner Test-/Diagnose-Override nur für den read-only `github-status`-Client; keine zugesicherte GitHub-Enterprise-Unterstützung |
+| `McpAdmin` | `Token` | Dediziertes Admin-Maschinentoken des MCP-Update-Triggers (`/mcp`); ohne Wert ist der Trigger fail-closed deaktiviert. Empfohlene Mindestlänge 32 Zeichen, z. B. 32 Bytes Base64Url. Nicht ins Repo einchecken — per Umgebungsvariable `McpAdmin__Token` setzen. Details und Rotation siehe [MCP-Update-Trigger](#mcp-update-trigger-mcp) |
 | (top-level) | `PathBase` | Optionaler URL-Unterpfad-Präfix für den Betrieb hinter einem pfadbasierten Reverse Proxy (z. B. `/status` statt eigener Subdomain/Domain-Root); Default leer = unverändertes Verhalten. Siehe Abschnitt „PathBase-Betrieb" unten. |
 
 Die früheren Einträge `Relay:Tokens`, `Relay:DevToken`, `Page:Username` und
@@ -374,16 +383,34 @@ zusammengefasst. Eine neue Delivery desselben fachlichen Inhaltsstands erzeugt
 einen Rohbeleg, aber keinen zweiten Auftrag.
 
 Der `ScmWorkOrderStore` ist bewusst frei von GitHub-Typen.
-`TryReserveAsync` reserviert fällige Aufträge über ein einzelnes atomares
-SQL-UPDATE owner- und lease-gebunden; `ListAvailableAsync` liefert fällige oder
+`TryReserveAsync` reserviert fällige Aufträge über einzelne atomare
+SQL-UPDATEs owner- und lease-gebunden; `ListAvailableAsync` liefert fällige oder
 abgelaufen reservierte Aufträge als begrenzte Lesefrage, `ReleaseAsync` gibt eine
 eigene Lease wieder frei. `MarkCompletedAsync` und `RecordFailureAsync` schalten
 die Endmeldung ebenfalls in einzelnen atomaren owner-gebundenen Updates um.
-Fehler werden mit 30 s/2 min/10 min/30 min plus 0–3 s Jitter erneut fällig; nach
-acht Fehlversuchen ist der Auftrag dauerhaft `Failed` samt gekürzter Diagnose.
-Ein Hintergrunddienst entfernt Aufträge in einem Endstatus 30 Tage nach dem
-Endzeitpunkt. Der Puffer benötigt zu keinem Zeitpunkt eine verbundene
-Softwareschmiede-Instanz.
+Der Versuchszähler `AttemptCount` zählt Zustellversuche einheitlich über alle
+Verlust- und Meldungsarten: gemeldete Verarbeitungsfehler, Nichtzuständigkeits-
+Freigaben sowie verlorene Zustellungen (Lease-Ablauf ohne Endmeldung, gezählt bei
+der Übernahme). Fehler werden mit 30 s/2 min/10 min/30 min plus 0–3 s Jitter erneut
+fällig; nach acht Zustellversuchen ist der Auftrag dauerhaft `Failed` samt gekürzter
+Diagnose. Eine Nichtzuständigkeits-Freigabe lässt den Auftrag für andere Instanzen
+sofort fällig, sperrt aber den freigebenden Besitzer selbst über eine individuell
+persistierte, pro Besitzer eskalierende Sperrfrist (Tabelle
+`ScmWorkOrderReleaseBackoffs`: je Besitzer eine Zeile mit eigenem Freigabezähler,
+gleiche Staffel 30 s/2 min/10 min/30 min über den eigenen Zähler) von der erneuten
+Reservierung. Weil die Menge aller freigebenden Besitzer auftragsbezogen persistent
+ist, können mehrere falsche Instanzen im Round-Robin ihre Sperrfristen nicht
+gegenseitig löschen: Jede falsche Instanz akkumuliert ihren eigenen Backoff, und
+die zuständige Instanz — die niemals freigibt und daher nie in der Menge erscheint —
+behält jederzeit eine reale, ungedämpfte Zustellchance, bevor das endliche
+Versuchsbudget verbraucht ist. Der administrative Requeue (Fehlersicht) setzt neben
+dem Versuchszähler auch alle Besitzer-Sperrfristen des Auftrags zurück.
+Ein Hintergrunddienst entfernt **abgeschlossene** Aufträge (`Completed`) 30 Tage
+nach dem Endzeitpunkt. Endgültig fehlgeschlagene Aufträge werden dagegen **niemals
+automatisch gelöscht**: Sie sind ein dauerhafter Fehlerzustand, der in der
+Fehlersicht `/admin/events/errors` sichtbar bleibt, bis die Ursache fachlich
+geklärt ist (Projektregel „kein lautloser Verlust"). Der Puffer benötigt zu
+keinem Zeitpunkt eine verbundene Softwareschmiede-Instanz.
 
 ### HTTP-Pull-Abholung der SCM-Arbeitsaufträge
 
@@ -402,7 +429,7 @@ erweiterten Typen.
 |--------------|-------|
 | `GET /api/scm/work-orders/v1/pending?maxCount={n}&eventContractVersion={v}&consumerKind={art}` | fällige unreservierte oder abgelaufen reservierte Aufträge der tokeneigenen Consumer-Art listen (Default 10, maximal 50; Leerabruf als einzelne begrenzte Lesefrage); ohne `eventContractVersion=2` nur die drei klassischen Kombinationen |
 | `POST /api/scm/work-orders/v1/{orderId}/claims` | Auftrag atomar reservieren oder eigene Lease verlängern (`instanceId`, `leaseDurationSeconds`); parallele Claims haben genau einen Gewinner, Verlierer erhalten 409 ohne Auftrag |
-| `POST /api/scm/work-orders/v1/{orderId}/claims/release` | eigene Reservierung ohne Versuchszähler wieder freigeben |
+| `POST /api/scm/work-orders/v1/{orderId}/claims/release` | eigene Reservierung als nicht anwendbar wieder freigeben; jeder Release zählt als Zustellversuch, dämpft die erneute Reservierung durch denselben Besitzer gestaffelt (andere Instanzen bleiben sofort berechtigt) und endet nach der Maximalversuchszahl sichtbar als `Failed`; die Antwort enthält den resultierenden `orderStatus` |
 | `POST /api/scm/work-orders/v1/{orderId}/completion` | `Completed` oder `Failed` owner-gebunden zurückmelden; `Failed` benötigt `error`, der Server entscheidet nach Retry-Staffel über erneute Fälligkeit oder endgültigen Fehlerstatus |
 
 Leases laufen zeitlich ab; nach Ablauf kann eine andere Instanz desselben
@@ -424,6 +451,51 @@ Unbekannte oder nicht zum Token passende Deklarationen werden ebenfalls mit HTTP
 noch claim-/release-/completion-bar; sie erscheinen wie nicht vorhanden. Die
 aktuelle klassische Softwareschmiede deklariert `Classic` ausdrücklich, ältere
 Apps ohne Deklaration erhalten unverändert denselben klassischen Strom.
+
+### Fanout-Nachrüstung und Backfill-Horizont (kein lautloser Verlust)
+
+Eingehende Webhook-Zustellungen werden durable als Rohbeleg (`GitHubWebhookDeliveries`
+mit Rohpayload, gekappt auf 256 KiB) gespeichert, bevor sie verarbeitet werden. Der
+`GitHubWebhookBackfillService` rüstet daraus verpasste Fanout-Aufträge je Consumer-Art
+nach — etwa wenn Ereignisse eingingen, bevor oder während kein Token dieser Art aktiv
+war, oder wenn eine Verarbeitung verloren ging. Ein Hintergrunddienst läuft kurz nach
+dem Serverstart, danach alle 15 Minuten sowie sofort nach Token-Anlage oder
+Consumer-Art-Umhängung; die Nachrüstung ist durch die consumer-spezifische
+Deduplizierung vollständig idempotent.
+
+Der Horizont ist verbindlich nach unten begrenzt — es wird **niemals** historisch
+nachgerüstet:
+
+- **Bereitstellungs-Watermark:** Der erste Start des nachrüstungsfähigen Serverstands
+  setzt den Zeitpunkt einmalig und unveränderlich (`ServerSettings`-Schlüssel
+  `ScmBackfillCapableSinceUtc`).
+- **Erstregistrierungs-Watermark je Consumer-Art:** Beginnt mit einer Token-Anlage
+  oder -Umhängung die erste aktive Generation einer Art, wird deren Watermark auf
+  diesen Zeitpunkt gesetzt; solange aktive Tokens der Art bestehen, bleibt sie stabil.
+  Nach vollständigem Widerruf aller Tokens beginnt eine spätere Neuanlage eine neue
+  Generation mit neuer Watermark — Ereignisse der tokenlosen Zwischenzeit sind nicht
+  nachrüstungswürdig.
+- **Aktivierungsmenge der Arten:** Als aktiviert gelten alle Arten mit mindestens
+  einem aktiven Token. Nur wenn **überhaupt kein aktives Token** existiert, gilt als
+  Kompatibilitätsfallback ausschließlich `Klassische Überwachung` als aktiviert — der
+  Fallback verhindert, dass der Bestandspfad der ausgelieferten App-Generation beim
+  vollständigen Token-Verlust (Rotation, versehentlicher Widerruf aller Tokens)
+  lautlos Ereignisse verliert. Existiert mindestens ein aktives Token — gleich welcher
+  Art —, gibt es keinen Classic-Zuschlag: Ein rein Smart-tokenisierter Betrieb ist
+  damit eine reine Smart-Aktivierung. Die smarte Art kennt den Fallback ohnehin nicht —
+  sie gilt nur mit aktivem Token als freigeschaltet. Entscheidung E3 in
+  `docs/projects/projekt-ereignisverarbeitung/schritt-2-entscheidungen.md`.
+- **Effektiver Horizont** ist das spätere der beiden Zeitpunkte. Der Filter gilt in
+  der Datenbankabfrage und zusätzlich im Verarbeitungscode (Defense-in-Depth);
+  insbesondere wird niemals bei `RepositoryLinkedUtc` begonnen. Payload-geleerte
+  Belege im Horizont (Retention) und nicht rekonstruierbare Belege werden gezählt
+  und geloggt statt lautlos übergangen.
+
+Die periodische Reconciliation (`GitHubWorkOrderReconciliationService`) ist ebenfalls
+horizontgebunden: Der Erstscan einer Anbindung beginnt frühestens am
+Bereitstellungs-Watermark (nicht bei `RepositoryLinkedUtc`), und beim Fanout eines
+Kandidaten gilt zusätzlich der Art-Horizont. Fortschreitende Checkpoints
+(`LastScanUtc`) laufen unverändert weiter.
 
 ### Installationserkennung und Repository-Zuordnung
 
@@ -650,6 +722,89 @@ App-Instanzen verbinden sich selbstständig neu.
   Update-Funktion enthalten sie nicht — die Seite meldet dann „unbekannt" und die
   Prüfung bleibt wirkungslos; erst Pakete aus der aktuellen Release-Pipeline sind
   update-fähig.
+
+### MCP-Update-Trigger (`/mcp`)
+
+Der bedarfsausgelöste Trigger ergänzt die Zeitplan-Automatisierung:
+Orchestrierungs-Systeme (z. B. der Projektagent) können Prüfung, Download und
+Installation über das MCP-Tool `trigger_update` anstoßen, ohne auf das nächste
+Prüfzeitfenster warten zu müssen.
+
+**Zugang — ausdrücklich kein Consumer-Relay-Token:** Der Trigger steuert den
+Code-Austausch und Neustart des internetexponierten Servers und ist deshalb an ein
+dediziertes **Admin-Maschinentoken** gebunden, das der Betreiber in der
+Server-Konfiguration hinterlegt (`McpAdmin:Token`, z. B. per Umgebungsvariable
+`McpAdmin__Token`). Die Verbraucher-Tokens der App-Installationen
+(`/admin/tokens`) berechtigen **nicht** zum Trigger — sie werden flächendeckend auf
+Anwender-Maschinen verteilt und dürfen keine Kontrolle über den Update-Zeitpunkt
+des Produktivservers erhalten. Begründung und vollständige Betrachtung:
+`docs/projects/projekt-ereignisverarbeitung/schritt-2-bedrohungsbetrachtung-update-trigger.md`.
+
+- **Fail-closed:** Ohne konfiguriertes Token lehnt `/mcp` jede Anfrage ab — der
+  Trigger ist erst betrieblich vorhanden, wenn der Betreiber ihn freischaltet.
+  Der Serverstart protokolliert den deaktivierten Zustand sowie Tokens unter der
+  empfohlenen Mindestlänge von 32 Zeichen als Warnung.
+- **Token erzeugen und rotieren:** z. B. `openssl rand -base64 32` (oder
+  `[Convert]::ToBase64String` über 32 Zufallsbytes); der Klartext liegt
+  ausschließlich in der Server-Konfiguration und beim berechtigten Aufrufer.
+  Die Rotation ist eine Konfigurationsänderung mit Server-Neustart — die
+  Consumer-Token-Verwaltung in `/admin/tokens` ist davon vollständig getrennt.
+- **Aufruf:** ausschließlich `Authorization: Bearer <token>` — kein Query-Token,
+  keine Cookie-Session. Das Tool `trigger_update` kennt die Parameter `install`
+  und `confirmDowntime`; die Installation läuft nur mit beiden auf `true`, weil
+  sie den Server neu startet.
+- **Audit:** Jeder Aufruf wird mit Token-Fingerabdruck (SHA-256, 12 Hex-Zeichen,
+  nicht reversibel), Parametern und Ergebnis protokolliert — der Klartext des
+  Tokens erscheint niemals im Log. Auch jede 401-Ablehnung erzeugt eine
+  Security-Warnung mit Grund (`fehlend`/`ungueltig`), Remote-IP soweit bekannt
+  und höchstens dem Fingerabdruck des vorgelegten Tokens.
+- **Rate-Limit:** Installationsauslösungen sind persistent auf höchstens 3 je
+  rollierender Stunde begrenzt — persistent, weil jede Installation den Prozess
+  neu startet und ein flüchtiger Zähler damit wirkungslos wäre. Der Platz wird vor
+  dem Installationsanlauf reserviert; Zählung und Verzeichnung erfolgen als eine
+  atomare SQL-Anweisung, sodass auch gleichzeitige Trigger-Aufrufe die Obergrenze
+  nicht überschreiten. Meldet das Update-Subsystem eindeutig keinen gestarteten
+  Anlauf, wird die Reservierung wieder freigegeben. Prüfung und Download sind
+  nicht begrenzt. Der Grenzwert ist bewusst knapp und nicht konfigurierbar
+  (Schutz gegen Neustart-Schleifen durch kompromittierte oder fehlerhafte
+  Automatisierung).
+
+**Release-Kanal:** Der Trigger installiert, was der in der Admin-UI gewählte Kanal
+(`Stable`/`Pre-Release`) als neueste Version anbietet — er ist selbst
+kanalagnostisch. **Projektvorgabe (projekt-ereignisverarbeitung):** Der
+produktive Server soll für dieses Projekt den **Pre-Release-Kanal** nutzen —
+einzustellen unter `/admin/settings` beim Deployment; Hintergrund in
+`docs/projects/projekt-ereignisverarbeitung/schritt-2-entscheidungen.md` (E2).
+Der Kanal ist jederzeit auf `Stable` zurückstellbar.
+
+### Migration, Rollback und Abwärtskompatibilität
+
+**Schema-Migrationen** des Servers sind grundsätzlich **strikt additiv** angelegt
+(neue Spalten mit Defaults, neue Tabellen — keine destruktiven Operationen). Das
+hat eine direkte Rollback-Konsequenz: Eine ältere Server-Version ignoriert
+unbekannte Spalten und Tabellen in der SQLite-Datenbank — SQLite erzwingt keine
+unbekannten Objekte und EF Core liest nur die ihm bekannten Felder. Der
+Datenbestand ist damit vorwärts- und rückwärts nutzbar, solange diese
+Additive-Regel gilt (sie wird je Migration testabgesichert, u. a. über
+DROP-freie generierte Migrationsskripte).
+
+**Rollback-Pfad eines Updates:**
+
+1. Das Update-Subsystem installiert nur Pakete aus dem eigenen Release-Kanal und
+   schützt beim Dateiaustausch `appsettings*.json` sowie `data/*` — der
+   Datenbestand übersteht jede Installation unverändert.
+2. Für den Rücksprung wird das Paket der vorherigen Version aus dem Release-Kanal
+   manuell eingespielt: Server stoppen, Paketdateien der Vorversion in das
+   Installationsverzeichnis entpacken (Konfiguration und `data/` dabei
+   auslassen bzw. belassen), Server starten. Wegen der additiven Migrationen
+   startet die ältere Version auf dem neueren Datenbestand ohne Anpassung.
+3. Anschließend in der Admin-UI den persistierten Update-Status prüfen und —
+   falls ein Installations-Lock liegen geblieben ist — über „Update-Sperre
+   zurücksetzen" bereinigen.
+
+Ein automatisches In-App-Rollback existiert bewusst nicht: Der Rücksprung ist ein
+seltener, operativ kontrollierter Eingriff und soll nicht maschinell auslösbar
+sein.
 
 ## Veröffentlichen
 

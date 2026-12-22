@@ -41,12 +41,21 @@ internal sealed class OrchestrationSessionHarness : IAsyncDisposable
         IOrchestrationAgentBackendFactory? backendFactoryOverride = null,
         TimeSpan? shutdownPerHostDisposeBudget = null,
         TimeSpan? shutdownTotalDisposeBudget = null,
-        TimeSpan? sessionDisposeTimeout = null)
+        TimeSpan? sessionDisposeTimeout = null,
+        TimeSpan? turnTimeout = null,
+        TimeSpan? watchdogInterval = null,
+        Func<string, Task>? hostCleanupFailureHook = null,
+        TimeSpan? eventBatchCollectionWindow = null)
     {
         var services = new ServiceCollection();
         _databasePath = Path.Combine(Path.GetTempPath(), "sws-orch-host-" + Guid.NewGuid().ToString("N") + ".db");
         var databasePath = _databasePath;
-        services.AddDbContext<SoftwareschmiedeDbContext>(o => o.UseSqlite($"Data Source={databasePath}"));
+        services.AddDbContext<SoftwareschmiedeDbContext>(o => o
+            .UseSqlite($"Data Source={databasePath}")
+            // Dieselbe produktive Lock-Haertung wie die Anwendung: Die Orchestrierungstests erzeugen
+            // absichtlich echte nebenlaeufige Schreibkonkurrenz (Host-Schleifen, MCP-Server, Ingest),
+            // die ohne Busy-Timeout/WAL endogen mit "database is locked" scheiterte.
+            .AddInterceptors(new SqliteHardeningConnectionInterceptor()));
         services.AddLogging(b => b.AddProvider(NullLoggerProvider.Instance));
         services.AddSingleton<IPluginManager>(new FakePluginManager());
         services.AddSingleton<IOrchestrationExecutionGateway, FakeExecutionGateway>();
@@ -58,6 +67,7 @@ internal sealed class OrchestrationSessionHarness : IAsyncDisposable
         services.AddScoped<ProjectOrchestrationEventStore>();
         services.AddScoped<ProjectOrchestrationAuditService>();
         services.AddScoped<OrchestrationPromptService>();
+        services.AddScoped<PluginActivationService>();
         services.AddScoped<OrchestrationMcpToolService>();
         Provider = services.BuildServiceProvider();
         using (var scope = Provider.CreateScope())
@@ -65,7 +75,14 @@ internal sealed class OrchestrationSessionHarness : IAsyncDisposable
             var db = scope.ServiceProvider.GetRequiredService<SoftwareschmiedeDbContext>();
             ProjectId = Guid.NewGuid();
             db.Database.Migrate();
-            db.Projects.Add(new Project { Id = ProjectId, Name = "Orchestrierungs-Projekt", CreatedAt = DateTimeOffset.UtcNow });
+            // Das Harness prüft das Orchestrierungsverhalten selbst; der projektbezogene
+            // Schalter (sicherer Default: deaktiviert) wird daher als Fixture-Vorgabe aktiviert.
+            // Tests der Schaltersemantik schalten explizit über SetSmartOrchestrationEnabledAsync um.
+            db.Projects.Add(new Project { Id = ProjectId, Name = "Orchestrierungs-Projekt", CreatedAt = DateTimeOffset.UtcNow, SmartOrchestrationEnabled = true });
+            // Das Harness prüft Orchestrierungsmechanik unter einem wirksamen DF-4-Regelwerk.
+            // Tests der Regelwerkpflicht können diesen Fixture-Wert gezielt leeren; produktive
+            // Neuinstallationen erhalten dagegen keinen automatischen Inhalt.
+            db.OrchestrationPrompts.Add(new OrchestrationPrompt { Key = OrchestrationPrompt.GlobalKey, PromptText = "Harness-Regelwerk" });
             db.GitRepositories.Add(new GitRepository
             {
                 Id = Guid.NewGuid(),
@@ -97,7 +114,16 @@ internal sealed class OrchestrationSessionHarness : IAsyncDisposable
             RuntimeStatus,
             shutdownPerHostDisposeBudget,
             shutdownTotalDisposeBudget,
-            sessionDisposeTimeout);
+            sessionDisposeTimeout,
+            null,
+            turnTimeout,
+            watchdogInterval,
+            hostCleanupFailureHook,
+            // Das Harness bleibt standardmäßig bei der alten, unverzögerten Zustellung, damit die
+            // große bestehende Orchestrierungssuite nicht je Batch real um das produktive
+            // Sammelfenster verlängert wird. Die neuen Schritt-7-Tests injizieren ihr positives
+            // Kurzfenster ausdrücklich.
+            eventBatchCollectionWindow ?? TimeSpan.Zero);
     }
 
     /// <summary>Der dem Manager übergebene sichtbare Laufzeitstatus der smarten Orchestrierung;
@@ -111,7 +137,7 @@ internal sealed class OrchestrationSessionHarness : IAsyncDisposable
         using var scope = Provider.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<SoftwareschmiedeDbContext>();
         var projectId = Guid.NewGuid();
-        db.Projects.Add(new Project { Id = projectId, Name = name, CreatedAt = DateTimeOffset.UtcNow });
+        db.Projects.Add(new Project { Id = projectId, Name = name, CreatedAt = DateTimeOffset.UtcNow, SmartOrchestrationEnabled = true });
         db.GitRepositories.Add(new GitRepository
         {
             Id = Guid.NewGuid(),
@@ -204,6 +230,16 @@ internal sealed class OrchestrationSessionHarness : IAsyncDisposable
         Manager.NotifyExistingHost(ProjectId);
     }
 
+    /// <summary>Setzt den projektbezogenen Schalter der smarten Orchestrierung. Der gezielte
+    /// Wiederanstoß nach einer Aktivierung (<see cref="ProjectOrchestrationSessionManager.NotifyProjectReactivatedAsync"/>)
+    /// erfolgt testseitig explizit am jeweils lebenden Manager — bei Neustart-Simulationen ist
+    /// das nicht notwendigerweise der Harness-Manager.</summary>
+    public async Task SetSmartOrchestrationEnabledAsync(bool enabled, Guid? projectId = null)
+    {
+        using var scope = Provider.CreateScope();
+        await scope.ServiceProvider.GetRequiredService<ProjectOrchestrationService>().SetSmartOrchestrationEnabledAsync(projectId ?? ProjectId, enabled);
+    }
+
     /// <summary>Liest den Verarbeitungsstand des Projekts.</summary>
     public async Task<IReadOnlyDictionary<ProjectOrchestrationEventStatus, int>> GetProcessingStateAsync()
     {
@@ -222,7 +258,23 @@ internal sealed class OrchestrationSessionHarness : IAsyncDisposable
     public async Task SetPersistedSessionIdAsync(string sessionId)
     {
         using var scope = Provider.CreateScope();
-        await scope.ServiceProvider.GetRequiredService<ProjectOrchestrationService>().SetSessionIdAsync(ProjectId, sessionId);
+        var projectService = scope.ServiceProvider.GetRequiredService<ProjectOrchestrationService>();
+        // Der Host bindet session/load seit der Vertragskontext-Bindung an den Modus-/Regelwerk-
+        // Fingerabdruck. Das Harness persistiert daher denselben Fingerabdruck, den der Host beim
+        // nächsten Start selbst berechnen würde — nur so bildet der Test den ehrlichen
+        // Wiederherstellungspfad „gleicher Vertragskontext" ab statt versehentlich den
+        // Neuaufbauweg bei unbekanntem Kontext (Altbestand ohne Fingerabdruck) zu prüfen.
+        var promptService = scope.ServiceProvider.GetRequiredService<OrchestrationPromptService>();
+        var globalPrompt = await promptService.GetAsync(TestContext.Current.CancellationToken);
+        var projectPrompt = await projectService.GetOrchestrationPromptAsync(ProjectId, TestContext.Current.CancellationToken);
+        var enabled = await projectService.IsSmartOrchestrationEnabledAsync(ProjectId, TestContext.Current.CancellationToken);
+        var hasRulebook = await projectService.HasEffectiveOrchestrationRulebookAsync(ProjectId, TestContext.Current.CancellationToken);
+        var userPromptOnly = !enabled || !hasRulebook;
+        var fingerprint = userPromptOnly
+            ? "prompt-only"
+            : "governed-sha256:" + Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
+                System.Text.Encoding.UTF8.GetBytes(OrchestrationPromptComposer.BuildOrchestrationRulebook(globalPrompt, projectPrompt)))).ToLowerInvariant();
+        await projectService.SetSessionIdAsync(ProjectId, sessionId, sessionFingerprint: fingerprint);
     }
 
     /// <summary>Wartet bis eine Bedingung eintritt; schlägt nach dem Timeout fehl.</summary>

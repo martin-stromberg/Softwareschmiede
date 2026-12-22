@@ -11,11 +11,16 @@ namespace Softwareschmiede.Infrastructure.Orchestration;
 /// <param name="SessionRootPath">Geschütztes Wurzelverzeichnis der Session. Bei einem Neustart
 /// mit <c>session/load</c> wird dasselbe Verzeichnis wiederverwendet, damit das kontrollierte
 /// <c>COPILOT_HOME</c> und die Session-Historie erhalten bleiben.</param>
+/// <param name="UserPromptOnly">Ob diese Session im eingeschränkten Zwischenprompt-Modus ohne
+/// Regelwerkverankerung gestartet wird. Der Modus ist ein unveränderlicher Session-Snapshot und
+/// wird in die MCP-Sessionregistrierung übernommen: Ereignisdaten sind ausschließlich
+/// regelwerkverankerten Sessions zugänglich.</param>
 public sealed record OrchestrationAgentProcessLaunch(
     Guid ProjectId,
     string SystemPromptMarkdown,
     string SessionKey,
-    string SessionRootPath);
+    string SessionRootPath,
+    bool UserPromptOnly = false);
 
 /// <summary>Eine laufende, isolierte Orchestrierungs-Agenten-Session. Die Implementierung
 /// serialisiert nicht: Der aufrufende Host garantiert die sequenzielle Nutzung.</summary>
@@ -37,6 +42,13 @@ public interface IOrchestrationAgentSession : IAsyncDisposable
     /// des Agenten-Turns zurück. Ein Kommunikations- oder Prozessfehler wird als Ausnahme
     /// signalisiert — die Zustellung gilt dann als nicht quittiert.</summary>
     Task SendPromptAndWaitTurnEndAsync(string prompt, CancellationToken ct);
+
+    /// <summary>Bricht den aktuell aktiven Turn protokollkorrekt ab (best effort). Die Methode
+    /// ersetzt niemals den anschließenden Session-Teardown: Sie gibt dem Agenten nur die
+    /// protokollgemäße Gelegenheit, den Remote-Turn zu beenden, bevor Prozessende und
+    /// Tokenwiderruf den endgültigen sicheren Zustand herstellen. Ohne aktiven Turn oder
+    /// Session-ID ist sie ein No-op.</summary>
+    Task CancelActiveTurnAsync(CancellationToken ct);
 
     /// <summary>Entnimmt alle seit der letzten Entnahme beobachteten ACP-Session-Updates.
     /// Die methode ist bewusst destruktiv lesend: Der Orchestrierungshost persistiert die

@@ -175,7 +175,7 @@ public sealed class RemoteStatusRelayService : BackgroundService
         if (!RemoteStatusUrlParser.TryCreateHubUrl(urlValue, out var hubUrl, out var urlError))
             return new RelayConfiguration(true, null, null, null, 0, null, urlError);
 
-        var token = _credentialStore.GetCredential(AppSettingService.RemoteStatusRelayTokenCredentialTarget);
+        var token = RelayTokenCredentialResolution.ResolveMainToken(_credentialStore);
         if (string.IsNullOrEmpty(token))
             return new RelayConfiguration(true, null, null, null, 0, null,
                 "Das Relay-Token fehlt (Einstellungen → Remote-Übersicht).");

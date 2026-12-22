@@ -73,7 +73,7 @@ public sealed class ScmEventMonitoringService(
             .Include(x => x.PullRequests).Where(x => x.GitRepository != null && x.GitRepository.Active
                 && (x.Purpose == null || x.Purpose == ScmIssuePreparationService.Purpose)).ToListAsync(ct);
         var repositories = await db.GitRepositories.AsNoTracking().Where(x => x.Active).ToListAsync(ct);
-        var plugins = scope.ServiceProvider.GetRequiredService<IPluginManager>().GetSourceCodeManagementPlugins();
+        var plugins = await scope.ServiceProvider.GetRequiredService<PluginActivationService>().GetEnabledSourceCodeManagementPluginsAsync(ct);
         var pendingInboxCommits = new List<(string Key, DateTimeOffset Now, string Diagnostic)>();
         var linked = new List<LinkedReference>();
         foreach (var task in tasks)

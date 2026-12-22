@@ -25,6 +25,12 @@ public class StatusWebApplicationFactory : WebApplicationFactory<Program>
     /// die denselben Pfad mit zwei Factory-Instanzen nutzen).</summary>
     public string? SecretsDirectoryOverride { get; init; }
 
+    /// <summary>Das dedizierte Admin-Maschinentoken für den MCP-Update-Trigger
+    /// (<c>McpAdmin:Token</c>). Standard: ein festes Testtoken — Tests der
+    /// fail-closed-Deaktivierung setzen es vor der ersten Verwendung auf
+    /// <see langword="null"/>.</summary>
+    public string? McpAdminToken { get; set; } = "test-admin-maschinentoken-0123456789abcdef";
+
     /// <summary>Der SQLite-Pfad, den diese Factory-Instanz dem Server per
     /// <c>Data:DatabasePath</c> vorgibt.</summary>
     public string DatabasePath
@@ -62,6 +68,12 @@ public class StatusWebApplicationFactory : WebApplicationFactory<Program>
         // Sync-Worker und der Katalog-Backfill würden sonst echte GitHub-Aufrufe versuchen.
         builder.UseSetting("RepositoryStatistics:SyncWorkerEnabled", "false");
         builder.UseSetting("RepositoryStatistics:CatalogHostedServiceEnabled", "false");
+
+        // Dediziertes Admin-Maschinentoken des MCP-Update-Triggers: In den Tests
+        // standardmäßig konfiguriert (festes Testtoken); Tests der fail-closed-
+        // Deaktivierung setzen die Factory-Eigenschaft vorher auf null.
+        if (McpAdminToken is not null)
+            builder.UseSetting("McpAdmin:Token", McpAdminToken);
     }
 
     /// <inheritdoc/>

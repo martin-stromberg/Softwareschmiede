@@ -44,6 +44,12 @@ public sealed class StatusServerDbContext : IdentityDbContext<ApplicationUser, I
     /// <summary>Persistente SCM-neutrale Transport-Arbeitsaufträge.</summary>
     public DbSet<ScmWorkOrder> ScmWorkOrders => Set<ScmWorkOrder>();
 
+    /// <summary>Pro Auftrag persistierte individuelle Sperrfristen freigebender Besitzer.</summary>
+    public DbSet<ScmWorkOrderReleaseBackoff> ScmWorkOrderReleaseBackoffs => Set<ScmWorkOrderReleaseBackoff>();
+
+    /// <summary>Persistierte Erstregistrierungs-Watermarks der Consumer-Arten (Backfill-Horizont).</summary>
+    public DbSet<ScmConsumerKindWatermark> ScmConsumerKindWatermarks => Set<ScmConsumerKindWatermark>();
+
     /// <summary>Persistente Sequenzfortschritte logischer SCM-Ereignisströme.</summary>
     public DbSet<ScmWorkOrderEventStream> ScmWorkOrderEventStreams => Set<ScmWorkOrderEventStream>();
 
@@ -107,6 +113,7 @@ public sealed class StatusServerDbContext : IdentityDbContext<ApplicationUser, I
             e.HasIndex(c => c.AppId);
             e.Property(c => c.CreatedUtc).HasConversion(UnixMillisConverter);
             e.Property(c => c.UpdatedUtc).HasConversion(UnixMillisConverter);
+            e.Property(c => c.LastRejectedWebhookUtc).HasConversion(NullableUnixMillisConverter);
         });
 
         modelBuilder.Entity<GitHubWebhookDelivery>(e =>
@@ -193,10 +200,29 @@ public sealed class StatusServerDbContext : IdentityDbContext<ApplicationUser, I
             e.Property(o => o.FailedUtc).HasConversion(NullableUnixMillisConverter);
         });
 
+        modelBuilder.Entity<ScmWorkOrderReleaseBackoff>(e =>
+        {
+            e.HasKey(b => new { b.WorkOrderId, b.Owner });
+            e.Property(b => b.Owner).HasMaxLength(200);
+            e.Property(b => b.BackoffUntilUtc).HasConversion(UnixMillisConverter);
+            e.HasOne<ScmWorkOrder>()
+                .WithMany()
+                .HasForeignKey(b => b.WorkOrderId)
+                .OnDelete(DeleteBehavior.Cascade);
+        });
+
         modelBuilder.Entity<ScmWorkOrderEventStream>(e =>
         {
             e.HasKey(s => s.StreamKey);
             e.Property(s => s.StreamKey).HasMaxLength(2200);
+        });
+
+        modelBuilder.Entity<ScmConsumerKindWatermark>(e =>
+        {
+            e.HasKey(w => w.ConsumerKind);
+            e.Property(w => w.ConsumerKind).HasMaxLength(40);
+            e.Property(w => w.FirstRegisteredUtc).HasConversion(UnixMillisConverter);
+            e.Property(w => w.UpdatedUtc).HasConversion(UnixMillisConverter);
         });
 
         modelBuilder.Entity<GitHubAppInstallationRepository>(e =>

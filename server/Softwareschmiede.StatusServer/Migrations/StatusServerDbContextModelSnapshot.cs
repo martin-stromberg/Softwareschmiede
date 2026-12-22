@@ -15,12 +15,12 @@ partial class StatusServerDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261213031955_ScmConsumerSequences";
+    public override string LastMigrationId => "20261222032312_ScmWorkOrderReleaseFairness";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
 #pragma warning disable 612, 618
-        modelBuilder.HasAnnotation("ProductVersion", "11.0.0");
+        modelBuilder.HasAnnotation("ProductVersion", "11.0.1");
 
         modelBuilder.Entity("Microsoft.AspNetCore.Identity.IdentityRole", b =>
             {
@@ -232,10 +232,16 @@ partial class StatusServerDbContextModelSnapshot : ModelSnapshot
                 b.Property<long>("CreatedUtc")
                     .HasColumnType("INTEGER");
 
+                b.Property<long?>("LastRejectedWebhookUtc")
+                    .HasColumnType("INTEGER");
+
                 b.Property<string>("Name")
                     .IsRequired()
                     .HasMaxLength(200)
                     .HasColumnType("TEXT");
+
+                b.Property<long>("RejectedWebhookDeliveryCount")
+                    .HasColumnType("INTEGER");
 
                 b.Property<long>("UpdatedUtc")
                     .HasColumnType("INTEGER");
@@ -772,6 +778,23 @@ partial class StatusServerDbContextModelSnapshot : ModelSnapshot
                 b.ToTable("RelayTokens");
             });
 
+        modelBuilder.Entity("Softwareschmiede.StatusServer.Data.ScmConsumerKindWatermark", b =>
+            {
+                b.Property<string>("ConsumerKind")
+                    .HasMaxLength(40)
+                    .HasColumnType("TEXT");
+
+                b.Property<long>("FirstRegisteredUtc")
+                    .HasColumnType("INTEGER");
+
+                b.Property<long>("UpdatedUtc")
+                    .HasColumnType("INTEGER");
+
+                b.HasKey("ConsumerKind");
+
+                b.ToTable("ScmConsumerKindWatermarks");
+            });
+
         modelBuilder.Entity("Softwareschmiede.StatusServer.Data.ServerSetting", b =>
             {
                 b.Property<string>("Key")
@@ -965,6 +988,26 @@ partial class StatusServerDbContextModelSnapshot : ModelSnapshot
                 b.ToTable("ScmWorkOrderEventStreams");
             });
 
+        modelBuilder.Entity("Softwareschmiede.StatusServer.Scm.ScmWorkOrderReleaseBackoff", b =>
+            {
+                b.Property<Guid>("WorkOrderId")
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("Owner")
+                    .HasMaxLength(200)
+                    .HasColumnType("TEXT");
+
+                b.Property<long>("BackoffUntilUtc")
+                    .HasColumnType("INTEGER");
+
+                b.Property<int>("ReleaseCount")
+                    .HasColumnType("INTEGER");
+
+                b.HasKey("WorkOrderId", "Owner");
+
+                b.ToTable("ScmWorkOrderReleaseBackoffs");
+            });
+
         modelBuilder.Entity("Microsoft.AspNetCore.Identity.IdentityRoleClaim<string>", b =>
             {
                 b.HasOne("Microsoft.AspNetCore.Identity.IdentityRole", null)
@@ -1102,6 +1145,15 @@ partial class StatusServerDbContextModelSnapshot : ModelSnapshot
                 b.HasOne("Softwareschmiede.StatusServer.Data.GitHubAppConnection", null)
                     .WithMany()
                     .HasForeignKey("ConnectionId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+            });
+
+        modelBuilder.Entity("Softwareschmiede.StatusServer.Scm.ScmWorkOrderReleaseBackoff", b =>
+            {
+                b.HasOne("Softwareschmiede.StatusServer.Scm.ScmWorkOrder", null)
+                    .WithMany()
+                    .HasForeignKey("WorkOrderId")
                     .OnDelete(DeleteBehavior.Cascade)
                     .IsRequired();
             });

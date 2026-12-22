@@ -41,6 +41,45 @@ public sealed class GitHubAppConnectionService
         _timeProvider = timeProvider;
     }
 
+    /// <summary>Zählt eine am Eingang wegen ungültiger Signatur/Secret abgelehnte
+    /// Webhook-Zustellung (HTTP 401) je Anbindung persistent hoch. GitHub wiederholt
+    /// solche Zustellungen nicht — der Zähler macht den endgültigen Verlust ohne
+    /// Log-Lektüre in der Fehlersicht sichtbar.</summary>
+    /// <param name="id">Die serverseitige Anbindungs-Id.</param>
+    /// <param name="cancellationToken">Abbruchtoken.</param>
+    public async Task RecordWebhookRejectionAsync(Guid id, CancellationToken cancellationToken = default)
+    {
+        // Atomares SQL-Inkrement statt Read-Modify-Write: Gleichzeitige Ablehnungen
+        // desselben Eingangs (Scanner-Cluster, GitHub-Wiederholungsversuche mehrerer
+        // Zustellungen) dürfen sich das Hochzählen nicht wechselseitig verlieren —
+        // der Zähler soll exakt sein, nicht „mindestens so viele". Die Zeitspalte
+        // liegt im Unix-ms-Speicherformat des Kontexts.
+        var nowMs = _timeProvider.GetUtcNow().ToUnixTimeMilliseconds();
+        await _db.Database.ExecuteSqlAsync($"""
+            UPDATE "GitHubAppConnections"
+            SET "RejectedWebhookDeliveryCount" = "RejectedWebhookDeliveryCount" + 1,
+                "LastRejectedWebhookUtc" = {nowMs}
+            WHERE "Id" = {id}
+            """, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>Listet die Webhook-Ablehnungszustände aller Anbindungen für die Fehlersicht.</summary>
+    /// <param name="cancellationToken">Abbruchtoken.</param>
+    /// <returns>Die Ablehnungszustände, sortiert nach Name und Id.</returns>
+    public async Task<IReadOnlyList<GitHubAppWebhookRejectionState>> ListWebhookRejectionStatesAsync(
+        CancellationToken cancellationToken = default)
+    {
+        var entities = await _db.GitHubAppConnections
+            .OrderBy(c => c.Name)
+            .ThenBy(c => c.Id)
+            .ToListAsync(cancellationToken)
+            .ConfigureAwait(false);
+        return entities
+            .Select(e => new GitHubAppWebhookRejectionState(
+                e.Id, e.Name, e.RejectedWebhookDeliveryCount, e.LastRejectedWebhookUtc))
+            .ToList();
+    }
+
     /// <summary>Listet alle Anbindungen inklusive Vollständigkeitsstatus, ohne Geheimnisse zurückzugeben.</summary>
     /// <param name="cancellationToken">Abbruchtoken.</param>
     /// <returns>Die Anbindungen, sortiert nach Name und Id.</returns>
@@ -387,6 +426,17 @@ public sealed record GitHubAppConnectionsStatus(
     int IncompleteCount,
     bool IsComplete,
     IReadOnlyList<GitHubAppConnectionSummary> Connections);
+
+/// <summary>Webhook-Ablehnungszustand einer Anbindung für die Fehlersicht.</summary>
+/// <param name="Id">Die serverseitige Anbindungs-Id.</param>
+/// <param name="Name">Der Anzeigename der Anbindung.</param>
+/// <param name="RejectedCount">Die Anzahl wegen ungültiger Signatur/Secret abgelehnter Zustellungen.</param>
+/// <param name="LastRejectedUtc">Der Zeitpunkt der letzten Ablehnung (UTC).</param>
+public sealed record GitHubAppWebhookRejectionState(
+    Guid Id,
+    string Name,
+    long RejectedCount,
+    DateTimeOffset? LastRejectedUtc);
 
 /// <summary>Serverinternes Authentifizierungsmaterial einer Anbindung.</summary>
 /// <param name="AppId">Die numerische GitHub-App-Id.</param>

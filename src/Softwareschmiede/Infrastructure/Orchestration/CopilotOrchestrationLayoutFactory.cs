@@ -14,10 +14,12 @@ internal sealed record CopilotOrchestrationLayout(
 internal sealed class CopilotOrchestrationLayoutFactory
 {
     private readonly string _sourceCopilotHome;
+    private readonly string? _skillSourceDirectoryOverride;
 
-    internal CopilotOrchestrationLayoutFactory(string? sourceCopilotHome = null)
+    internal CopilotOrchestrationLayoutFactory(string? sourceCopilotHome = null, string? skillSourceDirectoryOverride = null)
     {
         _sourceCopilotHome = sourceCopilotHome ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".copilot");
+        _skillSourceDirectoryOverride = skillSourceDirectoryOverride;
     }
 
     internal CopilotOrchestrationLayout Create(
@@ -27,7 +29,8 @@ internal sealed class CopilotOrchestrationLayoutFactory
         string tokenEnvironmentVariable,
         string agentName,
         IReadOnlyList<string> allowedTools,
-        string? systemPromptMarkdown = null)
+        string? systemPromptMarkdown = null,
+        bool bridgeSkill = true)
     {
         sessionRoot = Path.GetFullPath(sessionRoot);
         OrchestrationLayoutSecurity.ValidateName(mcpServerName, nameof(mcpServerName), "Konfiguration");
@@ -57,6 +60,10 @@ internal sealed class CopilotOrchestrationLayoutFactory
         OrchestrationLayoutSecurity.CreatePrivateDirectory(layout.WorkingDirectory);
         OrchestrationLayoutSecurity.CreatePrivateDirectory(Path.GetDirectoryName(layout.AgentProfilePath)!);
         OrchestrationLayoutSecurity.EnsureOutsideGitRepository(layout.WorkingDirectory);
+        // Die Skill-Brücke ist eine explizite Option: Zertifizierungen übergeben bridgeSkill: false,
+        // damit die feste Probe niemals durch den frei veränderlichen Benutzer-Skill kontaminiert wird.
+        if (bridgeSkill)
+            RefreshSkillBridge(layout);
 
         WriteMinimalConfig(layout.ConfigPath);
         WriteAgentProfile(layout, agentName, mcpServerName, allowedTools, systemPromptMarkdown);
@@ -77,13 +84,14 @@ internal sealed class CopilotOrchestrationLayoutFactory
         string tokenEnvironmentVariable,
         string agentName,
         IReadOnlyList<string> allowedTools,
-        string? systemPromptMarkdown = null)
+        string? systemPromptMarkdown = null,
+        bool bridgeSkill = true)
     {
         sessionRoot = Path.GetFullPath(sessionRoot);
         var expectedConfig = Path.Combine(sessionRoot, "copilot-home", "config.json");
         if (!File.Exists(expectedConfig))
         {
-            return Create(sessionRoot, mcpServerName, mcpServerUrl, tokenEnvironmentVariable, agentName, allowedTools, systemPromptMarkdown);
+            return Create(sessionRoot, mcpServerName, mcpServerUrl, tokenEnvironmentVariable, agentName, allowedTools, systemPromptMarkdown, bridgeSkill);
         }
 
         OrchestrationLayoutSecurity.ValidateName(mcpServerName, nameof(mcpServerName), "Konfiguration");
@@ -98,10 +106,17 @@ internal sealed class CopilotOrchestrationLayoutFactory
             expectedConfig,
             Path.Combine(sessionRoot, "copilot-home", "agents", agentName + ".agent.md"),
             Path.Combine(sessionRoot, "mcp-config.json"));
+        if (bridgeSkill)
+            RefreshSkillBridge(layout);
         WriteAgentProfile(layout, agentName, mcpServerName, allowedTools, systemPromptMarkdown);
         WriteMcpConfig(layout, mcpServerName, mcpServerUrl, tokenEnvironmentVariable, allowedTools);
         return layout;
     }
+
+    private void RefreshSkillBridge(CopilotOrchestrationLayout layout)
+        => OrchestrationSkillBridge.RefreshSkillMirror(
+            Path.Combine(layout.CopilotHome, "skills", OrchestrationSkillBridge.CanonicalSkillName),
+            _skillSourceDirectoryOverride);
 
     private static void WriteAgentProfile(CopilotOrchestrationLayout layout, string agentName, string mcpServerName, IReadOnlyList<string> allowedTools, string? systemPromptMarkdown)
         => File.WriteAllText(layout.AgentProfilePath, BuildAgentProfile(agentName, mcpServerName, allowedTools, systemPromptMarkdown), System.Text.Encoding.UTF8);

@@ -86,6 +86,7 @@ public sealed class SettingsViewModelTests_RemoteStatus : IDisposable
         await _settingService.SetRemoteStatusInstanceNameAsync("Martin-PC", TestContext.Current.CancellationToken);
         var instanceId = await _settingService.GetOrCreateRemoteStatusInstanceIdAsync(TestContext.Current.CancellationToken);
         _credentialStore.SetCredential(AppSettingService.RemoteStatusRelayTokenCredentialTarget, "geheim");
+        _credentialStore.SetCredential(AppSettingService.RemoteStatusSmartOrchestrationTokenCredentialTarget, "smart-geheim");
         var sut = CreateSut();
 
         await LoadAsync(sut);
@@ -93,6 +94,8 @@ public sealed class SettingsViewModelTests_RemoteStatus : IDisposable
         sut.IsRemoteStatusEnabled.Should().BeTrue();
         sut.IsRemoteStatusFieldEnabled.Should().BeTrue();
         sut.HasRemoteStatusToken.Should().BeTrue();
+        sut.HasRemoteStatusSmartToken.Should().BeTrue();
+        sut.RemoteStatusSmartToken.Should().Be("smart-geheim");
         sut.RemoteStatusHeaderStatusText.Should().Be("aktiviert");
         sut.RemoteStatusUrl.Should().Be("https://status.example.org");
         sut.RemoteStatusInstanceName.Should().Be("Martin-PC");
@@ -123,6 +126,7 @@ public sealed class SettingsViewModelTests_RemoteStatus : IDisposable
         sut.RemoteStatusUrl = " http://localhost:5055 ";
         sut.RemoteStatusInstanceName = " Martin-PC ";
         sut.RemoteStatusToken = " geheim ";
+        sut.RemoteStatusSmartToken = " smart-geheim ";
 
         await SaveAsync(sut);
 
@@ -135,6 +139,46 @@ public sealed class SettingsViewModelTests_RemoteStatus : IDisposable
             .Should().Be(sut.RemoteStatusInstanceId);
         _credentialStore.GetCredential(AppSettingService.RemoteStatusRelayTokenCredentialTarget)
             .Should().Be("geheim");
+        _credentialStore.GetCredential(AppSettingService.RemoteStatusSmartOrchestrationTokenCredentialTarget)
+            .Should().Be("smart-geheim");
+    }
+
+    /// <summary>Ein geleertes Smart-Token-Feld entfernt den gespeicherten Credential-Eintrag beim
+    /// Speichern; das Haupttoken bleibt davon unberührt (Zwei-Token-Unabhängigkeit).</summary>
+    [Fact]
+    public async Task SaveAsync_EmptySmartToken_DeletesOnlySmartCredential()
+    {
+        _credentialStore.SetCredential(AppSettingService.RemoteStatusRelayTokenCredentialTarget, "haupt");
+        _credentialStore.SetCredential(AppSettingService.RemoteStatusSmartOrchestrationTokenCredentialTarget, "smart-alt");
+        var sut = CreateSut();
+        await LoadAsync(sut);
+        sut.RemoteStatusSmartToken = "   ";
+
+        await SaveAsync(sut);
+
+        _credentialStore.GetCredential(AppSettingService.RemoteStatusSmartOrchestrationTokenCredentialTarget)
+            .Should().BeNull();
+        _credentialStore.GetCredential(AppSettingService.RemoteStatusRelayTokenCredentialTarget)
+            .Should().Be("haupt", "das Entfernen des Smart-Tokens berührt das Haupttoken nicht");
+    }
+
+    /// <summary>Umgekehrt gilt die Unabhängigkeit ebenso: Das Entfernen des Haupttokens lässt
+    /// das Smart-Token unverändert — beide Modi bleiben getrennt steuerbar.</summary>
+    [Fact]
+    public async Task SaveAsync_EmptyMainToken_KeepsSmartCredential()
+    {
+        _credentialStore.SetCredential(AppSettingService.RemoteStatusRelayTokenCredentialTarget, "haupt-alt");
+        _credentialStore.SetCredential(AppSettingService.RemoteStatusSmartOrchestrationTokenCredentialTarget, "smart");
+        var sut = CreateSut();
+        await LoadAsync(sut);
+        sut.RemoteStatusToken = "";
+
+        await SaveAsync(sut);
+
+        _credentialStore.GetCredential(AppSettingService.RemoteStatusRelayTokenCredentialTarget)
+            .Should().BeNull();
+        _credentialStore.GetCredential(AppSettingService.RemoteStatusSmartOrchestrationTokenCredentialTarget)
+            .Should().Be("smart", "das Entfernen des Haupttokens berührt das Smart-Token nicht");
     }
 
     /// <summary>Ein geleertes Token-Feld entfernt den gespeicherten Credential-Eintrag beim Speichern.</summary>

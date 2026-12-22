@@ -42,6 +42,10 @@ public sealed class OrchestrationMcpToolServiceTests
         public int CompleteCalls { get; private set; }
         public int StartCalls { get; private set; }
         public bool PromptDeliverySucceeds { get; set; } = true;
+        public Exception? StartException { get; set; }
+
+        /// <summary>Simuliert das Aktivierungs-/Startrennen: Der Start wirft, die Ausführung läuft aber dennoch.</summary>
+        public bool StartExceptionWhileRunning { get; set; }
 
         public bool IsRunning(Guid workItemId) => Running.Contains(workItemId);
         public WorkItemRunStatus? GetLiveRunStatus(Guid workItemId) => Running.Contains(workItemId) ? WorkItemRunStatus.Running : null;
@@ -49,6 +53,12 @@ public sealed class OrchestrationMcpToolServiceTests
         public Task StartOrRestartAsync(WorkItem workItem, GitRepository repository, CancellationToken ct)
         {
             StartCalls++;
+            if (StartException is not null)
+            {
+                if (StartExceptionWhileRunning)
+                    Running.Add(workItem.Id);
+                throw StartException;
+            }
             Running.Add(workItem.Id);
             return Task.CompletedTask;
         }
@@ -87,11 +97,12 @@ public sealed class OrchestrationMcpToolServiceTests
             Db = TestDbContextFactory.Create();
             var todoService = new TodoService(Db, NullLogger<TodoService>.Instance);
             WorkItems = new WorkItemService(Db, NullLogger<WorkItemService>.Instance, todoService);
+            var appSettings = new AppSettingService(Db, NullLogger<AppSettingService>.Instance);
             Service = new OrchestrationMcpToolService(
                 Db,
                 new ProjectOrchestrationAuditService(Db, NullLogger<ProjectOrchestrationAuditService>.Instance),
-                PluginManager,
-                new AppSettingService(Db, NullLogger<AppSettingService>.Instance),
+                new PluginActivationService(appSettings, PluginManager, NullLogger<PluginActivationService>.Instance),
+                appSettings,
                 new ProjectOrchestrationService(Db, NullLogger<ProjectOrchestrationService>.Instance),
                 WorkItems,
                 Execution,
@@ -119,7 +130,10 @@ public sealed class OrchestrationMcpToolServiceTests
 
         public async Task<Guid> AddProjectAsync(string name = "Projekt")
         {
-            var project = new Project { Id = Guid.NewGuid(), Name = name, CreatedAt = DateTimeOffset.UtcNow };
+            // Der Werkzeugvertrag wird im Kontext eines orchestrierten Projekts geprüft — der sichere
+            // CLR-Default false würde die Ereignisexposition des Schutzschalters auslösen; der
+            // deaktivierte Fall ist separat belegt.
+            var project = new Project { Id = Guid.NewGuid(), Name = name, CreatedAt = DateTimeOffset.UtcNow, SmartOrchestrationEnabled = true, OrchestrationPrompt = "Regeln" };
             Db.Projects.Add(project);
             await Db.SaveChangesAsync(TestContext.Current.CancellationToken);
             return project.Id;
@@ -140,8 +154,8 @@ public sealed class OrchestrationMcpToolServiceTests
             return workItem;
         }
 
-        public McpSessionContext Session(Guid projectId, string sessionId = "session-1", Guid? batchId = null)
-            => new(projectId, sessionId, batchId);
+        public McpSessionContext Session(Guid projectId, string sessionId = "session-1", Guid? batchId = null, bool userPromptOnly = false)
+            => new(projectId, sessionId, batchId, userPromptOnly);
 
         public void Dispose() => Db.Dispose();
     }
@@ -526,6 +540,159 @@ public sealed class OrchestrationMcpToolServiceTests
         entry["rawPayloadSha256"]!.GetValue<string>().Should().Be("abc123");
     }
 
+    /// <summary>Der deterministische Schutzschalter des projektbezogenen Schalters: Bei
+    /// deaktivierter smarter Orchestrierung exponiert list_project_events keinerlei Ereignisdaten
+    /// (fail-closed, je Aufruf frisch geprüft) — eine unter der Zwischenprompt-Ausnahme gestartete
+    /// Session kann durable vorgehaltene Ereignisse damit nicht eigeninitiiert lesen und fachlich
+    /// verarbeiten. Nach der Reaktivierung sind sie ohne Neustart sofort wieder sichtbar. Der
+    /// Aufgabenstand (list_work_items) bleibt davon unberührt verfügbar, damit die
+    /// Zwischenprompt-Arbeit nicht beschädigt wird.</summary>
+    [Fact]
+    public async Task ListProjectEvents_DisabledProject_ExposesNoEventData_UntilReactivation()
+    {
+        using var harness = new Harness();
+        var projectId = await harness.AddProjectAsync();
+        var ct = TestContext.Current.CancellationToken;
+        var workItem = await harness.AddWorkItemAsync(projectId);
+        harness.Db.ProjectOrchestrationEvents.Add(new ProjectOrchestrationEvent
+        {
+            Id = Guid.NewGuid(),
+            ProjectId = projectId,
+            LocalSequence = 1,
+            EventKey = "geheimer-eventkey",
+            EventType = "test",
+            Kind = "test",
+            NormalizedPayload = """{"kind":"test","secretMarker":"darf-nicht-leaken"}""",
+            OccurredUtc = DateTimeOffset.UtcNow,
+            IngestedUtc = DateTimeOffset.UtcNow,
+            Status = ProjectOrchestrationEventStatus.Pending,
+        });
+        var project = await harness.Db.Projects.SingleAsync(x => x.Id == projectId, ct);
+        project.SmartOrchestrationEnabled = false;
+        await harness.Db.SaveChangesAsync(ct);
+
+        var denied = await harness.Service.ExecuteAsync(harness.Session(projectId), "list_project_events", new JsonObject(), null, ct);
+
+        denied["ok"]!.GetValue<bool>().Should().BeFalse("bei deaktiviertem Projekt wird die Ereignisexposition verweigert");
+        ErrorCode(denied).Should().Be("ORCHESTRATION_DISABLED");
+        denied.ToJsonString().Should().NotContain("geheimer-eventkey").And.NotContain("darf-nicht-leaken",
+            "keinerlei Ereignisdaten oder Nutzlastinhalte dürfen leaken");
+
+        // Der Aufgabenstand und damit die Zwischenprompt-Arbeit bleiben unbeeinträchtigt verfügbar.
+        var workItems = await harness.Service.ExecuteAsync(harness.Session(projectId), "list_work_items", new JsonObject(), null, ct);
+        workItems["ok"]!.GetValue<bool>().Should().BeTrue("nur die Ereignisexposition ist betroffen");
+        workItems["result"]!["workItems"]!.AsArray().Should().Contain(x => x!["workItemId"]!.GetValue<string>() == workItem.Id.ToString("N"));
+
+        // Ein nicht auffindbares Projekt gilt fail-closed ebenfalls als deaktiviert.
+        var unknown = await harness.Service.ExecuteAsync(harness.Session(Guid.NewGuid()), "list_project_events", new JsonObject(), null, ct);
+        ErrorCode(unknown).Should().Be("ORCHESTRATION_DISABLED", "fail-closed ohne Projekt-Nachweis");
+
+        // Reaktivierung: frischer Datenbankread je Aufruf — sofort wieder sichtbar, ohne Neustart.
+        project.SmartOrchestrationEnabled = true;
+        await harness.Db.SaveChangesAsync(ct);
+        var visible = await harness.Service.ExecuteAsync(harness.Session(projectId), "list_project_events", new JsonObject(), null, ct);
+        visible["ok"]!.GetValue<bool>().Should().BeTrue("nach der Reaktivierung ist der Bestand sofort wieder sichtbar");
+        visible["result"]!["events"]!.AsArray().Should().Contain(x => x!["eventKey"]!.GetValue<string>() == "geheimer-eventkey");
+    }
+
+    /// <summary>Fail-closed auch bei fehlendem wirksamen Regelwerk: Ohne projekt- und globalen
+    /// Orchestrierungs-Prompt exponiert list_project_events keinerlei Ereignisdaten — ein Aufwecken
+    /// unter der Zwischenprompt-Ausnahme darf den durable vorgehaltenen Bestand nicht unangetastet
+    /// lesen können. Nach dem Nacherfassen des Regelwerks ist der Bestand ohne Neustart sofort
+    /// sichtbar (frische Prüfung je Aufruf). Mutierende Werkzeuge bleiben bewusst verfügbar, weil
+    /// die Zwischenprompt-Ausnahme genau diesen Modus legitim freigibt.</summary>
+    [Fact]
+    public async Task ListProjectEvents_WithoutRulebook_ExposesNoEventData_UntilRulebookCaptured()
+    {
+        using var harness = new Harness();
+        var projectId = await harness.AddProjectAsync();
+        var ct = TestContext.Current.CancellationToken;
+        harness.Db.ProjectOrchestrationEvents.Add(new ProjectOrchestrationEvent
+        {
+            Id = Guid.NewGuid(),
+            ProjectId = projectId,
+            LocalSequence = 1,
+            EventKey = "geheimer-eventkey-ohne-regelwerk",
+            EventType = "test",
+            Kind = "test",
+            NormalizedPayload = """{"kind":"test"}""",
+            OccurredUtc = DateTimeOffset.UtcNow,
+            IngestedUtc = DateTimeOffset.UtcNow,
+            Status = ProjectOrchestrationEventStatus.Pending,
+        });
+        var project = await harness.Db.Projects.SingleAsync(x => x.Id == projectId, ct);
+        project.OrchestrationPrompt = null;
+        await harness.Db.SaveChangesAsync(ct);
+
+        var denied = await harness.Service.ExecuteAsync(harness.Session(projectId), "list_project_events", new JsonObject(), null, ct);
+
+        denied["ok"]!.GetValue<bool>().Should().BeFalse("ohne wirksames Regelwerk wird die Ereignisexposition verweigert");
+        ErrorCode(denied).Should().Be("ORCHESTRATION_RULEBOOK_MISSING");
+        denied.ToJsonString().Should().NotContain("geheimer-eventkey-ohne-regelwerk",
+            "keinerlei Ereignisdaten dürfen leaken");
+
+        // Nacherfassung des Regelwerks: frische Prüfung je Aufruf — sofort wieder sichtbar.
+        project.OrchestrationPrompt = "Regeln";
+        await harness.Db.SaveChangesAsync(ct);
+        var visible = await harness.Service.ExecuteAsync(harness.Session(projectId), "list_project_events", new JsonObject(), null, ct);
+        visible["ok"]!.GetValue<bool>().Should().BeTrue("nach dem Nacherfassen des Regelwerks ist der Bestand sofort sichtbar");
+    }
+
+    /// <summary>Vertragskontext-Bindung der Ereignisexposition an die abfragende Session: Eine als
+    /// Zwischenprompt-Session registrierte (niemals regelwerkverankerte) Session kann auch bei
+    /// aktiviertem Projekt mit wirksamem Regelwerk keine Ereignisdaten lesen — sie überdauert die
+    /// Aktivierung ohne offene Ereignisarbeit potenziell unbefristet, und ohne die modusgebundene
+    /// Sperre läse sie historische Ereignisdaten, ohne dass das Regelwerk je in ihrem
+    /// Vertragskontext existierte. Umgekehrt bleibt eine regelwerkverankerte Session desselben
+    /// Projekts unverändert leseberechtigt, und die Zwischenprompt-Arbeit (Aufgabenstand) der
+    /// eingeschränkten Session bleibt unbeschädigt verfügbar.</summary>
+    [Fact]
+    public async Task ListProjectEvents_UserPromptOnlySession_ExposesNoEventData_EvenInGovernedProject()
+    {
+        using var harness = new Harness();
+        var projectId = await harness.AddProjectAsync();
+        var ct = TestContext.Current.CancellationToken;
+        var workItem = await harness.AddWorkItemAsync(projectId);
+        harness.Db.ProjectOrchestrationEvents.Add(new ProjectOrchestrationEvent
+        {
+            Id = Guid.NewGuid(),
+            ProjectId = projectId,
+            LocalSequence = 1,
+            EventKey = "geheimer-eventkey-prompt-only",
+            EventType = "test",
+            Kind = "test",
+            NormalizedPayload = """{"kind":"test","secretMarker":"darf-nicht-leaken"}""",
+            OccurredUtc = DateTimeOffset.UtcNow,
+            IngestedUtc = DateTimeOffset.UtcNow,
+            Status = ProjectOrchestrationEventStatus.Pending,
+        });
+        await harness.Db.SaveChangesAsync(ct);
+
+        // Korridor 1: Die Zwischenprompt-Session im inzwischen regelwerkgesteuerten Projekt —
+        // die globalen Sperren (Schalter + wirksames Regelwerk) greifen nicht, erst der
+        // Session-Modus schließt die Exposition deterministisch.
+        var promptOnly = await harness.Service.ExecuteAsync(
+            harness.Session(projectId, userPromptOnly: true), "list_project_events", new JsonObject(), null, ct);
+
+        promptOnly["ok"]!.GetValue<bool>().Should().BeFalse("eine niemals regelwerkverankerte Session darf keine Ereignisdaten lesen");
+        ErrorCode(promptOnly).Should().Be("ORCHESTRATION_SESSION_NOT_GOVERNED");
+        promptOnly.ToJsonString().Should().NotContain("geheimer-eventkey-prompt-only").And.NotContain("darf-nicht-leaken",
+            "keinerlei Ereignisdaten oder Nutzlastinhalte dürfen leaken");
+
+        // Die Zwischenprompt-Arbeit (Aufgabenstand) bleibt derselben Session unbeschädigt verfügbar.
+        var workItems = await harness.Service.ExecuteAsync(
+            harness.Session(projectId, userPromptOnly: true), "list_work_items", new JsonObject(), null, ct);
+        workItems["ok"]!.GetValue<bool>().Should().BeTrue("nur die Ereignisexposition ist modusgebunden");
+        workItems["result"]!["workItems"]!.AsArray().Should().Contain(x => x!["workItemId"]!.GetValue<string>() == workItem.Id.ToString("N"));
+
+        // Korridor 2: Die regelwerkverankerte Session desselben Projekts liest denselben Bestand
+        // unverändert — die Sperre bindet an den Session-Modus, nicht pauschal ans Projekt.
+        var governed = await harness.Service.ExecuteAsync(
+            harness.Session(projectId), "list_project_events", new JsonObject(), null, ct);
+        governed["ok"]!.GetValue<bool>().Should().BeTrue("die regelwerkverankerte Session bleibt leseberechtigt");
+        governed["result"]!["events"]!.AsArray().Should().Contain(x => x!["eventKey"]!.GetValue<string>() == "geheimer-eventkey-prompt-only");
+    }
+
     // ---------- Test-Doubles für die SCM-Plugin-Grenze ----------
 
     private static readonly ScmEventRepository EventRepository = new("test-scm", "github.com", "owner/repo",
@@ -699,12 +866,13 @@ public sealed class OrchestrationMcpToolServiceTests
         AiExecutionService aiExecution,
         FakeWorkItemActivityRecorder activityRecorder)
     {
-        var gateway = new OrchestrationExecutionGateway(null!, aiExecution, null!, activityRecorder);
+        var gateway = new OrchestrationExecutionGateway(null!, aiExecution, null!, null!, null!, activityRecorder);
+        var appSettings = new AppSettingService(harness.Db, NullLogger<AppSettingService>.Instance);
         return new OrchestrationMcpToolService(
             harness.Db,
             new ProjectOrchestrationAuditService(harness.Db, NullLogger<ProjectOrchestrationAuditService>.Instance),
-            harness.PluginManager,
-            new AppSettingService(harness.Db, NullLogger<AppSettingService>.Instance),
+            new PluginActivationService(appSettings, harness.PluginManager, NullLogger<PluginActivationService>.Instance),
+            appSettings,
             new ProjectOrchestrationService(harness.Db, NullLogger<ProjectOrchestrationService>.Instance),
             harness.WorkItems,
             gateway,
@@ -1069,6 +1237,111 @@ public sealed class OrchestrationMcpToolServiceTests
         replay["result"]!["state"]!.GetValue<string>().Should().Be("alreadyActive");
     }
 
+    /// <summary>Eine nicht ausführbare CLI-Konfiguration ist ein strukturierter nicht retrybarer
+    /// PLUGIN_CONFIGURATION-Fehler und wird nicht als bereits aktive Ausführung falsch positiv gemeldet.</summary>
+    [Fact]
+    public async Task StartCli_PluginConfigurationFailure_ReturnsDistinctError()
+    {
+        using var harness = new Harness();
+        var projectId = await harness.AddProjectAsync();
+        var workItem = await harness.AddWorkItemAsync(projectId);
+        var repository = await harness.AddRepositoryAsync(projectId);
+        workItem.GitRepositoryId = repository.Id;
+        await harness.Db.SaveChangesAsync(TestContext.Current.CancellationToken);
+        harness.Execution.StartException = new PluginConfigurationException(
+            "Keine ausführbare Entwicklungs-CLI konfiguriert.",
+            ["deactivated-ai"]);
+
+        var result = await harness.Service.ExecuteAsync(harness.Session(projectId), "start_cli", new JsonObject
+        {
+            ["requestId"] = "plugin-error",
+            ["workItemId"] = workItem.Id.ToString("N"),
+        }, null, TestContext.Current.CancellationToken);
+
+        ErrorCode(result).Should().Be("PLUGIN_CONFIGURATION");
+        result["error"]!["retryable"]!.GetValue<bool>().Should().BeFalse();
+        result["error"]!["details"]!["ignoredPluginPrefixes"]!.AsArray()
+            .Select(x => x!.GetValue<string>()).Should().Equal("deactivated-ai");
+        harness.Execution.Running.Should().NotContain(workItem.Id);
+    }
+
+    /// <summary>Ein nicht pluginbezogener generischer InvalidOperationException-Startfehler (fehlender
+    /// Klonpfad, beendete Aufgabe o. Ä.) wird ehrlich als START_FAILED gemeldet — niemals als alreadyActive,
+    /// solange tatsächlich keine Ausführung läuft.</summary>
+    [Fact]
+    public async Task StartCli_NonPluginInvalidOperation_ReturnsStartFailedNotAlreadyActive()
+    {
+        using var harness = new Harness();
+        var projectId = await harness.AddProjectAsync();
+        var workItem = await harness.AddWorkItemAsync(projectId);
+        var repository = await harness.AddRepositoryAsync(projectId);
+        workItem.GitRepositoryId = repository.Id;
+        await harness.Db.SaveChangesAsync(TestContext.Current.CancellationToken);
+        harness.Execution.StartException = new InvalidOperationException("Aufgabe hat keinen lokalen Klonpfad.");
+
+        var result = await harness.Service.ExecuteAsync(harness.Session(projectId), "start_cli", new JsonObject
+        {
+            ["requestId"] = "start-failed",
+            ["workItemId"] = workItem.Id.ToString("N"),
+        }, null, TestContext.Current.CancellationToken);
+
+        result["ok"]!.GetValue<bool>().Should().BeFalse();
+        ErrorCode(result).Should().Be("START_FAILED");
+        result["error"]!["message"]!.GetValue<string>().Should().Contain("keinen lokalen Klonpfad");
+        result["result"].Should().BeNull("kein alreadyActive-Erfolgsergebnis bei einem echten Startfehler");
+    }
+
+    /// <summary>Das Aktivierungsrennen in der anderen Richtung: Der Start wirft generisch, die Ausführung
+    /// läuft aber tatsächlich — nur dann ist alreadyActive die ehrliche Klassifikation.</summary>
+    [Fact]
+    public async Task StartCli_InvalidOperationWhileActuallyRunning_ReturnsAlreadyActive()
+    {
+        using var harness = new Harness();
+        var projectId = await harness.AddProjectAsync();
+        var workItem = await harness.AddWorkItemAsync(projectId);
+        var repository = await harness.AddRepositoryAsync(projectId);
+        workItem.GitRepositoryId = repository.Id;
+        await harness.Db.SaveChangesAsync(TestContext.Current.CancellationToken);
+        harness.Execution.StartException = new InvalidOperationException("beliebiger Startfehler");
+        harness.Execution.StartExceptionWhileRunning = true;
+
+        var result = await harness.Service.ExecuteAsync(harness.Session(projectId), "start_cli", new JsonObject
+        {
+            ["requestId"] = "race-active",
+            ["workItemId"] = workItem.Id.ToString("N"),
+        }, null, TestContext.Current.CancellationToken);
+
+        result["ok"]!.GetValue<bool>().Should().BeTrue();
+        result["result"]!["state"]!.GetValue<string>().Should().Be("alreadyActive");
+    }
+
+    /// <summary>Das Typloch der Strict-Nachprüfung ist geschlossen: Erstauflösung erfolgreich, aber die
+    /// strict erneut geprüfte Aktivierung scheitert typisiert — der MCP-Vertrag meldet PLUGIN_CONFIGURATION,
+    /// nicht ALREADY_ACTIVE.</summary>
+    [Fact]
+    public async Task StartCli_StrictRevalidationFailure_ReturnsPluginConfigurationNotAlreadyActive()
+    {
+        using var harness = new Harness();
+        var projectId = await harness.AddProjectAsync();
+        var workItem = await harness.AddWorkItemAsync(projectId);
+        var repository = await harness.AddRepositoryAsync(projectId);
+        workItem.GitRepositoryId = repository.Id;
+        await harness.Db.SaveChangesAsync(TestContext.Current.CancellationToken);
+        harness.Execution.StartException = new PluginConfigurationException(
+            "Die ausgewählte CLI 'claude' ist nicht mehr installiert oder aktiviert.",
+            ["claude"]);
+
+        var result = await harness.Service.ExecuteAsync(harness.Session(projectId), "start_cli", new JsonObject
+        {
+            ["requestId"] = "strict-race",
+            ["workItemId"] = workItem.Id.ToString("N"),
+        }, null, TestContext.Current.CancellationToken);
+
+        result["ok"]!.GetValue<bool>().Should().BeFalse();
+        ErrorCode(result).Should().Be("PLUGIN_CONFIGURATION");
+        result["error"]!["retryable"]!.GetValue<bool>().Should().BeFalse();
+    }
+
     /// <summary>start_issue_task legt die Aufgabe über den Providerpfad an, stößt die Ausführung an und
     /// dedupliziert eine zweite Anlage desselben Issues; die Idempotenzwiederholung liefert das gespeicherte Ergebnis.</summary>
     [Fact]
@@ -1117,6 +1390,100 @@ public sealed class OrchestrationMcpToolServiceTests
         var replay = await harness.Service.ExecuteAsync(session, "start_issue_task", Args("it1"), null, ct);
         replay["result"]!["created"]!.GetValue<bool>().Should().BeTrue();
         harness.Execution.StartCalls.Should().Be(startsBefore);
+    }
+
+    /// <summary>Die neu erstellten Startwerkzeuge verwenden denselben PLUGIN_CONFIGURATION-Vertrag:
+    /// Ein Plugin-Konfigurationsfehler bei start_issue_task wird weder als Erfolg noch als ALREADY_ACTIVE gemeldet.</summary>
+    [Fact]
+    public async Task StartIssueTask_PluginConfigurationFailure_ReturnsDistinctError()
+    {
+        using var harness = new Harness();
+        var projectId = await harness.AddProjectAsync();
+        await harness.AddRepositoryAsync(projectId);
+        var plugin = CreateEventPlugin();
+        plugin.As<IScmEventSource>()
+            .Setup(x => x.ReadIssueAsync(It.IsAny<ScmEventReference>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new Issue(42, "Issue-Titel", "Issue-Text", [], null, "https://github.com/owner/repo/issues/42"));
+        harness.PluginManager.ScmPlugins.Add(plugin.Object);
+        harness.Execution.StartException = new PluginConfigurationException(
+            "Keine ausführbare Entwicklungs-CLI konfiguriert.",
+            ["missing-ai"]);
+
+        var result = await harness.Service.ExecuteAsync(harness.Session(projectId), "start_issue_task", new JsonObject
+        {
+            ["requestId"] = "it-plugin-error",
+            ["repositoryNodeId"] = "owner/repo",
+            ["issueNumber"] = 42,
+        }, null, TestContext.Current.CancellationToken);
+
+        ErrorCode(result).Should().Be("PLUGIN_CONFIGURATION");
+        result["error"]!["details"]!["ignoredPluginPrefixes"]!.AsArray()
+            .Select(x => x!.GetValue<string>()).Should().Equal("missing-ai");
+    }
+
+    /// <summary>start_pull_request_task verwendet denselben PLUGIN_CONFIGURATION-Vertrag:
+    /// Ein Plugin-Konfigurationsfehler wird weder als Erfolg noch als ALREADY_ACTIVE gemeldet.</summary>
+    [Fact]
+    public async Task StartPullRequestTask_PluginConfigurationFailure_ReturnsDistinctError()
+    {
+        using var harness = new Harness();
+        var projectId = await harness.AddProjectAsync();
+        await harness.AddRepositoryAsync(projectId);
+        var pullRequest = new PullRequest(55, "PR-Titel", "https://github.com/owner/repo/pull/55", "feature/x",
+            PullRequestProvider.GitHub, "owner/repo", null, "main", "abc", null, null, "refs/pull/55/head", "PR-Text");
+        var plugin = CreateEventPlugin();
+        plugin.As<IScmEventSource>()
+            .Setup(x => x.ReadPullRequestAsync(It.IsAny<ScmEventReference>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(pullRequest);
+        harness.PluginManager.ScmPlugins.Add(plugin.Object);
+        harness.Execution.StartException = new PluginConfigurationException(
+            "Keine ausführbare Entwicklungs-CLI konfiguriert.",
+            ["missing-ai"]);
+
+        var result = await harness.Service.ExecuteAsync(harness.Session(projectId), "start_pull_request_task", new JsonObject
+        {
+            ["requestId"] = "pr-plugin-error",
+            ["repositoryNodeId"] = "owner/repo",
+            ["pullRequestNumber"] = 55,
+        }, null, TestContext.Current.CancellationToken);
+
+        ErrorCode(result).Should().Be("PLUGIN_CONFIGURATION");
+    }
+
+    /// <summary>start_security_issue_task verwendet denselben PLUGIN_CONFIGURATION-Vertrag:
+    /// Ein Plugin-Konfigurationsfehler wird weder als Erfolg noch als ALREADY_ACTIVE gemeldet.</summary>
+    [Fact]
+    public async Task StartSecurityIssueTask_PluginConfigurationFailure_ReturnsDistinctError()
+    {
+        using var harness = new Harness();
+        var projectId = await harness.AddProjectAsync();
+        await harness.AddRepositoryAsync(projectId);
+        var alert = new ScmAlert(7, "dependabot:owner/repo/7", ScmAlertType.CodeScanning, "SQL-Injection",
+            "Beschreibung", "https://github.com/owner/repo/security/code-scanning/7",
+            "high", "open", "codeql", "cs/sql-injection", "SQL injection", "src/DB.cs", 42);
+        var plugin = CreateEventPlugin();
+        plugin.As<IScmAlertProvider>()
+            .Setup(x => x.GetAlertsAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync([alert]);
+        plugin.As<IIssueCreateProvider>()
+            .Setup(x => x.CanCreateIssueAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(true);
+        plugin.As<IIssueCreateProvider>()
+            .Setup(x => x.CreateIssueAsync(It.IsAny<string>(), It.IsAny<IssueCreateRequest>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(IssueCreateResult.Success(new Issue(100, "t", "b", [], null, "https://github.com/owner/repo/issues/100")));
+        harness.PluginManager.ScmPlugins.Add(plugin.Object);
+        harness.Execution.StartException = new PluginConfigurationException(
+            "Keine ausführbare Entwicklungs-CLI konfiguriert.",
+            ["missing-ai"]);
+
+        var result = await harness.Service.ExecuteAsync(harness.Session(projectId), "start_security_issue_task", new JsonObject
+        {
+            ["requestId"] = "sec-plugin-error",
+            ["repositoryNodeId"] = "owner/repo",
+            ["alertNumber"] = 7,
+        }, null, TestContext.Current.CancellationToken);
+
+        ErrorCode(result).Should().Be("PLUGIN_CONFIGURATION");
     }
 
     /// <summary>Ein Issue, das beim Provider nicht existiert, liefert NOT_FOUND; ein nicht zum Projekt

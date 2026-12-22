@@ -25,7 +25,7 @@ Fehler:
 {"ok":false,"error":{"code":"VALIDATION_FAILED","message":"...","retryable":false,"details":{}}}
 ```
 
-Stabile Fehlercodes: `VALIDATION_FAILED`, `UNAUTHORIZED`, `TOKEN_REVOKED`, `PROJECT_CONFLICT`, `NOT_FOUND`, `PAUSED`, `NOT_RUNNING`, `ALREADY_ACTIVE`, `OPEN_TODOS`, `CONFIRMATION_REQUIRED`, `CONFIRMATION_EXPIRED`, `CONFIRMATION_INVALID`, `IDEMPOTENCY_CONFLICT`, `PAYLOAD_TOO_LARGE`, `INTERNAL_ERROR`.
+Stabile Fehlercodes: `VALIDATION_FAILED`, `UNAUTHORIZED`, `TOKEN_REVOKED`, `PROJECT_CONFLICT`, `NOT_FOUND`, `PAUSED`, `ORCHESTRATION_DISABLED`, `ORCHESTRATION_RULEBOOK_MISSING`, `ORCHESTRATION_SESSION_NOT_GOVERNED`, `NOT_RUNNING`, `ALREADY_ACTIVE`, `OPEN_TODOS`, `CONFIRMATION_REQUIRED`, `CONFIRMATION_EXPIRED`, `CONFIRMATION_INVALID`, `IDEMPOTENCY_CONFLICT`, `PAYLOAD_TOO_LARGE`, `INTERNAL_ERROR`.
 
 `retryable` ist `true`, wenn eine spätere Wiederholung fachlich sinnvoll ist; Validierungs-, Autorisierungs-, Idempotenz- und Bestätigungsfehler sind nicht retrybar, vorübergehende interne oder Providerfehler können retrybar sein.
 
@@ -67,6 +67,10 @@ Ergebnis:
 - `nextAfterSequence` integer
 
 Reihenfolge ist strikt aufsteigend nach `localSequence`.
+
+Schutzschalter: Bei deaktivierter smarter Orchestrierung des Projekts (projektbezogener Schalter) verweigert das Werkzeug mit `ORCHESTRATION_DISABLED` (retrybar) und exponiert keinerlei Ereignisdaten — der Schalter wird je Aufruf frisch gelesen, sodass die Sperre ohne Neustart greift und bei der Reaktivierung sofort wieder aufgehoben ist. Damit ist deterministisch ausgeschlossen, dass eine unter der Zwischenprompt-Ausnahme laufende Session durable vorgehaltene Ereignisse eigeninitiiert liest und fachlich verarbeitet, ohne dass sie als verarbeitet quittiert würden.
+
+Vertragskontext-Bindung: Zusätzlich zu den projektbezogenen Sperren (`ORCHESTRATION_DISABLED`, `ORCHESTRATION_RULEBOOK_MISSING`) verweigert das Werkzeug mit `ORCHESTRATION_SESSION_NOT_GOVERNED` (retrybar), wenn die abfragende Session selbst als Zwischenprompt-Session ohne Regelwerkverankerung registriert wurde — selbst bei aktiviertem Projekt mit wirksamem Regelwerk. Eine solche Session kann die Aktivierung der smarten Orchestrierung ohne offene Ereignisarbeit unbefristet überdauern; ohne die modusgebundene Sperre läse sie historische Ereignisdaten, ohne dass das Regelwerk je in ihrem Vertragskontext existierte. Der Modus ist ein unveränderlicher Snapshot des Sessionstarts in der serverseitigen Token-Registrierung. Sobald regelwerkverankerte Ereignisarbeit ansteht, endet der Host die Zwischenprompt-Session kontrolliert und baut sie regelwerkverankert neu auf.
 
 ### `list_work_items`
 

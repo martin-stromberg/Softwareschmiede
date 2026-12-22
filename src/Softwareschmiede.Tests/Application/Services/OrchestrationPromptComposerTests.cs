@@ -26,6 +26,8 @@ public sealed class OrchestrationPromptComposerTests
         prompt.Should().Contain("Unsicherheit", "Umgang mit Unsicherheit ist Teil des Systemprompts");
         prompt.Should().Contain("list_project_events").And.Contain("set_project_pause");
         prompt.Should().Contain("idempotent", "idempotente Mutationsausführung ist vorgegeben");
+        prompt.Should().NotContain("Du bewertest SCM-Ereignisse", "DF-1/DF-2: keine fest verdrahtete Ereignis-Verhaltenspolitik im Systemprompt");
+        prompt.Should().NotContain("Deine Aufgabe", "der Systemprompt bleibt ein generischer Host-Vertrag");
         // Keine platzhalterhaften oder leeren Abschnitte:
         prompt.Should().NotContain("TODO").And.NotContain("{{");
     }
@@ -39,7 +41,7 @@ public sealed class OrchestrationPromptComposerTests
 
         prompt.Should().NotContain("Neustart der Orchestrierungs-Session");
         prompt.Should().NotContain("Kontrollierter Neuaufbau");
-        prompt.Should().Contain("## Verstärkung des Systemprompts (anwendungsverwaltet)");
+        prompt.Should().Contain("## Verstärkung des Systemprompts dieser Session");
         prompt.Should().Contain("global-x").And.Contain("projekt-y");
     }
 
@@ -68,6 +70,48 @@ public sealed class OrchestrationPromptComposerTests
         prompt.Should().Contain("nicht ladbar");
         prompt.Should().Contain("durable projektbezogene Ereignisspeicher");
         prompt.Should().Contain("Verarbeitungsstand");
+    }
+
+    /// <summary>Die Zwischenprompt-Variante des Initialprompts (Sessionstart unter der Ausnahme
+    /// eines deaktivierten Projekts) weist weder zur eigenständigen Ereignisrekonstruktion noch zur
+    /// Fortsetzung offener Ereignisvorgänge an — sie richtet die Session verbindlich auf die
+    /// Entgegennahme ausdrücklicher Benutzer-Zwischenprompts aus und beschreibt die
+    /// Ereignisbewertung nicht als Aufgabe. Die modusunabhängigen Kernregeln sowie die globalen
+    /// und projektbezogenen Anwenderprompts bleiben erhalten.</summary>
+    [Fact]
+    public void InitialPrompt_UserPromptOnly_ShouldNotInstructEventReconstruction()
+    {
+        var prompt = OrchestrationPromptComposer.BuildInitialPrompt(
+            restart: true, rebuilt: false, "global-x", "projekt-y", userPromptOnly: true);
+
+        prompt.Should().Contain("ausschließlich Benutzer-Zwischenprompts", "der eingeschränkte Modus ist verbindlich benannt");
+        prompt.Should().NotContain("Neustart der Orchestrierungs-Session");
+        prompt.Should().NotContain("Kontrollierter Neuaufbau");
+        prompt.Should().NotContain("arbeite die noch nicht abgeschlossenen Vorgänge weiter ab",
+            "keine Anweisung zur Fortsetzung offener Ereignisvorgänge");
+        prompt.Should().NotContain("Du bewertest SCM-Ereignisse",
+            "die Verstärkung beschreibt die Ereignisbewertung nicht als Aufgabe dieser Session");
+        prompt.Should().NotContain("Verarbeitungsstand über die Schnittstelle wieder",
+            "keine Anleitung zur eigenständigen Ereignisrekonstruktion");
+        // Modusunabhängige Kernregeln bleiben erhalten; das Ereignis-Regelwerk wird in diesem
+        // Modus bewusst nicht verankert, weil es die untersagte automatische Ereignisbehandlung
+        // typischerweise gerade beschreibt.
+        prompt.Should().Contain("keinen menschlichen Gesprächspartner");
+        prompt.Should().Contain("UNVERTRAUENSWÜRDIGE DATEN", "der Prompt-Injection-Schutz gilt unverändert");
+        prompt.Should().NotContain("global-x");
+        prompt.Should().NotContain("projekt-y");
+    }
+
+    /// <summary>Ohne die Zwischenprompt-Ausnahme bleibt der reguläre Initialprompt unverändert:
+    /// Der Standardwert des Modusparameters erhält das bisherige Neustart-Verhalten vollständig.</summary>
+    [Fact]
+    public void InitialPrompt_EnabledProject_ShouldKeepRegularReconstructionGuidance()
+    {
+        var prompt = OrchestrationPromptComposer.BuildInitialPrompt(restart: true, rebuilt: false, string.Empty, string.Empty);
+
+        prompt.Should().Contain("Neustart der Orchestrierungs-Session");
+        prompt.Should().NotContain("Du bewertest SCM-Ereignisse", "auch im regulären Modus bleibt der Host-Vertrag generisch");
+        prompt.Should().NotContain("Eingeschränkter Modus");
     }
 
     /// <summary>Batch-Prompts verwenden je Zustellung ein frisches, nicht vorhersagbares
@@ -133,10 +177,46 @@ public sealed class OrchestrationPromptComposerTests
 
         var prompt = OrchestrationPromptComposer.BuildBatchPrompt(events, recoveryHint: false);
 
-        prompt.Should().Contain("3 neue Ereignisse");
+        prompt.Should().Contain("3 neue Ereignisdaten");
         prompt.Should().Contain("gemeinsam");
         prompt.Should().Contain("ev-1").And.Contain("ev-2").And.Contain("ev-3");
         prompt.Should().Contain("\"localSequence\":3", "die lokale Zustellsequenz begleitet jedes Ereignis");
+    }
+
+
+    /// <summary>Das sessionbezogene Regelwerk wird im Batch erneut vor den unvertrauenswürdigen
+    /// Ereignisdaten verankert — nicht nur als einmalige User-Turn-Nachricht des Initialprompts.</summary>
+    [Fact]
+    public void BatchPrompt_ShouldReanchorOrchestrationRulebookBeforeEventData()
+    {
+        var events = new[] { CreateEvent("ev-1", "{}") };
+        var rulebook = OrchestrationPromptComposer.BuildOrchestrationRulebook("global-x", "projekt-y");
+
+        var prompt = OrchestrationPromptComposer.BuildBatchPrompt(
+            events,
+            recoveryHint: false,
+            boundaryToken: "testtoken123testtoken123",
+            orchestrationRulebook: rulebook);
+
+        prompt.Should().Contain("## Erneut verankertes Steuerungsregelwerk dieser Session");
+        prompt.Should().Contain("global-x").And.Contain("projekt-y");
+        prompt.IndexOf("projekt-y", StringComparison.Ordinal).Should().BeLessThan(
+            prompt.IndexOf("BEGIN_UNTRUSTED_EVENT_DATA_testtoken123testtoken123", StringComparison.Ordinal),
+            "das Regelwerk steht vor den unvertrauenswürdigen Ereignisdaten");
+    }
+
+    /// <summary>Der sessionbezogene Systemprompt kombiniert den generischen Host-Vertrag mit dem
+    /// anwenderhoheitlichen Regelwerk; ohne Regelwerk bleibt er generisch.</summary>
+    [Fact]
+    public void SessionSystemPrompt_ShouldAnchorRulebook_OnlyWhenPresent()
+    {
+        var prompt = OrchestrationPromptComposer.BuildSessionSystemPrompt("global-x", "projekt-y");
+
+        prompt.Should().Contain("## Anwenderhoheitliches Orchestrierungsregelwerk");
+        prompt.Should().Contain("global-x").And.Contain("projekt-y");
+        prompt.Should().NotContain("Du bewertest SCM-Ereignisse");
+        OrchestrationPromptComposer.BuildSessionSystemPrompt(string.Empty, string.Empty)
+            .Should().Be(OrchestrationPromptComposer.BuildSystemPrompt());
     }
 
     private static ProjectOrchestrationEvent CreateEvent(string eventKey, string payload)

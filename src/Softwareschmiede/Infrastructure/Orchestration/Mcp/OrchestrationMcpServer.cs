@@ -33,7 +33,7 @@ public sealed class OrchestrationMcpServer : IOrchestrationMcpServer, IDisposabl
     private readonly Task _receiveLoop;
     private bool _disposed;
 
-    private sealed record SessionRegistration(Guid ProjectId, string SessionId);
+    private sealed record SessionRegistration(Guid ProjectId, string SessionId, bool UserPromptOnly);
 
     /// <summary>Startet den Server sofort auf einem freien Loopback-Port.</summary>
     public OrchestrationMcpServer(IServiceScopeFactory scopeFactory, ILogger<OrchestrationMcpServer> logger)
@@ -52,7 +52,7 @@ public sealed class OrchestrationMcpServer : IOrchestrationMcpServer, IDisposabl
     public string EndpointUrl { get; }
 
     /// <inheritdoc/>
-    public async Task<OrchestrationMcpSessionAccess> StartSessionAsync(Guid projectId, string sessionId, CancellationToken ct = default)
+    public async Task<OrchestrationMcpSessionAccess> StartSessionAsync(Guid projectId, string sessionId, CancellationToken ct = default, bool userPromptOnly = false)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(sessionId);
         var tokenBytes = RandomNumberGenerator.GetBytes(32);
@@ -68,6 +68,19 @@ public sealed class OrchestrationMcpServer : IOrchestrationMcpServer, IDisposabl
         // nicht oder nicht vollständig lief — verliert damit spätestens beim Ersatzzugang
         // seine Wirksamkeit, statt unbefristet autorisiert zu bleiben.
         var now = DateTimeOffset.UtcNow;
+        // Durable Widerrufs-Wirkung gegen verspätete Erstregistrierungen: Ein Sessionzugang
+        // entsteht pro Sessionstart genau einmal mit einem frischen Schlüssel. Wurde dieser
+        // Schlüssel bereits widerrufen (etwa weil ein zeitlich gekappter, verwaister Start die
+        // Registrierung erst nach dem Teardown vollendet), darf keine wirksame Registrierung
+        // mehr entstehen — der Widerruf eines damals noch nicht existierenden Zugangs wäre
+        // sonst ein No-op und die späte Registrierung danach wirksam.
+        var alreadyRevoked = await db.OrchestrationMcpTokens
+            .AnyAsync(x => x.ProjectId == projectId && x.SessionId == sessionId && x.RevokedUtc != null, ct);
+        if (alreadyRevoked)
+        {
+            throw new InvalidOperationException("Der interne MCP-Sessionzugang dieser Session wurde bereits widerrufen; eine verspätete Erstregistrierung nach dem Widerruf ist nicht mehr zulässig.");
+        }
+
         var predecessors = await db.OrchestrationMcpTokens
             .Where(x => x.ProjectId == projectId && x.RevokedUtc == null)
             .ToListAsync(ct);
@@ -86,7 +99,7 @@ public sealed class OrchestrationMcpServer : IOrchestrationMcpServer, IDisposabl
             CreatedUtc = now,
         });
         await db.SaveChangesAsync(ct);
-        _sessionsByTokenHash[hash] = new SessionRegistration(projectId, sessionId);
+        _sessionsByTokenHash[hash] = new SessionRegistration(projectId, sessionId, userPromptOnly);
         _logger.LogInformation("Interner MCP-Session-Zugang für Projekt {ProjektId} (Session {SessionId}) erzeugt.", projectId, sessionId);
         return new OrchestrationMcpSessionAccess(EndpointUrl, bearerToken, projectId, sessionId);
     }
@@ -263,7 +276,7 @@ public sealed class OrchestrationMcpServer : IOrchestrationMcpServer, IDisposabl
         if (_sessionsByTokenHash.TryGetValue(hash, out var registration))
         {
             return new McpSessionContext(registration.ProjectId, registration.SessionId,
-                GetCurrentDeliveryBatch(registration.SessionId));
+                GetCurrentDeliveryBatch(registration.SessionId), registration.UserPromptOnly);
         }
 
         // Persistierte Tokens werden nach einem Prozess-/Server-Neustart niemals wieder in die

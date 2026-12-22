@@ -142,7 +142,7 @@ public sealed class GitHubAppAdminService : IGitHubAppAdminService
     {
         var enabled = await _settingService.GetRemoteStatusEnabledAsync(cancellationToken).ConfigureAwait(false);
         var url = await _settingService.GetRemoteStatusUrlAsync(cancellationToken).ConfigureAwait(false);
-        var token = _credentialStore.GetCredential(AppSettingService.RemoteStatusRelayTokenCredentialTarget);
+        var token = RelayTokenCredentialResolution.ResolveMainToken(_credentialStore);
 
         if (!enabled)
         {

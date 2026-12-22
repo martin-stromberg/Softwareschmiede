@@ -77,11 +77,12 @@ Die Registerkarte **Automatisierung** (direkt nach **Allgemein**) bündelt den V
 2. Wählen Sie unter **Verarbeitungsmodus** entweder:
    - **Klassische Überwachung** — der bisherige Standardweg mit repository-/postfachbezogener Überwachung und Aufgabenstarts
    - **Smarte Orchestrierung** — projektverankerte Verarbeitung durch das zertifizierte Orchestrierungs-Plugin (GitHub Copilot CLI oder Devin ACP) über die GitHub-App
-3. Bei **Smarte Orchestrierung** wählen Sie das angezeigte zertifizierte Orchestrierungs-Plugin und ergänzen bei Bedarf den mehrzeiligen **globalen Orchestrierungs-Prompt** (maximal 64 KiB UTF-8; leer ist zulässig)
+3. Bei **Smarte Orchestrierung** wählen Sie das angezeigte zertifizierte Orchestrierungs-Plugin und pflegen den mehrzeiligen **globalen Orchestrierungs-Prompt** (maximal 64 KiB UTF-8). Er ist projektübergreifend optional, aber wirksam erforderlich: Ein Projekt kann nur orchestriert werden, wenn dieser globale Prompt oder sein projektbezogener Prompt nichtleer ist. Hier kann auch zentral auf den optionalen Skill `softwareschmiede-scm-events` verwiesen werden.
 4. Klicken Sie **Speichern**
 5. Ist eine Voraussetzung nicht erfüllt, erscheinen alle erkannten Gründe als verständliche Fehlermeldung. Der bisher wirksame Modus bleibt dann unverändert; beheben Sie die genannten Punkte (vollständige GitHub-App, erfolgreiche Rechte-/Webhook-Migration, keine Repository-Mehrfachzuordnungen, zertifizierte native Copilot CLI bzw. bestandene Devin-Kompatibilitätsprobe) und speichern Sie erneut
+6. Öffnen Sie nach erfolgreicher globaler Aktivierung jedes gewünschte Projekt und wählen Sie im Block **„Smarte Orchestrierung für dieses Projekt"** die Schaltfläche **„Aktivieren"**. Ist weder global noch projektbezogen ein Regelwerk eingetragen, wird die Aktivierung mit einem konkreten, behebbaren Befund verweigert. Ohne diesen projektbezogenen Opt-in bleibt das Projekt deaktiviert: Neue Ereignisse werden nachvollziehbar abgelehnt statt verarbeitet, und auch bereits vorgehaltene Arbeit wird weder zugestellt noch über einen Neustart wiederhergestellt, bis der Schalter aktiviert wird.
 
-> **Hinweis:** Im smarten Modus sind Kontomodus, Trigger-Keyword, klassische Prompt-Anhänge und klassischer Pull-/Inbox-Abruf außer Kraft und werden ausgeblendet. Die gespeicherten Werte bleiben erhalten und stehen nach einem Rückwechsel wieder unverändert zur Verfügung. Ein offener smarter Laufzeitfehler wird im selben Bereich angezeigt; er erzeugt niemals einen klassischen Fallback. Beim Rückwechsel nach klassisch werden bereits zugestellte Orchestrierungsarbeiten kontrolliert abgeschlossen und smart verarbeitete Ereignisse nicht erneut klassisch verarbeitet.
+> **Hinweis:** Im smarten Modus sind Kontomodus, Trigger-Keyword, klassische Prompt-Anhänge und klassischer Pull-/Inbox-Abruf außer Kraft und werden ausgeblendet. Die fünf `scm.prompt.append.*`-Felder sind im klassischen Modus ausdrücklich als „wirkt nur im klassischen Modus" gekennzeichnet; im smarten Modus werden sie weder ausgewertet noch migriert. Die gespeicherten Werte bleiben erhalten und stehen nach einem Rückwechsel wieder unverändert zur Verfügung. Ein offener smarter Laufzeitfehler wird im selben Bereich angezeigt; er erzeugt niemals einen klassischen Fallback. Beim Rückwechsel nach klassisch werden bereits zugestellte Orchestrierungsarbeiten kontrolliert abgeschlossen und smart verarbeitete Ereignisse nicht erneut klassisch verarbeitet.
 
 #### Orchestrierungs-Plugin auswählen (Copilot oder Devin)
 
@@ -110,9 +111,42 @@ Wird die smarte Aktivierung verweigert, nennt die Fehlermeldung die erkannten Gr
 - die GitHub-App ist nicht vollständig eingerichtet oder die Rechte-/Webhook-Migration steht noch aus,
 - mindestens ein Repository ist mehreren Projekten zugeordnet,
 - bei Copilot: die native `copilot.exe` fehlt, ist ein Shim oder weicht von der zertifizierten Version ab,
-- bei Devin: die Aktivierungsprobe ist fail-closed fehlgeschlagen — die Meldung nennt den führenden Prüfpunkt, etwa eine nicht auffindbare native Devin-Installation, fehlende oder ungültige Anmeldedaten, eine Namenskollision Ihrer eigenen MCP-Konfiguration mit dem internen Softwareschmiede-Namensraum oder einen Probe-Durchlauf ohne den erwarteten nicht-interaktiven Vertragswerkzeug-Aufruf.
+- bei Devin: die Aktivierungsprobe ist fail-closed fehlgeschlagen — die Meldung nennt den führenden Prüfpunkt, etwa eine nicht auffindbare native Devin-Installation, fehlende oder ungültige Anmeldedaten, eine Namenskollision Ihrer eigenen MCP-Konfiguration mit dem internen Softwareschmiede-Namensraum oder einen Probe-Durchlauf ohne den erwarteten nicht-interaktiven Vertragswerkzeug-Aufruf,
+- die **Abholfähigkeit der Arbeitsaufträge ist nicht nachgewiesen**: Beim Speichern führt die Anwendung einen Probe-Abruf der Pending-Schnittstelle des Status-Servers mit der deklarierten Consumer-Art der smarten Orchestrierung durch. Lehnt der Server diesen Abruf dauerhaft ab — typischerweise weil das hinterlegte Relay-Token nicht für die Consumer-Art „Smarte Orchestrierung" registriert ist oder widerrufen wurde — oder ist er vorübergehend nicht erreichbar, wird die Aktivierung verweigert. Die Meldung nennt die konkrete serverseitige Ursache und die Handlungsanleitung (siehe nächster Abschnitt). Es gibt kein „erfolgreich aktiviert" ohne nachgewiesene Abholfähigkeit.
 
 In jedem Fall bleibt der bisher wirksame Modus und die bisher wirksame Plugin-Auswahl unverändert — es entsteht niemals ein halb umgeschalteter Zustand.
+
+#### Relay-Token für die smarte Orchestrierung registrieren
+
+Der smarte Modus holt Arbeitsaufträge mit derselben Remote-Status-Verbindung ab, mit der die Instanz auch ihren Status-Snapshot an die Remote-Übersicht sendet. Voraussetzung ist, dass das hinterlegte Relay-Token auf dem Status-Server für die Consumer-Art **„Smarte Orchestrierung"** registriert ist:
+
+1. Öffnen Sie die **Server-Administration** des Status-Servers (Bereich Token-Verwaltung).
+2. Stellen Sie entweder die Consumer-Art des bestehenden Tokens auf **„Smarte Orchestrierung"** um — sie gilt sofort und der Token-Wert selbst ändert sich nicht — oder erstellen Sie einen neuen Token dieser Art und hinterlegen den neuen Wert in den Einstellungen der Remote-Übersicht.
+3. Der Snapshot-Versand an die Remote-Übersicht funktioniert mit beiden Token-Arten unverändert weiter; betroffen von der Consumer-Art ist ausschließlich der Abruf von Arbeitsaufträgen.
+
+> **Hinweis:** Ein Token bedient immer genau eine Pull-Art. Wenn Sie später in den klassischen Modus zurückwechseln, muss die Consumer-Art des Tokens entsprechend wieder auf „Klassisch" stehen — andernfalls meldet der klassische Abruf dieselbe ehrliche Diagnose.
+
+#### Laufzeitdiagnose des smarten Abrufs
+
+Während der smarte Modus aktiv ist, meldet der Laufzeitstatus Störungen des Auftragsabrufs ehrlich und unterscheidbar:
+
+- **Dauerhafte Ablehnung:** Lehnt der Server den Abruf dauerhaft ab (Consumer-Art-Konflikt, ungültiges oder widerrufenes Token), zeigt der Status die konkrete serverseitige Ursache und die Handlungsanleitung — die Meldung bleibt stehen, bis die Ursache behoben ist. Weitere Abrufe erfolgen dann **nicht im Minutentakt**, sondern in zunehmenden Abständen (2, 4, 8, 16, 32, höchstens 60 Minuten), damit eine funktionslose Konfiguration den Server nicht belastet. Dasselbe gilt, wenn die Abruf-Schnittstelle auf dem Server nicht gefunden wird (falsche Server-URL oder veralteter Server) oder der Server eine nicht unterstützte Protokollversion verwendet — beides heilt nicht durch Wiederholung. Korrigieren Sie das Token oder die Server-URL in den Einstellungen oder schalten Sie den Modus aus und wieder ein, endet die Wartezeit sofort und der nächste Versuch beginnt beim nächsten Minutentakt; nach einer rein serverseitigen Korrektur heilt die Diagnose spätestens nach Ablauf der aktuellen Wartezeit von selbst — ein Neustart ist nie erforderlich.
+- **Vorübergehende Unerreichbarkeit:** Bei Netzwerkstörungen oder vorübergehenden Serverfehlern meldet der Status ehrlich „nicht erreichbar" und versucht es weiter im Minutentakt; sobald ein Abruf wieder gelingt, verschwindet der Fehlerzustand sichtbar.
+
+In keinem Fall entsteht ein stiller oder automatischer Rückfall in die klassische Verarbeitung — der smarte Modus bleibt der deklarierte Zustand, bis Sie ihn selbst umstellen.
+
+#### Nicht zugeordnete Ereignisse
+
+Die Statuszeile **„Nicht zugeordnete Ereignisse"** bedeutet: Für mindestens ein eingegangenes SCM-Ereignis konnte kein Projekt gefunden werden, dem das betroffene Repository eindeutig zugeordnet ist. **Diese Ereignisse werden nicht verarbeitet** — es entsteht weder eine Aufgabe noch eine KI-Ausführung. Die Zeile ist also kein reiner Hinweis, sondern ein handlungsbedürftiger Zustand.
+
+Typische Ursachen und die jeweilige Behebung:
+
+- **Das Repository ist keinem Projekt zugeordnet:** Öffnen Sie das Projekt, zu dem das Repository gehört, und ordnen Sie das Repository dort im Abschnitt **„Repository"** zu. (Bei mehreren Installationen: auf der Installation, die das Projekt verwaltet.)
+- **Das passende SCM-Plugin ist nicht aktiviert:** Die Meldung nennt das Plugin mit seinem Anzeigenamen. Aktivieren und richten Sie es unter **Einstellungen → Plugins** ein.
+- **Mehrfachzuordnung (Konflikt):** Das Repository ist mehreren Projekten zugeordnet. Entfernen Sie die Zuordnung in allen bis auf ein Projekt — die Meldung beschreibt diesen Fall konkret.
+- **Veraltete Repository-Adresse:** Nach einer Umbenennung oder Übertragung des Repositories beim Anbieter kann die hinterlegte Adresse nicht mehr passen. Prüfen Sie in der Projektverwaltung die Repository-Adresse und ordnen Sie das Repository gegebenenfalls erneut zu.
+
+**Gesundung:** Nach der Behebung wird das Ereignis automatisch erneut zugestellt und die Meldung verschwindet von selbst — ohne Neustart und ohne manuelles Quittieren. Rechnen Sie dabei je nach bisheriger Versuchszahl mit einigen Minuten bis zu einer halben Stunde: Der Server bremst erneute Zustellversuche nach vorangegangenen Freigaben zunehmend aus, damit keine Instanz die Versuche in schneller Folge verbraucht. Eine Meldung, die in diesem Zeitraum nach Ihrer Korrektur stehen bleibt, ist also noch kein Sonderfall, sondern der normale Verzögerungsverlauf. War die maximale Versuchszahl des Auftrags auf dem Server allerdings bereits erreicht (terminaler Fehlerzustand), erfolgt keine automatische erneute Zustellung mehr: Dann muss der Auftrag zusätzlich in der **Server-Administration** (Fehlersicht der Ereignisse, Aktion **„Erneut freigeben"**) freigegeben werden. Meldungen, die auch nach Ablauf dieser Wartezeit dauerhaft stehen bleiben, sind daher fast immer ein Zeichen für diesen zweiten, serverseitigen Schritt.
 
 #### Pluginwechsel im laufenden Betrieb
 

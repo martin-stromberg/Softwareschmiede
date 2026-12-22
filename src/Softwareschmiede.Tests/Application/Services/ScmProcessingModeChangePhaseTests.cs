@@ -86,7 +86,7 @@ public sealed class ScmProcessingModeChangePhaseTests : IDisposable
             sessionManager: null!,
             TimeProvider.System,
             NullLogger<ScmProcessingModeService>.Instance,
-            new ScmProcessingModeTransitionLock());
+            new ScmProcessingModeTransitionLock(), new Softwareschmiede.Tests.Helpers.FakeSmartOrchestrationPullProbe());
         var progress = new RecordingProgress();
 
         var result = await sut.ChangeModeAsync(ScmProcessingMode.SmartOrchestration, "devin-acp", progress, TestContext.Current.CancellationToken);
@@ -115,7 +115,7 @@ public sealed class ScmProcessingModeChangePhaseTests : IDisposable
             sessionManager: null!,
             TimeProvider.System,
             NullLogger<ScmProcessingModeService>.Instance,
-            new ScmProcessingModeTransitionLock());
+            new ScmProcessingModeTransitionLock(), new Softwareschmiede.Tests.Helpers.FakeSmartOrchestrationPullProbe());
         var progress = new RecordingProgress();
 
         var result = await sut.ChangeModeAsync(ScmProcessingMode.SmartOrchestration,
@@ -148,7 +148,7 @@ public sealed class ScmProcessingModeChangePhaseTests : IDisposable
             harness.Manager,
             TimeProvider.System,
             NullLogger<ScmProcessingModeService>.Instance,
-            new ScmProcessingModeTransitionLock());
+            new ScmProcessingModeTransitionLock(), new Softwareschmiede.Tests.Helpers.FakeSmartOrchestrationPullProbe());
         var progress = new RecordingProgress();
 
         var result = await sut.ChangeModeAsync(ScmProcessingMode.SmartOrchestration, "devin-acp", progress, TestContext.Current.CancellationToken);
@@ -199,7 +199,7 @@ public sealed class ScmProcessingModeChangePhaseTests : IDisposable
             harness.Manager,
             TimeProvider.System,
             NullLogger<ScmProcessingModeService>.Instance,
-            new ScmProcessingModeTransitionLock());
+            new ScmProcessingModeTransitionLock(), new Softwareschmiede.Tests.Helpers.FakeSmartOrchestrationPullProbe());
 
         ScmProcessingModeChangeResult result;
         try

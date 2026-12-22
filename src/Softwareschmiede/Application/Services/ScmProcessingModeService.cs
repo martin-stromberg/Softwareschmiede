@@ -71,6 +71,7 @@ public sealed class ScmProcessingModeService(
     TimeProvider timeProvider,
     ILogger<ScmProcessingModeService> logger,
     ScmProcessingModeTransitionLock transitionLock,
+    ISmartOrchestrationPullProbe pullProbe,
     ICredentialStore? credentialStore = null)
 {
     /// <summary>Liest den aktuell wirksamen Verarbeitungsmodus.</summary>
@@ -165,13 +166,70 @@ public sealed class ScmProcessingModeService(
             reasons.Add($"Es bestehen {conflictCount} unaufgelöste Repository-Mehrfachzuordnungen. Lösen Sie die Konflikte in der Projektverwaltung, indem jede Repository-Adresse nur noch genau einem Projekt zugeordnet ist.");
         }
 
+        // End-to-End-Probe der Abholfähigkeit (AK1 des Projekt-Schritts „Zuverlässiger Abruf"):
+        // Ohne nachgewiesenen Abruf der Pending-Schnittstelle mit deklarierter Consumer-Art darf
+        // die Aktivierung niemals als erfolgreich gemeldet werden — genau das war die
+        // Zertifizierungslücke des Issues #586. Die Probe ist ein einzelner lesender,
+        // seitenefektfreier HTTP-Abruf und damit um Größenordnungen billiger als die
+        // Plugin-Kompatibilitätsprobe; sie läuft daher vor dieser, aber nur wenn die billigen
+        // Vorprüfungen nicht bereits verweigern. Eine permanente Ablehnung (Token falsch
+        // registriert/widerrufen) wie eine nicht nachweisbare Abholfähigkeit (Server nicht
+        // erreichbar) verweigern fail-closed — ein „Aktivieren auf Verdacht" wäre die
+        // Fortsetzung der Lücke unter neuem Namen.
+        if (reasons.Count == 0)
+        {
+            SmartOrchestrationPullProbeResult pullProbeResult;
+            try
+            {
+                pullProbeResult = await pullProbe.ProbeAsync(ct).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+            catch (Exception ex)
+            {
+                // Eine nicht auswertbare Probe darf niemals stillschweigend als Erfolg gelten:
+                // Sie wird wie eine nicht nachweisbare Abholfähigkeit behandelt.
+                logger.LogWarning(ex, "Der Probe-Abruf der smarten Arbeitsaufträge ist mit einem nicht klassifizierbaren Fehler fehlgeschlagen.");
+                pullProbeResult = new SmartOrchestrationPullProbeResult(SmartOrchestrationPullProbeOutcome.TransientFailure, ex.GetType().Name);
+            }
+
+            switch (pullProbeResult.Outcome)
+            {
+                case SmartOrchestrationPullProbeOutcome.Success:
+                    break;
+                case SmartOrchestrationPullProbeOutcome.NotConfigured:
+                    // Das Detail der Probe benennt bereits die konkret fehlende Konfiguration
+                    // (Server-URL, Aktivierung oder Smart-Token) — der Schlusssatz wiederholt
+                    // bewusst keine Einzelteile, damit er nicht irritiert, wenn z. B. nur das
+                    // Smart-Token fehlt.
+                    reasons.Add("Die Abholfähigkeit der Ereignisse kann nicht geprüft werden, weil die Verbindung zum Status-Server nicht vollständig konfiguriert ist: "
+                        + pullProbeResult.Detail
+                        + " Ergänzen Sie die benannte Konfiguration im Abschnitt „Remote-Übersicht“ der Einstellungen — die smarte Orchestrierung wird ohne nachgewiesene Abholfähigkeit nicht aktiviert.");
+                    break;
+                case SmartOrchestrationPullProbeOutcome.PermanentFailure:
+                    reasons.Add("Der Probe-Abruf der Ereignisse wurde vom Status-Server dauerhaft abgelehnt — die smarte Orchestrierung könnte in dieser Konfiguration kein einziges Ereignis abholen: "
+                        + pullProbeResult.Detail
+                        + "\nHandlungsempfehlung:"
+                        + "\n1. Öffnen Sie die Administration des Status-Servers."
+                        + "\n2. Prüfen Sie dort die Registrierung des hinterlegten Tokens für die smarte Orchestrierung: Seine „Consumer-Art“ — das ist die Zweck-Kennzeichnung des Tokens in der Server-Administration — muss „Smarte Orchestrierung“ sein. Stellen Sie die Art um oder erstellen Sie einen neuen Token dieser Art."
+                        + "\n3. Hinterlegen Sie das Token in den Einstellungen im Abschnitt „Remote-Übersicht“ im Feld „Token für die smarte Orchestrierung“."
+                        + "\n4. Aktivieren Sie die smarte Orchestrierung anschließend erneut."
+                        + "\nIhr Relay-Token (Push und klassischer Abruf) bleibt davon unberührt.");
+                    break;
+                default:
+                    reasons.Add("Die Abholfähigkeit der Ereignisse kann derzeit nicht nachgewiesen werden, weil der Status-Server nicht erreichbar ist oder mit einem vorübergehenden Fehler antwortet. "
+                        + "Damit die Aktivierung niemals einen funktional toten Abruf als Erfolg meldet, wird sie erst nach einem gelingenden Probe-Abruf wirksam — versuchen Sie es später erneut, sobald der Server erreichbar ist.");
+                    break;
+            }
+        }
+
         // Die teure Plugin-Kompatibilitätsprobe (beim Devin-Plugin bis zu ca. 3 Minuten) läuft
         // nur, wenn die billigen Gate-Vorprüfungen die Aktivierung nicht bereits verweigern:
-        // Steht die Verweigerung durch GitHub-App-Status, Migrationsdiagnose oder Repository-
-        // Mehrfachzuordnungen bereits fest, wird die Probe fail-closed übersprungen, statt die
-        // Anwenderin minutenlang auf ein ohnehin verweigertes Ergebnis warten zu lassen. Das ist
-        // bewusst geändertes Verhalten: Die Gründe-Vollständigkeit über die Probe hinweg wird
-        // zugunsten der sofortigen, ehrlichen Verweigerung aufgegeben.
+        // Steht die Verweigerung durch GitHub-App-Status, Migrationsdiagnose, Repository-
+        // Mehrfachzuordnungen oder die Pull-Abholfähigkeitsprobe bereits fest, wird die Probe
+        // fail-closed übersprungen, statt die Anwenderin minutenlang auf ein ohnehin
+        // verweigertes Ergebnis warten zu lassen. Das ist bewusst geändertes Verhalten: Die
+        // Gründe-Vollständigkeit über die Probe hinweg wird zugunsten der sofortigen, ehrlichen
+        // Verweigerung aufgegeben.
         OrchestrationPluginCertificationResult? certification = null;
         if (reasons.Count == 0)
         {

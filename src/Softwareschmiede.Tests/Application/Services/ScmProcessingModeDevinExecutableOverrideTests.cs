@@ -101,7 +101,7 @@ public sealed class ScmProcessingModeDevinExecutableOverrideTests : IDisposable
             sessionManager: sessionManager!,
             TimeProvider.System,
             NullLogger<ScmProcessingModeService>.Instance,
-            new ScmProcessingModeTransitionLock(),
+            new ScmProcessingModeTransitionLock(), new Softwareschmiede.Tests.Helpers.FakeSmartOrchestrationPullProbe(),
             credentialStore);
 
     /// <summary>Der Override erreicht die Probe: Bei einem nicht-leeren Zielwert ruft der Dienst

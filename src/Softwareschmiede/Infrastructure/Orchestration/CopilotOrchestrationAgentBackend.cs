@@ -48,7 +48,7 @@ public sealed class CopilotOrchestrationAgentBackend : IOrchestrationAgentBacken
     public async Task<IOrchestrationAgentSession> StartAsync(OrchestrationAgentProcessLaunch launch, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(launch);
-        var access = await _mcpServer.StartSessionAsync(launch.ProjectId, launch.SessionKey, ct).ConfigureAwait(false);
+        var access = await _mcpServer.StartSessionAsync(launch.ProjectId, launch.SessionKey, ct, userPromptOnly: launch.UserPromptOnly).ConfigureAwait(false);
         var secretScope = OrchestrationSecretRedactor.CreateScope();
         secretScope.Add(access.BearerToken);
         try
@@ -146,6 +146,13 @@ public sealed class CopilotOrchestrationAgentBackend : IOrchestrationAgentBacken
             if (SessionId is null)
                 throw new InvalidOperationException("Die Orchestrierungs-Session hat noch keine Session-ID (session/new bzw. session/load fehlt).");
             await inner.PromptAsync(SessionId, prompt, ct).ConfigureAwait(false);
+        }
+
+        public async Task CancelActiveTurnAsync(CancellationToken ct)
+        {
+            if (SessionId is null)
+                return;
+            await inner.CancelTurnAsync(SessionId, ct).ConfigureAwait(false);
         }
 
         public IReadOnlyList<OrchestratedAcpUpdateObservation> DrainUpdates()

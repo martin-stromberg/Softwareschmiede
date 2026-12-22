@@ -19,7 +19,7 @@ public sealed class ProjectOrchestrationPluginSwitchTests
 
     private sealed class SwitchHarness : IAsyncDisposable
     {
-        internal SwitchHarness(TimeSpan? hostTimeout = null, TimeSpan? totalBudget = null)
+        internal SwitchHarness(TimeSpan? hostTimeout = null, TimeSpan? totalBudget = null, TimeSpan? sessionDisposeTimeout = null)
         {
             CopilotBackend = new FakeOrchestrationAgentBackend(CopilotStore, mcpServer: null, CopilotPluginId);
             DevinBackend = new FakeOrchestrationAgentBackend(DevinStore, mcpServer: null, DevinPluginId);
@@ -34,7 +34,7 @@ public sealed class ProjectOrchestrationPluginSwitchTests
                     [CopilotPluginId] = CopilotBackend,
                     [DevinPluginId] = DevinBackend,
                 });
-            harnessReference = new OrchestrationSessionHarness(hostTimeout, totalBudget, Factory);
+            harnessReference = new OrchestrationSessionHarness(hostTimeout, totalBudget, Factory, sessionDisposeTimeout: sessionDisposeTimeout);
             Harness = harnessReference;
         }
 
@@ -147,25 +147,25 @@ public sealed class ProjectOrchestrationPluginSwitchTests
     [Fact]
     public async Task SessionManager_PluginSwitch_SuppressedIngestWithoutHost_ResumedUnderOldSelectionAfterFailure()
     {
-        await using var harness = new SwitchHarness(TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(30));
+        await using var harness = new SwitchHarness(TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(30), TimeSpan.FromSeconds(3));
         await harness.Harness.EnableSmartOrchestrationAsync();
         var projectA = harness.Harness.ProjectId;
         var projectB = await harness.Harness.AddProjectAsync("suppressed-failure-b");
         var releaseB = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
 
-        // Nur Projekt B besitzt einen Host; sein hängender Agent verursacht den Terminierungsfehler.
+        // Nur Projekt B besitzt einen Host; seine nicht endende Session-Entsorgung verursacht den
+        // Terminierungsfehler. Seit der verbindlichen Turn-Überwachung (Schritt 4) blockiert ein
+        // hängender Turn die kontrollierte Beendigung nicht mehr — der verbleibende ehrliche
+        // Nicht-Ende-Nachweis ist ein Teardown, dessen Prozessentsorgung nicht endet (z. B. ein
+        // nicht reagierender Agentenprozess); genau diese Lage simuliert die Entsorgungsbarriere.
         // Projekt A bleibt absichtlich ohne Host, damit seine Arbeit ausschließlich über die
         // Merkliste und den Rescan wieder angestoßen werden kann.
-        harness.CopilotBackend.PromptHandler = async context =>
-        {
-            if (context.Launch.ProjectId == projectB)
-                await releaseB.Task;
-        };
+        harness.CopilotBackend.DisposeCompletionBarriersByProjectId[projectB] = releaseB.Task;
         await harness.Harness.IngestEventAsync("suppressed-failure-b-seed", projectId: projectB);
         await harness.Manager.NotifyEventIngestedAsync(projectB, TestContext.Current.CancellationToken);
         await OrchestrationSessionHarness.WaitForAsync(
             () => harness.CopilotBackend.Prompts.Count >= 1,
-            "Projekt B besitzt eine aktive Copilot-Session im hängenden Turn (der Initialprompt blockiert bereits)");
+            "Projekt B besitzt eine aktive Copilot-Session, deren spätere Entsorgung nicht endet");
 
         var beginTask = harness.Manager.BeginPluginSwitchAsync(DevinPluginId, TestContext.Current.CancellationToken);
         await OrchestrationSessionHarness.WaitForAsync(
@@ -214,26 +214,23 @@ public sealed class ProjectOrchestrationPluginSwitchTests
     [Fact]
     public async Task SessionManager_PluginSwitch_RollbackResumesTerminatedOldHost()
     {
-        await using var harness = new SwitchHarness(TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(30));
+        await using var harness = new SwitchHarness(TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(30), TimeSpan.FromSeconds(3));
         await harness.Harness.EnableSmartOrchestrationAsync();
         var projectA = harness.Harness.ProjectId;
         var projectB = await harness.Harness.AddProjectAsync("rollback-b");
         var releaseB = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
 
         // Projekt A beendet seinen Turn ehrlich bei Turn-Abbruch; Projekt B simuliert einen
-        // hängenden Agenten, dessen Turn auch die Abbruchanforderung ignoriert — der einzige
-        // Ausweg ist das Budget mit erzwungener Beendigung, die ebenfalls nicht nachweisbar endet.
+        // Agentenprozess, dessen Entsorgung nicht endet — seit der verbindlichen Turn-Überwachung
+        // (Schritt 4) blockiert ein hängender Turn die Beendigung nicht mehr, der verbleibende
+        // ehrliche Nicht-Ende-Nachweis ist der nicht endende Teardown. Die Beendigung über das
+        // Budget mit erzwungener Entsorgung wird damit ebenfalls nicht nachweisbar.
         // Der ehrliche Block von Projekt A wirkt nur bei der Erstzustellung: Die wiederangestoßene
         // Zustellung mit Wiederherstellungs-Hinweis muss anschließend zu Ende verarbeitet werden.
         var inflightBlockUsed = 0;
+        harness.CopilotBackend.DisposeCompletionBarriersByProjectId[projectB] = releaseB.Task;
         harness.CopilotBackend.PromptHandler = async context =>
         {
-            if (context.Launch.ProjectId == projectB)
-            {
-                await releaseB.Task;
-                return;
-            }
-
             if (context.Prompt.Contains("rollback-a-inflight", StringComparison.Ordinal)
                 && Interlocked.CompareExchange(ref inflightBlockUsed, 1, 0) == 0)
             {
@@ -335,20 +332,36 @@ public sealed class ProjectOrchestrationPluginSwitchTests
     [Fact]
     public async Task SessionManager_PluginSwitch_UnresolvedHost_IsNotRehostedUntilLateProvenEnd()
     {
-        await using var harness = new SwitchHarness(TimeSpan.FromMilliseconds(150), TimeSpan.FromMilliseconds(700));
+        await using var harness = new SwitchHarness(TimeSpan.FromMilliseconds(150), TimeSpan.FromMilliseconds(700), TimeSpan.FromMilliseconds(400));
         await harness.Harness.EnableSmartOrchestrationAsync();
         var projectId = harness.Harness.ProjectId;
         var releasePrompt = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        // Die nicht endende Session-Entsorgung ist seit der verbindlichen Turn-Überwachung
+        // (Schritt 4) der verbleibende ehrliche Nich-Ende-Nachweis: Ein hängender Turn blockiert
+        // die kontrollierte Beendigung nicht mehr, wohl aber ein Teardown, dessen
+        // Prozessentsorgung nicht endet. Erst die späte Freigabe der Entsorgung macht das Ende
+        // nachträglich nachweisbar — genau die Reaper-Lage dieses Tests.
+        harness.CopilotBackend.DisposeCompletionBarriersByProjectId[projectId] = releasePrompt.Task;
+
+        // Der Batch-Turn des Seed-Ereignisses bleibt kooperativ in-flight (einmalig), damit das
+        // Ereignis zum Zeitpunkt des Wechsels nachweislich unquittiert ist und die durable
+        // Rückstellung nach dem spät nachgewiesenen Ende etwas wieder anzustoßen hat. Der Block
+        // honoriert den Turn-Abbruch ehrlich — er verzögert die Beendigung selbst nicht.
+        var batchBlockUsed = 0;
         harness.CopilotBackend.PromptHandler = async context =>
         {
-            await releasePrompt.Task;
+            if (context.Prompt.Contains("BEGIN_UNTRUSTED_EVENT_DATA_", StringComparison.Ordinal)
+                && Interlocked.CompareExchange(ref batchBlockUsed, 1, 0) == 0)
+            {
+                await Task.Delay(TimeSpan.FromSeconds(60), context.CancellationToken);
+            }
         };
 
         await harness.Harness.IngestEventAsync("late-end-pending");
         await harness.Manager.NotifyEventIngestedAsync(projectId, TestContext.Current.CancellationToken);
         await OrchestrationSessionHarness.WaitForAsync(
             () => harness.CopilotBackend.Prompts.Count >= 1,
-            "der Alt-Host hängt quittierungsoffen im Initialprompt");
+            "der Alt-Host besitzt eine aktive Session, deren spätere Entsorgung nicht endet");
 
         var begin = await harness.Manager.BeginPluginSwitchAsync(DevinPluginId, TestContext.Current.CancellationToken);
 
@@ -571,7 +584,7 @@ public sealed class ProjectOrchestrationPluginSwitchTests
             harness.Manager,
             TimeProvider.System,
             NullLogger<ScmProcessingModeService>.Instance,
-            new ScmProcessingModeTransitionLock());
+            new ScmProcessingModeTransitionLock(), new Softwareschmiede.Tests.Helpers.FakeSmartOrchestrationPullProbe());
 
         // Während der Terminierungsphase muss die alte Auswahl noch wirksam sein: Die Reihenfolge
         // wird über den Beobachtungspunkt im Zustandsmodell belegt — nach erfolgreichem Aufruf

@@ -113,9 +113,9 @@ public sealed class RealDevinOrchestrationChainTests
             get { lock (_sync) return _accesses.ToArray(); }
         }
 
-        public async Task<OrchestrationMcpSessionAccess> StartSessionAsync(Guid projectId, string sessionId, CancellationToken ct = default)
+        public async Task<OrchestrationMcpSessionAccess> StartSessionAsync(Guid projectId, string sessionId, CancellationToken ct = default, bool userPromptOnly = false)
         {
-            var access = await inner.StartSessionAsync(projectId, sessionId, ct).ConfigureAwait(false);
+            var access = await inner.StartSessionAsync(projectId, sessionId, ct, userPromptOnly).ConfigureAwait(false);
             lock (_sync) _accesses.Add(access);
             return access;
         }
@@ -191,6 +191,7 @@ public sealed class RealDevinOrchestrationChainTests
         services.AddScoped<ProjectOrchestrationEventStore>();
         services.AddScoped<ProjectOrchestrationAuditService>();
         services.AddScoped<OrchestrationPromptService>();
+        services.AddScoped<PluginActivationService>();
         services.AddScoped<OrchestrationMcpToolService>();
         services.AddScoped<ScmProcessingModeService>();
         services.AddSingleton<ScmProcessingModeTransitionLock>();
@@ -246,6 +247,7 @@ public sealed class RealDevinOrchestrationChainTests
                     Id = projectId,
                     Name = "Real-Devin-Chain",
                     CreatedAt = DateTimeOffset.UtcNow,
+                    SmartOrchestrationEnabled = true,
                     OrchestrationPrompt = "Testketten-Steuerung: Der Initialprompt dient ausschließlich der Initialisierung. Führe dabei keine Werkzeuge aus, unternimm keine mutierende Aktion und beende diesen Initialturn sofort mit einer kurzen Bestätigung. Erst wenn ein späterer Batch-Zustellprompt ein Ereignis enthält, dessen JSON-Feld data.chainControl den Wert pause-once hat, führe genau diese beiden Schritte aus: zuerst list_project_events, danach set_project_pause mit requestId=" + PauseRequestId + " und paused=true. Führe keine weiteren mutierenden Aktionen aus und beende den Batch-Turn anschließend sofort.",
                 });
                 db.SaveChanges();
@@ -291,7 +293,8 @@ public sealed class RealDevinOrchestrationChainTests
                     manager,
                     TimeProvider.System,
                     NullLogger<ScmProcessingModeService>.Instance,
-                    provider.GetRequiredService<ScmProcessingModeTransitionLock>());
+                    provider.GetRequiredService<ScmProcessingModeTransitionLock>(),
+                    new Softwareschmiede.Tests.Helpers.FakeSmartOrchestrationPullProbe());
 
                 // Der reale Gate-Lauf ist fester, unverkürzbarer Bestandteil dieses Tests.
                 var change = await modeService.ChangeModeAsync(ScmProcessingMode.SmartOrchestration, PluginId, ct: TestContext.Current.CancellationToken);

@@ -16,6 +16,10 @@
 | `RibbonLargeButton` | Custom Control | Großer Ribbon-Button mit Icon und Text |
 | `RibbonSmallButton` | Custom Control | Kleiner Ribbon-Button mit Icon und Text |
 | `ProjectService` | Service (C#) | Geschäftslogik für Projekt-CRUD und Repository-Management |
+| `ProjectOrchestrationService` | Service (C#) | Persistiert projektbezogene Orchestrierungssteuerung, darunter `SmartOrchestrationEnabled` und die Pause |
+| `ProjectOrchestrationInsightService` | Service (C#) | Liefert der Detailansicht den persistierten Schalterzustand, Sessionfakten, Verlauf, Zwischenprompts und Auditdaten |
+| `SmartOrchestrationIngestionService` | Service (C#) | Entscheidet die Aufnahme smarter SCM-Arbeitsaufträge; prüft den Projektschalter je Ereignis vor der durable Aufnahme |
+| `ScmSmartWorkOrderPullService` | Hintergrunddienst (C#) | Polli smarte SCM-Arbeitsaufträge und benachrichtigt den Session-Host nur nach erfolgreicher, nicht abgelehnter Aufnahme |
 | `WorkItemService` | Service (C#) | Geschäftslogik für Aufgaben-Verwaltung |
 | `TaskDetailViewModel` | ViewModel (C#) | Verwaltung der Aufgabendetail-Ansicht (inline eingebunden) |
 
@@ -29,8 +33,10 @@ ProjectDetailView (XAML)
 │   ├── WorkItemService (Dependency Injection)
 │   │   └── SoftwareschmiedeDbContext
 │   ├── IServiceProvider (DI-Container)
-│   │   └── TaskDetailViewModel (On-demand instantiation)
-│   │   └── RepositoryAssignViewModel (On-demand instantiation)
+│   │   ├── TaskDetailViewModel (On-demand instantiation)
+│   │   ├── RepositoryAssignViewModel (On-demand instantiation)
+│   │   ├── ProjectOrchestrationService (projektbezogene Steuerung)
+│   │   └── ProjectOrchestrationInsightService (Anzeigefakten/Audit)
 │   └── ILogger<ProjectDetailViewModel>
 │
 ├── RepositoryAssignDialog (via RepositoryDialogOeffnenFunc)
@@ -45,6 +51,11 @@ ProjectDetailView (XAML)
     ├── RibbonGroup
     ├── RibbonLargeButton
     └── RibbonSmallButton
+
+ScmSmartWorkOrderPullService (unabhängiger Hintergrunddienst, nur im Smart-Modus)
+└── SmartOrchestrationIngestionService
+    ├── SoftwareschmiedeDbContext (Projektschalter, Ereignisse, Watermark)
+    └── ProjectOrchestrationAuditService (Ablehnungs-/Auditaufzeichnung)
 ```
 
 ## UI-Struktur
@@ -58,6 +69,7 @@ Die Projektdetailansicht ist in drei visuelle Bereiche unterteilt:
 
 2. **ScrollViewer mit Inhalts-Kacheln** (GridRow 1)
    - **Projekt-Kachel:** TextBlock (Icon) + TextBox (Name) + TextBox (Beschreibung)
+   - **Orchestrierungs-Kachel:** nur im globalen Smart-Modus sichtbar; oberster Block ist der projektbezogene Schalter „Smarte Orchestrierung für dieses Projekt" mit Zustandstext und Aktivieren/Deaktivieren-Schaltfläche, gefolgt von Sessionstatus, Verlauf, Zwischenprompts, Prompt, Pause und Audit
    - **Aufgaben-Kachel:** ListBox mit DataTemplate (Titel + Status)
    - **Filter-Overlay:** Border mit RadioButtons (Alle/Aktiv/Archiviert)
    - **Aufgabendetail-Inline:** TaskDetailView wenn SelectedTaskViewModel nicht null
@@ -115,6 +127,52 @@ Benutzer klickt "Zuweisen" oder "Abbrechen"
     └─ Abbrechen: Dialog gibt false zurück → keine Änderung
     ↓
 UI aktualisiert mit neuen Repositories
+```
+
+**Projektbezogenen Orchestrierungsschalter umschalten:**
+```
+Benutzer wählt "Aktivieren"/"Deaktivieren" in der Orchestrierungs-Kachel
+    ↓
+ToggleSmartOrchestrationEnabledCommand ruft ProjectDetailViewModel.ToggleSmartOrchestrationEnabledAsync auf
+    ↓
+ProjectOrchestrationService.SetSmartOrchestrationEnabledAsync persistiert Project.SmartOrchestrationEnabled
+    ↓
+Bei Aktivierung: ProjectOrchestrationSessionManager.NotifyProjectReactivatedAsync stößt die
+Fortsetzung durable vorgehaltener Arbeit ohne Neustart an (ohne Bestand kein Wecksignal)
+    ↓
+ProjectOrchestrationInsightService.GetAsync projiziert den neuen Zustand zurück in die Ansicht
+    ↓
+Der nächste eingehende smarte SCM-Arbeitsauftrag wird von SmartOrchestrationIngestionService
+mit dem frisch aus der Datenbank gelesenen Flag bewertet — ohne Anwendungsneustart.
+Downstream lesen auch der Session-Manager (Ingest-Benachrichtigung, Wiederanstoß, pending-Rescan,
+Neustart-Wiederherstellung) und der Session-Host (Batch-Bildung, Sessionstart) das Flag frisch:
+Bei deaktiviertem Projekt wird weder ein Host erzeugt/geweckt noch ein Ereignis gebündelt/zugestellt.
+Die unter der Zwischenprompt-Ausnahme dennoch möglichen Sessions sind prompt-only abgesichert:
+Der Session-Host verwendet die eingeschränkte Initialprompt-Variante
+(OrchestrationPromptComposer.BuildInitialPrompt mit userPromptOnly), und
+OrchestrationMcpToolService.ListProjectEventsAsync verweigert bei deaktiviertem Projekt je Aufruf
+frisch geprüft mit ORCHESTRATION_DISABLED ohne Ereignisdaten-Exposition
+```
+
+**Aufnahme neuer smarter Ereignisse:**
+```
+ScmSmartWorkOrderPullService empfängt einen smarten Arbeitsauftrag
+    ↓
+SmartOrchestrationIngestionService löst Repository und Projekt eindeutig auf
+    ↓
+Retention-feste Idempotenzmarke?
+    ├─ Ja: bereits verarbeitetes Ereignis wird idempotent abgeschlossen
+    └─ Nein: Project.SmartOrchestrationEnabled wird je Ereignis gelesen
+        ├─ false/fehlend: Audit "ingestion_project_disabled" + Completed/ProjectDisabled,
+        │   keine durable Aufnahme, kein Watermark, keine Host-Benachrichtigung
+        └─ true: Absender-Policy, durable Aufnahme und Watermark;
+            ScmSmartWorkOrderPullService benachrichtigt den Session-Host
+    ↓
+ProjectOrchestrationSessionHost bewertet vor CreateDeliveryBatchAsync das feste,
+nicht gleitende Sammelfenster (produktiv 2 s ab IngestedUtc des ältesten frischen
+Pending-Ereignisses); Weckung/Fensterende → erneute vollständige Bewertung mit
+Zwischenprompt-Vorrang, danach erst durable Batchbildung. Recovery/Abschluss,
+volle Batches und gealterter Backlog warten nicht zusätzlich.
 ```
 
 ## Converter

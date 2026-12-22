@@ -34,7 +34,10 @@ public enum SmartIngestionOutcome
 /// <param name="Error">Geheimnisfreie, redigierte Diagnose bei <see cref="SmartIngestionOutcome.Failed"/>.</param>
 /// <param name="PolicyRejected"><see langword="true"/>, wenn die Aufnahme eine protokollierte
 /// deterministische Absender-Policy-Verwerfung war (transportseitig dennoch Completed).</param>
-public sealed record SmartIngestionResult(SmartIngestionOutcome Outcome, Guid? ProjectId, string? Error = null, bool PolicyRejected = false);
+/// <param name="ProjectDisabled"><see langword="true"/>, wenn die Aufnahme eine protokollierte
+/// deterministische Ablehnung wegen deaktivierter projektbezogener smarter Orchestrierung war
+/// (transportseitig dennoch Completed — kein Endlos-Retry).</param>
+public sealed record SmartIngestionResult(SmartIngestionOutcome Outcome, Guid? ProjectId, string? Error = null, bool PolicyRejected = false, bool ProjectDisabled = false);
 
 /// <summary>Überführt serverseitige SCM-Arbeitsaufträge der Consumer-Art
 /// <see cref="ScmWorkOrderConsumerKind.SmartOrchestration"/> in den durable projektbezogenen
@@ -48,11 +51,36 @@ public sealed record SmartIngestionResult(SmartIngestionOutcome Outcome, Guid? P
 public sealed class SmartOrchestrationIngestionService(
     SoftwareschmiedeDbContext db,
     IPluginManager pluginManager,
+    PluginActivationService pluginActivation,
     AppSettingService settings,
     ProjectOrchestrationEventStore eventStore,
     ProjectOrchestrationAuditService auditService,
-    ILogger<SmartOrchestrationIngestionService> logger)
+    ILogger<SmartOrchestrationIngestionService> logger,
+    SmartOrchestrationRuntimeStatus? runtimeStatus = null)
 {
+    /// <summary>Handlungsleitender Gesundungshinweis für serverseitige Fehlerdiagnosen. In der
+    /// Statuszeile der Anwendung steht derselbe Hinweis einmalig am Ende
+    /// (<see cref="SmartOrchestrationRuntimeStatus.AssignmentHealingHint"/>); die ereignisscharfen
+    /// Meldungen selbst bleiben frei davon, damit er bei mehreren offenen Problemen nicht wiederholt wird.</summary>
+    private const string HealingHint = SmartOrchestrationRuntimeStatus.AssignmentHealingHint;
+
+    /// <summary>Mehrinstanzen-Hinweis ohne Einzelplatz-Jargon: Erklärt den Instanzbegriff nur dort,
+    /// wo er für die Handlungsweise relevant ist.</summary>
+    private const string MultiInstanceHint = "(Bei mehreren Installationen: auf der Installation, die das Projekt verwaltet.)";
+
+    /// <summary>Mehrinstanzen-Hinweis der Plugin-Meldungen: Dort ist von keinem Projekt die Rede —
+    /// die Klammer benennt den Bezug daher selbsttragend über die verarbeitende Installation.</summary>
+    private const string MultiInstancePluginHint = "(Bei mehreren Installationen: auf der Installation, die Ereignisse dieses Anbieters verarbeiten soll.)";
+
+    private static string AssignmentKey(ScmWorkOrderDto order, ScmNormalizedEvent normalized)
+        => normalized.EventKey ?? normalized.DeliveryId ?? order.OrderId.ToString("N");
+
+    private void ReportAssignmentProblem(ScmWorkOrderDto order, ScmNormalizedEvent normalized, string message)
+        => runtimeStatus?.ReportAssignmentProblem(AssignmentKey(order, normalized), message, DateTimeOffset.UtcNow);
+
+    private void ClearAssignmentProblem(ScmWorkOrderDto order, ScmNormalizedEvent normalized)
+        => runtimeStatus?.ClearAssignmentProblem(AssignmentKey(order, normalized));
+
     /// <summary>Prüft Zuständigkeit und Berechtigung und nimmt das normalisierte Ereignis durable auf.</summary>
     /// <param name="order">Der reservierte Arbeitsauftrag der smarten Consumer-Art.</param>
     /// <param name="ct">Abbruchtoken.</param>
@@ -72,11 +100,39 @@ public sealed class SmartOrchestrationIngestionService(
         }
 
         var eventRepository = observation.Reference.Repository;
-        var plugin = pluginManager.GetSourceCodeManagementPlugins()
+        // Aktivierungsbewusste Provider-Auflösung: Ein installiertes, aber deaktiviertes SCM-Plugin
+        // ist nicht verfügbar und wird auch nicht für Verifikation oder Aufnahme benutzt. Die
+        // Diagnose unterscheidet die drei Fälle deaktiviert / nicht vorhanden / ohne Ereignisquelle,
+        // damit der Anwender die jeweils reale Handlung (aktivieren statt unmöglichem „installieren") erhält.
+        var enabledPlugins = await pluginActivation.GetEnabledSourceCodeManagementPluginsAsync(ct);
+        var plugin = enabledPlugins
             .FirstOrDefault(x => string.Equals(x.PluginPrefix, eventRepository.ProviderPrefix, StringComparison.OrdinalIgnoreCase));
         if (plugin is not IScmEventSource source)
         {
-            logger.LogDebug("Der smarte SCM-Arbeitsauftrag {OrderId} gehört zu unbekanntem Provider {Provider} und wird freigegeben.", order.OrderId, eventRepository.ProviderPrefix);
+            var installedPlugin = pluginManager.GetSourceCodeManagementPlugins()
+                .FirstOrDefault(x => string.Equals(x.PluginPrefix, eventRepository.ProviderPrefix, StringComparison.OrdinalIgnoreCase));
+            string providerProblem;
+            if (installedPlugin is not null && plugin is null)
+            {
+                providerProblem =
+                    $"weil das Plugin ‚{installedPlugin.PluginName}' auf dieser Installation deaktiviert ist. " +
+                    $"Aktivieren und richten Sie es unter Einstellungen → Plugins ein. {MultiInstancePluginHint}";
+            }
+            else if (installedPlugin is not null)
+            {
+                providerProblem =
+                    $"weil das Plugin ‚{installedPlugin.PluginName}' keine SCM-Ereignisverarbeitung unterstützt.";
+            }
+            else
+            {
+                providerProblem =
+                    $"weil auf dieser Installation kein SCM-Plugin für den Anbieter ‚{eventRepository.ProviderPrefix}' vorhanden ist. " +
+                    $"Richten Sie das passende Plugin unter Einstellungen → Plugins ein. {MultiInstancePluginHint}";
+            }
+
+            logger.LogDebug("Der smarte SCM-Arbeitsauftrag {OrderId} gehört zu nicht aktiviertem/verfügbarem Provider {Provider} und wird freigegeben.", order.OrderId, eventRepository.ProviderPrefix);
+            ReportAssignmentProblem(order, normalized,
+                $"Ereignis {normalized.EventKey} ({eventRepository.Owner}/{eventRepository.Name}) wird nicht verarbeitet, {providerProblem}");
             return new SmartIngestionResult(SmartIngestionOutcome.NotApplicable, null);
         }
 
@@ -96,6 +152,9 @@ public sealed class SmartOrchestrationIngestionService(
         {
             logger.LogDebug("Der smarte SCM-Arbeitsauftrag {OrderId} gehört zum lokal nicht registrierten Repository {Owner}/{Name} und wird freigegeben.",
                 order.OrderId, eventRepository.Owner, eventRepository.Name);
+            ReportAssignmentProblem(order, normalized,
+                $"Ereignis {normalized.EventKey} ({eventRepository.Owner}/{eventRepository.Name}) wird nicht verarbeitet, weil das Repository auf dieser Installation keinem aktiven Projekt zugeordnet ist. " +
+                $"Öffnen Sie das Projekt, zu dem das Repository gehört, und ordnen Sie das Repository dort im Abschnitt ‚Repository' zu. {MultiInstanceHint}");
             return new SmartIngestionResult(SmartIngestionOutcome.NotApplicable, null);
         }
 
@@ -105,11 +164,16 @@ public sealed class SmartOrchestrationIngestionService(
         var conflictedCandidates = candidates.Where(x => x.UniquenessConflict).ToList();
         if (candidates.Count > 1 || conflictedCandidates.Count > 0)
         {
-            var diagnosis = candidates.Count > 1
-                ? $"Das Repository {eventRepository.Owner}/{eventRepository.Name} ist lokal mehreren Projekten zugeordnet (unaufgelöster Mehrfachzuordnungs-Konflikt) und daher nicht eindeutig zugeordnet. Lösen Sie den Konflikt, indem Sie die Zuordnung in allen bis auf ein Projekt entfernen."
+            // Der Gesundungshinweis steht in der serverseitigen Fehlerdiagnose (einmalig je Auftrag);
+            // die ereignisscharfe Statusmeldung bleibt frei davon — die Statuszeile ergänzt ihn selbst
+            // einmalig am Ende (SmartOrchestrationRuntimeStatus.AssignmentHealingHint).
+            var diagnosisCore = candidates.Count > 1
+                ? $"Das Repository {eventRepository.Owner}/{eventRepository.Name} ist lokal mehreren Projekten zugeordnet (unaufgelöster Mehrfachzuordnungs-Konflikt) und daher nicht eindeutig zugeordnet. Lösen Sie den Konflikt in der Projektverwaltung, indem Sie die Zuordnung in allen bis auf ein Projekt entfernen."
                 : $"Das Repository {eventRepository.Owner}/{eventRepository.Name} ist Teil einer unaufgelösten Mehrfachzuordnung aus einem älteren Datenbestand und daher nicht eindeutig zugeordnet. Lösen Sie den Konflikt in der Projektverwaltung.";
+            var diagnosis = diagnosisCore + " " + HealingHint;
             logger.LogWarning("Der smarte SCM-Arbeitsauftrag {OrderId} betrifft ein nicht eindeutig zugeordnetes Repository {Owner}/{Name} und endet als Failed.",
                 order.OrderId, eventRepository.Owner, eventRepository.Name);
+            ReportAssignmentProblem(order, normalized, $"Ereignis {normalized.EventKey}: {diagnosisCore}");
             return new SmartIngestionResult(SmartIngestionOutcome.Failed, null, diagnosis);
         }
 
@@ -130,8 +194,13 @@ public sealed class SmartOrchestrationIngestionService(
                     StringComparison.OrdinalIgnoreCase))
             {
                 logger.LogWarning("Die lokale Repository-Auflösung für den smarten SCM-Arbeitsauftrag {OrderId} widerspricht der Auftragsidentität; der Auftrag wird freigegeben.", order.OrderId);
+                ReportAssignmentProblem(order, normalized,
+                    $"Ereignis {normalized.EventKey} ({eventRepository.Owner}/{eventRepository.Name}) wird nicht verarbeitet: Es ist zwar einem lokalen Repository zugeordnet, die Verifikation widerspricht jedoch der Ereignisidentität. " +
+                    $"Prüfen Sie in der Projektverwaltung, ob die im Projekt hinterlegte Repository-Adresse noch zum Repository passt (z. B. nach einer Umbenennung beim SCM-Anbieter), und ordnen Sie es gegebenenfalls erneut zu.");
                 return new SmartIngestionResult(SmartIngestionOutcome.NotApplicable, null);
             }
+
+            ClearAssignmentProblem(order, normalized);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
         catch (Exception ex)
@@ -164,6 +233,37 @@ public sealed class SmartOrchestrationIngestionService(
             return new SmartIngestionResult(SmartIngestionOutcome.Completed, projectId);
         }
 
+        // Projektbezogener Schalter der smarten Orchestrierung: Die Prüfung steht hinter der
+        // eindeutigen Zuordnung inklusive Verifikations-Fallback (die NotApplicable-Semantik bei
+        // lokaler Nichtzuständigkeit bleibt erhalten) und hinter der retention-festen Marke
+        // (bereits verarbeitete Ereignisse werden weiterhin still idempotent bestätigt), aber vor
+        // jeder durable Aufnahme. Das Flag wird je Ereignis aus der Datenbank gelesen — ein
+        // Schalterwechsel wirkt daher ohne Neustart der Anwendung. Fehlt der Projektatensatz,
+        // gilt fail-safe „deaktiviert".
+        var projectEnabled = await db.Projects.AsNoTracking()
+            .Where(x => x.Id == projectId)
+            .Select(x => x.SmartOrchestrationEnabled)
+            .FirstOrDefaultAsync(ct);
+        if (!projectEnabled)
+        {
+            // Deterministische projektbedingte Ablehnung nach dem Präzedenzfall der
+            // Absender-Policy-Verwerfung: nicht zustellen, aber als vollständig geprüfte
+            // Filterentscheidung nachvollziehbar protokollieren und transportseitig abschließen
+            // (kein Endlos-Retry). Die endgültige transportseitige Endbehandlung abgelehnter
+            // Ereignisse wird projektweit in einem späteren Schritt konsistent geklärt.
+            logger.LogInformation("Das Ereignis {EventKey} des smarten SCM-Arbeitsauftrags {OrderId} wurde abgelehnt, weil die smarte Orchestrierung für Projekt {ProjektId} deaktiviert ist. Aktivieren Sie die smarte Orchestrierung in der Projektansicht, um künftige Ereignisse zu verarbeiten.",
+                normalized.EventKey, order.OrderId, projectId);
+            // Der ErrorCode folgt dem Format „<stabiler-code>: <handlungsanweisung>" — der
+            // stabile Kurzcode vor dem Doppelpunkt bleibt maschinell auswertbar, die kompakte
+            // deutsche Handlungsanweisung dahinter macht den Audit-Vermerk für die Anwenderin
+            // verständlich. Die Gesamtlänge ist hart auf 100 Zeichen begrenzt (Spaltenlimit).
+            return await RejectDeterministicAsync(projectId, canonicalAddress, normalized.Repository.NodeId,
+                "ingestion_project_disabled",
+                "project-smart-orchestration-disabled: Smarte Orchestrierung in der Projektansicht aktivieren",
+                new SmartIngestionResult(SmartIngestionOutcome.Completed, projectId, null, ProjectDisabled: true), ct,
+                normalized.EventKey, normalized.DeliveryId);
+        }
+
         // Verbindliche Absenderprüfung vor jeder Aufnahme. Die Webhook-Authentizität (HMAC)
         // ist davon getrennt und bleibt dem Server vorbehalten.
         var verificationContext = new OrchestrationSenderVerificationContext(
@@ -173,20 +273,15 @@ public sealed class SmartOrchestrationIngestionService(
         {
             // Deterministische Policy-Verwerfung: nicht zustellen, aber als vollständig geprüfte
             // Filterentscheidung nachvollziehbar protokollieren und transportseitig abschließen
-            // (kein Endlos-Retry).
-            await auditService.RecordAsync(new ProjectOrchestrationAuditEntry
-            {
-                ProjectId = projectId,
-                CanonicalRepositoryAddress = canonicalAddress,
-                RepositoryNodeId = normalized.Repository.NodeId,
-                ToolName = "ingestion_sender_policy",
-                Outcome = "rejected",
-                ErrorCode = verdict.Reason.Length > 200 ? verdict.Reason[..200] : verdict.Reason,
-                CorrelationId = Guid.NewGuid().ToString("N"),
-            }, ct);
+            // (kein Endlos-Retry). Der Policy-Grund ist als „<stabiler-code>: <erläuterung>"
+            // aufgebaut — in die schmale ErrorCode-Spalte gehört ausschließlich der stabile Code,
+            // die Langbegründung bleibt dem Log vorbehalten.
             logger.LogInformation("Das Ereignis {EventKey} des smarten SCM-Arbeitsauftrags {OrderId} wurde von der Absenderprüfung verworfen: {Grund}",
                 normalized.EventKey, order.OrderId, verdict.Reason);
-            return new SmartIngestionResult(SmartIngestionOutcome.Completed, projectId, null, PolicyRejected: true);
+            return await RejectDeterministicAsync(projectId, canonicalAddress, normalized.Repository.NodeId,
+                "ingestion_sender_policy", StableRejectionCode(verdict.Reason),
+                new SmartIngestionResult(SmartIngestionOutcome.Completed, projectId, null, PolicyRejected: true), ct,
+                normalized.EventKey, normalized.DeliveryId);
         }
 
         // Durable atomare Aufnahme: Der Transportauftrag endet hier — nicht erst bei
@@ -216,6 +311,53 @@ public sealed class SmartOrchestrationIngestionService(
             return new SmartIngestionResult(SmartIngestionOutcome.Failed, projectId,
                 "Die durable Aufnahme in den projektbezogenen Ereignisspeicher ist fehlgeschlagen: " + ex.GetType().Name);
         }
+    }
+
+    /// <summary>Protokolliert eine deterministische Ablehnung (projektbedingt deaktiviert oder
+    /// Absender-Policy-Verwerfung) als vollständig geprüfte Filterentscheidung im Audit und gibt
+    /// das jeweilige abgeschlossene Ergebnis zurück. <paramref name="errorCode"/> ist ein stabiler
+    /// maschinenlesbarer Kurzcode — die Spalte <c>ErrorCode</c> ist auf 100 Zeichen begrenzt;
+    /// Langbegründungen gehören ausschließlich ins Log, niemals in diese Spalte.</summary>
+    private async Task<SmartIngestionResult> RejectDeterministicAsync(
+        Guid projectId,
+        string canonicalAddress,
+        string? repositoryNodeId,
+        string toolName,
+        string errorCode,
+        SmartIngestionResult result,
+        CancellationToken ct,
+        string? eventKey = null,
+        string? deliveryId = null)
+    {
+        await auditService.RecordAsync(new ProjectOrchestrationAuditEntry
+        {
+            ProjectId = projectId,
+            CanonicalRepositoryAddress = canonicalAddress,
+            RepositoryNodeId = repositoryNodeId,
+            ToolName = toolName,
+            Outcome = "rejected",
+            ErrorCode = errorCode.Length > 100 ? errorCode[..100] : errorCode,
+            CorrelationId = Guid.NewGuid().ToString("N"),
+            // Ereignisbezogene Nachvollziehbarkeit: Die Delivery-ID steht als filterbare
+            // Request-Kennung (Spaltenlimit 128), der EventKey als redigierte Parameterangabe —
+            // beide sind geheimnisfreie SCM-Plattform-Kennungen und erlauben die Zuordnung der
+            // Ablehnung zu einem konkreten SCM-Ereignis auch bei zeitnahen Mehrfachereignissen.
+            RequestId = deliveryId is { Length: <= 128 } ? deliveryId : null,
+            RedactedParameters = eventKey is null
+                ? null
+                : JsonSerializer.Serialize(new { eventKey, deliveryId }),
+        }, ct);
+        return result;
+    }
+
+    /// <summary>Extrahiert den stabilen maschinenlesbaren Kurzcode eines Policy-Grunds der Form
+    /// „<c>&lt;code&gt;: &lt;erläuterung&gt;</c>" — die verständliche Langbegründung hinter dem
+    /// Doppelpunkt ist dem Log vorbehalten und überschreitet den Vertrag der schmalen
+    /// <c>ErrorCode</c>-Spalte (100 Zeichen).</summary>
+    private static string StableRejectionCode(string reason)
+    {
+        var separator = reason.IndexOf(':', StringComparison.Ordinal);
+        return separator > 0 ? reason[..separator] : reason;
     }
 
     /// <summary>Führt die durable monotone Verarbeitungsmarke des logischen serverseitigen

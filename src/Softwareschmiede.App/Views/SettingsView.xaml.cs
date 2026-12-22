@@ -99,6 +99,14 @@ public sealed partial class SettingsView : UserControl
             vm.RemoteStatusToken = passwordBox.Password;
     }
 
+    /// <summary>Übernimmt Änderungen des Tokens für die smarte Orchestrierung ins ViewModel —
+    /// selbes Muster wie <see cref="OnRemoteStatusTokenChanged"/>.</summary>
+    private void OnRemoteStatusSmartTokenChanged(object sender, RoutedEventArgs e)
+    {
+        if (sender is PasswordBox passwordBox && DataContext is SettingsViewModel vm)
+            vm.RemoteStatusSmartToken = passwordBox.Password;
+    }
+
     private void OnFileSelectClick(object sender, RoutedEventArgs e)
         => PluginSettingEntryEditHelper.OnFileSelectClick(sender, e);
 

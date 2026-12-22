@@ -15,7 +15,7 @@ partial class SoftwareschmiedeDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261216202100_AddOrchestrationSessionPluginId";
+    public override string LastMigrationId => "20261222062838_AddOrchestrationSessionFingerprint";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -813,6 +813,10 @@ partial class SoftwareschmiedeDbContextModelSnapshot : ModelSnapshot
                 b.Property<string>("OrchestrationPrompt")
                     .HasColumnType("TEXT");
 
+                b.Property<string>("OrchestrationSessionFingerprint")
+                    .HasMaxLength(128)
+                    .HasColumnType("TEXT");
+
                 b.Property<string>("OrchestrationSessionId")
                     .HasMaxLength(128)
                     .HasColumnType("TEXT");
@@ -827,6 +831,9 @@ partial class SoftwareschmiedeDbContextModelSnapshot : ModelSnapshot
                     .HasMaxLength(32)
                     .HasColumnType("TEXT")
                     .HasDefaultValue("None");
+
+                b.Property<bool>("SmartOrchestrationEnabled")
+                    .HasColumnType("INTEGER");
 
                 b.Property<string>("Status")
                     .IsRequired()

@@ -43,6 +43,39 @@ public sealed class CopilotOrchestrationInfrastructureTests
         File.ReadAllText(layout.AgentProfilePath).Should().Contain("name: orchestrator").And.Contain("probe-probe_tool").And.NotContain("forbidden_tool");
     }
 
+    /// <summary>Die Orchestrierer-Skill-Brücke spiegelt den deklarierten Skill in das isolierte
+    /// COPILOT_HOME und erneuert ihn auch beim session/load-Refresh.</summary>
+    [Fact]
+    public void LayoutFactory_BridgesDeclaredSkillIntoIsolatedCopilotHome()
+    {
+        using var directories = new TemporaryTestDirectories();
+        var sourceHome = directories.CreateDirectory("source-copilot");
+        File.WriteAllText(Path.Combine(sourceHome, "config.json"), """{"lastLoggedInUser":{"host":"h","login":"u"},"loggedInUsers":[{"host":"h","login":"u"}]}""");
+        var sourceSkill = directories.CreateDirectory("source-skill");
+        File.WriteAllText(Path.Combine(sourceSkill, "SKILL.md"), "# Testskill v1");
+        var root = Path.Combine(directories.Root, "session");
+
+        var layout = new CopilotOrchestrationLayoutFactory(sourceHome, sourceSkill).Create(
+            root, "probe", "http://127.0.0.1:12345/mcp", "SWS_TEST_TOKEN", "orchestrator", ["probe_tool"]);
+
+        var mirrored = Path.Combine(layout.CopilotHome, "skills", OrchestrationSkillBridge.CanonicalSkillName, "SKILL.md");
+        File.ReadAllText(mirrored).Should().Contain("Testskill v1");
+
+        File.WriteAllText(Path.Combine(sourceSkill, "SKILL.md"), "# Testskill v2");
+        new CopilotOrchestrationLayoutFactory(sourceHome, sourceSkill).CreateOrRefresh(
+            root, "probe", "http://127.0.0.1:12345/mcp", "SWS_TEST_TOKEN", "orchestrator", ["probe_tool"]);
+        File.ReadAllText(mirrored).Should().Contain("Testskill v2", "der kontrollierte Neuaufbau/session-load-Refresh erneuert den Snapshot");
+
+        using var mcpConfig = JsonDocument.Parse(File.ReadAllText(layout.McpConfigPath));
+        mcpConfig.RootElement.GetProperty("mcpServers").EnumerateObject().Should().ContainSingle()
+            .Which.Name.Should().Be("probe", "die Skill-Brücke kopiert keine MCP-Server und verändert den kontrollierten MCP-Namensraum nicht");
+
+        Directory.Delete(sourceSkill, recursive: true);
+        new CopilotOrchestrationLayoutFactory(sourceHome, sourceSkill).CreateOrRefresh(
+            root, "probe", "http://127.0.0.1:12345/mcp", "SWS_TEST_TOKEN", "orchestrator", ["probe_tool"]);
+        File.Exists(mirrored).Should().BeFalse("eine entfernte Quelle hinterlässt keinen veralteten Schattenbestand");
+    }
+
     /// <summary>Ein Sessionverzeichnis innerhalb eines Git-Repositories muss fail-closed abgelehnt werden.</summary>
     [Fact]
     public void LayoutFactory_RejectsGitRepositoryWorkspace()

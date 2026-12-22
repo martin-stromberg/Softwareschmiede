@@ -38,6 +38,8 @@ internal sealed class ProjectOrchestrationHostRegistry
     /// registriert; der Aufrufer entscheidet über Merkliste, Wiederholung oder fachliche Warnung.</summary>
     internal ProjectOrchestrationSessionHost? EnsureHost(Guid projectId, bool allowDuringPluginSwitch)
     {
+        ProjectOrchestrationSessionHost? replacedHost = null;
+        ProjectOrchestrationSessionHost host;
         lock (Sync)
         {
             ObjectDisposedException.ThrowIf(_drained, this);
@@ -53,15 +55,79 @@ internal sealed class ProjectOrchestrationHostRegistry
             if (_hosts.TryGetValue(projectId, out var existing) && !existing.RunTask.IsCompleted)
                 return existing.Host;
 
+            if (existing?.Host.HasUnprovenTeardowns == true)
+            {
+                // Diese Lage sollte durch die hostinterne Beendigungs-Quarantäne nicht entstehen:
+                // Ein Host endet bei unbewiesenem Teardown gar nicht. Sie wird dennoch fail-closed
+                // behandelt, damit auch ein fehlerhafter/abgebrochener Endpfad niemals zwei logisch
+                // parallele Agenten desselben Projekts erzeugt.
+                _logger.LogError("Der Ersatzstart für Projekt {ProjektId} wird fail-closed verweigert, weil der beendete Vorgängerhost noch unbewiesene Teardown-Referenzen trägt.", projectId);
+                return null;
+            }
+
             // Genau ein Host je Projekt: Der Serialisierungspunkt ist diese Sperre; ein
-            // verwaister Eintrag (abgeschlossene Schleife) wird ersetzt statt verdoppelt.
-            existing?.Host.DisposeAsync().AsTask().GetAwaiter().GetResult();
+            // verwaister Eintrag (abgeschlossene Schleife) wird atomar ersetzt. Die eigentliche
+            // Entsorgung läuft dagegen außerhalb der zentralen Sperre asynchron — ein schwieriger
+            // Alt-Teardown darf Hoststarts und Ingest-Prüfungen aller anderen Projekte nicht
+            // sekundenlang blockieren.
+            var inheritedWatchdogAbortCount = existing?.Host.WatchdogAbortCount ?? 0;
+            replacedHost = existing?.Host;
             _run ??= new CancellationTokenSource();
-            var host = _hostFactory(projectId);
+            host = _hostFactory(projectId);
+            // Der Ersatzhost ist ein neuer Objekt-Lebenszyklus, aber keine neue fachliche
+            // Erfolgsbilanz: watchdog-erkannte Dauerblockaden des Vorgängers bleiben für die
+            // Kontinuitätseskalation erhalten, bis erstmals wieder ein fachlicher Schritt
+            // nachweisbar quittiert wurde.
+            host.InheritWatchdogAbortCount(inheritedWatchdogAbortCount);
             var runTask = Task.Run(() => host.RunAsync(_run.Token));
+            // Defense-in-depth: Die Host-Schleife kapselt ihre Fehler selbst vollständig. Entkommt
+            // dennoch eine Ausnahme (z. B. durch einen künftigen Fehler im äußersten Abschlusspfad),
+            // wird sie hier zuverlässig beobachtet statt als unobserved task exception zu enden.
+            // Die fachliche Wiederbelebung bleibt unabhängig davon über RunTask.IsCompleted erkennbar.
+            _ = runTask.ContinueWith(
+                static (faulted, state) =>
+                {
+                    var (logger, faultedProjectId) = ((ILogger, Guid))state!;
+                    logger.LogError(faulted.Exception, "Die Orchestrierungs-Host-Schleife für Projekt {ProjektId} endete mit einer nicht intern behandelten Ausnahme; der Watchdog behandelt den abgeschlossenen Host als fehlerhaft.", faultedProjectId);
+                    _ = faulted.Exception;
+                },
+                (_logger, projectId),
+                CancellationToken.None,
+                TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
+                TaskScheduler.Default);
             _hosts[projectId] = new ProjectOrchestrationHostEntry(host, runTask);
             _logger.LogInformation("Orchestrierungs-Host für Projekt {ProjektId} gestartet.", projectId);
-            return host;
+        }
+
+        if (replacedHost is not null)
+            DisposeReplacedHostOutsideRegistryLockAsync(replacedHost, projectId);
+        return host;
+    }
+
+    private void DisposeReplacedHostOutsideRegistryLockAsync(ProjectOrchestrationSessionHost host, Guid projectId)
+    {
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await host.DisposeAsync().ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "Die nachträgliche Entsorgung des ersetzten Orchestrierungs-Hosts für Projekt {ProjektId} ist fehlgeschlagen.", projectId);
+            }
+        }, CancellationToken.None);
+    }
+
+    /// <summary>Liefert eine Momentaufnahme aller registrierten Host-Einträge für den
+    /// Watchdog — einschließlich solcher mit bereits abgeschlossener Schleife, damit deren
+    /// verwaister Zustand erkennbar bleibt. Die Liste ist eine Kopie; Lebenszyklus-Entscheidungen
+    /// trifft ausschließlich der Aufrufer außerhalb der Sperre.</summary>
+    internal List<KeyValuePair<Guid, ProjectOrchestrationHostEntry>> GetEntrySnapshots()
+    {
+        lock (Sync)
+        {
+            return _hosts.ToList();
         }
     }
 
