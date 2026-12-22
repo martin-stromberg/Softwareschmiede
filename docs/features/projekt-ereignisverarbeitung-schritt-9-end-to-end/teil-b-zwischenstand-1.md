@@ -78,3 +78,47 @@ gesetztes LastActivityUtc — sie erhielten initial Prompts und warten (formal) 
 | Orchestrierer → Aufgabenanlage/Start | technisch nachgewiesen; Skill-Abweichung durch Werkzeugluecke (→ 9b, umgesetzt) |
 | Aufgabenstart → Agent arbeitet | gebrochen — Root Cause diagnostiziert, Fix in 9b implementiert, Installation ausstehend |
 | Implementierung → PR → Pre-Release | blockiert dahinter; Nachweis nach Installation des neuen Stands mit frischem Issue |
+
+---
+
+## Nachtrag 2 — 2026-12-22 spaet: Erster authentischer Lauf mit rc.19 (Teilnachweis)
+
+### Installation und Wiederanlauf
+
+Installation auf rc.19 durch Anwender (21:08). Orchestrierungs-Session fortgesetzt mit neuem
+Vertrag (18 Werkzeuge) — Wiederanlauf-Prompt verlangte Fortsetzung ohne Wiederholung.
+Die Collaborator-Einladung fuer softwarewerkstatt am Sample-Calculator (seit 20.12. pending!)
+wurde durch den Anwender angenommen — Betriebsvoraussetzung, die im Bootstrap gefehlt hatte.
+
+### Nachgewiesen
+
+- **Delegation funktioniert vollstaendig**: start_cli + send_prompt mit Bestaetigungsrundtrip;
+  der Arbeitsauftrag war mustergueltig (vollstaendiger Issue-Kontext, lifecycle-Pflicht,
+  PR gegen staging, Closes #1, kein Selbst-Merge, Blocker-Anweisung). Worker lief erstmals
+  echt (LastActivityUtc gesetzt, LaufStatus Laeuft).
+- **Worker-Lane mustergueltig**: requirement → inventory → plan → plan-check → Planungscommit
+  → Implementierung (.NET/C#, net10.0, begruendete Technologie-Wahl, Drei-Schichten-Architektur).
+- **Ledger**: Idempotenz-Behandlung korrekt (v1/v2-Retry nach IDEMPOTENCY_CONFLICT).
+- **Bestaetigungsschranke**: CONFIRMATION_REQUIRED-Rundtrip wie entworfen.
+
+### Befunde dieses Laufs
+
+1. **Kontaminierter Alt-Zustand bestimmt das Verhalten**: Der Sprung in die Umsetzung war vor
+   dem Fix bereits vollzogen; die fortgesetzte Session konnte die Sequenz nicht rueckwaerts
+   korrigieren. Nutzerkritik zu Recht — aber kein Modell-/Vertragsversagen des neuen Stands.
+2. **Reevaluierungs-Luecke in Reinform**: Nach der Permission-Bereinigung (~20:20) kein einziger
+   Retry der Schreibaktionen — nichts weckt den Orchestrierer. Schaerft die bereits registrierte
+   Ping-Ereignis-Anforderung. (Die gemergte Schritt-11-Zustandskonsistenz adressiert genau das,
+   greift aber erst in neuen Sessions.)
+3. **Schema-Friktion**: 6 VALIDATION_FAILED-Iterationen beim Raten der Parameternamen —
+   als Issue #595 registriert.
+4. **Worker-Qualitaetsbefunde** (Pruefsteine fuer die System-Review-Gates): Solution heisst
+   Softwareschmiede.sln im Taschenrechner-Repo, Class1.cs-Template-Rest, .gitignore fehlte im
+   Planungscommit.
+5. **Transkript-Stream**: Fragmente versetzt/verzahnt — Datenqualitaetsbefund fuer Schritt 10.
+6. **Ingestion-Rauschen**: ~alle 10min rejected-Eintrag deaktivierter Projekte — Audit-Noise.
+
+### Offene Nachweispunkte
+
+PR-Begleitung/Zwei-Phasen-Bearbeitung, erfolgreiche GitHub-Schreibwirkungen, CI-Umgang,
+Pre-Release — Beobachtung laeuft (Phase 3).
