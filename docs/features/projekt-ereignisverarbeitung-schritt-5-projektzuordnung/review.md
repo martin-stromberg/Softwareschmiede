@@ -57,7 +57,7 @@ Einordnung:
 Positive Fundstellen:
 
 - Das Gateway wirft bei vollständig erfolgloser Kettenauflösung eine eigene `PluginConfigurationException` (`IOrchestrationExecutionGateway.cs:105-113`).
-- `PluginConfigurationErrorResult` erzeugt ein strukturiertes MCP-Fehlerergebnis mit `PLUGIN_CONFIGURATION`, `retryable=false`, `configuredFallbackChain` und `ignoredPluginPrefixes` (`OrchestrationMcpToolService.cs:1058-1070`).
+- `PluginConfigurationErrorResult` erzeugt ein strukturiertes MCP-Fehlerergebnis mit `PLUGIN_CONFIGURATION`, `retryable=false`, `configuredFallbackChain` und `ignoredPluginPrefixes` (`OrchestrationMcpToolService.cs:1058-1070`). *(Redaktionelle Nachschrift der Nachbesserungs-Iteration: Das konstante Feld `configuredFallbackChain` wurde in der Iteration wieder entfernt, weil es keine variable Information trug; verblieben ist das informative `ignoredPluginPrefixes`.)*
 - `start_cli` unterscheidet diesen Fehler vom Zustand `alreadyActive` (`:814-827`); die drei ereignisbasierten Startwerkzeuge verwenden die gleiche Unterscheidung über `StartCreatedWorkItemAsync` (`:764-776`).
 
 Harter Einwand:

@@ -58,16 +58,19 @@ public sealed class SmartOrchestrationIngestionService(
     ILogger<SmartOrchestrationIngestionService> logger,
     SmartOrchestrationRuntimeStatus? runtimeStatus = null)
 {
-    /// <summary>Handlungsleitender Gesundungshinweis aller Zuordnungsdiagnosen: normalerweise heilt
-    /// die Meldung durch die automatische erneute Zustellung von selbst; nach einem terminalen
-    /// serverseitigen Endstatus ist zusätzlich der administrative Requeue erforderlich.</summary>
-    private const string HealingHint =
-        "Nach der Behebung wird das Ereignis automatisch erneut zugestellt; war die maximale Versuchszahl bereits erreicht, " +
-        "muss der Auftrag zusätzlich in der Server-Administration (Ereignis-Fehler) erneut freigegeben werden.";
+    /// <summary>Handlungsleitender Gesundungshinweis für serverseitige Fehlerdiagnosen. In der
+    /// Statuszeile der Anwendung steht derselbe Hinweis einmalig am Ende
+    /// (<see cref="SmartOrchestrationRuntimeStatus.AssignmentHealingHint"/>); die ereignisscharfen
+    /// Meldungen selbst bleiben frei davon, damit er bei mehreren offenen Problemen nicht wiederholt wird.</summary>
+    private const string HealingHint = SmartOrchestrationRuntimeStatus.AssignmentHealingHint;
 
     /// <summary>Mehrinstanzen-Hinweis ohne Einzelplatz-Jargon: Erklärt den Instanzbegriff nur dort,
     /// wo er für die Handlungsweise relevant ist.</summary>
     private const string MultiInstanceHint = "(Bei mehreren Installationen: auf der Installation, die das Projekt verwaltet.)";
+
+    /// <summary>Mehrinstanzen-Hinweis der Plugin-Meldungen: Dort ist von keinem Projekt die Rede —
+    /// die Klammer benennt den Bezug daher selbsttragend über die verarbeitende Installation.</summary>
+    private const string MultiInstancePluginHint = "(Bei mehreren Installationen: auf der Installation, die Ereignisse dieses Anbieters verarbeiten soll.)";
 
     private static string AssignmentKey(ScmWorkOrderDto order, ScmNormalizedEvent normalized)
         => normalized.EventKey ?? normalized.DeliveryId ?? order.OrderId.ToString("N");
@@ -113,7 +116,7 @@ public sealed class SmartOrchestrationIngestionService(
             {
                 providerProblem =
                     $"weil das Plugin ‚{installedPlugin.PluginName}' auf dieser Installation deaktiviert ist. " +
-                    $"Aktivieren und richten Sie es unter Einstellungen → Plugins ein. {MultiInstanceHint}";
+                    $"Aktivieren und richten Sie es unter Einstellungen → Plugins ein. {MultiInstancePluginHint}";
             }
             else if (installedPlugin is not null)
             {
@@ -124,12 +127,12 @@ public sealed class SmartOrchestrationIngestionService(
             {
                 providerProblem =
                     $"weil auf dieser Installation kein SCM-Plugin für den Anbieter ‚{eventRepository.ProviderPrefix}' vorhanden ist. " +
-                    $"Richten Sie das passende Plugin unter Einstellungen → Plugins ein. {MultiInstanceHint}";
+                    $"Richten Sie das passende Plugin unter Einstellungen → Plugins ein. {MultiInstancePluginHint}";
             }
 
             logger.LogDebug("Der smarte SCM-Arbeitsauftrag {OrderId} gehört zu nicht aktiviertem/verfügbarem Provider {Provider} und wird freigegeben.", order.OrderId, eventRepository.ProviderPrefix);
             ReportAssignmentProblem(order, normalized,
-                $"Ereignis {normalized.EventKey} ({eventRepository.Owner}/{eventRepository.Name}) wird nicht verarbeitet, {providerProblem} {HealingHint}");
+                $"Ereignis {normalized.EventKey} ({eventRepository.Owner}/{eventRepository.Name}) wird nicht verarbeitet, {providerProblem}");
             return new SmartIngestionResult(SmartIngestionOutcome.NotApplicable, null);
         }
 
@@ -151,7 +154,7 @@ public sealed class SmartOrchestrationIngestionService(
                 order.OrderId, eventRepository.Owner, eventRepository.Name);
             ReportAssignmentProblem(order, normalized,
                 $"Ereignis {normalized.EventKey} ({eventRepository.Owner}/{eventRepository.Name}) wird nicht verarbeitet, weil das Repository auf dieser Installation keinem aktiven Projekt zugeordnet ist. " +
-                $"Öffnen Sie das Projekt, zu dem das Repository gehört, und ordnen Sie das Repository dort im Abschnitt ‚Repository' zu. {MultiInstanceHint} {HealingHint}");
+                $"Öffnen Sie das Projekt, zu dem das Repository gehört, und ordnen Sie das Repository dort im Abschnitt ‚Repository' zu. {MultiInstanceHint}");
             return new SmartIngestionResult(SmartIngestionOutcome.NotApplicable, null);
         }
 
@@ -161,12 +164,16 @@ public sealed class SmartOrchestrationIngestionService(
         var conflictedCandidates = candidates.Where(x => x.UniquenessConflict).ToList();
         if (candidates.Count > 1 || conflictedCandidates.Count > 0)
         {
-            var diagnosis = candidates.Count > 1
-                ? $"Das Repository {eventRepository.Owner}/{eventRepository.Name} ist lokal mehreren Projekten zugeordnet (unaufgelöster Mehrfachzuordnungs-Konflikt) und daher nicht eindeutig zugeordnet. Lösen Sie den Konflikt in der Projektverwaltung, indem Sie die Zuordnung in allen bis auf ein Projekt entfernen. {HealingHint}"
-                : $"Das Repository {eventRepository.Owner}/{eventRepository.Name} ist Teil einer unaufgelösten Mehrfachzuordnung aus einem älteren Datenbestand und daher nicht eindeutig zugeordnet. Lösen Sie den Konflikt in der Projektverwaltung. {HealingHint}";
+            // Der Gesundungshinweis steht in der serverseitigen Fehlerdiagnose (einmalig je Auftrag);
+            // die ereignisscharfe Statusmeldung bleibt frei davon — die Statuszeile ergänzt ihn selbst
+            // einmalig am Ende (SmartOrchestrationRuntimeStatus.AssignmentHealingHint).
+            var diagnosisCore = candidates.Count > 1
+                ? $"Das Repository {eventRepository.Owner}/{eventRepository.Name} ist lokal mehreren Projekten zugeordnet (unaufgelöster Mehrfachzuordnungs-Konflikt) und daher nicht eindeutig zugeordnet. Lösen Sie den Konflikt in der Projektverwaltung, indem Sie die Zuordnung in allen bis auf ein Projekt entfernen."
+                : $"Das Repository {eventRepository.Owner}/{eventRepository.Name} ist Teil einer unaufgelösten Mehrfachzuordnung aus einem älteren Datenbestand und daher nicht eindeutig zugeordnet. Lösen Sie den Konflikt in der Projektverwaltung.";
+            var diagnosis = diagnosisCore + " " + HealingHint;
             logger.LogWarning("Der smarte SCM-Arbeitsauftrag {OrderId} betrifft ein nicht eindeutig zugeordnetes Repository {Owner}/{Name} und endet als Failed.",
                 order.OrderId, eventRepository.Owner, eventRepository.Name);
-            ReportAssignmentProblem(order, normalized, $"Ereignis {normalized.EventKey}: {diagnosis}");
+            ReportAssignmentProblem(order, normalized, $"Ereignis {normalized.EventKey}: {diagnosisCore}");
             return new SmartIngestionResult(SmartIngestionOutcome.Failed, null, diagnosis);
         }
 
@@ -189,7 +196,7 @@ public sealed class SmartOrchestrationIngestionService(
                 logger.LogWarning("Die lokale Repository-Auflösung für den smarten SCM-Arbeitsauftrag {OrderId} widerspricht der Auftragsidentität; der Auftrag wird freigegeben.", order.OrderId);
                 ReportAssignmentProblem(order, normalized,
                     $"Ereignis {normalized.EventKey} ({eventRepository.Owner}/{eventRepository.Name}) wird nicht verarbeitet: Es ist zwar einem lokalen Repository zugeordnet, die Verifikation widerspricht jedoch der Ereignisidentität. " +
-                    $"Prüfen Sie in der Projektverwaltung, ob die im Projekt hinterlegte Repository-Adresse noch zum Repository passt (z. B. nach einer Umbenennung beim SCM-Anbieter), und ordnen Sie es gegebenenfalls erneut zu. {HealingHint}");
+                    $"Prüfen Sie in der Projektverwaltung, ob die im Projekt hinterlegte Repository-Adresse noch zum Repository passt (z. B. nach einer Umbenennung beim SCM-Anbieter), und ordnen Sie es gegebenenfalls erneut zu.");
                 return new SmartIngestionResult(SmartIngestionOutcome.NotApplicable, null);
             }
 

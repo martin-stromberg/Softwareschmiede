@@ -11,8 +11,8 @@ using Softwareschmiede.StatusServer.Data;
 namespace Softwareschmiede.StatusServer.Migrations;
 
 [DbContext(typeof(StatusServerDbContext))]
-[Migration("20261222020457_ScmWorkOrderReleaseFairness")]
-partial class _20261222020457_ScmWorkOrderReleaseFairness
+[Migration("20261222032312_ScmWorkOrderReleaseFairness")]
+partial class _20261222032312_ScmWorkOrderReleaseFairness
 {
     /// <inheritdoc />
     protected override void BuildTargetModel(ModelBuilder modelBuilder)
@@ -872,10 +872,6 @@ partial class _20261222020457_ScmWorkOrderReleaseFairness
                 b.Property<string>("LastError")
                     .HasColumnType("TEXT");
 
-                b.Property<string>("LastReleaseOwner")
-                    .HasMaxLength(200)
-                    .HasColumnType("TEXT");
-
                 b.Property<string>("LeaseOwner")
                     .HasMaxLength(200)
                     .HasColumnType("TEXT");
@@ -912,9 +908,6 @@ partial class _20261222020457_ScmWorkOrderReleaseFairness
                     .IsRequired()
                     .HasMaxLength(1000)
                     .HasColumnType("TEXT");
-
-                b.Property<long?>("ReleaseBackoffUntilUtc")
-                    .HasColumnType("INTEGER");
 
                 b.Property<string>("RepositoryId")
                     .IsRequired()
@@ -991,6 +984,26 @@ partial class _20261222020457_ScmWorkOrderReleaseFairness
                 b.HasKey("StreamKey");
 
                 b.ToTable("ScmWorkOrderEventStreams");
+            });
+
+        modelBuilder.Entity("Softwareschmiede.StatusServer.Scm.ScmWorkOrderReleaseBackoff", b =>
+            {
+                b.Property<Guid>("WorkOrderId")
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("Owner")
+                    .HasMaxLength(200)
+                    .HasColumnType("TEXT");
+
+                b.Property<long>("BackoffUntilUtc")
+                    .HasColumnType("INTEGER");
+
+                b.Property<int>("ReleaseCount")
+                    .HasColumnType("INTEGER");
+
+                b.HasKey("WorkOrderId", "Owner");
+
+                b.ToTable("ScmWorkOrderReleaseBackoffs");
             });
 
         modelBuilder.Entity("Microsoft.AspNetCore.Identity.IdentityRoleClaim<string>", b =>
@@ -1130,6 +1143,15 @@ partial class _20261222020457_ScmWorkOrderReleaseFairness
                 b.HasOne("Softwareschmiede.StatusServer.Data.GitHubAppConnection", null)
                     .WithMany()
                     .HasForeignKey("ConnectionId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+            });
+
+        modelBuilder.Entity("Softwareschmiede.StatusServer.Scm.ScmWorkOrderReleaseBackoff", b =>
+            {
+                b.HasOne("Softwareschmiede.StatusServer.Scm.ScmWorkOrder", null)
+                    .WithMany()
+                    .HasForeignKey("WorkOrderId")
                     .OnDelete(DeleteBehavior.Cascade)
                     .IsRequired();
             });

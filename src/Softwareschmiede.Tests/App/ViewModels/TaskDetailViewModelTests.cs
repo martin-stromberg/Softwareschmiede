@@ -1973,6 +1973,8 @@ public sealed class TaskDetailViewModelTests : IDisposable
             .AddSingleton<IPluginManager>(pluginManagerMock.Object)
             .AddSingleton<ICredentialStore>(new Mock<ICredentialStore>().Object)
             .AddSingleton(sp => new PluginSettingsService(sp.GetRequiredService<ICredentialStore>(), NullLogger<PluginSettingsService>.Instance))
+            .AddScoped(_ => new AppSettingService(_db, NullLogger<AppSettingService>.Instance))
+            .AddScoped(sp => new PluginActivationService(sp.GetRequiredService<AppSettingService>(), sp.GetRequiredService<IPluginManager>(), NullLogger<PluginActivationService>.Instance))
             .AddScoped(_ => new PullRequestReferenceService(_db, TimeProvider.System, NullLogger<PullRequestReferenceService>.Instance))
             .AddScoped(_ => new LogService(_db, NullLogger<LogService>.Instance))
             .AddSingleton<PullRequestMonitoringService>(sp => new PullRequestMonitoringService(

@@ -98,15 +98,6 @@ public sealed class ScmWorkOrder
     /// <summary>Ablaufzeitpunkt der aktuellen Reservierung.</summary>
     public DateTimeOffset? LeaseUntilUtc { get; set; }
 
-    /// <summary>Besitzer der letzten Nichtzuständigkeits-Freigabe. Der Server kennt keine
-    /// Instanzregistrierung; über diese Spalte kann er dennoch denselben Verbraucher nach einer
-    /// Freigabe zeitlich dämpfen, ohne die Zustellung an andere Instanzen zu verzögern.</summary>
-    public string? LastReleaseOwner { get; set; }
-
-    /// <summary>Frühester Zeitpunkt, ab dem <see cref="LastReleaseOwner"/> den Auftrag erneut
-    /// reservieren darf. Für alle anderen Instanzen bleibt der Auftrag sofort abholbar.</summary>
-    public DateTimeOffset? ReleaseBackoffUntilUtc { get; set; }
-
     /// <summary>Letzte gekürzte Fehlerdiagnose der Verarbeitung.</summary>
     public string? LastError { get; set; }
 

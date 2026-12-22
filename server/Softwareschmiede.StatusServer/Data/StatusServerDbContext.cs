@@ -44,6 +44,9 @@ public sealed class StatusServerDbContext : IdentityDbContext<ApplicationUser, I
     /// <summary>Persistente SCM-neutrale Transport-Arbeitsaufträge.</summary>
     public DbSet<ScmWorkOrder> ScmWorkOrders => Set<ScmWorkOrder>();
 
+    /// <summary>Pro Auftrag persistierte individuelle Sperrfristen freigebender Besitzer.</summary>
+    public DbSet<ScmWorkOrderReleaseBackoff> ScmWorkOrderReleaseBackoffs => Set<ScmWorkOrderReleaseBackoff>();
+
     /// <summary>Persistierte Erstregistrierungs-Watermarks der Consumer-Arten (Backfill-Horizont).</summary>
     public DbSet<ScmConsumerKindWatermark> ScmConsumerKindWatermarks => Set<ScmConsumerKindWatermark>();
 
@@ -177,7 +180,6 @@ public sealed class StatusServerDbContext : IdentityDbContext<ApplicationUser, I
             e.Property(o => o.DeduplicationKey).HasMaxLength(800);
             e.Property(o => o.SourceDeliveryKey).HasMaxLength(200);
             e.Property(o => o.LeaseOwner).HasMaxLength(200);
-            e.Property(o => o.LastReleaseOwner).HasMaxLength(200);
             e.Property(o => o.Status).HasConversion<string>().HasMaxLength(20);
             e.HasIndex(o => o.DeduplicationKey).IsUnique();
             e.HasIndex(o => o.EventVersionKey).IsUnique();
@@ -192,11 +194,21 @@ public sealed class StatusServerDbContext : IdentityDbContext<ApplicationUser, I
             e.Property(o => o.EventTimestampUtc).HasConversion(UnixMillisConverter);
             e.Property(o => o.NextAttemptUtc).HasConversion(NullableUnixMillisConverter);
             e.Property(o => o.LeaseUntilUtc).HasConversion(NullableUnixMillisConverter);
-            e.Property(o => o.ReleaseBackoffUntilUtc).HasConversion(NullableUnixMillisConverter);
             e.Property(o => o.CreatedUtc).HasConversion(UnixMillisConverter);
             e.Property(o => o.UpdatedUtc).HasConversion(UnixMillisConverter);
             e.Property(o => o.CompletedUtc).HasConversion(NullableUnixMillisConverter);
             e.Property(o => o.FailedUtc).HasConversion(NullableUnixMillisConverter);
+        });
+
+        modelBuilder.Entity<ScmWorkOrderReleaseBackoff>(e =>
+        {
+            e.HasKey(b => new { b.WorkOrderId, b.Owner });
+            e.Property(b => b.Owner).HasMaxLength(200);
+            e.Property(b => b.BackoffUntilUtc).HasConversion(UnixMillisConverter);
+            e.HasOne<ScmWorkOrder>()
+                .WithMany()
+                .HasForeignKey(b => b.WorkOrderId)
+                .OnDelete(DeleteBehavior.Cascade);
         });
 
         modelBuilder.Entity<ScmWorkOrderEventStream>(e =>

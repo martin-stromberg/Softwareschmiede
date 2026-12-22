@@ -14,7 +14,7 @@ namespace Softwareschmiede.Application.Services;
 /// <summary>Ein gemeinsamer, dauerhafter Dispatch für Polling und Queue-Bedienung.</summary>
 public sealed class ScmEventOrchestrator(
     SoftwareschmiedeDbContext db, ScmEventStore store, ScmEventOutbox outbox,
-    IPluginManager plugins, PluginSelectionService selection, DevelopmentProcessService development,
+    PluginActivationService pluginActivation, PluginSelectionService selection, DevelopmentProcessService development,
     WorkItemService tasks, AiExecutionService cli, ScmEventExchangeProtocol exchange,
     ScmEventChangeNotifier notifier, IServiceScopeFactory scopes, TimeProvider time, IOptions<ScmEventOptions> options,
     AppSettingService settings, PullRequestReferenceService pullRequestReferences,
@@ -225,7 +225,9 @@ public sealed class ScmEventOrchestrator(
                 return;
             }
             var observation = ScmEventStore.Observation(item);
-            var plugin = plugins.GetSourceCodeManagementPlugins().FirstOrDefault(x => x.PluginPrefix == observation.Reference.Repository.ProviderPrefix);
+            // Aktivierungsbewusst wie im smarten Pfad: Ein deaktiviertes SCM-Plugin wird weder
+            // für Verifikation noch für Hostaktionen oder Antworten benutzt.
+            var plugin = (await pluginActivation.GetEnabledSourceCodeManagementPluginsAsync(ct)).FirstOrDefault(x => x.PluginPrefix == observation.Reference.Repository.ProviderPrefix);
             if (plugin is not IScmEventSource source || plugin is not IScmEventResponder responder)
             {
                 await WaitAsync(item, "SCM-Anbieter ist nicht verfügbar.", ct);
@@ -741,7 +743,7 @@ public sealed class ScmEventOrchestrator(
     private async Task DispatchPreparationAsync(ScmIncomingEvent item, string? explicitPluginPrefix, bool forced, CancellationToken ct)
     {
         var observation = ScmEventStore.Observation(item);
-        var plugin = plugins.GetSourceCodeManagementPlugins().FirstOrDefault(x => x.PluginPrefix == observation.Reference.Repository.ProviderPrefix);
+        var plugin = (await pluginActivation.GetEnabledSourceCodeManagementPluginsAsync(ct)).FirstOrDefault(x => x.PluginPrefix == observation.Reference.Repository.ProviderPrefix);
         if (plugin is not IScmEventSource source || plugin is not IScmEventResponder responder)
         {
             await WaitAsync(item, "SCM-Anbieter ist nicht verfügbar.", ct);

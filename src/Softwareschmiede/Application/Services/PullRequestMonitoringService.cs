@@ -68,7 +68,7 @@ public sealed class PullRequestMonitoringService : PeriodicBackgroundService
             return;
         }
 
-        var plugin = ResolveProviderPlugin(services, pullRequest.Provider);
+        var plugin = await ResolveProviderPluginAsync(services, pullRequest.Provider, ct);
         var log = services.GetRequiredService<LogService>();
 
         try
@@ -244,13 +244,15 @@ public sealed class PullRequestMonitoringService : PeriodicBackgroundService
            && currentPhase == PullRequestMonitoringPhase.PreMergeSucceeded
            && status.Status == PullRequestStatus.Open;
 
-    private static IGitPlugin ResolveProviderPlugin(IServiceProvider services, PullRequestProvider provider)
+    private static async Task<IGitPlugin> ResolveProviderPluginAsync(IServiceProvider services, PullRequestProvider provider, CancellationToken ct)
     {
-        var pluginManager = services.GetRequiredService<IPluginManager>();
+        // Aktivierungsbewusst wie in allen uebingen SCM-Pfaden: Ein deaktiviertes Plugin
+        // gilt fuer die Ueberwachung als nicht verfuegbar.
+        var activation = services.GetRequiredService<PluginActivationService>();
         var expectedPrefix = PullRequestProviderDescriptor.GetPluginPrefix(provider);
-        return pluginManager.GetSourceCodeManagementPlugins()
+        return (await activation.GetEnabledSourceCodeManagementPluginsAsync(ct))
                    .FirstOrDefault(p => string.Equals(p.PluginPrefix, expectedPrefix, StringComparison.OrdinalIgnoreCase))
-               ?? throw new InvalidOperationException($"Kein SCM-Plugin fuer Pull-Request-Provider '{provider}' registriert.");
+               ?? throw new InvalidOperationException($"Kein aktiviertes SCM-Plugin fuer Pull-Request-Provider '{provider}' registriert.");
     }
 
     private static bool IsAutoCompleteEnabled(IServiceProvider services, IGitPlugin plugin)

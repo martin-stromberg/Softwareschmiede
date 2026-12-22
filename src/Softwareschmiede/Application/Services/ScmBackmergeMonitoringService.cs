@@ -44,7 +44,7 @@ public sealed class ScmBackmergeMonitoringService(
 
         var db = scope.ServiceProvider.GetRequiredService<SoftwareschmiedeDbContext>();
         var repositories = await db.GitRepositories.AsNoTracking().Where(x => x.Active).ToListAsync(ct);
-        var plugins = scope.ServiceProvider.GetRequiredService<IPluginManager>().GetSourceCodeManagementPlugins();
+        var plugins = await scope.ServiceProvider.GetRequiredService<PluginActivationService>().GetEnabledSourceCodeManagementPluginsAsync(ct);
         foreach (var plugin in plugins)
         {
             if (plugin is not IScmEventSource source)

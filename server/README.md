@@ -394,10 +394,17 @@ Freigaben sowie verlorene Zustellungen (Lease-Ablauf ohne Endmeldung, gezählt b
 der Übernahme). Fehler werden mit 30 s/2 min/10 min/30 min plus 0–3 s Jitter erneut
 fällig; nach acht Zustellversuchen ist der Auftrag dauerhaft `Failed` samt gekürzter
 Diagnose. Eine Nichtzuständigkeits-Freigabe lässt den Auftrag für andere Instanzen
-sofort fällig, sperrt aber den freigebenden Besitzer selbst über die gestaffelte
-`ReleaseBackoffUntilUtc`-Frist (gleiche Staffel) von der erneuten Reservierung,
-damit eine einzelne nicht zuständige Instanz das Versuchsbudget nicht allein und
-ohne faire Zustellchance für andere verbrauchen kann.
+sofort fällig, sperrt aber den freigebenden Besitzer selbst über eine individuell
+persistierte, pro Besitzer eskalierende Sperrfrist (Tabelle
+`ScmWorkOrderReleaseBackoffs`: je Besitzer eine Zeile mit eigenem Freigabezähler,
+gleiche Staffel 30 s/2 min/10 min/30 min über den eigenen Zähler) von der erneuten
+Reservierung. Weil die Menge aller freigebenden Besitzer auftragsbezogen persistent
+ist, können mehrere falsche Instanzen im Round-Robin ihre Sperrfristen nicht
+gegenseitig löschen: Jede falsche Instanz akkumuliert ihren eigenen Backoff, und
+die zuständige Instanz — die niemals freigibt und daher nie in der Menge erscheint —
+behält jederzeit eine reale, ungedämpfte Zustellchance, bevor das endliche
+Versuchsbudget verbraucht ist. Der administrative Requeue (Fehlersicht) setzt neben
+dem Versuchszähler auch alle Besitzer-Sperrfristen des Auftrags zurück.
 Ein Hintergrunddienst entfernt **abgeschlossene** Aufträge (`Completed`) 30 Tage
 nach dem Endzeitpunkt. Endgültig fehlgeschlagene Aufträge werden dagegen **niemals
 automatisch gelöscht**: Sie sind ein dauerhafter Fehlerzustand, der in der

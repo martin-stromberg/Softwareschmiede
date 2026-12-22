@@ -134,6 +134,18 @@ public sealed class SmartOrchestrationRuntimeStatus
         RaiseChanged();
     }
 
+    /// <summary>Handlungsleitender Gesundungshinweis aller Zuordnungsdiagnosen: normalerweise heilt
+    /// die Meldung durch die automatische erneute Zustellung von selbst; weil der serverseitige
+    /// Besitzer-Backoff die erneute Zustellung je nach bisheriger Versuchszahl verzögert (bis zur
+    /// Cap-Stufe von 30 Minuten), kann die Meldung nach der Korrektur eine Zeitlang stehen bleiben,
+    /// ohne dass der terminale Fall vorliegt. Nach einem terminalen serverseitigen Endstatus ist
+    /// zusätzlich der administrative Requeue erforderlich. Der Hinweis wird in der Statuszeile
+    /// einmalig am Ende ausgegeben (<see cref="BuildAssignmentMessage"/>), nicht pro Ereignis
+    /// wiederholt; die ereignisscharfen Meldungen selbst bleiben frei davon.</summary>
+    public const string AssignmentHealingHint =
+        "Nach der Behebung wird das Ereignis automatisch erneut zugestellt (je nach bisheriger Versuchszahl kann dies einige Minuten bis zu einer halben Stunde dauern); " +
+        "war die maximale Versuchszahl bereits erreicht, muss der Auftrag zusätzlich in der Server-Administration (Ereignis-Fehler) erneut freigegeben werden.";
+
     /// <summary>Harte Obergrenze ereignisscharf offener Zuordnungsprobleme. Ein falsch
     /// zugeordnetes aktives Repository kann beliebig viele neue EventKeys erzeugen; ohne
     /// Begrenzung wüchsen Speicher und Changed-Benachrichtigungen pro Ereignis. Bei Überschreitung
@@ -220,10 +232,13 @@ public sealed class SmartOrchestrationRuntimeStatus
         var lines = ordered.Take(3).Select(x => x.Message).ToList();
         if (ordered.Count > 3)
             lines.Add($"… und {ordered.Count - 3} weitere nicht zugeordnete Ereignisse.");
+        // Der Gesundungshinweis gilt für alle offenen Zuordnungsprobleme gleichermaßen und steht
+        // daher genau einmal am Ende der Statuszeile — nicht wiederholt in jeder Ereignismeldung.
         return ordered.Count == 1
-            ? lines[0]
+            ? lines[0] + " " + AssignmentHealingHint
             : $"{ordered.Count} Ereignisse sind aktuell nicht eindeutig zugeordnet:" + Environment.NewLine
-                + string.Join(Environment.NewLine, lines);
+                + string.Join(Environment.NewLine, lines) + Environment.NewLine
+                + AssignmentHealingHint;
     }
 }
 

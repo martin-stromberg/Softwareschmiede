@@ -270,8 +270,9 @@ nicht vorhanden behandelt.
    (Crash-/Neustart-Muster). Wäre das Zustellversuchs-Budget bei einer solchen
    Übernahme bereits erschöpft, terminalisiert der Store den Auftrag statt ihn
    erneut zuzustellen — ein Crash-Muster kann die Zustellung so nicht unbegrenzt
-   fortsetzen. Zusätzlich ist der Besitzer der letzten Nichtzuständigkeits-Freigabe
-   bis `ReleaseBackoffUntilUtc` von der Reservierung ausgeschlossen (409); alle
+   fortsetzen. Zusätzlich ist jeder Besitzer, der den Auftrag als nicht zuständig
+   freigegeben hat, bis zu seiner individuell persistierten Sperrfrist
+   (`ScmWorkOrderReleaseBackoffs`) von der Reservierung ausgeschlossen (409); alle
    anderen Instanzen bleiben davon unberührt abholberechtigt.
 3. `POST /{orderId}/claims/release` ruft `ReleaseAsync` und stellt den Auftrag
    zunächst wieder auf `Pending`. Da die Freigabe die Nichtzuständigkeitsmeldung
@@ -280,19 +281,28 @@ nicht vorhanden behandelt.
    `Failed`, statt unbegrenzt erneut zugestellt zu werden. Die faire Zustellchance
    ist dabei gewahrt: Der Auftrag bleibt für jede andere Instanz sofort fällig
    (`NextAttemptUtc = NULL`); nur der freigebende Besitzer selbst wird über eine
-   gestaffelte Sperrfrist (`ReleaseBackoffUntilUtc`, dieselbe Staffel wie die
-   Failure-Verzögerung: 30 s, 2 min, 10 min, 30 min) von der erneuten Reservierung
-   ausgeschlossen, damit eine einzelne nicht zuständige Instanz nicht alle Versuche
-   in Sekunden verbrauchen kann. Die Diagnose wird bewusst erst beim terminalen
-   Übergang geschrieben, damit sie keine konkretere frühere Verarbeitungsfehler-
-   Ursache überlagert. Die Release-Antwort enthält den resultierenden Auftragsstatus
-   (`orderStatus`), damit aktuelle Clients ein terminales Ende erkennen können.
-   Bekannte Grenze der instanzbezogenen Dämpfung: Der Server kennt keine
-   Instanzregistrierung und merkt sich nur den jeweils letzten freigebenden
-   Besitzer; mehrere verschiedene nicht zuständige Instanzen können die Versuche
-   daher gemeinsam schneller verbrauchen als eine einzelne. Das ist bewusst
-   akzeptiert, weil die Ablehnung durch mehrere unterschiedliche Instanzen zugleich
-   das stärkste verfügbare Signal tatsächlicher fehlender Zuständigkeit ist.
+   individuell persistierte, pro Besitzer eskalierende Sperrfrist von der erneuten
+   Reservierung ausgeschlossen (`ScmWorkOrderReleaseBackoffs`: je freigebendem
+   Besitzer eine Zeile mit eigenem Freigabezähler; die Staffel folgt der
+   Failure-Verzögerung 30 s, 2 min, 10 min, 30 min über den eigenen Zähler des
+   Besitzers, nicht über den auftragsweiten Versuchszähler). Die Sperrfristen aller
+   freigebenden Besitzer bestehen nebeneinander: Eine Freigabe durch eine andere
+   Instanz löscht die Frist des vorherigen Freigebers nicht. Damit bedämpft ein
+   Round-Robin mehrerer falscher Instanzen jede falsche Instanz zunehmend selbst —
+   ohne Zeitverlauf ist der Versuchsverbrauch nach jeweils einer Freigabe je Instanz
+   erschöpft —, während die zuständige Instanz, die niemals freigibt und daher nie
+   in dieser Menge erscheint, jederzeit ungedämpft zugreifen kann. Die Diagnose wird
+   bewusst erst beim terminalen Übergang geschrieben, damit sie keine konkretere
+   frühere Verarbeitungsfehler-Ursache überlagert. Die Release-Antwort enthält den
+   resultierenden Auftragsstatus (`orderStatus`), damit aktuelle Clients ein
+   terminales Ende erkennen können. Der administrative Requeue löscht neben dem
+   Versuchszähler auch alle Besitzer-Sperrfristen des Auftrags. Verbleibende
+   dokumentierte Vertrauensgrenze: Der Server kennt keine Instanzregistrierung —
+   die Besitzerkennung ist client-deklariert; ein Client mit gültigem Relay-Token
+   könnte sie theoretisch je Zyklus variieren und die Dämpfung umgehen. Das ist
+   keine neue Angriffsfläche (derselbe Token berechtigt ohnehin zur Abholung und
+   Endmeldung von Aufträgen), wohl aber eine bewusst akzeptierte Vertrauensgrenze
+   des Transportvertrags.
 4. `POST /{orderId}/completion` validiert den gemeldeten Ausgang. `Completed`
    ruft `MarkCompletedAsync`; `Failed` erfordert eine Diagnose und ruft
    `RecordFailureAsync`. Die Antwort enthält den serverseitig resultierenden
