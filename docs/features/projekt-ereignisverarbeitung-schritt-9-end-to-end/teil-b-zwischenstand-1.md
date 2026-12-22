@@ -28,3 +28,53 @@ Der Orchestrierer erkannte die Aufbereitungspflicht, konnte sie aber nicht ausf�
 - Workersession läuft (Heartbeat frisch, LaufStatus WartetAufEingabe — ACP-Zwischenzustand, beobachten)
 - `IssueAufbereitungAktiv=0` am Repo-Datensatz — klassisches Flag, im Smart-Modus ohne Funktion, aber erklärungsbedürftig für die Aufbereitungserwartung
 - Transkript-Fragmentierung erschwert die Auswertung (bekannt, UI-Schritt 10)
+
+---
+
+## Nachtrag 2026-12-22 (abends): Diagnose Initialprompt-Bruchstelle + Nutzerentscheidungen
+
+### Beobachtungsbefund Workersession Issue #1
+
+Die ACP-Session des Workers (`enshrined-plum`) war seit dem Start um 15:04 UTC komplett untaetig:
+keine neue Datei im Klon, keine GitHub-Aktivitaet, CPU praktisch null, `LastActivityUtc=NULL` in der DB.
+Keine interaktive Nachfrage vorhanden — der Agent hatte schlicht nie etwas zu tun bekommen.
+
+### Diagnose-Ergebnis (unabhaengiger Diagnose-Agent)
+
+Die Workersession hat **nie einen Prompt erhalten** — nicht wegen eines Transportfehlers
+(ACP-Handshake inkl. session/new war nachweislich erfolgreich, sonst waere der Prozess nach dem
+15s-Handshake-Timeout gekillt worden), sondern weil **niemand den initialen Arbeitsauftrag komponiert**:
+`start_issue_task` startet nur Prozess+Handshake. Initialprompts kamen historisch ausschliesslich
+aus der klassischen SCM-Ingestion (Assignment/Trigger-Keyword) — eine implizite Quersubvention,
+die bei orchestrierten Projekten ohne klassische Trigger reisst. Sample-Calculator Issue #1 erzeugte
+kein klassisches ScmIncomingEvent (kein Assignment, kein Keyword) → keine Ereigniszeile → kein Prompt.
+Der Orchestrierer haette `send_prompt` selbst aufrufen muessen, wurde aber weder durch Vertrag noch
+Skill darauf hingewiesen; die Werkzeugbeschreibung versprach sogar irrefuehrend „stoesst ihre
+Verarbeitung an". Er schloss regelkonform: „no further action is needed".
+Die periodischen `sse stream error` in den devin-Logs: Rauschen externer MCP-Server (finance/stitch),
+nicht ursaechlich — die Softwareschmiede-ACP-Verbindung ist reines NDJSON-stdio.
+Teilweise Gegenbefund zur Altsessions-These: 49 von 50 wartenden Devin-Instruction-Aufgaben haben
+gesetztes LastActivityUtc — sie erhielten initial Prompts und warten (formal) normal auf Folgeereignisse.
+
+### Nutzerentscheidungen (2026-12-22 abends)
+
+1. **Initialprompt-Zustellung**: Der Orchestrierer muss die Steuerung letztlich selbst veranlassen —
+   nicht an einzelne Events gekoppelt, kein Host-Automatismus. Ihm muss stattdessen erklaert werden,
+   dass KI-Sessions ueber die Schnittstelle gesteuert werden koennen und er dadurch
+   Aufgabenausfuehrungen delegieren kann. Umgesetzt als Scope-Erweiterung von Schritt 9b
+   (Werkzeugbeschreibungen korrigiert, Systemprompt erklaert Delegation, Skill ergaenzt).
+2. **Live-Lauf**: KEIN manueller Anstoss (keine manuelle Zuweisung von Issue #1). Die Kette bleibt
+   blockiert, bis der Fix installiert ist — dann authentischer Vollautomatik-Nachweis mit frischem Issue.
+3. E2E-Test `ProjectDetail_OrchestrationPluginSwitchCopilotToDevin_E2E`: pre-existing/umgebungsbedingt
+   dokumentiert; in der finalen sauberen 9b-Lane gruen — fruehere Rotlaeufe entstanden unter den in
+   CLAUDE.md beschriebenen Sandbox-Korruptionsbedingungen.
+
+### Stand der Nachweisfuehrung
+
+| Teilstrecke | Status |
+|---|---|
+| Webhook → Server → Pull → Ingest | nachgewiesen (52 s) |
+| Orchestrierer-Session, Skill-Bruecke, MCP-Nutzung | nachgewiesen, inkl. Idempotenz + Negativprobe |
+| Orchestrierer → Aufgabenanlage/Start | technisch nachgewiesen; Skill-Abweichung durch Werkzeugluecke (→ 9b, umgesetzt) |
+| Aufgabenstart → Agent arbeitet | gebrochen — Root Cause diagnostiziert, Fix in 9b implementiert, Installation ausstehend |
+| Implementierung → PR → Pre-Release | blockiert dahinter; Nachweis nach Installation des neuen Stands mit frischem Issue |
