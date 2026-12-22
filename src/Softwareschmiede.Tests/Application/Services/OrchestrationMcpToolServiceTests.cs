@@ -44,6 +44,9 @@ public sealed class OrchestrationMcpToolServiceTests
         public bool PromptDeliverySucceeds { get; set; } = true;
         public Exception? StartException { get; set; }
 
+        /// <summary>Simuliert das Aktivierungs-/Startrennen: Der Start wirft, die Ausführung läuft aber dennoch.</summary>
+        public bool StartExceptionWhileRunning { get; set; }
+
         public bool IsRunning(Guid workItemId) => Running.Contains(workItemId);
         public WorkItemRunStatus? GetLiveRunStatus(Guid workItemId) => Running.Contains(workItemId) ? WorkItemRunStatus.Running : null;
         public ScheduledPromptInfo? GetScheduledPromptStatus(Guid workItemId) => null;
@@ -51,7 +54,11 @@ public sealed class OrchestrationMcpToolServiceTests
         {
             StartCalls++;
             if (StartException is not null)
+            {
+                if (StartExceptionWhileRunning)
+                    Running.Add(workItem.Id);
                 throw StartException;
+            }
             Running.Add(workItem.Id);
             return Task.CompletedTask;
         }
@@ -90,11 +97,12 @@ public sealed class OrchestrationMcpToolServiceTests
             Db = TestDbContextFactory.Create();
             var todoService = new TodoService(Db, NullLogger<TodoService>.Instance);
             WorkItems = new WorkItemService(Db, NullLogger<WorkItemService>.Instance, todoService);
+            var appSettings = new AppSettingService(Db, NullLogger<AppSettingService>.Instance);
             Service = new OrchestrationMcpToolService(
                 Db,
                 new ProjectOrchestrationAuditService(Db, NullLogger<ProjectOrchestrationAuditService>.Instance),
-                PluginManager,
-                new AppSettingService(Db, NullLogger<AppSettingService>.Instance),
+                new PluginActivationService(appSettings, PluginManager, NullLogger<PluginActivationService>.Instance),
+                appSettings,
                 new ProjectOrchestrationService(Db, NullLogger<ProjectOrchestrationService>.Instance),
                 WorkItems,
                 Execution,
@@ -761,11 +769,12 @@ public sealed class OrchestrationMcpToolServiceTests
         FakeWorkItemActivityRecorder activityRecorder)
     {
         var gateway = new OrchestrationExecutionGateway(null!, aiExecution, null!, null!, null!, activityRecorder);
+        var appSettings = new AppSettingService(harness.Db, NullLogger<AppSettingService>.Instance);
         return new OrchestrationMcpToolService(
             harness.Db,
             new ProjectOrchestrationAuditService(harness.Db, NullLogger<ProjectOrchestrationAuditService>.Instance),
-            harness.PluginManager,
-            new AppSettingService(harness.Db, NullLogger<AppSettingService>.Instance),
+            new PluginActivationService(appSettings, harness.PluginManager, NullLogger<PluginActivationService>.Instance),
+            appSettings,
             new ProjectOrchestrationService(harness.Db, NullLogger<ProjectOrchestrationService>.Instance),
             harness.WorkItems,
             gateway,
@@ -1153,10 +1162,86 @@ public sealed class OrchestrationMcpToolServiceTests
 
         ErrorCode(result).Should().Be("PLUGIN_CONFIGURATION");
         result["error"]!["retryable"]!.GetValue<bool>().Should().BeFalse();
-        result["error"]!["details"]!["configuredFallbackChain"]!.GetValue<bool>().Should().BeTrue();
         result["error"]!["details"]!["ignoredPluginPrefixes"]!.AsArray()
             .Select(x => x!.GetValue<string>()).Should().Equal("deactivated-ai");
         harness.Execution.Running.Should().NotContain(workItem.Id);
+    }
+
+    /// <summary>Ein nicht pluginbezogener generischer InvalidOperationException-Startfehler (fehlender
+    /// Klonpfad, beendete Aufgabe o. Ä.) wird ehrlich als START_FAILED gemeldet — niemals als alreadyActive,
+    /// solange tatsächlich keine Ausführung läuft.</summary>
+    [Fact]
+    public async Task StartCli_NonPluginInvalidOperation_ReturnsStartFailedNotAlreadyActive()
+    {
+        using var harness = new Harness();
+        var projectId = await harness.AddProjectAsync();
+        var workItem = await harness.AddWorkItemAsync(projectId);
+        var repository = await harness.AddRepositoryAsync(projectId);
+        workItem.GitRepositoryId = repository.Id;
+        await harness.Db.SaveChangesAsync(TestContext.Current.CancellationToken);
+        harness.Execution.StartException = new InvalidOperationException("Aufgabe hat keinen lokalen Klonpfad.");
+
+        var result = await harness.Service.ExecuteAsync(harness.Session(projectId), "start_cli", new JsonObject
+        {
+            ["requestId"] = "start-failed",
+            ["workItemId"] = workItem.Id.ToString("N"),
+        }, null, TestContext.Current.CancellationToken);
+
+        result["ok"]!.GetValue<bool>().Should().BeFalse();
+        ErrorCode(result).Should().Be("START_FAILED");
+        result["error"]!["message"]!.GetValue<string>().Should().Contain("keinen lokalen Klonpfad");
+        result["result"].Should().BeNull("kein alreadyActive-Erfolgsergebnis bei einem echten Startfehler");
+    }
+
+    /// <summary>Das Aktivierungsrennen in der anderen Richtung: Der Start wirft generisch, die Ausführung
+    /// läuft aber tatsächlich — nur dann ist alreadyActive die ehrliche Klassifikation.</summary>
+    [Fact]
+    public async Task StartCli_InvalidOperationWhileActuallyRunning_ReturnsAlreadyActive()
+    {
+        using var harness = new Harness();
+        var projectId = await harness.AddProjectAsync();
+        var workItem = await harness.AddWorkItemAsync(projectId);
+        var repository = await harness.AddRepositoryAsync(projectId);
+        workItem.GitRepositoryId = repository.Id;
+        await harness.Db.SaveChangesAsync(TestContext.Current.CancellationToken);
+        harness.Execution.StartException = new InvalidOperationException("beliebiger Startfehler");
+        harness.Execution.StartExceptionWhileRunning = true;
+
+        var result = await harness.Service.ExecuteAsync(harness.Session(projectId), "start_cli", new JsonObject
+        {
+            ["requestId"] = "race-active",
+            ["workItemId"] = workItem.Id.ToString("N"),
+        }, null, TestContext.Current.CancellationToken);
+
+        result["ok"]!.GetValue<bool>().Should().BeTrue();
+        result["result"]!["state"]!.GetValue<string>().Should().Be("alreadyActive");
+    }
+
+    /// <summary>Das Typloch der Strict-Nachprüfung ist geschlossen: Erstauflösung erfolgreich, aber die
+    /// strict erneut geprüfte Aktivierung scheitert typisiert — der MCP-Vertrag meldet PLUGIN_CONFIGURATION,
+    /// nicht ALREADY_ACTIVE.</summary>
+    [Fact]
+    public async Task StartCli_StrictRevalidationFailure_ReturnsPluginConfigurationNotAlreadyActive()
+    {
+        using var harness = new Harness();
+        var projectId = await harness.AddProjectAsync();
+        var workItem = await harness.AddWorkItemAsync(projectId);
+        var repository = await harness.AddRepositoryAsync(projectId);
+        workItem.GitRepositoryId = repository.Id;
+        await harness.Db.SaveChangesAsync(TestContext.Current.CancellationToken);
+        harness.Execution.StartException = new PluginConfigurationException(
+            "Die ausgewählte CLI 'claude' ist nicht mehr installiert oder aktiviert.",
+            ["claude"]);
+
+        var result = await harness.Service.ExecuteAsync(harness.Session(projectId), "start_cli", new JsonObject
+        {
+            ["requestId"] = "strict-race",
+            ["workItemId"] = workItem.Id.ToString("N"),
+        }, null, TestContext.Current.CancellationToken);
+
+        result["ok"]!.GetValue<bool>().Should().BeFalse();
+        ErrorCode(result).Should().Be("PLUGIN_CONFIGURATION");
+        result["error"]!["retryable"]!.GetValue<bool>().Should().BeFalse();
     }
 
     /// <summary>start_issue_task legt die Aufgabe über den Providerpfad an, stößt die Ausführung an und
@@ -1236,6 +1321,71 @@ public sealed class OrchestrationMcpToolServiceTests
         ErrorCode(result).Should().Be("PLUGIN_CONFIGURATION");
         result["error"]!["details"]!["ignoredPluginPrefixes"]!.AsArray()
             .Select(x => x!.GetValue<string>()).Should().Equal("missing-ai");
+    }
+
+    /// <summary>start_pull_request_task verwendet denselben PLUGIN_CONFIGURATION-Vertrag:
+    /// Ein Plugin-Konfigurationsfehler wird weder als Erfolg noch als ALREADY_ACTIVE gemeldet.</summary>
+    [Fact]
+    public async Task StartPullRequestTask_PluginConfigurationFailure_ReturnsDistinctError()
+    {
+        using var harness = new Harness();
+        var projectId = await harness.AddProjectAsync();
+        await harness.AddRepositoryAsync(projectId);
+        var pullRequest = new PullRequest(55, "PR-Titel", "https://github.com/owner/repo/pull/55", "feature/x",
+            PullRequestProvider.GitHub, "owner/repo", null, "main", "abc", null, null, "refs/pull/55/head", "PR-Text");
+        var plugin = CreateEventPlugin();
+        plugin.As<IScmEventSource>()
+            .Setup(x => x.ReadPullRequestAsync(It.IsAny<ScmEventReference>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(pullRequest);
+        harness.PluginManager.ScmPlugins.Add(plugin.Object);
+        harness.Execution.StartException = new PluginConfigurationException(
+            "Keine ausführbare Entwicklungs-CLI konfiguriert.",
+            ["missing-ai"]);
+
+        var result = await harness.Service.ExecuteAsync(harness.Session(projectId), "start_pull_request_task", new JsonObject
+        {
+            ["requestId"] = "pr-plugin-error",
+            ["repositoryNodeId"] = "owner/repo",
+            ["pullRequestNumber"] = 55,
+        }, null, TestContext.Current.CancellationToken);
+
+        ErrorCode(result).Should().Be("PLUGIN_CONFIGURATION");
+    }
+
+    /// <summary>start_security_issue_task verwendet denselben PLUGIN_CONFIGURATION-Vertrag:
+    /// Ein Plugin-Konfigurationsfehler wird weder als Erfolg noch als ALREADY_ACTIVE gemeldet.</summary>
+    [Fact]
+    public async Task StartSecurityIssueTask_PluginConfigurationFailure_ReturnsDistinctError()
+    {
+        using var harness = new Harness();
+        var projectId = await harness.AddProjectAsync();
+        await harness.AddRepositoryAsync(projectId);
+        var alert = new ScmAlert(7, "dependabot:owner/repo/7", ScmAlertType.CodeScanning, "SQL-Injection",
+            "Beschreibung", "https://github.com/owner/repo/security/code-scanning/7",
+            "high", "open", "codeql", "cs/sql-injection", "SQL injection", "src/DB.cs", 42);
+        var plugin = CreateEventPlugin();
+        plugin.As<IScmAlertProvider>()
+            .Setup(x => x.GetAlertsAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync([alert]);
+        plugin.As<IIssueCreateProvider>()
+            .Setup(x => x.CanCreateIssueAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(true);
+        plugin.As<IIssueCreateProvider>()
+            .Setup(x => x.CreateIssueAsync(It.IsAny<string>(), It.IsAny<IssueCreateRequest>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(IssueCreateResult.Success(new Issue(100, "t", "b", [], null, "https://github.com/owner/repo/issues/100")));
+        harness.PluginManager.ScmPlugins.Add(plugin.Object);
+        harness.Execution.StartException = new PluginConfigurationException(
+            "Keine ausführbare Entwicklungs-CLI konfiguriert.",
+            ["missing-ai"]);
+
+        var result = await harness.Service.ExecuteAsync(harness.Session(projectId), "start_security_issue_task", new JsonObject
+        {
+            ["requestId"] = "sec-plugin-error",
+            ["repositoryNodeId"] = "owner/repo",
+            ["alertNumber"] = 7,
+        }, null, TestContext.Current.CancellationToken);
+
+        ErrorCode(result).Should().Be("PLUGIN_CONFIGURATION");
     }
 
     /// <summary>Ein Issue, das beim Provider nicht existiert, liefert NOT_FOUND; ein nicht zum Projekt

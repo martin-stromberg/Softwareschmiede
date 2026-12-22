@@ -3,7 +3,13 @@ using Softwareschmiede.Domain.ValueObjects;
 
 namespace Softwareschmiede.StatusContracts;
 
-/// <summary>Versionskonstante der HTTP-Pull-Abholschnittstelle für SCM-Arbeitsaufträge.</summary>
+/// <summary>Versionskonstante der HTTP-Pull-Abholschnittstelle für SCM-Arbeitsaufträge.
+/// Die Version bleibt 1, weil das Übertragungsformat (Routen, Felder, Typen) unverändert ist;
+/// semantische Präzisierungen der serverseitigen Zustandsautomaten — insbesondere die endliche
+/// Zählung von Zustellversuchen über Release-, Failure- und Lease-Ablauf-Pfade hinweg — sind
+/// innerhalb von v1 dokumentierte Serverspezifikation (siehe <see cref="ScmWorkOrderReleaseRequest"/>
+/// und <c>docs/help/status-webseite/api.md</c>). Ein Versionswechsel könnte ältere Clients ohnehin
+/// nicht vor der serverseitigen Endlichkeit bewahren, weil die Zählung eine reine Servereigenschaft ist.</summary>
 public static class ScmWorkOrderPullProtocolVersion
 {
     /// <summary>Die aktuell unterstützte Vertragsversion.</summary>
@@ -31,7 +37,8 @@ public enum ScmWorkOrderConsumerKind
 /// <param name="ReferenceNodeId">Die stabile providerseitige Objekt-Id der Ursprungsreferenz.</param>
 /// <param name="ReferenceUrl">Die öffentliche URL der beobachteten Inhaltsversion.</param>
 /// <param name="EventTimestampUtc">Der fachliche UTC-Zeitpunkt des Ereignisses.</param>
-/// <param name="AttemptCount">Die Anzahl bereits fehlgeschlagener Verarbeitungsversuche.</param>
+/// <param name="AttemptCount">Die Anzahl bereits erfolgter Zustellversuche: gemeldete Verarbeitungsfehler,
+/// Nichtzuständigkeits-Freigaben sowie verlorene Zustellungen (Lease-Ablauf ohne Endmeldung).</param>
 /// <param name="CreatedUtc">Der UTC-Erstellungszeitpunkt des Auftragsdatensatzes.</param>
 /// <param name="LeaseUntilUtc">Der Ablaufzeitpunkt der aktuellen Reservierung, sofern vorhanden.</param>
 /// <param name="Event">Die vollständige Beobachtung im generischen SCM-Ereignismodell.</param>
@@ -81,7 +88,12 @@ public sealed record ScmWorkOrderClaimResponse(
     DateTimeOffset? LeaseUntilUtc,
     string? Reason);
 
-/// <summary>Anfrage zur Freigabe einer eigenen Reservierung ohne Endstatus.</summary>
+/// <summary>Anfrage zur Freigabe einer eigenen Reservierung. Ein Release ist die
+/// Nichtzuständigkeitsmeldung der Instanz und damit kein neutraler Vorgang mehr: Der Server zählt
+/// ihn als Zustellversuch, dämpft die erneute Reservierung durch denselben Besitzer über eine
+/// gestaffelte Sperrfrist (andere Instanzen bleiben unverzögert abholberechtigt) und überführt den
+/// Auftrag nach Erreichen der maximalen Zustellversuchszahl in den sichtbaren Endstatus
+/// <c>Failed</c>, aus dem ihn nur eine administrative erneute Freigabe zurückholt.</summary>
 /// <param name="InstanceId">Die eindeutige Instanzkennung des aktuellen Reservierungsbesitzers.</param>
 /// <param name="ConsumerKind">Die deklarierte Consumer-Art; fehlende Werte bedeuten aus Mischstandsgründen klassisch.</param>
 public sealed record ScmWorkOrderReleaseRequest(string InstanceId, ScmWorkOrderConsumerKind? ConsumerKind = null);
@@ -89,7 +101,10 @@ public sealed record ScmWorkOrderReleaseRequest(string InstanceId, ScmWorkOrderC
 /// <summary>Antwort auf die Freigabe einer Reservierung.</summary>
 /// <param name="Released"><see langword="true"/>, wenn die eigene Reservierung freigegeben wurde.</param>
 /// <param name="Reason">Der maschinenlesbare Ablehnungsgrund, falls keine Freigabe erfolgte.</param>
-public sealed record ScmWorkOrderReleaseResponse(bool Released, string? Reason);
+/// <param name="OrderStatus">Der serverseitig resultierende grobe Auftragsstatus als Text, sofern
+/// ermittelbar — damit ein aktueller Client erkennen kann, wenn dieser Release den Auftrag terminal
+/// gemacht hat. Additives v1-Feld; ältere Server liefern es nicht.</param>
+public sealed record ScmWorkOrderReleaseResponse(bool Released, string? Reason, string? OrderStatus = null);
 
 /// <summary>Grob gemeldeter Endzustand der Verarbeitung eines SCM-Arbeitsauftrags.</summary>
 [JsonConverter(typeof(JsonStringEnumConverter<ScmWorkOrderCompletionKind>))]

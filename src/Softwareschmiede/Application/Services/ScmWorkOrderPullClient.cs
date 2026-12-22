@@ -58,13 +58,17 @@ public sealed class ScmWorkOrderPullClient
             $"{orderId:D}/claims", relayToken,
             new ScmWorkOrderClaimRequest(instanceId, leaseDurationSeconds, consumerKind), allowConflict: true, cancellationToken);
 
-    /// <summary>Gibt eine eigene Reservierung ohne Endstatus wieder frei.</summary>
+    /// <summary>Gibt eine eigene Reservierung als Nichtzuständigkeitsmeldung wieder frei.
+    /// Der Server zählt die Freigabe als Zustellversuch, dämpft die erneute Reservierung durch
+    /// dieselbe Instanz und kann den Auftrag nach der maximalen Versuchszahl terminal als
+    /// fehlgeschlagen markieren (sichtbar im <c>OrderStatus</c> der Antwort aktueller Server).</summary>
     public Task<ScmWorkOrderReleaseResponse> ReleaseAsync(
         Uri apiBaseUrl, string relayToken, Guid orderId, string instanceId,
         CancellationToken cancellationToken = default)
         => ReleaseAsync(apiBaseUrl, relayToken, orderId, instanceId, ScmWorkOrderConsumerKind.Classic, cancellationToken);
 
-    /// <summary>Gibt eine eigene Reservierung mit deklarierter Consumer-Art ohne Endstatus wieder frei.</summary>
+    /// <summary>Gibt eine eigene Reservierung mit deklarierter Consumer-Art als Nichtzuständigkeitsmeldung wieder frei
+    /// (endliche Zustellversuchs-Zählung und instanzbezogene Dämpfung serverseitig).</summary>
     public Task<ScmWorkOrderReleaseResponse> ReleaseAsync(
         Uri apiBaseUrl, string relayToken, Guid orderId, string instanceId,
         ScmWorkOrderConsumerKind consumerKind, CancellationToken cancellationToken = default)

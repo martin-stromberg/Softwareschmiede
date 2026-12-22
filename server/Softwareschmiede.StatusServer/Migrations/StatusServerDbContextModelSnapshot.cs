@@ -15,7 +15,7 @@ partial class StatusServerDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261221065402_ScmBackfillWatermarksAndWebhookRejections";
+    public override string LastMigrationId => "20261222020457_ScmWorkOrderReleaseFairness";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -874,6 +874,10 @@ partial class StatusServerDbContextModelSnapshot : ModelSnapshot
                 b.Property<string>("LastError")
                     .HasColumnType("TEXT");
 
+                b.Property<string>("LastReleaseOwner")
+                    .HasMaxLength(200)
+                    .HasColumnType("TEXT");
+
                 b.Property<string>("LeaseOwner")
                     .HasMaxLength(200)
                     .HasColumnType("TEXT");
@@ -910,6 +914,9 @@ partial class StatusServerDbContextModelSnapshot : ModelSnapshot
                     .IsRequired()
                     .HasMaxLength(1000)
                     .HasColumnType("TEXT");
+
+                b.Property<long?>("ReleaseBackoffUntilUtc")
+                    .HasColumnType("INTEGER");
 
                 b.Property<string>("RepositoryId")
                     .IsRequired()

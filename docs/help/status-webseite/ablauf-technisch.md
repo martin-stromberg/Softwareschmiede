@@ -263,12 +263,36 @@ nicht vorhanden behandelt.
    Existenz des Auftrags und ruft `TryReserveAsync`. Dasselbe atomare Update
    deckt Erstreservierung, eigene Lease-Verlängerung und Übernahme nach
    Lease-Ablauf ab. Nur der Gewinner erhält den vollständigen Auftrag; verlierende
-   Parallel-Claims erhalten 409 ohne Auftragsdaten.
+   Parallel-Claims erhalten 409 ohne Auftragsdaten. Zähllogik der verteilten
+   Endlichkeit: Eine Erstreservierung aus `Pending` und eine gültige eigene
+   Verlängerung zählen nicht; die Übernahme einer abgelaufenen Lease zählt dagegen
+   als Zustellversuch, weil die vorherige Zustellung ohne Endmeldung verloren ging
+   (Crash-/Neustart-Muster). Wäre das Zustellversuchs-Budget bei einer solchen
+   Übernahme bereits erschöpft, terminalisiert der Store den Auftrag statt ihn
+   erneut zuzustellen — ein Crash-Muster kann die Zustellung so nicht unbegrenzt
+   fortsetzen. Zusätzlich ist der Besitzer der letzten Nichtzuständigkeits-Freigabe
+   bis `ReleaseBackoffUntilUtc` von der Reservierung ausgeschlossen (409); alle
+   anderen Instanzen bleiben davon unberührt abholberechtigt.
 3. `POST /{orderId}/claims/release` ruft `ReleaseAsync` und stellt den Auftrag
-   zunächst wieder auf `Pending`. Da die Freigabe im Smart-Pull-Vertrag die
-   Nichtzuständigkeitsmeldung der Instanz ist, erhöht sie den Zustellversuchszähler;
-   nach der Maximalversuchszahl endet der Auftrag mit verständlicher Diagnose
-   sichtbar als `Failed`, statt unbegrenzt erneut zugestellt zu werden.
+   zunächst wieder auf `Pending`. Da die Freigabe die Nichtzuständigkeitsmeldung
+   der Instanz ist, erhöht sie den Zustellversuchszähler; nach der
+   Maximalversuchszahl endet der Auftrag mit verständlicher Diagnose sichtbar als
+   `Failed`, statt unbegrenzt erneut zugestellt zu werden. Die faire Zustellchance
+   ist dabei gewahrt: Der Auftrag bleibt für jede andere Instanz sofort fällig
+   (`NextAttemptUtc = NULL`); nur der freigebende Besitzer selbst wird über eine
+   gestaffelte Sperrfrist (`ReleaseBackoffUntilUtc`, dieselbe Staffel wie die
+   Failure-Verzögerung: 30 s, 2 min, 10 min, 30 min) von der erneuten Reservierung
+   ausgeschlossen, damit eine einzelne nicht zuständige Instanz nicht alle Versuche
+   in Sekunden verbrauchen kann. Die Diagnose wird bewusst erst beim terminalen
+   Übergang geschrieben, damit sie keine konkretere frühere Verarbeitungsfehler-
+   Ursache überlagert. Die Release-Antwort enthält den resultierenden Auftragsstatus
+   (`orderStatus`), damit aktuelle Clients ein terminales Ende erkennen können.
+   Bekannte Grenze der instanzbezogenen Dämpfung: Der Server kennt keine
+   Instanzregistrierung und merkt sich nur den jeweils letzten freigebenden
+   Besitzer; mehrere verschiedene nicht zuständige Instanzen können die Versuche
+   daher gemeinsam schneller verbrauchen als eine einzelne. Das ist bewusst
+   akzeptiert, weil die Ablehnung durch mehrere unterschiedliche Instanzen zugleich
+   das stärkste verfügbare Signal tatsächlicher fehlender Zuständigkeit ist.
 4. `POST /{orderId}/completion` validiert den gemeldeten Ausgang. `Completed`
    ruft `MarkCompletedAsync`; `Failed` erfordert eine Diagnose und ruft
    `RecordFailureAsync`. Die Antwort enthält den serverseitig resultierenden
@@ -326,10 +350,14 @@ vollständiger Prüfung als `Completed` gemeldet. Ein auslösender Auftrag ohne
 zuordenbare oder mit mehrdeutig zuordenbarer lokaler Aufgabe gilt dagegen nicht
 als abgeschlossener Transport und wird als `Failed` mit providerneutraler Diagnose
 gemeldet; der Server kann ihn nach seiner Retry-Staffel erneut anbieten. Aufträge
-für fremde oder lokal nicht registrierte Repositories werden ohne Versuchszähler
-wieder freigegeben. Scheitert auch diese Freigabe wegen eines Kommunikationsfehlers,
-übernimmt die kurze Server-Lease nach Ablauf; bei einem Client-Absturz ist derselbe
-Lease-Ablauf der führende Wiederherstellungsmechanismus. Nach der Aufnahme ruft der
+für fremde oder lokal nicht registrierte Repositories werden als
+Nichtzuständigkeitsmeldung wieder freigegeben — der Server zählt jede Freigabe
+als Zustellversuch (siehe Abschnitt 4e) und dämpft die erneute Reservierung durch
+dieselbe Instanz, ohne andere Instanzen zu verzögern. Scheitert auch diese Freigabe
+wegen eines Kommunikationsfehlers, übernimmt die kurze Server-Lease nach Ablauf;
+bei einem Client-Absturz ist derselbe Lease-Ablauf der führende
+Wiederherstellungsmechanismus, dessen Übernahme ebenfalls als verlorener
+Zustellversuch zählt. Nach der Aufnahme ruft der
 Dienst unmittelbar die bestehende fällige Zustellung des `ScmEventOrchestrator` auf.
 
 ### 5. Admin-Verwaltung

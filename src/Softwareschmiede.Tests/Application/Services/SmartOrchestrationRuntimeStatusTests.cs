@@ -89,4 +89,23 @@ public sealed class SmartOrchestrationRuntimeStatusTests
         status.ClearAssignmentProblem("ev-2");
         status.Snapshot().HasAssignmentProblems.Should().BeFalse();
     }
+
+    /// <summary>Viele verschiedene Ereignisse derselben Ursache lassen den Speicher nicht unbegrenzt
+    /// wachsen: Die ereignisscharfen Einträge sind hart begrenzt und verdrängen die ältesten Meldungen.</summary>
+    [Fact]
+    public void AssignmentProblems_AreBoundedAndEvictOldest()
+    {
+        var start = DateTimeOffset.Parse("2026-01-01T12:00:00Z");
+        var status = new SmartOrchestrationRuntimeStatus();
+
+        for (var index = 0; index < SmartOrchestrationRuntimeStatus.MaxAssignmentProblems + 20; index++)
+        {
+            status.ReportAssignmentProblem($"ev-{index}", $"Ereignis ev-{index} ist nicht zugeordnet.", start.AddMinutes(index));
+        }
+
+        var snapshot = status.Snapshot();
+        snapshot.AssignmentProblemCount.Should().Be(SmartOrchestrationRuntimeStatus.MaxAssignmentProblems);
+        snapshot.AssignmentMessage.Should().NotContain("ev-0", "die älteste Meldung wurde verdrängt");
+        snapshot.AssignmentMessage.Should().Contain("und");
+    }
 }

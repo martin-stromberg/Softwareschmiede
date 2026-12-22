@@ -58,6 +58,7 @@ public sealed class SmartWorkOrderPullServiceTests
             services.AddSingleton(plugins.Object);
             services.AddSingleton(TimeProvider.System);
             services.AddScoped<AppSettingService>();
+            services.AddScoped<PluginActivationService>();
             services.AddScoped<ProjectOrchestrationService>();
             services.AddScoped<ProjectOrchestrationEventStore>();
             services.AddScoped<ProjectOrchestrationAuditService>();

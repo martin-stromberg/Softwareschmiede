@@ -100,7 +100,9 @@
    `ScmWorkOrderEndpoints` → `ScmWorkOrderStore`. `GET /pending` liest fällige
    Aufträge ohne Schreibzugriff; `POST …/claims` reserviert/verlängert/übernimmt
    atomar, `POST …/claims/release` gibt die eigene Lease als Nichtzuständigkeitsmeldung
-   endlich zählend wieder frei und `POST …/completion` meldet `Completed`/`Failed`
+   wieder frei — die Freigabe zählt als Zustellversuch und begrenzt die Zustellung
+   endlich; der freigebende Besitzer wird dabei gestaffelt gedämpft, ohne andere
+   Instanzen zu verzögern — und `POST …/completion` meldet `Completed`/`Failed`
    owner-gebunden zurück.
    Übertragen wird das geteilte, versionierte DTO mit typisierter generischer
    `ScmEventObservation`; Vertragsversion 2 enthält zusätzlich die gekappte

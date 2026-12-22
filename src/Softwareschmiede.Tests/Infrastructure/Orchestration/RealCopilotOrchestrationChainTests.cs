@@ -112,6 +112,7 @@ public sealed class RealCopilotOrchestrationChainTests
         services.AddScoped<ProjectOrchestrationEventStore>();
         services.AddScoped<ProjectOrchestrationAuditService>();
         services.AddScoped<OrchestrationPromptService>();
+        services.AddScoped<PluginActivationService>();
         services.AddScoped<OrchestrationMcpToolService>();
         var provider = services.BuildServiceProvider();
         var projectId = Guid.NewGuid();

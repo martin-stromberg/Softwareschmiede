@@ -177,6 +177,7 @@ public sealed class StatusServerDbContext : IdentityDbContext<ApplicationUser, I
             e.Property(o => o.DeduplicationKey).HasMaxLength(800);
             e.Property(o => o.SourceDeliveryKey).HasMaxLength(200);
             e.Property(o => o.LeaseOwner).HasMaxLength(200);
+            e.Property(o => o.LastReleaseOwner).HasMaxLength(200);
             e.Property(o => o.Status).HasConversion<string>().HasMaxLength(20);
             e.HasIndex(o => o.DeduplicationKey).IsUnique();
             e.HasIndex(o => o.EventVersionKey).IsUnique();
@@ -191,6 +192,7 @@ public sealed class StatusServerDbContext : IdentityDbContext<ApplicationUser, I
             e.Property(o => o.EventTimestampUtc).HasConversion(UnixMillisConverter);
             e.Property(o => o.NextAttemptUtc).HasConversion(NullableUnixMillisConverter);
             e.Property(o => o.LeaseUntilUtc).HasConversion(NullableUnixMillisConverter);
+            e.Property(o => o.ReleaseBackoffUntilUtc).HasConversion(NullableUnixMillisConverter);
             e.Property(o => o.CreatedUtc).HasConversion(UnixMillisConverter);
             e.Property(o => o.UpdatedUtc).HasConversion(UnixMillisConverter);
             e.Property(o => o.CompletedUtc).HasConversion(NullableUnixMillisConverter);

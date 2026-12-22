@@ -191,6 +191,7 @@ public sealed class RealDevinOrchestrationChainTests
         services.AddScoped<ProjectOrchestrationEventStore>();
         services.AddScoped<ProjectOrchestrationAuditService>();
         services.AddScoped<OrchestrationPromptService>();
+        services.AddScoped<PluginActivationService>();
         services.AddScoped<OrchestrationMcpToolService>();
         services.AddScoped<ScmProcessingModeService>();
         services.AddSingleton<ScmProcessingModeTransitionLock>();

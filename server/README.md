@@ -383,13 +383,21 @@ zusammengefasst. Eine neue Delivery desselben fachlichen Inhaltsstands erzeugt
 einen Rohbeleg, aber keinen zweiten Auftrag.
 
 Der `ScmWorkOrderStore` ist bewusst frei von GitHub-Typen.
-`TryReserveAsync` reserviert fällige Aufträge über ein einzelnes atomares
-SQL-UPDATE owner- und lease-gebunden; `ListAvailableAsync` liefert fällige oder
+`TryReserveAsync` reserviert fällige Aufträge über einzelne atomare
+SQL-UPDATEs owner- und lease-gebunden; `ListAvailableAsync` liefert fällige oder
 abgelaufen reservierte Aufträge als begrenzte Lesefrage, `ReleaseAsync` gibt eine
 eigene Lease wieder frei. `MarkCompletedAsync` und `RecordFailureAsync` schalten
 die Endmeldung ebenfalls in einzelnen atomaren owner-gebundenen Updates um.
-Fehler werden mit 30 s/2 min/10 min/30 min plus 0–3 s Jitter erneut fällig; nach
-acht Fehlversuchen ist der Auftrag dauerhaft `Failed` samt gekürzter Diagnose.
+Der Versuchszähler `AttemptCount` zählt Zustellversuche einheitlich über alle
+Verlust- und Meldungsarten: gemeldete Verarbeitungsfehler, Nichtzuständigkeits-
+Freigaben sowie verlorene Zustellungen (Lease-Ablauf ohne Endmeldung, gezählt bei
+der Übernahme). Fehler werden mit 30 s/2 min/10 min/30 min plus 0–3 s Jitter erneut
+fällig; nach acht Zustellversuchen ist der Auftrag dauerhaft `Failed` samt gekürzter
+Diagnose. Eine Nichtzuständigkeits-Freigabe lässt den Auftrag für andere Instanzen
+sofort fällig, sperrt aber den freigebenden Besitzer selbst über die gestaffelte
+`ReleaseBackoffUntilUtc`-Frist (gleiche Staffel) von der erneuten Reservierung,
+damit eine einzelne nicht zuständige Instanz das Versuchsbudget nicht allein und
+ohne faire Zustellchance für andere verbrauchen kann.
 Ein Hintergrunddienst entfernt **abgeschlossene** Aufträge (`Completed`) 30 Tage
 nach dem Endzeitpunkt. Endgültig fehlgeschlagene Aufträge werden dagegen **niemals
 automatisch gelöscht**: Sie sind ein dauerhafter Fehlerzustand, der in der
@@ -414,7 +422,7 @@ erweiterten Typen.
 |--------------|-------|
 | `GET /api/scm/work-orders/v1/pending?maxCount={n}&eventContractVersion={v}&consumerKind={art}` | fällige unreservierte oder abgelaufen reservierte Aufträge der tokeneigenen Consumer-Art listen (Default 10, maximal 50; Leerabruf als einzelne begrenzte Lesefrage); ohne `eventContractVersion=2` nur die drei klassischen Kombinationen |
 | `POST /api/scm/work-orders/v1/{orderId}/claims` | Auftrag atomar reservieren oder eigene Lease verlängern (`instanceId`, `leaseDurationSeconds`); parallele Claims haben genau einen Gewinner, Verlierer erhalten 409 ohne Auftrag |
-| `POST /api/scm/work-orders/v1/{orderId}/claims/release` | eigene Reservierung als nicht anwendbar wieder freigeben; jeder Release zählt als Zustellversuch und endet nach der Maximalversuchszahl sichtbar als `Failed` |
+| `POST /api/scm/work-orders/v1/{orderId}/claims/release` | eigene Reservierung als nicht anwendbar wieder freigeben; jeder Release zählt als Zustellversuch, dämpft die erneute Reservierung durch denselben Besitzer gestaffelt (andere Instanzen bleiben sofort berechtigt) und endet nach der Maximalversuchszahl sichtbar als `Failed`; die Antwort enthält den resultierenden `orderStatus` |
 | `POST /api/scm/work-orders/v1/{orderId}/completion` | `Completed` oder `Failed` owner-gebunden zurückmelden; `Failed` benötigt `error`, der Server entscheidet nach Retry-Staffel über erneute Fälligkeit oder endgültigen Fehlerstatus |
 
 Leases laufen zeitlich ab; nach Ablauf kann eine andere Instanz desselben

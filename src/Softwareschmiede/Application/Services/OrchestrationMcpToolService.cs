@@ -24,7 +24,7 @@ namespace Softwareschmiede.Application.Services;
 public sealed class OrchestrationMcpToolService(
     SoftwareschmiedeDbContext db,
     ProjectOrchestrationAuditService audit,
-    IPluginManager pluginManager,
+    PluginActivationService pluginActivation,
     AppSettingService settings,
     ProjectOrchestrationService orchestration,
     WorkItemService workItems,
@@ -769,6 +769,14 @@ public sealed class OrchestrationMcpToolService(
             return PluginConfigurationErrorResult(workItem.Id, start.PluginError!);
         }
 
+        if (start.State == ExecutionStartState.StartFailed)
+        {
+            return ErrorResult("START_FAILED",
+                "Die Ausführung konnte nicht gestartet werden und es läuft auch keine bestehende Ausführung: " + start.StartError,
+                false,
+                new JsonObject { ["workItemId"] = workItem.Id.ToString("N") });
+        }
+
         if (start.State == ExecutionStartState.AlreadyActive)
         {
             return ErrorResult("ALREADY_ACTIVE", "Für diese Aufgabe läuft bereits eine KI-Ausführung.", false,
@@ -815,6 +823,16 @@ public sealed class OrchestrationMcpToolService(
         if (start.State == ExecutionStartState.PluginConfigurationError)
         {
             return PluginConfigurationErrorResult(workItem.Id, start.PluginError!);
+        }
+
+        if (start.State == ExecutionStartState.StartFailed)
+        {
+            // start_cli meldet alreadyActive früher als Erfolgszustand — umso wichtiger, dass ein
+            // echter Startfehler niemals in diesen Erfolgskanal gerät.
+            return ErrorResult("START_FAILED",
+                "Die Ausführung konnte nicht gestartet werden und es läuft auch keine bestehende Ausführung: " + start.StartError,
+                false,
+                new JsonObject { ["workItemId"] = workItem.Id.ToString("N") });
         }
 
         if (start.State == ExecutionStartState.AlreadyActive)
@@ -1029,9 +1047,10 @@ public sealed class OrchestrationMcpToolService(
         Started,
         AlreadyActive,
         PluginConfigurationError,
+        StartFailed,
     }
 
-    private sealed record ExecutionStartResult(ExecutionStartState State, PluginConfigurationException? PluginError = null);
+    private sealed record ExecutionStartResult(ExecutionStartState State, PluginConfigurationException? PluginError = null, string? StartError = null);
 
     private async Task<ExecutionStartResult> TryStartExecutionAsync(WorkItem workItem, GitRepository repository, CancellationToken ct)
     {
@@ -1049,9 +1068,19 @@ public sealed class OrchestrationMcpToolService(
         {
             return new(ExecutionStartState.PluginConfigurationError, ex);
         }
-        catch (InvalidOperationException)
+        catch (InvalidOperationException ex)
         {
-            return new(ExecutionStartState.AlreadyActive);
+            // Eine generische InvalidOperationException ist nicht beweiskräftig für „bereits aktiv":
+            // Der koordinierte Startpfad wirft sie auch bei fehlendem Klonpfad, beendeten Aufgaben
+            // oder sonstigen Startprüfungsfehlern. Nur wenn der Live-Zustand die Ausführung
+            // tatsächlich bestätigt, darf der MCP-Vertrag AlreadyActive melden — alles andere ist
+            // ein ehrlicher Startfehler, damit der Agent nicht falsch weitermacht.
+            if (execution.IsRunning(workItem.Id))
+            {
+                return new(ExecutionStartState.AlreadyActive);
+            }
+
+            return new(ExecutionStartState.StartFailed, StartError: ex.Message);
         }
     }
 
@@ -1064,7 +1093,6 @@ public sealed class OrchestrationMcpToolService(
             new JsonObject
             {
                 ["workItemId"] = workItemId.ToString("N"),
-                ["configuredFallbackChain"] = true,
                 ["ignoredPluginPrefixes"] = new JsonArray(exception.IgnoredPluginPrefixes
                     .Select(prefix => (JsonNode?)JsonValue.Create(prefix)).ToArray()),
             });
@@ -1116,7 +1144,10 @@ public sealed class OrchestrationMcpToolService(
                 "Mindestens ein Repository des Projekts ist nicht eindeutig einem SCM-Plugin zugeordnet.", false));
         }
 
-        var plugins = pluginManager.GetSourceCodeManagementPlugins();
+        // Aktivierungsbewusst: Ein installiertes, aber deaktiviertes SCM-Plugin ist für die
+        // providerseitige Auflösung nicht verfügbar — dieselbe Fail-closed-Regel wie bei der
+        // KI-Plugin-Auswahl und der smarten Ingestion.
+        var plugins = await pluginActivation.GetEnabledSourceCodeManagementPluginsAsync(ct);
         var accountMode = await settings.GetScmAccountModeAsync(ct);
         RepositoryResolution? match = null;
         foreach (var local in repositories)

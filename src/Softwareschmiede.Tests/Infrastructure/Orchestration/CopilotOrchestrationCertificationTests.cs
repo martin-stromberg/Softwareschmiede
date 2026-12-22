@@ -104,6 +104,7 @@ public sealed class CopilotOrchestrationCertificationTests
         services.AddScoped<AppSettingService>();
         services.AddScoped<ProjectOrchestrationService>();
         services.AddScoped<ProjectOrchestrationAuditService>();
+        services.AddScoped<PluginActivationService>();
         services.AddScoped<OrchestrationMcpToolService>();
         var provider = services.BuildServiceProvider();
         Guid projectId;

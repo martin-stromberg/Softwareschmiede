@@ -104,12 +104,14 @@ public sealed class OrchestrationExecutionGateway(
             ct);
         if (resolution.PluginPrefix is null)
         {
-            var ignored = resolution.IgnoredPluginPrefixes.Count == 0
-                ? "keine konfigurierte Zuordnung"
-                : string.Join(", ", resolution.IgnoredPluginPrefixes);
+            var chain = resolution.IgnoredPluginPrefixes.Count == 0
+                ? "Es ist überhaupt keine Plugin-Zuordnung konfiguriert."
+                : $"Ignorierte, nicht ausführbare Zuordnungen: {string.Join(", ", resolution.IgnoredPluginPrefixes)}.";
             throw new PluginConfigurationException(
                 "Keine ausführbare Entwicklungs-CLI konfiguriert. Die Kette Aufgaben-Plugin → Projekt-Default → " +
-                $"globaler Default → Standard-CLI enthält kein installiertes und aktiviertes Plugin. Ignorierte Zuordnungen: {ignored}.",
+                $"globaler Default → Standard-CLI enthält kein installiertes und aktiviertes Plugin. {chain} " +
+                "Starten Sie die Aufgabe nicht erneut, sondern weisen Sie den Anwender darauf hin, in den Einstellungen " +
+                "der Softwareschmiede-App eines der genannten Plugins zu aktivieren bzw. einzurichten oder die Plugin-Zuordnung der Aufgabe zu korrigieren.",
                 resolution.IgnoredPluginPrefixes);
         }
 

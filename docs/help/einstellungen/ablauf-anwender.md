@@ -135,6 +135,19 @@ Während der smarte Modus aktiv ist, meldet der Laufzeitstatus Störungen des Au
 
 In keinem Fall entsteht ein stiller oder automatischer Rückfall in die klassische Verarbeitung — der smarte Modus bleibt der deklarierte Zustand, bis Sie ihn selbst umstellen.
 
+#### Nicht zugeordnete Ereignisse
+
+Die Statuszeile **„Nicht zugeordnete Ereignisse"** bedeutet: Für mindestens ein eingegangenes SCM-Ereignis konnte kein Projekt gefunden werden, dem das betroffene Repository eindeutig zugeordnet ist. **Diese Ereignisse werden nicht verarbeitet** — es entsteht weder eine Aufgabe noch eine KI-Ausführung. Die Zeile ist also kein reiner Hinweis, sondern ein handlungsbedürftiger Zustand.
+
+Typische Ursachen und die jeweilige Behebung:
+
+- **Das Repository ist keinem Projekt zugeordnet:** Öffnen Sie das Projekt, zu dem das Repository gehört, und ordnen Sie das Repository dort im Abschnitt **„Repository"** zu. (Bei mehreren Installationen: auf der Installation, die das Projekt verwaltet.)
+- **Das passende SCM-Plugin ist nicht aktiviert:** Die Meldung nennt das Plugin mit seinem Anzeigenamen. Aktivieren und richten Sie es unter **Einstellungen → Plugins** ein.
+- **Mehrfachzuordnung (Konflikt):** Das Repository ist mehreren Projekten zugeordnet. Entfernen Sie die Zuordnung in allen bis auf ein Projekt — die Meldung beschreibt diesen Fall konkret.
+- **Veraltete Repository-Adresse:** Nach einer Umbenennung oder Übertragung des Repositories beim Anbieter kann die hinterlegte Adresse nicht mehr passen. Prüfen Sie in der Projektverwaltung die Repository-Adresse und ordnen Sie das Repository gegebenenfalls erneut zu.
+
+**Gesundung:** Nach der Behebung wird das Ereignis automatisch erneut zugestellt und die Meldung verschwindet von selbst — ohne Neustart und ohne manuelles Quittieren. War die maximale Versuchszahl des Auftrags auf dem Server allerdings bereits erreicht (terminaler Fehlerzustand), erfolgt keine automatische erneute Zustellung mehr: Dann muss der Auftrag zusätzlich in der **Server-Administration** (Fehlersicht der Ereignisse, Aktion **„Erneut freigeben"**) freigegeben werden. Meldungen, die nach Ihrer Korrektur stehen bleiben, sind daher fast immer ein Zeichen für diesen zweiten, serverseitigen Schritt.
+
 #### Pluginwechsel im laufenden Betrieb
 
 Wenn Sie im smarten Modus das Orchestrierungs-Plugin wechseln (z. B. von Copilot auf Devin) oder zwischen den Modi umschalten, läuft der Wechsel kontrolliert ab:

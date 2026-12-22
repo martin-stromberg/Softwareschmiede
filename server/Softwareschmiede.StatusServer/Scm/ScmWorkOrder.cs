@@ -83,7 +83,10 @@ public sealed class ScmWorkOrder
     /// <summary>Opaque Kennung des providerseitigen Eingangsbelegs zu Diagnosezwecken.</summary>
     public string? SourceDeliveryKey { get; set; }
 
-    /// <summary>Anzahl bereits fehlgeschlagener Verarbeitungsversuche.</summary>
+    /// <summary>Anzahl bereits erfolgter Zustellversuche. Ein Zustellversuch ist jede Zustellung
+    /// an eine Instanz: Sie wird gezählt, sobald die Instanz ein Ergebnis meldet (Verarbeitungsfehler
+    /// oder Nichtzuständigkeits-Freigabe) — oder, bei einer verlorenen Zustellung ohne jede Endmeldung
+    /// (Absturz/Neustart der Instanz), sobald die abgelaufene Lease von einer Instanz übernommen wird.</summary>
     public int AttemptCount { get; set; }
 
     /// <summary>Frühester Zeitpunkt, ab dem der Auftrag erneut fällig ist.</summary>
@@ -94,6 +97,15 @@ public sealed class ScmWorkOrder
 
     /// <summary>Ablaufzeitpunkt der aktuellen Reservierung.</summary>
     public DateTimeOffset? LeaseUntilUtc { get; set; }
+
+    /// <summary>Besitzer der letzten Nichtzuständigkeits-Freigabe. Der Server kennt keine
+    /// Instanzregistrierung; über diese Spalte kann er dennoch denselben Verbraucher nach einer
+    /// Freigabe zeitlich dämpfen, ohne die Zustellung an andere Instanzen zu verzögern.</summary>
+    public string? LastReleaseOwner { get; set; }
+
+    /// <summary>Frühester Zeitpunkt, ab dem <see cref="LastReleaseOwner"/> den Auftrag erneut
+    /// reservieren darf. Für alle anderen Instanzen bleibt der Auftrag sofort abholbar.</summary>
+    public DateTimeOffset? ReleaseBackoffUntilUtc { get; set; }
 
     /// <summary>Letzte gekürzte Fehlerdiagnose der Verarbeitung.</summary>
     public string? LastError { get; set; }

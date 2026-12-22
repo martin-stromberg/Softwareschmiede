@@ -116,7 +116,8 @@ internal static class ScmWorkOrderEndpoints
                     statusCode: StatusCodes.Status409Conflict);
             }
 
-            return Results.Json(new ScmWorkOrderReleaseResponse(true, null));
+            var resultingOrder = await store.GetByIdAsync(orderId, cancellationToken).ConfigureAwait(false);
+            return Results.Json(new ScmWorkOrderReleaseResponse(true, null, resultingOrder?.Status.ToString()));
         });
 
         group.MapPost("/{orderId:guid}/completion", async (

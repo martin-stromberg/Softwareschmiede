@@ -51,12 +51,24 @@ public sealed record SmartIngestionResult(SmartIngestionOutcome Outcome, Guid? P
 public sealed class SmartOrchestrationIngestionService(
     SoftwareschmiedeDbContext db,
     IPluginManager pluginManager,
+    PluginActivationService pluginActivation,
     AppSettingService settings,
     ProjectOrchestrationEventStore eventStore,
     ProjectOrchestrationAuditService auditService,
     ILogger<SmartOrchestrationIngestionService> logger,
     SmartOrchestrationRuntimeStatus? runtimeStatus = null)
 {
+    /// <summary>Handlungsleitender Gesundungshinweis aller Zuordnungsdiagnosen: normalerweise heilt
+    /// die Meldung durch die automatische erneute Zustellung von selbst; nach einem terminalen
+    /// serverseitigen Endstatus ist zusätzlich der administrative Requeue erforderlich.</summary>
+    private const string HealingHint =
+        "Nach der Behebung wird das Ereignis automatisch erneut zugestellt; war die maximale Versuchszahl bereits erreicht, " +
+        "muss der Auftrag zusätzlich in der Server-Administration (Ereignis-Fehler) erneut freigegeben werden.";
+
+    /// <summary>Mehrinstanzen-Hinweis ohne Einzelplatz-Jargon: Erklärt den Instanzbegriff nur dort,
+    /// wo er für die Handlungsweise relevant ist.</summary>
+    private const string MultiInstanceHint = "(Bei mehreren Installationen: auf der Installation, die das Projekt verwaltet.)";
+
     private static string AssignmentKey(ScmWorkOrderDto order, ScmNormalizedEvent normalized)
         => normalized.EventKey ?? normalized.DeliveryId ?? order.OrderId.ToString("N");
 
@@ -85,13 +97,39 @@ public sealed class SmartOrchestrationIngestionService(
         }
 
         var eventRepository = observation.Reference.Repository;
-        var plugin = pluginManager.GetSourceCodeManagementPlugins()
+        // Aktivierungsbewusste Provider-Auflösung: Ein installiertes, aber deaktiviertes SCM-Plugin
+        // ist nicht verfügbar und wird auch nicht für Verifikation oder Aufnahme benutzt. Die
+        // Diagnose unterscheidet die drei Fälle deaktiviert / nicht vorhanden / ohne Ereignisquelle,
+        // damit der Anwender die jeweils reale Handlung (aktivieren statt unmöglichem „installieren") erhält.
+        var enabledPlugins = await pluginActivation.GetEnabledSourceCodeManagementPluginsAsync(ct);
+        var plugin = enabledPlugins
             .FirstOrDefault(x => string.Equals(x.PluginPrefix, eventRepository.ProviderPrefix, StringComparison.OrdinalIgnoreCase));
         if (plugin is not IScmEventSource source)
         {
-            logger.LogDebug("Der smarte SCM-Arbeitsauftrag {OrderId} gehört zu unbekanntem Provider {Provider} und wird freigegeben.", order.OrderId, eventRepository.ProviderPrefix);
+            var installedPlugin = pluginManager.GetSourceCodeManagementPlugins()
+                .FirstOrDefault(x => string.Equals(x.PluginPrefix, eventRepository.ProviderPrefix, StringComparison.OrdinalIgnoreCase));
+            string providerProblem;
+            if (installedPlugin is not null && plugin is null)
+            {
+                providerProblem =
+                    $"weil das Plugin ‚{installedPlugin.PluginName}' auf dieser Installation deaktiviert ist. " +
+                    $"Aktivieren und richten Sie es unter Einstellungen → Plugins ein. {MultiInstanceHint}";
+            }
+            else if (installedPlugin is not null)
+            {
+                providerProblem =
+                    $"weil das Plugin ‚{installedPlugin.PluginName}' keine SCM-Ereignisverarbeitung unterstützt.";
+            }
+            else
+            {
+                providerProblem =
+                    $"weil auf dieser Installation kein SCM-Plugin für den Anbieter ‚{eventRepository.ProviderPrefix}' vorhanden ist. " +
+                    $"Richten Sie das passende Plugin unter Einstellungen → Plugins ein. {MultiInstanceHint}";
+            }
+
+            logger.LogDebug("Der smarte SCM-Arbeitsauftrag {OrderId} gehört zu nicht aktiviertem/verfügbarem Provider {Provider} und wird freigegeben.", order.OrderId, eventRepository.ProviderPrefix);
             ReportAssignmentProblem(order, normalized,
-                $"Ereignis {normalized.EventKey} ({eventRepository.Owner}/{eventRepository.Name}) kann nicht zugeordnet werden, weil das SCM-Plugin '{eventRepository.ProviderPrefix}' auf dieser Instanz nicht verfügbar ist. Installieren oder aktivieren Sie das passende Plugin auf der zuständigen Instanz.");
+                $"Ereignis {normalized.EventKey} ({eventRepository.Owner}/{eventRepository.Name}) wird nicht verarbeitet, {providerProblem} {HealingHint}");
             return new SmartIngestionResult(SmartIngestionOutcome.NotApplicable, null);
         }
 
@@ -112,7 +150,8 @@ public sealed class SmartOrchestrationIngestionService(
             logger.LogDebug("Der smarte SCM-Arbeitsauftrag {OrderId} gehört zum lokal nicht registrierten Repository {Owner}/{Name} und wird freigegeben.",
                 order.OrderId, eventRepository.Owner, eventRepository.Name);
             ReportAssignmentProblem(order, normalized,
-                $"Ereignis {normalized.EventKey} ({eventRepository.Owner}/{eventRepository.Name}) ist keinem aktiven lokalen Projekt zugeordnet. Ordnen Sie das Repository auf der zuständigen Instanz genau einem Projekt zu.");
+                $"Ereignis {normalized.EventKey} ({eventRepository.Owner}/{eventRepository.Name}) wird nicht verarbeitet, weil das Repository auf dieser Installation keinem aktiven Projekt zugeordnet ist. " +
+                $"Öffnen Sie das Projekt, zu dem das Repository gehört, und ordnen Sie das Repository dort im Abschnitt ‚Repository' zu. {MultiInstanceHint} {HealingHint}");
             return new SmartIngestionResult(SmartIngestionOutcome.NotApplicable, null);
         }
 
@@ -123,8 +162,8 @@ public sealed class SmartOrchestrationIngestionService(
         if (candidates.Count > 1 || conflictedCandidates.Count > 0)
         {
             var diagnosis = candidates.Count > 1
-                ? $"Das Repository {eventRepository.Owner}/{eventRepository.Name} ist lokal mehreren Projekten zugeordnet (unaufgelöster Mehrfachzuordnungs-Konflikt) und daher nicht eindeutig zugeordnet. Lösen Sie den Konflikt, indem Sie die Zuordnung in allen bis auf ein Projekt entfernen."
-                : $"Das Repository {eventRepository.Owner}/{eventRepository.Name} ist Teil einer unaufgelösten Mehrfachzuordnung aus einem älteren Datenbestand und daher nicht eindeutig zugeordnet. Lösen Sie den Konflikt in der Projektverwaltung.";
+                ? $"Das Repository {eventRepository.Owner}/{eventRepository.Name} ist lokal mehreren Projekten zugeordnet (unaufgelöster Mehrfachzuordnungs-Konflikt) und daher nicht eindeutig zugeordnet. Lösen Sie den Konflikt in der Projektverwaltung, indem Sie die Zuordnung in allen bis auf ein Projekt entfernen. {HealingHint}"
+                : $"Das Repository {eventRepository.Owner}/{eventRepository.Name} ist Teil einer unaufgelösten Mehrfachzuordnung aus einem älteren Datenbestand und daher nicht eindeutig zugeordnet. Lösen Sie den Konflikt in der Projektverwaltung. {HealingHint}";
             logger.LogWarning("Der smarte SCM-Arbeitsauftrag {OrderId} betrifft ein nicht eindeutig zugeordnetes Repository {Owner}/{Name} und endet als Failed.",
                 order.OrderId, eventRepository.Owner, eventRepository.Name);
             ReportAssignmentProblem(order, normalized, $"Ereignis {normalized.EventKey}: {diagnosis}");
@@ -149,7 +188,8 @@ public sealed class SmartOrchestrationIngestionService(
             {
                 logger.LogWarning("Die lokale Repository-Auflösung für den smarten SCM-Arbeitsauftrag {OrderId} widerspricht der Auftragsidentität; der Auftrag wird freigegeben.", order.OrderId);
                 ReportAssignmentProblem(order, normalized,
-                    $"Ereignis {normalized.EventKey} ({eventRepository.Owner}/{eventRepository.Name}) ist zwar einem lokalen Repository zugeordnet, die Verifikation widerspricht jedoch der Ereignisidentität. Prüfen Sie die Repository-Zuordnung.");
+                    $"Ereignis {normalized.EventKey} ({eventRepository.Owner}/{eventRepository.Name}) wird nicht verarbeitet: Es ist zwar einem lokalen Repository zugeordnet, die Verifikation widerspricht jedoch der Ereignisidentität. " +
+                    $"Prüfen Sie in der Projektverwaltung, ob die im Projekt hinterlegte Repository-Adresse noch zum Repository passt (z. B. nach einer Umbenennung beim SCM-Anbieter), und ordnen Sie es gegebenenfalls erneut zu. {HealingHint}");
                 return new SmartIngestionResult(SmartIngestionOutcome.NotApplicable, null);
             }
 

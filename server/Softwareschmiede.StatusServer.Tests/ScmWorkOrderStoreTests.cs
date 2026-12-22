@@ -2,6 +2,7 @@ using FluentAssertions;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Softwareschmiede.Domain.ValueObjects;
+using Softwareschmiede.StatusContracts;
 using Softwareschmiede.StatusServer.Data;
 using Softwareschmiede.StatusServer.Scm;
 using Softwareschmiede.StatusServer.Tests.TestSupport;
@@ -282,8 +283,10 @@ public sealed class ScmWorkOrderStoreTests
         (await store.ListAvailableAsync(10, ct)).Select(o => o.Id).Should().Equal(order.Id);
     }
 
-    /// <summary>Die Lease-Freigabe ist owner-gebunden, zählt Nichtzuständigkeit als Zustellversuch,
-    /// macht den Auftrag zunächst sofort wieder abholbar und endet nach MaxAttempts sichtbar terminal.</summary>
+    /// <summary>Die Lease-Freigabe ist owner-gebunden, zählt Nichtzuständigkeit als Zustellversuch
+    /// und endet nach MaxAttempts sichtbar terminal. Dieselbe Instanz ist nach einer Freigabe
+    /// jedoch gesperrt (gestaffelte Dämpfung): Sie kann die Versuche nicht ohne Zeitverlauf selbst
+    /// verbrauchen; andere Instanzen bleiben sofort abholberechtigt.</summary>
     [Fact]
     public async Task ReleaseIsOwnerBoundRetriesFinitelyAndTerminatesVisibly()
     {
@@ -301,16 +304,37 @@ public sealed class ScmWorkOrderStoreTests
         var stored = await testDb.Context.ScmWorkOrders.AsNoTracking().SingleAsync(ct);
         stored.Status.Should().Be(ScmWorkOrderStatus.Pending);
         stored.AttemptCount.Should().Be(1);
-        stored.LastError.Should().Contain("nicht anwendbar");
+        // Nichtterminale Freigaben überlagern keine (frühere oder künftige) konkrete Fehlerursache.
+        stored.LastError.Should().BeNull();
         stored.LeaseOwner.Should().BeNull();
+        stored.NextAttemptUtc.Should().BeNull();
+        stored.LastReleaseOwner.Should().Be("app-a");
+        stored.ReleaseBackoffUntilUtc.Should().NotBeNull();
+        // Mindestens die erste Retry-Stufe (30 s) Sperrzeit für denselben Verbraucher.
+        (stored.ReleaseBackoffUntilUtc!.Value - time.GetUtcNow()).Should().BeGreaterThanOrEqualTo(TimeSpan.FromSeconds(30));
+        // Für alle anderen Instanzen ist der Auftrag dagegen sofort wieder abholbar.
         (await store.ListAvailableAsync(10, ct)).Select(o => o.Id).Should().Equal(order.Id);
 
-        for (var attempt = 2; attempt <= ScmWorkOrderStore.MaxAttempts; attempt++)
+        // Der Schnellloop ist unterbunden: Dieselbe Instanz kann nicht sofort erneut reservieren,
+        // wohl aber eine andere Instanz ohne jede Zeitprogression.
+        (await store.TryReserveAsync(order.Id, "app-a", TimeSpan.FromMinutes(5), ct)).Should().BeFalse();
+        (await store.TryReserveAsync(order.Id, "app-b", TimeSpan.FromMinutes(5), ct)).Should().BeTrue();
+        (await store.ReleaseAsync(order.Id, "app-b", ct)).Should().BeTrue();
+
+        // Nach Ablauf der Sperrfrist darf dieselbe Instanz wieder; die Staffel wächst dabei an.
+        time.Advance(TimeSpan.FromMinutes(31));
+        for (var attempt = 3; attempt <= ScmWorkOrderStore.MaxAttempts; attempt++)
         {
             testDb.Context.ChangeTracker.Clear();
             (await store.TryReserveAsync(order.Id, "app-a", TimeSpan.FromMinutes(5), ct)).Should().BeTrue();
             testDb.Context.ChangeTracker.Clear();
             (await store.ReleaseAsync(order.Id, "app-a", ct)).Should().BeTrue();
+            if (attempt < ScmWorkOrderStore.MaxAttempts)
+            {
+                // Ohne Zeitverlauf ist der erneute Eigenzugriff weiterhin gesperrt.
+                (await store.TryReserveAsync(order.Id, "app-a", TimeSpan.FromMinutes(5), ct)).Should().BeFalse();
+                time.Advance(TimeSpan.FromMinutes(31));
+            }
         }
 
         testDb.Context.ChangeTracker.Clear();
@@ -318,9 +342,108 @@ public sealed class ScmWorkOrderStoreTests
         terminal.AttemptCount.Should().Be(ScmWorkOrderStore.MaxAttempts);
         terminal.Status.Should().Be(ScmWorkOrderStatus.Failed);
         terminal.FailedUtc.Should().Be(time.GetUtcNow());
-        terminal.LastError.Should().Contain("nicht anwendbar");
+        terminal.NextAttemptUtc.Should().BeNull();
+        terminal.ReleaseBackoffUntilUtc.Should().BeNull();
+        terminal.LastError.Should().Contain("zuständig");
+        terminal.LastError.Should().Contain("erneut frei");
         (await store.ListAvailableAsync(10, ct)).Should().BeEmpty();
         (await store.TryReserveAsync(order.Id, "app-a", TimeSpan.FromMinutes(1), ct)).Should().BeFalse();
+    }
+
+    /// <summary>Eine nichtterminale Release-Zeile überlagert nicht die konkrete Ursache eines
+    /// früheren echten Verarbeitungsfehlers.</summary>
+    [Fact]
+    public async Task NonTerminalReleaseDoesNotOverwriteConcreteFailureDiagnosis()
+    {
+        using var testDb = new StatusServerTestDb();
+        var ct = TestContext.Current.CancellationToken;
+        var time = new MutableTimeProvider(new DateTimeOffset(2026, 12, 5, 12, 0, 0, TimeSpan.Zero));
+        var store = new ScmWorkOrderStore(testDb.Context, time);
+        var order = await SeedOrderAsync(testDb, store, ct);
+
+        (await store.TryReserveAsync(order.Id, "app-a", TimeSpan.FromMinutes(5), ct)).Should().BeTrue();
+        (await store.RecordFailureAsync(order.Id, "app-a", "konkreter Verarbeitungsfehler", ct)).Should().BeTrue();
+        time.Advance(TimeSpan.FromMinutes(1));
+        (await store.TryReserveAsync(order.Id, "app-b", TimeSpan.FromMinutes(5), ct)).Should().BeTrue();
+        (await store.ReleaseAsync(order.Id, "app-b", ct)).Should().BeTrue();
+
+        testDb.Context.ChangeTracker.Clear();
+        var stored = await testDb.Context.ScmWorkOrders.AsNoTracking().SingleAsync(ct);
+        stored.AttemptCount.Should().Be(2);
+        stored.Status.Should().Be(ScmWorkOrderStatus.Pending);
+        stored.LastError.Should().Be("konkreter Verarbeitungsfehler");
+    }
+
+    /// <summary>Lease-Übernahmen nach Ablauf zählen als verlorene Zustellversuche und machen
+    /// ein Crash-Muster endlich: Nach der maximalen Versuchszahl wird eine erneute Übernahme
+    /// nicht mehr zugestellt, sondern der Auftrag terminal. Gültige eigene Verlängerungen zählen nicht.</summary>
+    [Fact]
+    public async Task LeaseTakeoverCountsLostDeliveriesAndTerminatesCrashLoop()
+    {
+        using var testDb = new StatusServerTestDb();
+        var ct = TestContext.Current.CancellationToken;
+        var time = new MutableTimeProvider(new DateTimeOffset(2026, 12, 5, 12, 0, 0, TimeSpan.Zero));
+        var store = new ScmWorkOrderStore(testDb.Context, time);
+        var order = await SeedOrderAsync(testDb, store, ct);
+
+        // Frische Zustellung aus Pending zählt noch nicht; die gültige eigene Verlängerung ebenfalls nicht.
+        (await store.TryReserveAsync(order.Id, "app-a", TimeSpan.FromMinutes(5), ct)).Should().BeTrue();
+        (await store.TryReserveAsync(order.Id, "app-a", TimeSpan.FromMinutes(5), ct)).Should().BeTrue();
+        testDb.Context.ChangeTracker.Clear();
+        (await testDb.Context.ScmWorkOrders.AsNoTracking().SingleAsync(ct)).AttemptCount.Should().Be(0);
+
+        // Crash-Muster: Die Lease läuft ohne Endmeldung ab, eine Instanz übernimmt — jede Übernahme
+        // zählt die zuvor verlorene Zustellung. Insgesamt darf es wie im Failure-Pfad höchstens
+        // MaxAttempts Zustellungen geben: die erste frische plus MaxAttempts - 1 Übernahmen.
+        for (var takeover = 1; takeover < ScmWorkOrderStore.MaxAttempts; takeover++)
+        {
+            time.Advance(TimeSpan.FromMinutes(6));
+            var claimed = await store.TryReserveAsync(order.Id, "app-b", TimeSpan.FromMinutes(5), ct);
+            claimed.Should().BeTrue("Übernahme {0} ist noch im Zustellbudget", takeover);
+            testDb.Context.ChangeTracker.Clear();
+            (await testDb.Context.ScmWorkOrders.AsNoTracking().SingleAsync(ct)).AttemptCount.Should().Be(takeover);
+        }
+
+        // Die achte Zustellung geht erneut verloren: Die nächste Übernahme darf nicht mehr
+        // zugestellt werden, sondern zählt den Verlust und terminalisiert den Auftrag.
+        time.Advance(TimeSpan.FromMinutes(6));
+        (await store.TryReserveAsync(order.Id, "app-b", TimeSpan.FromMinutes(5), ct)).Should().BeFalse();
+
+        testDb.Context.ChangeTracker.Clear();
+        var terminal = await testDb.Context.ScmWorkOrders.AsNoTracking().SingleAsync(ct);
+        terminal.AttemptCount.Should().Be(ScmWorkOrderStore.MaxAttempts);
+        terminal.Status.Should().Be(ScmWorkOrderStatus.Failed);
+        terminal.LastError.Should().Contain("ohne Endmeldung verloren");
+        terminal.LeaseOwner.Should().BeNull();
+        terminal.NextAttemptUtc.Should().BeNull();
+        (await store.ListAvailableAsync(10, ct)).Should().BeEmpty();
+    }
+
+    /// <summary>Die endliche Zustellversuchs-Zählung gilt consumerübergreifend gleichermaßen für
+    /// klassische und smarte Auftragsbestände; die Bestände selbst bleiben strikt getrennt.</summary>
+    [Fact]
+    public async Task ReleaseCountingAppliesEquallyToClassicAndSmartOrders()
+    {
+        using var testDb = new StatusServerTestDb();
+        var ct = TestContext.Current.CancellationToken;
+        var time = new MutableTimeProvider(new DateTimeOffset(2026, 12, 5, 12, 0, 0, TimeSpan.Zero));
+        var store = new ScmWorkOrderStore(testDb.Context, time);
+
+        var smartInput = CreateInput("smart") with { ConsumerKind = ScmWorkOrderConsumerKind.SmartOrchestration };
+        var smartOrder = store.CreatePendingEntity(smartInput);
+        testDb.Context.ScmWorkOrders.Add(smartOrder);
+        await testDb.Context.SaveChangesAsync(ct);
+        testDb.Context.ChangeTracker.Clear();
+
+        // Die Consumer-Trennung bleibt wirksam: Der smarte Auftrag erscheint nicht im klassischen Strom.
+        (await store.ListAvailableAsync(10, ScmWorkOrderConsumerKind.Classic, ct)).Should().BeEmpty();
+        (await store.ListAvailableAsync(10, ScmWorkOrderConsumerKind.SmartOrchestration, ct)).Select(o => o.Id).Should().Equal(smartOrder.Id);
+
+        // Dieselbe endliche Release-Mechanik wie im klassischen Strom inklusive Eigenbedämpfung.
+        (await store.TryReserveAsync(smartOrder.Id, "app-a", TimeSpan.FromMinutes(5), ct)).Should().BeTrue();
+        (await store.ReleaseAsync(smartOrder.Id, "app-a", ct)).Should().BeTrue();
+        (await store.TryReserveAsync(smartOrder.Id, "app-a", TimeSpan.FromMinutes(5), ct)).Should().BeFalse();
+        (await store.TryReserveAsync(smartOrder.Id, "app-c", TimeSpan.FromMinutes(5), ct)).Should().BeTrue();
     }
 
     private static async Task<ScmWorkOrder> SeedOrderAsync(

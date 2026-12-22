@@ -356,9 +356,21 @@ public sealed class ScmWorkOrderStore
             .ConfigureAwait(false);
     }
 
+    /// <summary>Diagnose des terminalen Endes nach wiederholt verlorenen Zustellungen
+    /// (Lease-Ablauf ohne jede Endmeldung der verarbeitenden Instanz).</summary>
+    private const string LostDeliveryDiagnosis =
+        "Die Zustellung wurde wiederholt ohne Endmeldung verloren (z. B. durch Absturz oder Neustart der verarbeitenden Installation); die maximale Zustellversuchszahl ist erreicht. " +
+        "Prüfen Sie die Stabilität und Erreichbarkeit der verarbeitenden Installation und geben Sie den Auftrag anschließend erneut frei.";
+
     /// <summary>Reserviert einen fälligen Auftrag atomar oder erneuert/übernimmt eine eigene
-    /// bzw. abgelaufene Reservierung. Das einzelne UPDATE ist die vorbereitete Grundlage
-    /// für die spätere HTTP-Abholschnittstelle und vermeidet Read-modify-write-Rennen.</summary>
+    /// bzw. abgelaufene Reservierung. Zähl- und Fairnessregeln der verteilten Endlichkeit:
+    /// Eine Lease-Übernahme nach Ablauf zählt als Zustellversuch, weil die vorherige Zustellung
+    /// ohne Endmeldung verloren ging; eine gültige Verlängerung durch denselben Besitzer zählt
+    /// nicht. Erreicht die Zählung dabei das Maximum, wird der Auftrag statt einer erneuten
+    /// Zustellung terminal — ein Crash-Muster kann die Zustellung so nicht unbegrenzt fortsetzen.
+    /// Zusätzlich ist ein Besitzer, der den Auftrag zuletzt als nicht zuständig freigegeben hat,
+    /// bis <c>ReleaseBackoffUntilUtc</c> von der erneuten Reservierung ausgeschlossen; für alle
+    /// anderen Instanzen bleibt der Auftrag davon unberührt sofort abholbar.</summary>
     /// <param name="id">Die Auftrags-Id.</param>
     /// <param name="owner">Der eindeutige Reservierungsbesitzer.</param>
     /// <param name="leaseDuration">Die Lease-Dauer.</param>
@@ -376,17 +388,52 @@ public sealed class ScmWorkOrderStore
         var ownerValue = owner.Trim();
         var pendingStatus = ScmWorkOrderStatus.Pending.ToString();
         var runningStatus = ScmWorkOrderStatus.Running.ToString();
+        var failedStatus = ScmWorkOrderStatus.Failed.ToString();
+        var maxAttempts = MaxAttempts;
+
+        // Vorsorge-Terminalisierung: Eine abgelaufene Lease bedeutet, dass die vorherige
+        // Zustellung ohne Endmeldung verloren ging. Diese verlorene Zustellung wird genau einmal
+        // gezählt — hier beim ersten Übernahmeversuch irgendeiner Instanz. Würde die Zählung
+        // dadurch das Zustellversuchs-Budget erreichen, wird der Auftrag nicht erneut zugestellt,
+        // sondern terminal: Die nächste (neunte) Zustellung darf nicht stattfinden, weil das
+        // Budget wie im Failure-Pfad acht Zustellungen umfasst. Das eigene UPDATE ist atomar
+        // bedingt; verliert es, ist die Lease bereits anderweitig fortgeschrieben und die
+        // normale Reservierung unten entscheidet.
+        await _db.Database.ExecuteSqlAsync($"""
+            UPDATE "ScmWorkOrders"
+            SET "Status" = {failedStatus},
+                "LeaseOwner" = NULL,
+                "LeaseUntilUtc" = NULL,
+                "NextAttemptUtc" = NULL,
+                "ReleaseBackoffUntilUtc" = NULL,
+                "LastError" = {LostDeliveryDiagnosis},
+                "FailedUtc" = {nowMs},
+                "UpdatedUtc" = {nowMs},
+                "AttemptCount" = "AttemptCount" + 1
+            WHERE "Id" = {id}
+              AND "Status" = {runningStatus}
+              AND ("LeaseUntilUtc" IS NULL OR "LeaseUntilUtc" <= {nowMs})
+              AND "AttemptCount" + 1 >= {maxAttempts}
+            """, cancellationToken).ConfigureAwait(false);
+
         var rows = await _db.Database.ExecuteSqlAsync($"""
             UPDATE "ScmWorkOrders"
             SET "Status" = {runningStatus},
                 "LeaseOwner" = {ownerValue},
                 "LeaseUntilUtc" = {leaseUntilMs},
-                "UpdatedUtc" = {nowMs}
+                "UpdatedUtc" = {nowMs},
+                "AttemptCount" = CASE
+                    WHEN "Status" = {runningStatus} AND "LeaseOwner" = {ownerValue} AND "LeaseUntilUtc" IS NOT NULL AND "LeaseUntilUtc" > {nowMs} THEN "AttemptCount"
+                    WHEN "Status" = {pendingStatus} THEN "AttemptCount"
+                    ELSE "AttemptCount" + 1
+                END
             WHERE "Id" = {id}
               AND (
                     ("Status" = {pendingStatus} AND ("NextAttemptUtc" IS NULL OR "NextAttemptUtc" <= {nowMs}))
                  OR ("Status" = {runningStatus} AND ("LeaseOwner" = {ownerValue} OR "LeaseUntilUtc" IS NULL OR "LeaseUntilUtc" <= {nowMs}))
               )
+              AND ("LastReleaseOwner" IS NULL OR "LastReleaseOwner" <> {ownerValue}
+                   OR "ReleaseBackoffUntilUtc" IS NULL OR "ReleaseBackoffUntilUtc" <= {nowMs})
             """, cancellationToken).ConfigureAwait(false);
         return rows == 1;
     }
@@ -409,6 +456,8 @@ public sealed class ScmWorkOrderStore
                 "LeaseOwner" = NULL,
                 "LeaseUntilUtc" = NULL,
                 "NextAttemptUtc" = NULL,
+                "LastReleaseOwner" = NULL,
+                "ReleaseBackoffUntilUtc" = NULL,
                 "LastError" = NULL,
                 "CompletedUtc" = {nowMs},
                 "UpdatedUtc" = {nowMs}
@@ -420,9 +469,16 @@ public sealed class ScmWorkOrderStore
     }
 
     /// <summary>Gibt eine owner-gebundene laufende Reservierung atomar wieder für die allgemeine Abholung frei.
-    /// Ein Release ist im Smart-Pull-Vertrag die Nichtzuständigkeitsmeldung der Instanz; er wird deshalb als
-    /// Zustellversuch gezählt und führt nach MaxAttempts zu einem sichtbaren terminalen Failed-Zustand statt
-    /// zu einem unendlichen Release-Loop.</summary>
+    /// Ein Release ist die Nichtzuständigkeitsmeldung der Instanz; er wird als Zustellversuch gezählt und
+    /// führt nach MaxAttempts zu einem sichtbaren terminalen Failed-Zustand statt zu einem unendlichen
+    /// Release-Loop. Damit eine einzelne nicht zuständige Instanz nicht alle Versuche in Sekunden
+    /// verbrauchen kann, wird der freigebende Besitzer über eine gestaffelte Sperrfrist
+    /// (<c>ReleaseBackoffUntilUtc</c>, dieselbe Staffel wie <see cref="RetryDelay"/>) von der erneuten
+    /// Reservierung ausgeschlossen. Der Auftrag selbst bleibt für jede andere Instanz sofort fällig
+    /// (<c>NextAttemptUtc = NULL</c>): Der Server kennt keine Instanzregistrierung und kann fremde
+    /// Zustellungen nicht beschleunigen — er muss sie aber auch nicht verzögern, weil die Dämpfung
+    /// ausschließlich den zuletzt freigebenden Besitzer trifft. Die Diagnose wird nur beim terminalen
+    /// Übergang geschrieben, damit sie keine konkretere frühere Verarbeitungsfehler-Ursache überlagert.</summary>
     /// <param name="id">Die Auftrags-Id.</param>
     /// <param name="owner">Der Reservierungsbesitzer.</param>
     /// <param name="cancellationToken">Abbruchtoken.</param>
@@ -430,20 +486,42 @@ public sealed class ScmWorkOrderStore
     public async Task<bool> ReleaseAsync(Guid id, string owner, CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(owner);
-        var nowMs = _timeProvider.GetUtcNow().ToUnixTimeMilliseconds();
+        var now = _timeProvider.GetUtcNow();
+        var nowMs = now.ToUnixTimeMilliseconds();
         var ownerValue = owner.Trim();
         var pendingStatus = ScmWorkOrderStatus.Pending.ToString();
         var runningStatus = ScmWorkOrderStatus.Running.ToString();
         var failedStatus = ScmWorkOrderStatus.Failed.ToString();
-        const string diagnosis = "Mindestens eine reservierende Instanz hat den Auftrag als nicht anwendbar freigegeben; nächste Prüfstelle sind Projektzuordnung und Smart-Orchestrierungs-Aktivierung der zuständigen Instanz.";
+        var maxAttempts = MaxAttempts;
+        // Die Sperrfrist für denselben Verbraucher folgt der bestehenden Retry-Staffel; wie in
+        // RecordFailureAsync werden die Kandidaten vorab bestimmt und als Parameter ins atomare
+        // Statement gegeben, damit die Staffel nicht an zwei Stellen abweicht.
+        var backoff1Ms = now.Add(RetryDelay(1)).ToUnixTimeMilliseconds();
+        var backoff2Ms = now.Add(RetryDelay(2)).ToUnixTimeMilliseconds();
+        var backoff3Ms = now.Add(RetryDelay(3)).ToUnixTimeMilliseconds();
+        var backoff4Ms = now.Add(RetryDelay(4)).ToUnixTimeMilliseconds();
+        const string diagnosis =
+            "Keine Instanz hat sich für diesen Auftrag zuständig erklärt; reservierende Instanzen haben ihn wieder freigegeben. " +
+            "Typische Ursachen: Das Repository ist auf keiner empfangenden Installation einem aktiven Projekt zugeordnet, " +
+            "oder die zuständige Installation verarbeitet diesen Ereignisstrom nicht (deaktivierte Überwachung bzw. smarte Orchestrierung) " +
+            "oder ist vorübergehend nicht erreichbar. Beheben Sie die Zuordnung bzw. Aktivierung und geben Sie den Auftrag anschließend erneut frei.";
         var rows = await _db.Database.ExecuteSqlAsync($"""
             UPDATE "ScmWorkOrders"
-            SET "Status" = CASE WHEN "AttemptCount" + 1 >= {MaxAttempts} THEN {failedStatus} ELSE {pendingStatus} END,
+            SET "Status" = CASE WHEN "AttemptCount" + 1 >= {maxAttempts} THEN {failedStatus} ELSE {pendingStatus} END,
                 "AttemptCount" = "AttemptCount" + 1,
-                "LastError" = {diagnosis},
-                "FailedUtc" = CASE WHEN "AttemptCount" + 1 >= {MaxAttempts} THEN {nowMs} ELSE NULL END,
+                "LastError" = CASE WHEN "AttemptCount" + 1 >= {maxAttempts} THEN {diagnosis} ELSE "LastError" END,
+                "FailedUtc" = CASE WHEN "AttemptCount" + 1 >= {maxAttempts} THEN {nowMs} ELSE NULL END,
                 "LeaseOwner" = NULL,
                 "LeaseUntilUtc" = NULL,
+                "NextAttemptUtc" = NULL,
+                "LastReleaseOwner" = {ownerValue},
+                "ReleaseBackoffUntilUtc" = CASE
+                    WHEN "AttemptCount" + 1 >= {maxAttempts} THEN NULL
+                    WHEN "AttemptCount" + 1 <= 1 THEN {backoff1Ms}
+                    WHEN "AttemptCount" + 1 = 2 THEN {backoff2Ms}
+                    WHEN "AttemptCount" + 1 = 3 THEN {backoff3Ms}
+                    ELSE {backoff4Ms}
+                END,
                 "UpdatedUtc" = {nowMs}
             WHERE "Id" = {id}
               AND "Status" = {runningStatus}
@@ -556,6 +634,8 @@ public sealed class ScmWorkOrderStore
                 "NextAttemptUtc" = NULL,
                 "LeaseOwner" = NULL,
                 "LeaseUntilUtc" = NULL,
+                "LastReleaseOwner" = NULL,
+                "ReleaseBackoffUntilUtc" = NULL,
                 "FailedUtc" = NULL,
                 "UpdatedUtc" = {nowMs}
             WHERE "Id" = {id}

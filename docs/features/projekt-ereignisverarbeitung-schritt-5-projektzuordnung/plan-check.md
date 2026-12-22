@@ -46,3 +46,22 @@ Nein. Es wird keine Auswahl „erstbestes Plugin" eingeführt. Provider-Konflikt
 - Format-Gate und volle Build-/Testlanes sind verbindlich; kein Hintergrund-`dotnet test`.
 
 Ergebnis: Der Plan ist konsistent, begrenzt und umsetzbar. Die wichtigste Produktabwägung (Failed statt neuem NotApplicable-Endzustand) ist als bewusste Entscheidung dokumentiert und bedarf wegen der bestehenden Requeue-/Sichtbarkeitssemantik keiner Eskalation.
+
+---
+
+## Nachbesserungs-Addendum (Review-Iteration)
+
+Die Reviews (`review.md`, `review-code.md`, `review-usability.md` gegen HEAD `e4916c00`) haben drei harte Lücken und mehrere mittlere/niedrige Befunde ergeben. Die Nachbesserung weicht dabei bewusst von zwei ursprünglichen Planannahmen ab:
+
+1. **Es entsteht doch eine Server-Migration.** Die ursprüngliche Annahme „keine neue persistierte Spalte" gilt nicht mehr: Für die faire/endliche Zustellung erhält `ScmWorkOrders` die beiden Spalten `LastReleaseOwner` und `ReleaseBackoffUntilUtc` (Migration `ScmWorkOrderReleaseFairness`). Begründung: Ohne persistierte, owner-gebundene Sperrfrist kann dieselbe nicht zuständige Instanz alle acht Versuche innerhalb von Sekunden verbrauchen (Review-Befund „Mehrinstanzen-Fairness"), und die Lease-Ablauf-Zählung benötigt eine serverseitige Zustandsbasis, die vor dem Crash einer Instanz wirkt. Die Felder sind ausschließlich operativ (kein Backup-/Kontrakt-Bruch): Der Pull-Vertrag v1 bleibt im Übertragungsformat kompatibel; lediglich die Release-Antwort erhält das additive, ignorable Feld `orderStatus`.
+2. **`AttemptCount` wird semantisch vereinheitlicht.** Er zählt jetzt alle Zustellversuche: gemeldete Verarbeitungsfehler, Nichtzuständigkeits-Releases und verlorene Zustellungen (Lease-Ablauf ohne Ergebnismeldung, gezählt erst bei der Übernahme durch eine andere Instanz oder bei der Terminalisierung). Eigene gültige Lease-Verlängerungen und erstmalige Pending-Reservierungen zählen nicht. Damit ist die verteilte Endlichkeitsgarantie auch im Crash-/Kommunikationsfehlerfall gegeben (Residualbefund 3).
+
+Weitere Nachbesserungsentscheidungen:
+
+- **Release-Fairness:** Ein releasender Owner wird gestaffelt (30 s → 2 min → 10 min → 30 min, mit Jitter, begrenzt auf 1 h) für erneute eigene Reservierungen desselben Auftrags gesperrt; andere Instanzen bleiben ohne jede Zusatzverzögerung sofort berechtigt. Der Server kennt keine Instanzregistrierung — die Dämpfung gilt exakt pro Owner-String. Verbleibendes Restrisiko (mehrere verschiedene falsch zuständige Instanzen können das Versuchsbudget gemeinsam verbrauchen) ist in `docs/help/status-webseite/ablauf-technisch.md` dokumentiert.
+- **Aktivierungsbewusste SCM-Auflösung:** Ingestion und MCP-Repositoryauflösung nutzen `PluginActivationService.GetEnabledSourceCodeManagementPluginsAsync`; deaktivierte Provider werden mit Anzeigenamen und realer Aktivierungsanleitung gemeldet statt weiterverwendet (Residualbefund 1).
+- **Typisierte Fehlerklassifikation:** Die Strict-Nachprüfung wirft eine typisierte `PluginConfigurationException`; generische `InvalidOperationException` wird nur noch dann als `ALREADY_ACTIVE` gemeldet, wenn der Laufzeitstatus eine laufende Ausführung bestätigt, sonst als ehrlicher `START_FAILED` (Residualbefund 2).
+- **Zuordnungsdiagnose:** Meldungen benennen die Konsequenz („wird nicht verarbeitet"), den konkreten Einstiegspunkt (Projekt → Abschnitt „Repository"), sind instanzlokal gekennzeichnet, hart auf 50 Einträge begrenzt (älteste zuerst verdrängt, ohne jemals unbegrenzt zu wachsen) und verweisen nach terminalem serverseitigem Fehlerzustand auf den erforderlichen Admin-Requeue (Residualbefund 5).
+- **Neutrale terminal-Diagnose:** Die serverseitige Enddiagnose nach erschöpften Releases ist consumer-neutral formuliert und gilt damit auch für Classic-Aufträge (Residualbefund 6).
+
+Die übrigen Plan-Grundsätze (kein NotApplicable-Endzustand, kein Popup-Mechanismus, keine Contract-Versionserhöhung, fail-closed Pluginauflösung) bleiben unverändert gültig.

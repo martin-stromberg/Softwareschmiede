@@ -637,7 +637,7 @@ public sealed class SettingsViewModel : ViewModelBase, IDisposable
         if (runtimeError?.HasAssignmentProblems == true)
         {
             var assignmentSince = runtimeError.AssignmentSinceUtc?.ToLocalTime().ToString("g") ?? "unbekannt";
-            runtimeLines.Add($"Nicht zugeordnete Ereignisse — erkannt seit {assignmentSince}: {runtimeError.AssignmentMessage}");
+            runtimeLines.Add($"Nicht zugeordnete Ereignisse — erkannt seit {assignmentSince}. Diese Ereignisse werden nicht verarbeitet (es entsteht keine Aufgabe und keine KI-Ausführung), solange die Zuordnung fehlt: {runtimeError.AssignmentMessage}");
         }
         SmartOrchestrationRuntimeErrorText = string.Join(Environment.NewLine, runtimeLines);
     }

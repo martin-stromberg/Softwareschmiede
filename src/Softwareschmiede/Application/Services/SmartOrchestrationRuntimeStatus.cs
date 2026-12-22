@@ -134,9 +134,17 @@ public sealed class SmartOrchestrationRuntimeStatus
         RaiseChanged();
     }
 
+    /// <summary>Harte Obergrenze ereignisscharf offener Zuordnungsprobleme. Ein falsch
+    /// zugeordnetes aktives Repository kann beliebig viele neue EventKeys erzeugen; ohne
+    /// Begrenzung wüchsen Speicher und Changed-Benachrichtigungen pro Ereignis. Bei Überschreitung
+    /// werden die ältesten Einträge verdrängt — die verbleibende Anzeige nennt weiterhin Anzahl
+    /// und ältesten Sichtbarkeitszeitpunkt der verbliebenen Probleme.</summary>
+    public const int MaxAssignmentProblems = 50;
+
     /// <summary>Meldet ein nicht zugeordnetes oder konfliktbehaftetes SCM-Ereignis. Der Schlüssel
     /// ist ereignisscharf, damit mehrere offene Zuordnungsprobleme nebeneinander sichtbar bleiben und
-    /// eine spätere erfolgreiche Zuordnung nur das eigene Problem löscht.</summary>
+    /// eine spätere erfolgreiche Zuordnung nur das eigene Problem löscht. Die Anzahl ist über
+    /// <see cref="MaxAssignmentProblems"/> begrenzt; Überschreitungen verdrängen die ältesten Einträge.</summary>
     public void ReportAssignmentProblem(string problemKey, string message, DateTimeOffset nowUtc)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(problemKey);
@@ -148,6 +156,13 @@ public sealed class SmartOrchestrationRuntimeStatus
                 && string.Equals(existing.Message, message, StringComparison.Ordinal))
                 return;
             _assignmentProblems[problemKey] = (message, existing.SinceUtc == default ? nowUtc : existing.SinceUtc);
+            while (_assignmentProblems.Count > MaxAssignmentProblems)
+            {
+                var oldestKey = _assignmentProblems
+                    .OrderBy(pair => pair.Value.SinceUtc)
+                    .First().Key;
+                _assignmentProblems.Remove(oldestKey);
+            }
         }
         RaiseChanged();
     }
