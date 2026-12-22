@@ -86,8 +86,23 @@ public sealed class SqliteHardeningConnectionInterceptor : DbConnectionIntercept
             return;
         using var pragma = sqlite.CreateCommand();
         pragma.CommandText = "PRAGMA journal_mode=WAL;";
-        using var reader = pragma.ExecuteReader();
-        var effectiveMode = ReadJournalMode(reader);
+        string? effectiveMode;
+        try
+        {
+            using var reader = pragma.ExecuteReader();
+            effectiveMode = ReadJournalMode(reader);
+        }
+        catch (Microsoft.Data.Sqlite.SqliteException)
+        {
+            // Der WAL-Übergang braucht momentan exklusiven Zugriff auf die Datenbankdatei. Solange
+            // ein anderer Prozess die Datei noch offen hält (z. B. die beim Update noch nicht
+            // vollständig beendete Vorgängerinstanz), schlägt das Pragma fehl — das darf den
+            // Anwendungsstart niemals brechen, weil WAL eine Optimierung und keine
+            // Korrektheitsbedingung ist. Die Datei bleibt unmarkiert, sodass die nächste
+            // Verbindungsöffnung die persistente Umstellung erneut versucht (selbstheilend).
+            return;
+        }
+
         if (string.Equals(effectiveMode, "wal", StringComparison.OrdinalIgnoreCase))
             WalAppliedForFile.TryAdd(GetWalFileKey(sqlite)!, 0);
         // Ist der zurückgemeldete Modus nicht WAL, bleibt die Datei bewusst unmarkiert: Eine
@@ -101,11 +116,21 @@ public sealed class SqliteHardeningConnectionInterceptor : DbConnectionIntercept
             return;
         await using var pragma = sqlite.CreateCommand();
         pragma.CommandText = "PRAGMA journal_mode=WAL;";
-        await using var reader = await pragma.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
         string? effectiveMode = null;
-        while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+        try
         {
-            effectiveMode ??= reader.GetValue(0)?.ToString();
+            await using var reader = await pragma.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+            while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+            {
+                effectiveMode ??= reader.GetValue(0)?.ToString();
+            }
+        }
+        catch (Microsoft.Data.Sqlite.SqliteException)
+        {
+            // Siehe ApplyWalOnce: Ein scheiternder WAL-Übergang (fremd gehaltene Datei) ist keine
+            // korrektheitsrelevante Störung und darf die Verbindungsöffnung nicht brechen; die
+            // Umstellung wird bei der nächsten Öffnung erneut versucht.
+            return;
         }
 
         if (string.Equals(effectiveMode, "wal", StringComparison.OrdinalIgnoreCase))
