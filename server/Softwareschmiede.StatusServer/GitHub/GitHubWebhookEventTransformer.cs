@@ -452,6 +452,8 @@ public sealed class GitHubWebhookEventTransformer
                 body);
         builder.CommentForm = commentForm;
         builder.PullRequest = pullRequestContext;
+        builder.ContentNodeId = baseObservation.RemoteNodeId;
+        builder.ContentDatabaseId = OptionalInt64(content, "id");
         var observation = baseObservation with { NormalizedEvent = builder.Build() };
         return new Transformation(observation, referenceNodeId);
     }
@@ -697,6 +699,8 @@ public sealed class GitHubWebhookEventTransformer
         public ScmPullRequestEventContext? PullRequest { get; set; }
         public ScmSecurityAlertEventContext? SecurityAlert { get; set; }
         public ScmWorkflowRunEventContext? WorkflowRun { get; set; }
+        public string? ContentNodeId { get; set; }
+        public long? ContentDatabaseId { get; set; }
 
         public NormalizedBuilder WithBase(
             string eventKey,
@@ -743,7 +747,9 @@ public sealed class GitHubWebhookEventTransformer
                 raw.Sha256,
                 PullRequest,
                 SecurityAlert,
-                WorkflowRun);
+                WorkflowRun,
+                ContentNodeId,
+                ContentDatabaseId);
         }
     }
 
@@ -776,6 +782,11 @@ public sealed class GitHubWebhookEventTransformer
             _ => throw Error($"Das JSON-Feld '{property}' hat einen ungültigen Typ."),
         };
     }
+
+    private static long? OptionalInt64(JsonElement element, string property)
+        => element.ValueKind == JsonValueKind.Object && element.TryGetProperty(property, out var value) && value.TryGetInt64(out var number)
+            ? number
+            : null;
 
     private static long Int64(JsonElement element, string property)
     {

@@ -124,7 +124,7 @@ public sealed class OrchestrationMcpServerTests
     }
 
     /// <summary>Der moderne server/discover-Handshake liefert die Vertragsfähigkeiten, und
-    /// tools/list enthält alle zehn Vertragswerkzeuge.</summary>
+    /// tools/list enthält alle achtzehn Vertragswerkzeuge.</summary>
     [Fact]
     public async Task ModernDiscoverHandshake_AndToolsList()
     {
@@ -140,11 +140,13 @@ public sealed class OrchestrationMcpServerTests
 
         var list = await PostAsync(client, access.EndpointUrl, access.BearerToken, "tools/list");
         var tools = list.RootElement.GetProperty("result").GetProperty("tools");
-        tools.GetArrayLength().Should().Be(11);
+        tools.GetArrayLength().Should().Be(18);
         var names = tools.EnumerateArray().Select(x => x.GetProperty("name").GetString()).ToList();
         names.Should().Contain(["list_project_events", "list_work_items", "get_work_item_status",
             "start_issue_task", "start_security_issue_task", "start_pull_request_task",
-            "start_cli", "stop_cli", "complete_work_item", "set_project_pause", "send_prompt"]);
+            "start_cli", "stop_cli", "complete_work_item", "set_project_pause", "send_prompt",
+            "comment_add", "reaction_add", "issue_body_update", "issue_assign",
+            "list_event_ledger", "upsert_event_ledger_entry", "delete_event_ledger_entry"]);
     }
 
     /// <summary>Der Legacy-initialize-Handshake wird als Fallback beantwortet, notifications/initialized wird akzeptiert.</summary>

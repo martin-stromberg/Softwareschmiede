@@ -107,6 +107,9 @@ public sealed class SoftwareschmiedeDbContext : DbContext
     /// <summary>Projektbezogener durabler Ereignisspeicher der Orchestrierung.</summary>
     public DbSet<ProjectOrchestrationEvent> ProjectOrchestrationEvents => Set<ProjectOrchestrationEvent>();
 
+    /// <summary>Persistente projektgebundene Bearbeitungsübersicht der Orchestrierungsereignisse.</summary>
+    public DbSet<ProjectOrchestrationEventLedgerEntry> ProjectOrchestrationEventLedgerEntries => Set<ProjectOrchestrationEventLedgerEntry>();
+
     /// <summary>Durable monotone Verarbeitungsmarken der serverseitigen smarten Ereignisströme.</summary>
     public DbSet<ProjectOrchestrationStreamWatermark> ProjectOrchestrationStreamWatermarks => Set<ProjectOrchestrationStreamWatermark>();
 
@@ -653,6 +656,31 @@ public sealed class SoftwareschmiedeDbContext : DbContext
             e.HasIndex(x => new { x.ProjectId, x.LocalSequence }).IsUnique();
             e.HasIndex(x => new { x.ProjectId, x.EventKey }).IsUnique();
             e.HasIndex(x => x.BatchId);
+            e.HasIndex(x => new { x.ProjectId, x.Status });
+            e.HasOne(x => x.Project)
+                .WithMany()
+                .HasForeignKey(x => x.ProjectId)
+                .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        // ProjectOrchestrationEventLedgerEntry (persistentes, sessionübergreifendes Ereignis-Ledger)
+        modelBuilder.Entity<ProjectOrchestrationEventLedgerEntry>(e =>
+        {
+            e.HasKey(x => x.Id);
+            e.Property(x => x.EventKey)
+                .IsRequired()
+                .HasMaxLength(700);
+            e.Property(x => x.Status)
+                .IsRequired()
+                .HasMaxLength(32);
+            e.Property(x => x.Note)
+                .HasMaxLength(4000);
+            e.Property(x => x.UpdatedBySessionId)
+                .IsRequired()
+                .HasMaxLength(128);
+            e.Property(x => x.CreatedUtc).HasConversion(UnixMillisConverter);
+            e.Property(x => x.UpdatedUtc).HasConversion(UnixMillisConverter);
+            e.HasIndex(x => new { x.ProjectId, x.EventKey }).IsUnique();
             e.HasIndex(x => new { x.ProjectId, x.Status });
             e.HasOne(x => x.Project)
                 .WithMany()

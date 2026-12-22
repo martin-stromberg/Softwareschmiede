@@ -205,6 +205,27 @@ public sealed class OrchestrationPromptComposerTests
             "das Regelwerk steht vor den unvertrauenswürdigen Ereignisdaten");
     }
 
+    /// <summary>Der Systemprompt erklärt die Steuerung von Worker-KI-Sessions und das
+    /// Delegationsmodell (Schritt 9b, Produktivdefekt des fehlenden Initialprompts): kein
+    /// hostseitiger Automatismus, Pflicht zur Zustellung des initialen Arbeitsauftrags per
+    /// send_prompt nach dem Sessionstart, Guidance zum Prompt-Inhalt.</summary>
+    [Fact]
+    public void SystemPrompt_ShouldExplainSessionDelegation()
+    {
+        var prompt = OrchestrationPromptComposer.BuildSystemPrompt();
+
+        prompt.Should().Contain("KI-Sessions steuern und Aufgabenausführungen delegieren");
+        prompt.Should().Contain("start_issue_task", "die Startwerkzeuge werden benannt");
+        prompt.Should().Contain("Der Sessionstart übernimmt niemals den Arbeitsauftrag",
+            "die irreführende Annahme eines automatischen Verarbeitungsanstoßes wird ausdrücklich korrigiert");
+        prompt.Should().Contain("Arbeitsauftrag über send_prompt zu",
+            "die Pflicht zur Zustellung des initialen Arbeitsauftrags nach dem Sessionstart wird benannt");
+        prompt.Should().Contain("in sich abgeschlossen", "Guidance zur Eigenständigkeit des Arbeitsauftrags");
+        prompt.Should().Contain("hostseitigen Automatismus, der Aufgaben an Events koppelt",
+            "der Verzicht auf eine automatische Event-Kopplung wird ausdrücklich erklärt");
+        prompt.Should().Contain("get_work_item_status").And.Contain("complete_work_item");
+    }
+
     /// <summary>Der sessionbezogene Systemprompt kombiniert den generischen Host-Vertrag mit dem
     /// anwenderhoheitlichen Regelwerk; ohne Regelwerk bleibt er generisch.</summary>
     [Fact]

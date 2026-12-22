@@ -35,6 +35,10 @@ public sealed class OrchestrationMcpToolService(
     /// <summary>Kontrollierte Ablaufdauer von Bestätigungen (5 Minuten, einmalig verwendbar).</summary>
     public static readonly TimeSpan ConfirmationLifetime = TimeSpan.FromMinutes(5);
 
+    /// <summary>Maximale UTF-16-Länge eines im Audit abgelegten body-Werts inklusive Markierung.</summary>
+    private const int AuditBodyCharacterLimit = 2000;
+    private const string AuditTruncationMarker = "[…gekürzt]";
+
     /// <summary>Verbindlicher Untrusted-Hinweis in lesenden Werkzeugergebnissen mit extern
     /// beeinflussbaren Textfeldern. Er ergänzt die strukturelle <c>untrusted</c>-Markierung um
     /// eine unmittelbar im Ergebnis stehende, natürlichsprachliche Einordnung für das Modell.</summary>
@@ -47,6 +51,7 @@ public sealed class OrchestrationMcpToolService(
         public string? RepositoryNodeId { get; set; }
         public string? ConfirmationId { get; set; }
         public bool ConfirmationUsed { get; set; }
+        public OrchestrationMcpConfirmation? ValidatedConfirmation { get; set; }
         public string Outcome { get; set; } = "Success";
         public string? ErrorCode { get; set; }
     }
@@ -65,7 +70,7 @@ public sealed class OrchestrationMcpToolService(
         {
             // LLM-seitige Korrelationsschlüssel werden ausschließlich zu Diagnosezwecken redigiert
             // abgelegt — die serverseitige Batch-/Korrelationsführung bleibt davon unberührt.
-            parameters["_meta"] = McpJsonUtilities.Redact(correlationMeta, []);
+            parameters["_meta"] = CopyAuditValue("_meta", McpJsonUtilities.Redact(correlationMeta, []));
         }
 
         JsonObject result;
@@ -141,6 +146,7 @@ public sealed class OrchestrationMcpToolService(
             return tool.Name switch
             {
                 "list_project_events" => await ListProjectEventsAsync(session, arguments, ct),
+                "list_event_ledger" => await ListEventLedgerAsync(session, arguments, ct),
                 "list_work_items" => await ListWorkItemsAsync(session, arguments, ct),
                 "get_work_item_status" => await GetWorkItemStatusAsync(session, arguments, state, ct),
                 _ => ErrorResult("NOT_FOUND", $"Unbekanntes Werkzeug '{tool.Name}'.", false),
@@ -155,61 +161,51 @@ public sealed class OrchestrationMcpToolService(
         }
     }
 
-    private async Task<JsonObject> ListProjectEventsAsync(McpSessionContext session, JsonObject arguments, CancellationToken ct)
+    /// <summary>Deterministische dreistufige Ereigniskontext-Sperre (fail-closed, je Aufruf
+    /// frisch aus der Datenbank gelesen — keine Modellcompliance):
+    /// 1. Bei deaktivierter smarter Orchestrierung werden keine Ereignisdaten exponiert und keine
+    ///    ereignisbezogenen Schreibaktionen geduldet — sonst könnte eine Zwischenprompt-Session
+    ///    durable vorgehaltene Ereignisse eigeninitiiert verarbeiten, ohne dass sie je quittiert
+    ///    würden (Doppelverarbeitung bei der Reaktivierung).
+    /// 2. Ohne wirksames anwenderhoheitliches Regelwerk (DF-4) wird derselbe Kontext gesperrt —
+    ///    die Batch-Zufuhr allein sperrt weder die laufende Session noch direkte MCP-Aufrufe.
+    /// 3. Eine als Zwischenprompt-Session gestartete (niemals regelwerkverankerte) Session ist
+    ///    vom Ereigniskontext ausgeschlossen, weil das Regelwerk nie in ihrem Vertragskontext
+    ///    existierte; der Modus ist ein unveränderlicher Snapshot des Sessionstarts.
+    /// Betroffen sind die Ereignisexposition, die SCM-Schreibwerkzeuge und das Ereignis-Ledger;
+    /// Aufgabenstand, Pausensteuerung und die übrigen mutierenden Werkzeuge der
+    /// Zwischenprompt-Arbeit bleiben unverändert verfügbar.</summary>
+    private async Task<JsonObject?> CheckOrchestrationEventAccessAsync(McpSessionContext session, CancellationToken ct)
     {
-        // Deterministischer Schutzschalter des projektbezogenen Schalters (keine Modellcompliance):
-        // Bei deaktivierter smarter Orchestrierung werden keine Ereignisdaten exponiert. Ohne diese
-        // Sperre könnte eine unter der Zwischenprompt-Ausnahme gestartete Session durable vorgehaltene
-        // Ereignisse eigeninitiiert lesen und fachlich verarbeiten, ohne dass sie je als verarbeitet
-        // quittiert würden — bei der Reaktivierung drohte eine doppelte fachliche Verarbeitung.
-        // Der Schalter wird je Aufruf frisch aus der Datenbank gelesen (fail-closed: ein nicht
-        // auffindbares Projekt gilt als deaktiviert), sodass die Sperre ohne Neustart greift und
-        // bei der Reaktivierung sofort wieder alles sichtbar ist. Betroffen ist ausschließlich die
-        // Ereignisexposition: Aufgabenstand, Pausensteuerung und die Zwischenprompt-Werkzeuge
-        // bleiben unverändert verfügbar, damit die Zwischenprompt-Arbeit nicht beschädigt wird.
         if (!await orchestration.IsSmartOrchestrationEnabledAsync(session.ProjectId, ct))
         {
             return ErrorResult("ORCHESTRATION_DISABLED",
-                "Die smarte Orchestrierung dieses Projekts ist deaktiviert; Ereignisdaten sind über die Schnittstelle nicht verfügbar.",
+                "Die smarte Orchestrierung dieses Projekts ist deaktiviert; Ereignisdaten und ereignisbezogene Aktionen sind über die Schnittstelle nicht verfügbar.",
                 true);
         }
 
-        // DF-4 am MCP-Vertrag selbst (fail-closed, je Aufruf frisch gelesen): Auch bei aktiviertem
-        // Schalter werden ohne wirksames anwenderhoheitliches Regelwerk keine Ereignisdaten
-        // exponiert. Ohne diese zweite Sperre bliebe die Ereignisexposition nach einer
-        // Regelwerk-Entfernung vollständig lesbar — die Batch-Zufuhr allein sperrt weder die
-        // bereits laufende Session noch direkte MCP-Leser, und der Zwischenprompt-Initialprompt
-        // dieses Modus (aktiviert, aber regelwerklos) sagt die Sperre ausdrücklich zu.
-        // Die mutierenden Werkzeuge bleiben bewusst verfügbar: Die Zwischenprompt-Ausnahme ist
-        // gerade der legitime Modus dieser Konstellation, und die fachliche Ausführung
-        // ausdrücklicher Anwenderaufträge benötigt dieselben koordinierten Werkzeuge. Der
-        // sessionfeste Gesprächskontext einer früher regelwerkverankerten Session wird
-        // zusätzlich über den modus-/regelwerkgebundenen Session-Fingerprint revidiert
-        // (kontrollierter Neuaufbau statt session/load beim nächsten Sessionstart).
         if (!await orchestration.HasEffectiveOrchestrationRulebookAsync(session.ProjectId, ct))
         {
             return ErrorResult("ORCHESTRATION_RULEBOOK_MISSING",
-                "Für dieses Projekt ist kein wirksames Orchestrierungsregelwerk eingerichtet; Ereignisdaten sind über die Schnittstelle nicht verfügbar, bis ein globaler oder projektbezogener Orchestrierungs-Prompt eingetragen ist.",
+                "Für dieses Projekt ist kein wirksames Orchestrierungsregelwerk eingerichtet; Ereignisdaten und ereignisbezogene Aktionen sind über die Schnittstelle nicht verfügbar, bis ein globaler oder projektbezogener Orchestrierungs-Prompt eingetragen ist.",
                 true);
         }
 
-        // Vertragskontext-Bindung der Ereignisexposition an die abfragende Session selbst
-        // (deterministisch, kein Modellgehorsam): Die beiden projektbezogenen Sperren oben kennen
-        // nur den globalen Zustand. Eine als Zwischenprompt-Session gestartete (niemals
-        // regelwerkverankerte) Session überdauert die Aktivierung der smarten Orchestrierung aber
-        // potenziell unbefristet, solange keine offene Ereignisarbeit den Modusübergang auslöst —
-        // ohne diese dritte Sperre könnte sie sämtliche historischen Ereignisdaten lesen, ohne
-        // dass das Regelwerk je in ihrem Vertragskontext existierte. Der Modus ist ein
-        // unveränderlicher Snapshot des Sessionstarts und wird mit der Token-Registrierung
-        // serverseitig geführt. Betroffen ist ausschließlich die Ereignisexposition: Die
-        // Zwischenprompt-Arbeit (Aufgabenstand, mutierende Werkzeuge) bleibt unbeschädigt
-        // verfügbar; sobald regelwerkverankerte Ereignisarbeit ansteht, endet die
-        // Zwischenprompt-Ausnahme über den kontrollierten Modusübergang des Hosts.
         if (session.IsUserPromptOnly)
         {
             return ErrorResult("ORCHESTRATION_SESSION_NOT_GOVERNED",
-                "Diese Session wurde als Zwischenprompt-Session ohne Regelwerkverankerung gestartet; Ereignisdaten sind ausschließlich regelwerkverankerten Orchestrierungs-Sessions zugänglich.",
+                "Diese Session wurde als Zwischenprompt-Session ohne Regelwerkverankerung gestartet; Ereignisdaten und ereignisbezogene Aktionen sind ausschließlich regelwerkverankerten Orchestrierungs-Sessions zugänglich.",
                 true);
+        }
+
+        return null;
+    }
+
+    private async Task<JsonObject> ListProjectEventsAsync(McpSessionContext session, JsonObject arguments, CancellationToken ct)
+    {
+        if (await CheckOrchestrationEventAccessAsync(session, ct) is { } gated)
+        {
+            return gated;
         }
 
         var after = 0L;
@@ -267,7 +263,17 @@ public sealed class OrchestrationMcpToolService(
             // eine Markierungs-Mitigation, keine erzwingbare Sicherheitsgrenze.
             if (!string.IsNullOrWhiteSpace(entry.NormalizedPayload))
             {
-                item["normalizedEvent"] = TryParseJson(entry.NormalizedPayload);
+                var normalized = TryParseJson(entry.NormalizedPayload);
+                // Das normalisierte Ereignis trägt den Rohpayload vertragsintern eingebettet
+                // (ScmNormalizedEvent.RawPayload). Ohne includeRawPayload wird er hier
+                // durchgreifend entfernt — der Schalter wäre sonst wirkungslos und die
+                // verbindliche Ergebnisgröße hinge am ungefilterten Webhook-Rohinhalt.
+                if (!includeRaw && normalized is not null)
+                {
+                    ScrubRawPayloads(normalized);
+                }
+
+                item["normalizedEvent"] = normalized;
             }
 
             if (includeRaw)
@@ -487,18 +493,20 @@ public sealed class OrchestrationMcpToolService(
     private async Task<JsonObject> DispatchMutatingAsync(
         McpSessionContext session, McpToolContract.ToolDefinition tool, JsonObject arguments, ExecutionState state, CancellationToken ct)
     {
-        var confirm = arguments["confirm"]?.GetValue<bool>() == true;
-        if (confirm)
+        // Die Bestätigung wird zwar zentral früh verifiziert (stabile CONFIRMATION_INVALID-
+        // Semantik), aber bewusst nicht zentral verbraucht: Gating, Pausen- und fachliche
+        // Vorprüfungen der einzelnen Werkzeuge laufen zuerst. Erst unmittelbar vor der
+        // tatsächlichen Ausführung konsumiert der jeweilige Werkzeugpfad die Bestätigung —
+        // ein pausiertes oder fachlich abgelehntes Vorhaben darf sie nicht wirkungslos verbrennen.
+        if (arguments["confirm"]?.GetValue<bool>() == true)
         {
-            var confirmationError = await ConsumeConfirmationAsync(session, tool.Name, arguments, state, ct);
+            var confirmationError = await ValidateConfirmationAsync(session, tool.Name, arguments, state, ct);
             if (confirmationError is not null)
             {
                 state.Outcome = "Error";
                 state.ErrorCode = McpToolResults.GetErrorCode(confirmationError);
                 return confirmationError;
             }
-
-            state.ConfirmationUsed = true;
         }
 
         var result = await InvokeMutatingAsync(session, tool, arguments, state, ct);
@@ -517,7 +525,10 @@ public sealed class OrchestrationMcpToolService(
         return result;
     }
 
-    private async Task<JsonObject?> ConsumeConfirmationAsync(
+    /// <summary>Verifiziert eine Bestätigung vollständig, ohne sie zu konsumieren. Der spätere
+    /// Ausführungspunkt verwendet die hier an den Aufrufzustand gebundene, bereits gegen Werkzeug
+    /// und Nutzlast geprüfte Entität.</summary>
+    private async Task<JsonObject?> ValidateConfirmationAsync(
         McpSessionContext session, string toolName, JsonObject arguments, ExecutionState state, CancellationToken ct)
     {
         var confirmationIdText = arguments["confirmationId"]?.GetValue<string>();
@@ -555,8 +566,35 @@ public sealed class OrchestrationMcpToolService(
             return ErrorResult("CONFIRMATION_INVALID", "Die Nutzlast weicht von der bestätigten Aktion ab.", false);
         }
 
+        state.ValidatedConfirmation = entry;
+        return null;
+    }
+
+    /// <summary>Konsumiert eine zuvor verifizierte Nutzlast erst am Ausführungspunkt eines
+    /// Werkzeugs. Nur dieser Punkt markiert die Bestätigung im Audit als verwendet; Validierungs-
+    /// oder Gating-Fehler davor lassen sie für einen späteren zulässigen Ausführungsversuch offen.</summary>
+    private async Task<JsonObject?> ConsumeConfirmationForExecutionAsync(
+        string toolName, ExecutionState state, CancellationToken ct)
+    {
+        var entry = state.ValidatedConfirmation;
+        if (entry is null || !string.Equals(entry.ToolName, toolName, StringComparison.Ordinal))
+        {
+            return ErrorResult("CONFIRMATION_INVALID", "Die Bestätigung gehört nicht zu dieser Ausführung.", false);
+        }
+
+        if (entry.ConsumedUtc.HasValue)
+        {
+            return ErrorResult("CONFIRMATION_INVALID", "Die Bestätigung ist einmalig und wurde bereits verwendet.", false);
+        }
+
+        if (entry.ExpiresUtc <= timeProvider.GetUtcNow())
+        {
+            return ErrorResult("CONFIRMATION_EXPIRED", "Die Bestätigung ist abgelaufen. Wiederhole die Aktion mit einer neuen requestId.", true);
+        }
+
         entry.ConsumedUtc = timeProvider.GetUtcNow();
         await db.SaveChangesAsync(ct);
+        state.ConfirmationUsed = true;
         return null;
     }
 
@@ -609,6 +647,12 @@ public sealed class OrchestrationMcpToolService(
                 "complete_work_item" => await CompleteWorkItemAsync(session, tool, arguments, state, ct),
                 "set_project_pause" => await SetProjectPauseAsync(session, arguments, ct),
                 "send_prompt" => await SendPromptAsync(session, tool, arguments, state, ct),
+                "comment_add" => await ScmWriteAsync(session, tool, arguments, state, ct),
+                "reaction_add" => await ScmWriteAsync(session, tool, arguments, state, ct),
+                "issue_body_update" => await ScmWriteAsync(session, tool, arguments, state, ct),
+                "issue_assign" => await ScmWriteAsync(session, tool, arguments, state, ct),
+                "upsert_event_ledger_entry" => await UpsertEventLedgerEntryAsync(session, arguments, ct),
+                "delete_event_ledger_entry" => await DeleteEventLedgerEntryAsync(session, arguments, ct),
                 _ => ErrorResult("NOT_FOUND", $"Unbekanntes Werkzeug '{tool.Name}'.", false),
             };
         }
@@ -940,6 +984,11 @@ public sealed class OrchestrationMcpToolService(
             });
         }
 
+        if (await ConsumeConfirmationForExecutionAsync(tool.Name, state, ct) is { } stopConfirmationError)
+        {
+            return stopConfirmationError;
+        }
+
         await execution.StopCliAsync(workItem.Id, ct);
         return SuccessResult(result =>
         {
@@ -973,6 +1022,15 @@ public sealed class OrchestrationMcpToolService(
             return ErrorResult("OPEN_TODOS",
                 string.Format(CultureInfo.InvariantCulture, WorkItemService.OpenTodosErrorMessageFormat, Math.Max(openCount, 1)),
                 false);
+        }
+
+        if (running)
+        {
+            var completeConfirmationError = await ConsumeConfirmationForExecutionAsync(tool.Name, state, ct);
+            if (completeConfirmationError is not null)
+            {
+                return completeConfirmationError;
+            }
         }
 
         try
@@ -1063,6 +1121,11 @@ public sealed class OrchestrationMcpToolService(
             return await CreateConfirmationRequiredAsync(session, tool, arguments, workItem.Id, state, ct);
         }
 
+        if (await ConsumeConfirmationForExecutionAsync(tool.Name, state, ct) is { } promptConfirmationError)
+        {
+            return promptConfirmationError;
+        }
+
         if (!await execution.SendPromptAsync(workItem.Id, promptText, ct))
         {
             return ErrorResult("INTERNAL_ERROR", "Der Prompt konnte nicht zugestellt werden.", true);
@@ -1072,6 +1135,476 @@ public sealed class OrchestrationMcpToolService(
         // Das Gateway meldet true, sobald die Übergabe bestätigt ist, auch wenn der Turn danach noch
         // läuft oder später fehlschlägt; ein solcher späterer Turn-Fehler ändert dieses Ergebnis nicht.
         return SuccessResult(result => { result["state"] = "delivered"; result["sent"] = true; });
+    }
+
+    // ---------- SCM-Schreibwerkzeuge und Ereignis-Ledger ----------
+
+    /// <summary>Stabile, serverseitig erzwungene Bearbeitungszustände des Ereignis-Ledgers.</summary>
+    private static readonly HashSet<string> LedgerStatuses = new(StringComparer.Ordinal)
+    {
+        "new", "inProgress", "completed", "discarded",
+    };
+
+    /// <summary>Gemeinsame Ausführung der providerseitigen SCM-Schreibwerkzeuge. Alle vier
+    /// Werkzeuge sind an die Ereigniskontext-Sperre, die Pausensteuerung und die Projektbindung
+    /// der Repository-Auflösung gebunden; die öffentlich sichtbaren, nicht zustandsbasiert
+    /// idempotenten Schreibvorgänge (Kommentar, Beschreibungsersetzung, Selbstzuweisung) laufen
+    /// zusätzlich über die einmalige Bestätigungsschranke des Vertrags. Der Provider gleicht
+    /// jede Aktion vor dem Schreiben marker-/zustandsbasiert ab — ein erneuter Aufruf nach
+    /// ungewissem Ausgang erzeugt keine doppelte sichtbare Wirkung.</summary>
+    private async Task<JsonObject> ScmWriteAsync(
+        McpSessionContext session, McpToolContract.ToolDefinition tool, JsonObject arguments, ExecutionState state, CancellationToken ct)
+    {
+        if (await CheckOrchestrationEventAccessAsync(session, ct) is { } gated)
+        {
+            return gated;
+        }
+
+        if (await CheckPauseAsync(session, ct) is { } paused)
+        {
+            return paused;
+        }
+
+        var resolution = await ResolveRepositoryAsync(session, arguments["repositoryNodeId"]!.GetValue<string>(), state, ct);
+        if (resolution.Error is not null)
+        {
+            return resolution.Error;
+        }
+
+        // Fachliche Validierung und Fähigkeitsprüfung erfolgen vor der Bestätigungsschranke:
+        // Eine ohnehin unzulässige Anfrage darf keine Bestätigung erzeugen (und erst recht
+        // keine einmalige Bestätigung verbrauchen), damit der Zweiphasenfluss sauber bleibt.
+        IScmIssueAssignmentWriter? assignmentWriter = null;
+        ScmResponseRequest? responseRequest = null;
+        if (tool.Name == "issue_assign")
+        {
+            if (resolution.Plugin is not IScmIssueAssignmentWriter writer)
+            {
+                return ErrorResult("VALIDATION_FAILED", "Das SCM-Plugin des Repositories unterstützt keine Selbstzuweisung.", false);
+            }
+
+            if (GetInt(arguments, "issueNumber") <= 0)
+            {
+                return ErrorResult("VALIDATION_FAILED", "issueNumber muss eine positive Issue-Nummer sein.", false);
+            }
+
+            assignmentWriter = writer;
+        }
+        else
+        {
+            if (resolution.Plugin is not IScmEventResponder)
+            {
+                return ErrorResult("VALIDATION_FAILED", "Das SCM-Plugin des Repositories unterstützt keine Antwortaktionen.", false);
+            }
+
+            var requestOrError = await BuildResponseRequestAsync(session, tool, arguments, resolution.EventRepository!, ct);
+            if (requestOrError.Error is not null)
+            {
+                return requestOrError.Error;
+            }
+
+            responseRequest = requestOrError.Request;
+        }
+
+        var requiresConfirmation = tool.Name is "comment_add" or "issue_body_update" or "issue_assign";
+        if (requiresConfirmation && arguments["confirm"]?.GetValue<bool>() != true)
+        {
+            // Guid.Empty als WorkItem-Bezug: Die Bestätigung ist werkzeug-, session- und
+            // payloadgebunden; eine Aufgabenbeziehung existiert bei SCM-Schreibaktionen nicht.
+            return await CreateConfirmationRequiredAsync(session, tool, arguments, Guid.Empty, state, ct);
+        }
+
+        if (requiresConfirmation)
+        {
+            var scmConfirmationError = await ConsumeConfirmationForExecutionAsync(tool.Name, state, ct);
+            if (scmConfirmationError is not null)
+            {
+                return scmConfirmationError;
+            }
+        }
+
+        try
+        {
+            ScmResponseResult result;
+            if (tool.Name == "issue_assign")
+            {
+                var assignReference = new ScmEventReference(resolution.EventRepository!, ScmReferenceKind.Issue, GetInt(arguments, "issueNumber"));
+                result = await assignmentWriter!.AssignViewerToIssueAsync(assignReference, ct);
+            }
+            else
+            {
+                result = await ((IScmEventResponder)resolution.Plugin!).ExecuteResponseAsync(responseRequest!, ct);
+            }
+
+            return SuccessResult(r =>
+            {
+                r["remoteId"] = result.RemoteId;
+                r["url"] = NullIfEmpty(result.Url);
+                r["alreadyExisted"] = result.AlreadyExisted;
+                r["written"] = !result.AlreadyExisted;
+            });
+        }
+        catch (ScmProviderException ex)
+        {
+            return ScmProviderErrorResult(ex);
+        }
+    }
+
+    private sealed record ResponseRequestBuild(ScmResponseRequest? Request, JsonObject? Error);
+
+    /// <summary>Validiert die fachlichen Argumente der Antwortwerkzeuge und bildet sie auf den
+    /// providerunabhängigen Antwortvertrag ab. Die Aktions-ID ist ein deterministischer Hash der
+    /// bestätigten Nutzlast — dadurch findet der markerbasierte Provider-Reconcile eine bereits
+    /// angewendete Aktion nach ungewissem Ausgang oder Wiederholung sicher wieder.</summary>
+    private async Task<ResponseRequestBuild> BuildResponseRequestAsync(
+        McpSessionContext session, McpToolContract.ToolDefinition tool, JsonObject arguments, ScmEventRepository repository, CancellationToken ct)
+    {
+        var actionId = "mcp-" + ComputePayloadHash(arguments);
+        if (tool.Name == "issue_body_update")
+        {
+            var issueNumber = GetInt(arguments, "issueNumber");
+            if (issueNumber <= 0)
+            {
+                return new ResponseRequestBuild(null,
+                    ErrorResult("VALIDATION_FAILED", "issueNumber muss eine positive Issue-Nummer sein.", false));
+            }
+
+            var reference = new ScmEventReference(repository, ScmReferenceKind.Issue, issueNumber);
+            return new ResponseRequestBuild(
+                new ScmResponseRequest(reference, actionId, ScmResponseKind.IssueBodyUpdate,
+                    Body: arguments["body"]!.GetValue<string>()),
+                null);
+        }
+
+        var referenceKind = ParseReferenceKind(arguments["referenceKind"]!.GetValue<string>());
+        if (referenceKind is null)
+        {
+            return new ResponseRequestBuild(null,
+                ErrorResult("VALIDATION_FAILED", "referenceKind muss 'issue' oder 'pullRequest' sein.", false));
+        }
+
+        var number = GetInt(arguments, "number");
+        if (number <= 0)
+        {
+            return new ResponseRequestBuild(null,
+                ErrorResult("VALIDATION_FAILED", "number muss eine positive Referenznummer sein.", false));
+        }
+
+        var eventReference = new ScmEventReference(repository, referenceKind.Value, number);
+        if (tool.Name == "comment_add")
+        {
+            return new ResponseRequestBuild(
+                new ScmResponseRequest(eventReference, actionId, ScmResponseKind.Comment,
+                    Body: arguments["body"]!.GetValue<string>()),
+                null);
+        }
+
+        // reaction_add: Das Reaktionsziel ist entweder die Referenzbeschreibung oder ein
+        // benanntes Inhaltsziel. Kommentarziele benötigen die numerische Provider-Kennung des
+        // Kommentars — sie wird aus den ingestierten normalisierten Ereignissen des Projekts
+        // zur providerweiten Knotenkennung aufgelöst (contentDatabaseId des Vertrags v2).
+        var reaction = arguments["reaction"]!.GetValue<string>();
+        var targetKind = arguments["targetKind"]?.GetValue<string>();
+        var targetNodeId = arguments["targetNodeId"]?.GetValue<string>();
+        if (string.IsNullOrWhiteSpace(targetKind) || string.Equals(targetKind, "description", StringComparison.Ordinal))
+        {
+            return new ResponseRequestBuild(
+                new ScmResponseRequest(eventReference, actionId, ScmResponseKind.Reaction,
+                    Reaction: reaction, ContentKind: ScmContentKind.Description),
+                null);
+        }
+
+        if (string.IsNullOrWhiteSpace(targetNodeId))
+        {
+            return new ResponseRequestBuild(null,
+                ErrorResult("VALIDATION_FAILED", "Für ein Reaktionsziel außerhalb der Beschreibung ist targetNodeId erforderlich.", false));
+        }
+
+        if (string.Equals(targetKind, "pullRequestReview", StringComparison.Ordinal))
+        {
+            if (referenceKind != ScmReferenceKind.PullRequest)
+            {
+                return new ResponseRequestBuild(null,
+                    ErrorResult("VALIDATION_FAILED", "Review-Reaktionen benötigen eine Pull-Request-Referenz.", false));
+            }
+
+            return new ResponseRequestBuild(
+                new ScmResponseRequest(eventReference, actionId, ScmResponseKind.Reaction,
+                    Reaction: reaction, ContentKind: ScmContentKind.PullRequestReview, RemoteNodeId: targetNodeId),
+                null);
+        }
+
+        ScmContentKind? contentKind = targetKind switch
+        {
+            "issueComment" => ScmContentKind.IssueComment,
+            "reviewComment" => ScmContentKind.ReviewComment,
+            _ => null,
+        };
+        if (contentKind is null)
+        {
+            return new ResponseRequestBuild(null,
+                ErrorResult("VALIDATION_FAILED", "targetKind muss 'description', 'issueComment', 'reviewComment' oder 'pullRequestReview' sein.", false));
+        }
+
+        if (contentKind == ScmContentKind.ReviewComment && referenceKind != ScmReferenceKind.PullRequest)
+        {
+            return new ResponseRequestBuild(null,
+                ErrorResult("VALIDATION_FAILED", "Review-Kommentar-Reaktionen benötigen eine Pull-Request-Referenz.", false));
+        }
+
+        var databaseId = await ResolveContentDatabaseIdAsync(session, targetNodeId, ct);
+        if (databaseId is null && long.TryParse(targetNodeId, NumberStyles.Integer, CultureInfo.InvariantCulture, out var numericTarget) && numericTarget > 0)
+        {
+            // Zahlen-Fallback: Ein Agent, der die numerische Kennung bereits kennt, muss nicht
+            // auf die ingestierte Ereignisnutzlast angewiesen sein.
+            databaseId = numericTarget;
+        }
+
+        if (databaseId is null or <= 0)
+        {
+            return new ResponseRequestBuild(null,
+                ErrorResult("NOT_FOUND", "Das Reaktionsziel konnte im Projekt nicht aufgelöst werden.", false));
+        }
+
+        return new ResponseRequestBuild(
+            new ScmResponseRequest(eventReference, actionId, ScmResponseKind.Reaction,
+                Reaction: reaction, ContentKind: contentKind,
+                RemoteCommentId: databaseId.Value.ToString(CultureInfo.InvariantCulture)),
+            null);
+    }
+
+    /// <summary>Löst die providerweite Knotenkennung eines kommentierten Inhalts über die
+    /// ingestierten normalisierten Ereignisnutzlasten des Projekts auf die numerische
+    /// Provider-Kennung auf, die die REST-Reaktionsendpunkte benötigen.</summary>
+    private async Task<long?> ResolveContentDatabaseIdAsync(McpSessionContext session, string contentNodeId, CancellationToken ct)
+    {
+        foreach (var payload in await LoadRecentNormalizedPayloadsAsync(session, ct))
+        {
+            var nodeId = (string?)payload["contentNodeId"] ?? (string?)payload["ContentNodeId"];
+            if (!string.Equals(nodeId, contentNodeId, StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            var databaseNode = payload["contentDatabaseId"] ?? payload["ContentDatabaseId"];
+            if (databaseNode is JsonValue value && TryReadInt64(value, out var databaseId) && databaseId > 0)
+            {
+                return databaseId;
+            }
+        }
+
+        return null;
+    }
+
+    private static ScmReferenceKind? ParseReferenceKind(string value) => value switch
+    {
+        "issue" => ScmReferenceKind.Issue,
+        "pullRequest" => ScmReferenceKind.PullRequest,
+        _ => null,
+    };
+
+    /// <summary>Typisierte Providerfehler werden mit ehrlicher Wiederholbarkeits- und
+    /// Ungewissheitsangabe in den vertraglichen Fehlerkanal überführt; die Meldungen des
+    /// Plugin-Vertrags sind nachweislich credentialfrei.</summary>
+    private static JsonObject ScmProviderErrorResult(ScmProviderException ex)
+    {
+        var retryable = ex.FailureKind is ScmProviderFailureKind.RateLimit or ScmProviderFailureKind.Temporary;
+        var details = new JsonObject
+        {
+            ["failureKind"] = ex.FailureKind.ToString(),
+            ["outcomeUncertain"] = ex.OutcomeUncertain,
+        };
+        if (ex.RetryAfterUtc is { } retryAfter)
+        {
+            details["retryAfterUtc"] = retryAfter.UtcDateTime.ToString("O", CultureInfo.InvariantCulture);
+        }
+
+        var code = ex.FailureKind is ScmProviderFailureKind.Authentication or ScmProviderFailureKind.Permission
+            ? "SCM_PERMISSION_DENIED"
+            : "SCM_PROVIDER_ERROR";
+        return ErrorResult(code, ex.Message, retryable, details);
+    }
+
+    private static int GetInt(JsonObject arguments, string name)
+    {
+        if (arguments[name] is JsonValue value && TryReadInt64(value, out var longValue)
+            && longValue is >= int.MinValue and <= int.MaxValue)
+        {
+            return (int)longValue;
+        }
+
+        return 0;
+    }
+
+    private static bool TryReadInt64(JsonValue value, out long result)
+    {
+        if (value.TryGetValue<long>(out result))
+        {
+            return true;
+        }
+
+        if (value.TryGetValue<int>(out var intValue))
+        {
+            result = intValue;
+            return true;
+        }
+
+        result = 0;
+        return false;
+    }
+
+    // ---------- Ereignis-Ledger ----------
+
+    private async Task<JsonObject> ListEventLedgerAsync(McpSessionContext session, JsonObject arguments, CancellationToken ct)
+    {
+        if (await CheckOrchestrationEventAccessAsync(session, ct) is { } gated)
+        {
+            return gated;
+        }
+
+        var requestedLimit = GetInt(arguments, "limit");
+        var limit = Math.Clamp(requestedLimit > 0 ? requestedLimit : 50, 1, 100);
+        var statusFilter = arguments["status"]?.GetValue<string>();
+        var query = db.ProjectOrchestrationEventLedgerEntries.AsNoTracking()
+            .Where(x => x.ProjectId == session.ProjectId);
+        if (!string.IsNullOrWhiteSpace(statusFilter))
+        {
+            query = query.Where(x => x.Status == statusFilter);
+        }
+
+        var entries = await query.OrderByDescending(x => x.UpdatedUtc).Take(limit).ToListAsync(ct);
+        var items = new JsonArray();
+        foreach (var entry in entries)
+        {
+            items.Add(new JsonObject
+            {
+                ["eventKey"] = entry.EventKey,
+                ["localSequence"] = entry.LocalSequence,
+                ["status"] = entry.Status,
+                ["note"] = NullIfEmpty(entry.Note),
+                ["updatedBySessionId"] = entry.UpdatedBySessionId,
+                ["createdUtc"] = entry.CreatedUtc.UtcDateTime.ToString("O", CultureInfo.InvariantCulture),
+                ["updatedUtc"] = entry.UpdatedUtc.UtcDateTime.ToString("O", CultureInfo.InvariantCulture),
+            });
+        }
+
+        return SuccessResult(result =>
+        {
+            result["entries"] = items;
+            result["untrustedContentNotice"] = UntrustedContentNotice;
+        });
+    }
+
+    /// <summary>Erzeugt oder aktualisiert einen Ledger-Eintrag. Der Status ist eine serverseitig
+    /// erzwungene stabile Wertemenge; abwesende optionale Felder bleiben bei der Aktualisierung
+    /// unverändert, explizite null-Werte löschen den Vermerk. Die Fachgültigkeit des eventKey
+    /// wird bewusst nicht gegen ingestierte Ereignisse geprüft — das Ledger dient auch
+    /// Korrekturen an bereits retentionbereinigten Ereignissen.</summary>
+    private async Task<JsonObject> UpsertEventLedgerEntryAsync(McpSessionContext session, JsonObject arguments, CancellationToken ct)
+    {
+        if (await CheckOrchestrationEventAccessAsync(session, ct) is { } gated)
+        {
+            return gated;
+        }
+
+        if (await CheckPauseAsync(session, ct) is { } paused)
+        {
+            return paused;
+        }
+
+        var eventKey = arguments["eventKey"]!.GetValue<string>();
+        var status = arguments["status"]!.GetValue<string>();
+        if (!LedgerStatuses.Contains(status))
+        {
+            return ErrorResult("VALIDATION_FAILED",
+                "status muss einer der stabilen Werte 'new', 'inProgress', 'completed' oder 'discarded' sein.", false);
+        }
+
+        var now = timeProvider.GetUtcNow();
+        var entry = await db.ProjectOrchestrationEventLedgerEntries
+            .FirstOrDefaultAsync(x => x.ProjectId == session.ProjectId && x.EventKey == eventKey, ct);
+        var created = entry is null;
+        if (entry is null)
+        {
+            entry = new ProjectOrchestrationEventLedgerEntry
+            {
+                Id = Guid.NewGuid(),
+                ProjectId = session.ProjectId,
+                EventKey = eventKey,
+                CreatedUtc = now,
+            };
+            db.ProjectOrchestrationEventLedgerEntries.Add(entry);
+        }
+
+        entry.Status = status;
+        entry.UpdatedUtc = now;
+        entry.UpdatedBySessionId = session.SessionId;
+        if (arguments.ContainsKey("note"))
+        {
+            entry.Note = arguments["note"]?.GetValue<string>();
+        }
+
+        if (arguments.ContainsKey("localSequence") && arguments["localSequence"] is JsonValue sequenceValue
+            && TryReadInt64(sequenceValue, out var sequence))
+        {
+            entry.LocalSequence = sequence;
+        }
+
+        try
+        {
+            await db.SaveChangesAsync(ct);
+        }
+        catch (DbUpdateException)
+        {
+            // Eindeutigkeitsrennen zweier paralleler Erstanlagen desselben Schlüssels: Die
+            // Idempotenz des Vertrags fängt Wiederholungen derselben requestId ab; ein echtes
+            // Rennen verschiedener Aufrufe wird ehrlich als wiederholbarer Fehler gemeldet,
+            // statt einen der beiden Schreibstände still zu verwerfen.
+            return ErrorResult("INTERNAL_ERROR", "Der Ledger-Eintrag konnte wegen einer konkurrierenden Änderung nicht gespeichert werden.", true);
+        }
+
+        return SuccessResult(result =>
+        {
+            result["eventKey"] = entry.EventKey;
+            result["status"] = entry.Status;
+            result["created"] = created;
+            result["updatedUtc"] = entry.UpdatedUtc.UtcDateTime.ToString("O", CultureInfo.InvariantCulture);
+        });
+    }
+
+    private async Task<JsonObject> DeleteEventLedgerEntryAsync(McpSessionContext session, JsonObject arguments, CancellationToken ct)
+    {
+        if (await CheckOrchestrationEventAccessAsync(session, ct) is { } gated)
+        {
+            return gated;
+        }
+
+        if (await CheckPauseAsync(session, ct) is { } paused)
+        {
+            return paused;
+        }
+
+        var eventKey = arguments["eventKey"]!.GetValue<string>();
+        var entry = await db.ProjectOrchestrationEventLedgerEntries
+            .FirstOrDefaultAsync(x => x.ProjectId == session.ProjectId && x.EventKey == eventKey, ct);
+        if (entry is null)
+        {
+            // Löschen ist zustandsbasiert idempotent: Ein fehlender Eintrag ist der Zielzustand.
+            return SuccessResult(result =>
+            {
+                result["eventKey"] = eventKey;
+                result["deleted"] = false;
+                result["alreadyAbsent"] = true;
+            });
+        }
+
+        db.ProjectOrchestrationEventLedgerEntries.Remove(entry);
+        await db.SaveChangesAsync(ct);
+        return SuccessResult(result =>
+        {
+            result["eventKey"] = eventKey;
+            result["deleted"] = true;
+        });
     }
 
     // ---------- Hilfen ----------
@@ -1463,10 +1996,62 @@ public sealed class OrchestrationMcpToolService(
         var copy = new JsonObject();
         foreach (var (key, value) in arguments)
         {
-            copy[key] = IsSensitiveKey(key) ? "[REDACTED]" : value?.DeepClone();
+            copy[key] = IsSensitiveKey(key) ? "[REDACTED]" : CopyAuditValue(key, value);
         }
 
         return copy;
+    }
+
+    /// <summary>Kopiert einen Auditwert und begrenzt insbesondere potenziell sehr große
+    /// body-Nutzlasten. Die Kürzung ist explizit markiert, damit eine Auditzeile nicht als
+    /// vollständige Originalnutzlast missverstanden wird.</summary>
+    private static JsonNode? CopyAuditValue(string key, JsonNode? value)
+    {
+        if (value is null)
+        {
+            return null;
+        }
+
+        if (string.Equals(key, "body", StringComparison.OrdinalIgnoreCase)
+            && value is JsonValue jsonValue
+            && jsonValue.TryGetValue<string>(out var text))
+        {
+            return JsonValue.Create(TruncateAuditBody(text));
+        }
+
+        if (value is JsonObject objectValue)
+        {
+            var objectCopy = new JsonObject();
+            foreach (var (childKey, childValue) in objectValue)
+            {
+                objectCopy[childKey] = CopyAuditValue(childKey, childValue);
+            }
+
+            return objectCopy;
+        }
+
+        if (value is JsonArray arrayValue)
+        {
+            var arrayCopy = new JsonArray();
+            foreach (var childValue in arrayValue)
+            {
+                arrayCopy.Add(CopyAuditValue(key, childValue));
+            }
+
+            return arrayCopy;
+        }
+
+        return value.DeepClone();
+    }
+
+    private static string TruncateAuditBody(string value)
+    {
+        if (value.Length <= AuditBodyCharacterLimit)
+        {
+            return value;
+        }
+
+        return string.Concat(value.AsSpan(0, AuditBodyCharacterLimit - AuditTruncationMarker.Length), AuditTruncationMarker);
     }
 
     private static bool IsSensitiveKey(string key)
@@ -1474,6 +2059,32 @@ public sealed class OrchestrationMcpToolService(
         || key.Contains("secret", StringComparison.OrdinalIgnoreCase)
         || key.Contains("password", StringComparison.OrdinalIgnoreCase)
         || key.Contains("authorization", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>Entfernt rekursiv alle rawPayload-Felder eines normalisierten Ereignisbaums.
+    /// Hash- und Kürzungsnachweise (rawPayloadSha256, rawPayloadTruncated) bleiben erhalten —
+    /// sie sind inhaltsfrei und für die vertragliche Nachvollziehbarkeit vorgesehen.</summary>
+    private static void ScrubRawPayloads(JsonNode node)
+    {
+        if (node is JsonObject obj)
+        {
+            foreach (var key in obj.Select(x => x.Key).Where(k => string.Equals(k, "rawPayload", StringComparison.OrdinalIgnoreCase)).ToList())
+            {
+                obj.Remove(key);
+            }
+
+            foreach (var child in obj.Select(x => x.Value).Where(x => x is not null).ToList())
+            {
+                ScrubRawPayloads(child!);
+            }
+        }
+        else if (node is JsonArray array)
+        {
+            foreach (var child in array.Where(x => x is not null).ToList())
+            {
+                ScrubRawPayloads(child!);
+            }
+        }
+    }
 
     private static JsonNode? TryParseJson(string json)
     {
