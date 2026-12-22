@@ -708,8 +708,10 @@ public sealed class ProjectOrchestrationSessionHost : IAsyncDisposable
                             }
                         }
 
-                        if (completionPersisted)
-                            await RecordLifecycleAuditAsync("session-controlled-completion", null, null).ConfigureAwait(false);
+                        // Die Endmeldung 'session-controlled-completion' ist seit der atomaren
+                        // Schreibweise Teil des durable Abschlussübergangs selbst
+                        // (CompleteControlledCompletionAsync) und wird hier nicht mehr separat
+                        // nachträglich geschrieben.
                     }
                     else
                     {
@@ -1988,6 +1990,26 @@ public sealed class ProjectOrchestrationSessionHost : IAsyncDisposable
             project.OrchestrationSessionId = null;
             project.OrchestrationSessionPluginId = null;
             project.OrchestrationSessionFingerprint = null;
+            // Die Endmeldung des kontrollierten Abschlusses ist Teil desselben durable Übergangs
+            // und wird deshalb atomar in derselben Transaktion geschrieben: Ein separater
+            // nachträglicher Audit-Schreibversuch hinterließe ein unüberbrückbares Fenster, in dem
+            // der Abschluss bereits als vollzogen sichtbar ist, seine verbindliche Endmeldung aber
+            // noch fehlt — bei einem Anwendungsende in diesem Fenster ginge sie unwiederbringlich
+            // verloren, weil der bereits abgeschlossene Übergang nicht erneut behandelt wird.
+            var canonical = await db.GitRepositories.AsNoTracking()
+                .Where(x => x.ProjectId == _projectId && x.Active)
+                .Select(x => x.CanonicalAddress ?? x.RepositoryUrl)
+                .FirstOrDefaultAsync().ConfigureAwait(false) ?? "unbekannt";
+            db.ProjectOrchestrationAuditEntries.Add(new ProjectOrchestrationAuditEntry
+            {
+                ProjectId = _projectId,
+                CanonicalRepositoryAddress = canonical,
+                SessionId = _sessionKey,
+                ToolName = "orchestration_session",
+                Outcome = "session-controlled-completion",
+                CorrelationId = Guid.NewGuid().ToString("N"),
+                TimestampUtc = DateTimeOffset.UtcNow,
+            });
             await db.SaveChangesAsync(CancellationToken.None).ConfigureAwait(false);
             _logger.LogInformation("Kontrollierter Orchestrierungsabschluss für Projekt {ProjektId} abgeschlossen.", _projectId);
             return true;

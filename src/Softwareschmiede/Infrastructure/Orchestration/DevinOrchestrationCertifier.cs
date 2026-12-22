@@ -1117,18 +1117,43 @@ public sealed class DevinOrchestrationCertifier
                 : "Secretfund im Probe-Root: " + string.Join(',', offenders.Distinct(StringComparer.Ordinal)));
     }
 
+    /// <summary>Maximale Nachfrist der Probe-Root-Bereinigung gegen transient gesperrte Dateien
+    /// und Verzeichnisse: Das Arbeitsverzeichnis des Agentenprozesses liegt innerhalb des
+    /// Probe-Roots, und auch nach dem nachgewiesenen Ende des Wurzelprozesses können Nachkommen
+    /// oder die noch laufende OS-interne Handle-Freigabe des Prozessendes einzelne Pfade kurz
+    /// gesperrt halten. Ein einmaliger Löschversuch unterläuft damit gerade auf hochparallelen
+    /// Maschinen die verbindliche Aufräumzusage; die kurze Wiederholung schließt dieses Fenster,
+    /// ohne den Abschluss unbegrenzt offenzuhalten.</summary>
+    private static readonly TimeSpan ProbeRootCleanupRetryBudget = TimeSpan.FromSeconds(10);
+
     private static void TryCleanupProbeRoot(string sessionRoot)
     {
-        try
+        var deadline = DateTimeOffset.UtcNow + ProbeRootCleanupRetryBudget;
+        while (true)
         {
-            if (Directory.Exists(sessionRoot))
+            try
+            {
+                if (!Directory.Exists(sessionRoot))
+                    return;
                 Directory.Delete(sessionRoot, recursive: true);
-        }
-        catch (IOException)
-        {
-        }
-        catch (UnauthorizedAccessException)
-        {
+                return;
+            }
+            catch (IOException) when (DateTimeOffset.UtcNow < deadline)
+            {
+                Thread.Sleep(250);
+            }
+            catch (UnauthorizedAccessException) when (DateTimeOffset.UtcNow < deadline)
+            {
+                Thread.Sleep(250);
+            }
+            catch (IOException)
+            {
+                return;
+            }
+            catch (UnauthorizedAccessException)
+            {
+                return;
+            }
         }
     }
 
