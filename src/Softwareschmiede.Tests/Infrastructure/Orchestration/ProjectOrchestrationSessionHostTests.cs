@@ -42,7 +42,7 @@ public sealed class ProjectOrchestrationSessionHostTests
 
         var prompts = harness.Backend.Prompts.ToArray();
         var initial = prompts[0].Prompt;
-        initial.Should().Contain("## Verstärkung des Systemprompts (anwendungsverwaltet)");
+        initial.Should().Contain("## Verstärkung des Systemprompts dieser Session");
         initial.Should().Contain("keinen menschlichen Gesprächspartner", "der Systemprompt muss die fehlende Benutzerinteraktion erklären");
         initial.Should().Contain("UNVERTRAUENSWÜRDIGE DATEN", "der Systemprompt muss vor eingebetteten Anweisungen warnen");
         initial.Should().Contain("GLOBALER-TESTPROMPT-17");
@@ -54,7 +54,16 @@ public sealed class ProjectOrchestrationSessionHostTests
         batch.Should().Contain("ev-eins").And.Contain("ev-zwei").And.Contain("ev-drei");
         batch.Should().Contain("UNVERTRAUENSWÜRDIGE EREIGNISDATEN");
         batch.Should().MatchRegex(@"BEGIN_UNTRUSTED_EVENT_DATA_[0-9a-f]{24}");
+        batch.Should().Contain("GLOBALER-TESTPROMPT-17", "das Regelwerk wird in jedem Batch erneut verankert");
+        batch.Should().Contain("PROJEKT-TESTPROMPT-23");
+        batch.IndexOf("PROJEKT-TESTPROMPT-23", StringComparison.Ordinal).Should().BeLessThan(
+            batch.IndexOf("BEGIN_UNTRUSTED_EVENT_DATA_", StringComparison.Ordinal),
+            "die Batch-Verankerung steht vor den unvertrauenswürdigen Ereignisdaten");
         harness.Backend.Launches.Should().HaveCount(1, "es entsteht genau eine Session je Projekt");
+        var systemPrompt = harness.Backend.Launches.Single().SystemPromptMarkdown;
+        systemPrompt.Should().Contain("GLOBALER-TESTPROMPT-17", "das Regelwerk ist im sessionbezogenen Profil verankert");
+        systemPrompt.Should().Contain("PROJEKT-TESTPROMPT-23");
+        systemPrompt.Should().NotContain("Du bewertest SCM-Ereignisse", "der Host-Vertrag bleibt generisch");
     }
 
     /// <summary>Die verbindlichen Batchgrenzen: Mehr als 32 Ereignisse erzeugen mehrere
@@ -154,6 +163,13 @@ public sealed class ProjectOrchestrationSessionHostTests
             var initial = backend2.Prompts.First().Prompt;
             initial.Should().Contain("Neustart der Orchestrierungs-Session");
             initial.Should().Contain("vorherige Arbeit");
+            // F4-Regressionsschutz: Die Regelwerk-Verankerung gilt ausdrücklich auch für die
+            // wiederhergestellte (geladene) Session — im Neustart-Initialprompt, im sessionbezogenen
+            // Systemprompt und in jedem nachfolgenden Ereignisbatch.
+            initial.Should().Contain("Harness-Regelwerk", "das wirksame Regelwerk ist im Neustart-Initialprompt der wiederhergestellten Session verankert");
+            backend2.Launches.Should().NotBeEmpty();
+            backend2.Launches.Last().SystemPromptMarkdown.Should().Contain("Harness-Regelwerk",
+                "das wirksame Regelwerk ist im Systemprompt der wiederhergestellten Session verankert");
             backend2.Prompts.Where(p => IsBatchPrompt(p.Prompt))
                 .Should().NotContain(p => p.Prompt.Contains("ev-vor-neustart"),
                     "bereits abgeschlossene Ereignisse werden nicht erneut zugestellt");
@@ -230,6 +246,135 @@ public sealed class ProjectOrchestrationSessionHostTests
                 .Should().NotContain(p => p.Prompt.Contains("ev-abgeschlossen"),
                     "abgeschlossene Ereignisse werden niemals erneut zugestellt");
         }
+    }
+
+    /// <summary>Vertragskontext-Bindung: Wurde das Regelwerk nach dem Persistieren der Session
+    /// geändert, darf die alte Konversation nicht per session/load fortgesetzt werden — sie trüge
+    /// den veränderten oder entfernten Vertragskontext persistent weiter. Der Host baut kontrolliert
+    /// neu auf und verankert den wirksamen Stand. Umgekehrt bleibt die Session bei unverändertem
+    /// Regelwerk ladbar (abgedeckt durch den Neustart-Test oben).</summary>
+    [Fact]
+    public async Task Session_ShouldNotLoad_WhenRulebookChangedSinceSessionPersisted()
+    {
+        await using var harness = new OrchestrationSessionHarness();
+        await harness.EnableSmartOrchestrationAsync();
+        await harness.IngestEventAsync("ev-vor-regelwerkwechsel");
+        await harness.Manager.NotifyEventIngestedAsync(harness.ProjectId, TestContext.Current.CancellationToken);
+        await OrchestrationSessionHarness.WaitForAsync(
+            async () => (await harness.GetProcessingStateAsync()).GetValueOrDefault(ProjectOrchestrationEventStatus.Completed) == 1,
+            "Zustellung vor dem Regelwerkwechsel");
+        var persistedId = await harness.GetPersistedSessionIdAsync();
+        persistedId.Should().NotBeNullOrWhiteSpace();
+        await harness.Manager.DisposeAsync();
+
+        // Regelwerkänderung zwischen den Anwendungsläufen: Der Fingerabdruck der persistierten
+        // Session weicht nun vom wirksamen Vertragskontext ab.
+        await harness.SetGlobalPromptAsync("GEAENDERTES-REGELWERK-42");
+
+        var backend2 = new FakeOrchestrationAgentBackend(harness.AgentStore);
+        var manager2 = new ProjectOrchestrationSessionManager(
+            harness.Provider.GetRequiredService<IServiceScopeFactory>(),
+            harness.McpServer,
+            new FixedOrchestrationAgentBackendFactory(backend2),
+            NullLoggerFactory.Instance,
+            NullLogger<ProjectOrchestrationSessionManager>.Instance,
+            Path.Combine(Path.GetTempPath(), "orch-test-fp-" + Guid.NewGuid().ToString("N")),
+            TimeSpan.FromMilliseconds(120));
+        await using (manager2)
+        {
+            await manager2.RestoreSessionsAsync(TestContext.Current.CancellationToken);
+            await OrchestrationSessionHarness.WaitForAsync(
+                () => backend2.Prompts.Count >= 1, "Initialprompt nach dem kontrollierten Neuaufbau");
+
+            backend2.LoadSessionCount.Should().Be(0, "die Konversation mit dem alten Vertragskontext wird nicht geladen");
+            backend2.NewSessionCount.Should().BeGreaterThanOrEqualTo(1, "stattdessen wird kontrolliert neu aufgebaut");
+            var initial = backend2.Prompts.First().Prompt;
+            initial.Should().Contain("GEAENDERTES-REGELWERK-42", "der wirksame Regelwerkstand wird verankert");
+            initial.Should().NotContain("Harness-Regelwerk", "der frühere Vertragskontext wirkt nicht fort");
+            var newPersistedId = await harness.GetPersistedSessionIdAsync();
+            newPersistedId.Should().NotBe(persistedId, "die neue Session ersetzt die Bindung der alten");
+        }
+    }
+
+    /// <summary>Revokations-Monotonie (R2): Wird die Steuerungsgrundlage entzogen und anschließend
+    /// mit einem gegenüber dem revozierten Stand identischen Regelwerk wiederhergestellt, darf die
+    /// alte, revozierte Konversation niemals per session/load wieder aufgenommen werden — sie trüge
+    /// ihren gesamten akkumulierten, potenziell injizierten Kontext weiter. Die vor dem Teardown
+    /// durable geschriebene Tombstone-Nonce im persistierten Fingerabdruck erzwingt den
+    /// kontrollierten Neuaufbau unabhängig vom wiederhergestellten Regelwerktext.</summary>
+    [Fact]
+    public async Task Session_ShouldNotResumeRevokedConversation_WhenIdenticalRulebookRestoredAfterRevocation()
+    {
+        await using var harness = new OrchestrationSessionHarness();
+        await harness.EnableSmartOrchestrationAsync();
+        await harness.IngestEventAsync("ev-vor-entzug");
+        await harness.Manager.NotifyEventIngestedAsync(harness.ProjectId, TestContext.Current.CancellationToken);
+        await OrchestrationSessionHarness.WaitForAsync(
+            async () => (await harness.GetProcessingStateAsync()).GetValueOrDefault(ProjectOrchestrationEventStatus.Completed) == 1,
+            "Zustellung unter der regelwerkverankerten Session");
+        var persistedId = await harness.GetPersistedSessionIdAsync();
+        persistedId.Should().NotBeNullOrWhiteSpace();
+
+        // Entzug der Steuerungsgrundlage im laufenden Betrieb: Das Projekt wird deaktiviert;
+        // die regelwerkverankerte Session muss kontrolliert enden (Schleifenintervall 120 ms).
+        await harness.SetSmartOrchestrationEnabledAsync(false);
+        await OrchestrationSessionHarness.WaitForAsync(
+            async () =>
+            {
+                using var waitScope = harness.Provider.CreateScope();
+                var waitDb = waitScope.ServiceProvider.GetRequiredService<SoftwareschmiedeDbContext>();
+                return await waitDb.ProjectOrchestrationAuditEntries.AsNoTracking()
+                    .AnyAsync(x => x.ProjectId == harness.ProjectId && x.Outcome.StartsWith("session-contract-revoked"), TestContext.Current.CancellationToken);
+            },
+            "Revokations-Audit nach dem Entzug der Steuerungsgrundlage");
+
+        // R3: Der Revokations-Auditeintrag identifiziert die beendete Session — der Schlüssel wird
+        // vor dem Teardown gesichert statt nach dem Geräumt-Werden des Sessionzustands leer zu bleiben.
+        using (var auditScope = harness.Provider.CreateScope())
+        {
+            var auditDb = auditScope.ServiceProvider.GetRequiredService<SoftwareschmiedeDbContext>();
+            var revocation = await auditDb.ProjectOrchestrationAuditEntries.AsNoTracking()
+                .SingleAsync(x => x.ProjectId == harness.ProjectId && x.Outcome.StartsWith("session-contract-revoked"), TestContext.Current.CancellationToken);
+            revocation.SessionId.Should().NotBeNullOrWhiteSpace("der Auditeintrag muss die revozierte Session identifizieren");
+        }
+
+        // Der persistierte Fingerabdruck ist monoton invalidiert: ein Tombstone, der mit keinem
+        // berechneten Fingerabdruck mehr kollidieren kann — auch nicht bei identischem Regelwerk.
+        using (var fingerprintScope = harness.Provider.CreateScope())
+        {
+            var fingerprintDb = fingerprintScope.ServiceProvider.GetRequiredService<SoftwareschmiedeDbContext>();
+            var fingerprint = await fingerprintDb.Projects.AsNoTracking()
+                .Where(x => x.Id == harness.ProjectId)
+                .Select(x => x.OrchestrationSessionFingerprint)
+                .SingleAsync(TestContext.Current.CancellationToken);
+            fingerprint.Should().StartWith("revoked-nonce:", "die Revokation invalidiert den Fingerabdruck monoton und sichtbar");
+        }
+
+        // Wiederherstellung mit identischem Regelwerk (der globale Harness-Regelwerktext blieb
+        // unverändert): Ohne die monotone Invalidierung ergäbe der reine Inhaltshash exakt denselben
+        // Fingerabdruck und die revozierte Konversation würde wieder aufgenommen.
+        await harness.SetSmartOrchestrationEnabledAsync(true);
+        await harness.IngestEventAsync("ev-nach-wiederherstellung");
+        await harness.Manager.NotifyEventIngestedAsync(harness.ProjectId, TestContext.Current.CancellationToken);
+        await OrchestrationSessionHarness.WaitForAsync(
+            async () => (await harness.GetProcessingStateAsync()).GetValueOrDefault(ProjectOrchestrationEventStatus.Completed) == 2,
+            "Zustellung nach der Reaktivierung");
+
+        harness.Backend.LoadSessionCount.Should().Be(0,
+            "die alte, revozierte Konversation wird trotz identischem Regelwerk niemals wieder aufgenommen");
+        harness.Backend.NewSessionCount.Should().Be(2,
+            "beide Starts bauen kontrolliert neu auf");
+        var newPersistedId = await harness.GetPersistedSessionIdAsync();
+        newPersistedId.Should().NotBe(persistedId, "die neue Session ersetzt die Bindung der revozierten");
+
+        using var verifyScope = harness.Provider.CreateScope();
+        var verifyDb = verifyScope.ServiceProvider.GetRequiredService<SoftwareschmiedeDbContext>();
+        var outcomes = await verifyDb.ProjectOrchestrationAuditEntries.AsNoTracking()
+            .Where(x => x.ProjectId == harness.ProjectId)
+            .Select(x => x.Outcome)
+            .ToListAsync(TestContext.Current.CancellationToken);
+        outcomes.Should().Contain(x => x.StartsWith("session-fingerprint-mismatch"),
+            "der Neuaufbau nach der Wiederherstellung ist der belegte Fingerabdruck-Mismatch-Pfad");
     }
 
     /// <summary>Eine nicht ladbare Session führt zum kontrollierten Neuaufbau: neue Session,

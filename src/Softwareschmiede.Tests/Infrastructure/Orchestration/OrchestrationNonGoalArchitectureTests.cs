@@ -91,6 +91,50 @@ public sealed class OrchestrationNonGoalArchitectureTests
         }
     }
 
+    /// <summary>Der smarte Orchestrierungspfad liest die klassischen Prompt-Anhänge nicht:
+    /// weder die Auflösungsklasse noch einer der fünf `scm.prompt.append.*`-Schlüssel darf in den
+    /// produktiven Orchestrierungsdateien auftauchen. Die klassische Auswertung bleibt dem
+    /// klassischen `ScmEventOrchestrator` vorbehalten.</summary>
+    [Fact]
+    public void SmartOrchestrationProductionCode_DoesNotReadClassicPromptAppendices()
+    {
+        var root = LocateRepositoryRoot();
+        var files = Directory.GetFiles(Path.Combine(root, "src", "Softwareschmiede", "Application", "Services"), "*Orchestration*.cs", SearchOption.AllDirectories)
+            .Concat(Directory.GetFiles(Path.Combine(root, "src", "Softwareschmiede", "Infrastructure", "Orchestration"), "*.cs", SearchOption.AllDirectories))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+        files.Should().NotBeEmpty();
+
+        foreach (var file in files)
+        {
+            var text = File.ReadAllText(file);
+            text.Should().NotContain("ScmPromptAppend", Path.GetFileName(file) + " gehört zum smarten Pfad und darf klassische Anhänge nicht auswerten");
+            text.Should().NotContain("scm.prompt.append.", Path.GetFileName(file) + " gehört zum smarten Pfad und darf klassische Anhangsschlüssel nicht lesen");
+        }
+    }
+
+    /// <summary>Die deklarierte Orchestrierer-Skill-Brücke ist bewusst auf die beiden isolierten
+    /// Orchestrierer-Layouts begrenzt. Worker-/Aufgaben-Plugins und allgemeine Anwendungsdienste
+    /// kennen weder die Brücke noch den kanonischen Skillnamen; es entsteht keine implizite
+    /// Worker-Skill-Brücke.</summary>
+    [Fact]
+    public void OrchestrationSkillBridge_IsNotWiredIntoWorkersOrGeneralApplicationServices()
+    {
+        var root = LocateRepositoryRoot();
+        var applicationFiles = Directory.GetFiles(Path.Combine(root, "src", "Softwareschmiede", "Application"), "*.cs", SearchOption.AllDirectories);
+        var pluginFiles = Directory.GetFiles(Path.Combine(root, "plugins"), "*.cs", SearchOption.AllDirectories)
+            .Where(x => !x.Contains(Path.Combine("bin", ""), StringComparison.OrdinalIgnoreCase)
+                        && !x.Contains(Path.Combine("obj", ""), StringComparison.OrdinalIgnoreCase))
+            .ToArray();
+
+        foreach (var file in applicationFiles.Concat(pluginFiles))
+        {
+            var text = File.ReadAllText(file);
+            text.Should().NotContain("OrchestrationSkillBridge", Path.GetFileName(file) + " darf die Orchestrierer-Skill-Brücke nicht außerhalb der beiden Orchestrierer-Layout-Factories verwenden");
+            text.Should().NotContain("softwareschmiede-scm-events", Path.GetFileName(file) + " darf den Orchestrierer-Skill nicht in Worker- oder allgemeine Ausführungspfade einbauen");
+        }
+    }
+
     private static string LocateRepositoryRoot()
     {
         var directory = new DirectoryInfo(AppContext.BaseDirectory);

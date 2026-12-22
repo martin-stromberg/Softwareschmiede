@@ -86,7 +86,8 @@ public sealed class CopilotOrchestrationCertifier
                 server.McpUrl,
                 TokenEnvironmentVariable,
                 AgentName,
-                [AllowedToolName]);
+                [AllowedToolName],
+                bridgeSkill: false);
             VerifyLayout(layout, bearerToken, checks);
 
             var launchRequest = new OrchestrationLaunchRequest(
@@ -287,7 +288,8 @@ public sealed class CopilotOrchestrationCertifier
                 probeServer.McpUrl,
                 TokenEnvironmentVariable,
                 AgentName,
-                [AllowedToolName]);
+                [AllowedToolName],
+                bridgeSkill: false);
             var request = new OrchestrationLaunchRequest(
                 ServerName,
                 probeServer.McpUrl,

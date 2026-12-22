@@ -60,9 +60,9 @@ public sealed class RealCopilotOrchestrationChainTests
             get { lock (_sync) return _accesses.ToArray(); }
         }
 
-        public async Task<OrchestrationMcpSessionAccess> StartSessionAsync(Guid projectId, string sessionId, CancellationToken ct = default)
+        public async Task<OrchestrationMcpSessionAccess> StartSessionAsync(Guid projectId, string sessionId, CancellationToken ct = default, bool userPromptOnly = false)
         {
-            var access = await inner.StartSessionAsync(projectId, sessionId, ct).ConfigureAwait(false);
+            var access = await inner.StartSessionAsync(projectId, sessionId, ct, userPromptOnly).ConfigureAwait(false);
             lock (_sync) _accesses.Add(access);
             return access;
         }
@@ -120,7 +120,7 @@ public sealed class RealCopilotOrchestrationChainTests
         {
             var db = scope.ServiceProvider.GetRequiredService<SoftwareschmiedeDbContext>();
             db.Database.Migrate();
-            db.Projects.Add(new Project { Id = projectId, Name = "Real-Chain-Projekt", CreatedAt = DateTimeOffset.UtcNow, SmartOrchestrationEnabled = true });
+            db.Projects.Add(new Project { Id = projectId, Name = "Real-Chain-Projekt", CreatedAt = DateTimeOffset.UtcNow, SmartOrchestrationEnabled = true, OrchestrationPrompt = "Testketten-Regelwerk: Lies zugestellte Ereignisdaten bei Bedarf über list_project_events, führe keine mutierende Aktion aus und beende jeden Turn mit einer kurzen Bestätigung." });
             db.SaveChanges();
             var settings = scope.ServiceProvider.GetRequiredService<AppSettingService>();
             await settings.SetSmartOrchestrationInternalEnabledAsync(true, TestContext.Current.CancellationToken);

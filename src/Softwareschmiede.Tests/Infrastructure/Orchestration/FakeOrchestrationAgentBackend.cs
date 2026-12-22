@@ -131,7 +131,7 @@ internal sealed class FakeOrchestrationAgentBackend : IOrchestrationAgentBackend
         Launches.Add(launch);
         if (_mcpServer is not null)
         {
-            AccessBySessionKey[launch.SessionKey] = await _mcpServer.StartSessionAsync(launch.ProjectId, launch.SessionKey, ct);
+            AccessBySessionKey[launch.SessionKey] = await _mcpServer.StartSessionAsync(launch.ProjectId, launch.SessionKey, ct, userPromptOnly: launch.UserPromptOnly);
         }
 
         var invocation = Interlocked.Increment(ref _startInvocationCount);

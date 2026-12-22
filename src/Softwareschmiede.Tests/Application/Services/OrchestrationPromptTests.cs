@@ -148,6 +148,7 @@ public sealed class OrchestrationPromptTests
         var initial = await db.Projects.AsNoTracking().SingleAsync(x => x.Id == project.Id, TestContext.Current.CancellationToken);
         initial.SmartOrchestrationEnabled.Should().BeFalse("neu angelegte Projekte starten deaktiviert — der sichere Default");
 
+        await sut.SetOrchestrationPromptAsync(project.Id, "projektregel", TestContext.Current.CancellationToken);
         await sut.SetSmartOrchestrationEnabledAsync(project.Id, true, TestContext.Current.CancellationToken);
         (await db.Projects.AsNoTracking().SingleAsync(x => x.Id == project.Id, TestContext.Current.CancellationToken))
             .SmartOrchestrationEnabled.Should().BeTrue("die Aktivierung wird persistent wirksam");
@@ -155,6 +156,45 @@ public sealed class OrchestrationPromptTests
         await sut.SetSmartOrchestrationEnabledAsync(project.Id, false, TestContext.Current.CancellationToken);
         (await db.Projects.AsNoTracking().SingleAsync(x => x.Id == project.Id, TestContext.Current.CancellationToken))
             .SmartOrchestrationEnabled.Should().BeFalse("die Deaktivierung wird persistent wirksam");
+    }
+
+    /// <summary>DF-4: Ohne globalen und projektbezogenen Ergänzungsprompt wird die Aktivierung
+    /// fail-closed verweigert; der behebbare Befund nennt beide zulässigen Behebungswege.</summary>
+    [Fact]
+    public async Task SetSmartOrchestrationEnabledAsync_WithoutRulebook_IsDeniedWithActionableFinding()
+    {
+        await using var db = TestDbContextFactory.Create();
+        var project = await AddProjectAsync(db, "Orchestration");
+        var sut = new ProjectOrchestrationService(db, NullLogger<ProjectOrchestrationService>.Instance);
+
+        var act = () => sut.SetSmartOrchestrationEnabledAsync(project.Id, true, TestContext.Current.CancellationToken);
+
+        var ex = (await act.Should().ThrowAsync<InvalidOperationException>()).Which;
+        ex.Message.Should().Contain("implizites Standardverhalten", "der Befund benennt den Grund der Regelwerkpflicht");
+        ex.Message.Should().Contain("globalen Orchestrierungs-Prompt").And.Contain("Projektbezogener Orchestrierungs-Prompt",
+            "der Befund nennt beide zulässigen Eintragungsorte");
+        ex.Message.Should().Contain("vorgehaltene Ereignisse bleiben erhalten", "der Befund nimmt die Alarmwirkung heraus");
+        (await db.Projects.AsNoTracking().SingleAsync(x => x.Id == project.Id, TestContext.Current.CancellationToken))
+            .SmartOrchestrationEnabled.Should().BeFalse("die verweigerte Aktivierung wird nicht persistent");
+    }
+
+    /// <summary>DF-4 akzeptiert das wirksame Regelwerk sowohl projektbezogen als auch global.</summary>
+    [Fact]
+    public async Task SetSmartOrchestrationEnabledAsync_AcceptsProjectOrGlobalRulebook()
+    {
+        await using var db = TestDbContextFactory.Create();
+        var projectRule = await AddProjectAsync(db, "Projektregel");
+        var globalRule = await AddProjectAsync(db, "Globalregel");
+        var sut = new ProjectOrchestrationService(db, NullLogger<ProjectOrchestrationService>.Instance);
+        var globalPrompt = new OrchestrationPromptService(db, NullLogger<OrchestrationPromptService>.Instance);
+
+        await sut.SetOrchestrationPromptAsync(projectRule.Id, "projektregel", TestContext.Current.CancellationToken);
+        await sut.SetSmartOrchestrationEnabledAsync(projectRule.Id, true, TestContext.Current.CancellationToken);
+        await globalPrompt.SetAsync("globalregel", TestContext.Current.CancellationToken);
+        await sut.SetSmartOrchestrationEnabledAsync(globalRule.Id, true, TestContext.Current.CancellationToken);
+
+        (await sut.HasEffectiveOrchestrationRulebookAsync(projectRule.Id, TestContext.Current.CancellationToken)).Should().BeTrue();
+        (await sut.HasEffectiveOrchestrationRulebookAsync(globalRule.Id, TestContext.Current.CancellationToken)).Should().BeTrue();
     }
 
     /// <summary>Der Schalterwechsel für ein unbekanntes Projekt wird verständlich gemeldet.</summary>

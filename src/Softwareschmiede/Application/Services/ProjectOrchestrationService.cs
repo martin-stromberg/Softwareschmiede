@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
+using Softwareschmiede.Domain.Entities;
 using Softwareschmiede.Domain.Enums;
 using Softwareschmiede.Infrastructure.Data;
 
@@ -9,6 +10,32 @@ namespace Softwareschmiede.Application.Services;
 /// Orchestrierungs-Session, projektbezogener Orchestrierungs-Prompt und projektbezogene Pause.</summary>
 public sealed class ProjectOrchestrationService(SoftwareschmiedeDbContext db, ILogger<ProjectOrchestrationService> logger)
 {
+    /// <summary>Handlungsleitender DF-4-Befund für ein fehlendes wirksames Regelwerk: Er benennt
+    /// den Grund der Pflicht (kein implizites Standardverhalten), die beiden konkreten
+    /// Behebungs-Einstiegspunkte und — für den Laufzeitfall — den durable verbleibenden
+    /// Ereignisbestand als beruhigenden Zusatz.</summary>
+    public const string MissingRulebookMessage =
+        "Die smarte Orchestrierung benötigt Ihre fachlichen Bearbeitungsregeln — ohne Anweisung, wie mit eingehenden Ereignissen umzugehen ist, kann der Agent nicht sinnvoll arbeiten; ein implizites Standardverhalten gibt es bewusst nicht. Tragen Sie einen Text im Feld „Projektbezogener Orchestrierungs-Prompt“ in der Projekt-Detailansicht (direkt unter dem Schalter) ein, oder hinterlegen Sie projektübergreifend einen globalen Orchestrierungs-Prompt in den Einstellungen (Abschnitt Smarte Orchestrierung). Bereits vorgehaltene Ereignisse bleiben erhalten und werden danach automatisch fortgesetzt.";
+
+    /// <summary>Liefert, ob für das Projekt ein wirksames Orchestrierungsregelwerk besteht.
+    /// Wirksam ist die Kombination aus globalem und projektbezogenem Ergänzungsprompt; mindestens
+    /// einer muss nichtleer sein.</summary>
+    public async Task<bool> HasEffectiveOrchestrationRulebookAsync(Guid projectId, CancellationToken ct = default)
+    {
+        var projectPrompt = await db.Projects.AsNoTracking()
+            .Where(x => x.Id == projectId)
+            .Select(x => x.OrchestrationPrompt)
+            .FirstOrDefaultAsync(ct);
+        if (!string.IsNullOrWhiteSpace(projectPrompt))
+            return true;
+
+        var globalPrompt = await db.OrchestrationPrompts.AsNoTracking()
+            .Where(x => x.Key == OrchestrationPrompt.GlobalKey)
+            .Select(x => x.PromptText)
+            .FirstOrDefaultAsync(ct);
+        return !string.IsNullOrWhiteSpace(globalPrompt);
+    }
+
     /// <summary>Liefert die persistierte SessionId der Orchestrierungs-Session des Projekts.</summary>
     public async Task<string?> GetSessionIdAsync(Guid projectId, CancellationToken ct = default)
         => await db.Projects.AsNoTracking()
@@ -22,11 +49,23 @@ public sealed class ProjectOrchestrationService(SoftwareschmiedeDbContext db, IL
     /// aus Legacy-Sessions vor der Plugin-Bindung und gilt als Copilot.</summary>
     public async Task<(string? SessionId, string? PluginId)> GetSessionBindingAsync(Guid projectId, CancellationToken ct = default)
     {
+        var (sessionId, pluginId, _) = await GetSessionBindingWithFingerprintAsync(projectId, ct);
+        return (sessionId, pluginId);
+    }
+
+    /// <summary>Liefert die gemeinsam persistierte Bindung aus SessionId, erzeugender Plugin-ID
+    /// und dem Modus-/Regelwerk-Fingerabdruck der Orchestrierungs-Session des Projekts. Alle drei
+    /// Werte werden stets zusammen geschrieben und zusammen gelöscht; ein fehlender Fingerabdruck
+    /// bei vorhandener SessionId stammt aus Sessions vor der Fingerabdruck-Bindung und gilt als
+    /// nicht fortsetzbar (kontrollierter Neuaufbau), weil der Vertragskontext der alten
+    /// Konversation unbekannt ist.</summary>
+    public async Task<(string? SessionId, string? PluginId, string? Fingerprint)> GetSessionBindingWithFingerprintAsync(Guid projectId, CancellationToken ct = default)
+    {
         var row = await db.Projects.AsNoTracking()
             .Where(x => x.Id == projectId)
-            .Select(x => new { x.OrchestrationSessionId, x.OrchestrationSessionPluginId })
+            .Select(x => new { x.OrchestrationSessionId, x.OrchestrationSessionPluginId, x.OrchestrationSessionFingerprint })
             .FirstOrDefaultAsync(ct);
-        return row is null ? (null, null) : (row.OrchestrationSessionId, row.OrchestrationSessionPluginId);
+        return row is null ? (null, null, null) : (row.OrchestrationSessionId, row.OrchestrationSessionPluginId, row.OrchestrationSessionFingerprint);
     }
 
     /// <summary>Liefert die persistierte Plugin-ID, mit der die Orchestrierungs-Session des
@@ -40,16 +79,20 @@ public sealed class ProjectOrchestrationService(SoftwareschmiedeDbContext db, IL
     /// <summary>Persistiert die SessionId samt erzeugender Plugin-ID der Orchestrierungs-Session
     /// des Projekts; <see langword="null"/> löscht beide Zuordnungen (z. B. nach kontrolliertem
     /// Session-Ende). Der optionale Pluginparameter bleibt für Altaufrufer Copilot-kompatibel.</summary>
-    public async Task SetSessionIdAsync(Guid projectId, string? sessionId, CancellationToken ct = default, string? pluginId = null)
+    public async Task SetSessionIdAsync(Guid projectId, string? sessionId, CancellationToken ct = default, string? pluginId = null, string? sessionFingerprint = null)
     {
         OrchestrationPromptValidator.ValidateIdentifier(sessionId, nameof(sessionId));
         OrchestrationPromptValidator.ValidateIdentifier(pluginId, nameof(pluginId));
+        OrchestrationPromptValidator.ValidateIdentifier(sessionFingerprint, nameof(sessionFingerprint));
         var project = await db.Projects.FindAsync([projectId], ct)
             ?? throw new InvalidOperationException($"Projekt {projectId} nicht gefunden.");
         var hasSession = !string.IsNullOrWhiteSpace(sessionId);
         project.OrchestrationSessionId = hasSession ? sessionId!.Trim() : null;
         project.OrchestrationSessionPluginId = hasSession
             ? (string.IsNullOrWhiteSpace(pluginId) ? AppSettingService.DefaultOrchestrationPluginId : pluginId.Trim())
+            : null;
+        project.OrchestrationSessionFingerprint = hasSession && !string.IsNullOrWhiteSpace(sessionFingerprint)
+            ? sessionFingerprint.Trim()
             : null;
         await db.SaveChangesAsync(ct);
         logger.LogInformation("Orchestrierungs-SessionId für Projekt {ProjektId} gespeichert.", projectId);
@@ -155,6 +198,14 @@ public sealed class ProjectOrchestrationService(SoftwareschmiedeDbContext db, IL
     {
         var project = await db.Projects.FindAsync([projectId], ct)
             ?? throw new InvalidOperationException($"Projekt {projectId} nicht gefunden.");
+        if (enabled && !await HasEffectiveOrchestrationRulebookAsync(projectId, ct))
+        {
+            // DF-4: Ohne anwenderhoheitliches Regelwerk existiert bewusst keine implizite
+            // Ereignis-Verhaltenspolitik. Die Aktivierung wird daher fail-closed verweigert,
+            // statt ein formal aktiviertes, aber fachlich ungesteuertes Projekt zu erzeugen.
+            throw new InvalidOperationException(MissingRulebookMessage);
+        }
+
         project.SmartOrchestrationEnabled = enabled;
         await db.SaveChangesAsync(ct);
         logger.LogInformation("Smarte Orchestrierung für Projekt {ProjektId} auf {Aktiviert} gesetzt.", projectId, enabled);

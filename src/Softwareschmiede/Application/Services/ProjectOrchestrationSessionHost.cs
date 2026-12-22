@@ -1,4 +1,6 @@
 using System.Diagnostics;
+using System.Security.Cryptography;
+using System.Text;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -112,6 +114,8 @@ public sealed class ProjectOrchestrationSessionHost : IAsyncDisposable
     private volatile string? _activePluginId;
     private volatile string? _boundSessionPluginId;
     private volatile bool _hasActiveAgentSession;
+    private volatile string? _sessionOrchestrationRulebook;
+    private volatile bool _sessionIsUserPromptOnly;
     private volatile OrchestrationSessionTeardownEvidence? _pluginSwitchTeardownEvidence;
     private readonly object _pendingTeardownReferencesSync = new();
     private readonly List<PendingTeardownReference> _pendingTeardownReferences = [];
@@ -782,7 +786,7 @@ public sealed class ProjectOrchestrationSessionHost : IAsyncDisposable
         if (await ShouldSkipSessionStartForControlledCompletionAsync(ct).ConfigureAwait(false))
             return;
 
-        if (await ShouldSkipSessionStartForDisabledProjectAsync(ct).ConfigureAwait(false))
+        if (await ShouldSkipSessionStartForDisabledOrUngovernedProjectAsync(ct).ConfigureAwait(false))
             return;
 
         if (await ShouldSkipSessionStartForPausedProjectAsync(ct).ConfigureAwait(false))
@@ -825,12 +829,11 @@ public sealed class ProjectOrchestrationSessionHost : IAsyncDisposable
         return _session is null && !hasInflightWork;
     }
 
-    /// <summary>Phase 1b der Zustellung: projektbezogenen Schalter prüfen. Bei deaktivierter
-    /// smarter Orchestrierung darf keine Agentensession nur deshalb gestartet werden, weil
-    /// durable Ereignisse vorliegen — der Schalter sperrt die gesamte ereignisgetriebene
-    /// Orchestrierung des Projekts. Ausnahme: Ein durable vorgehaltener Benutzer-Zwischenprompt
-    /// ist eine ausdrückliche Anwenderaktion; für ihn darf die Session weiterhin starten.</summary>
-    private async Task<bool> ShouldSkipSessionStartForDisabledProjectAsync(CancellationToken ct)
+    /// <summary>Phase 1b der Zustellung: projektbezogenen Schalter und DF-4-Regelwerk prüfen.
+    /// Ohne Aktivierung oder wirksames anwenderhoheitliches Regelwerk darf keine Agentensession
+    /// nur deshalb gestartet werden, weil durable Ereignisse vorliegen. Ausnahme bleibt ein
+    /// durable vorgehaltener Benutzer-Zwischenprompt als ausdrückliche Anwenderaktion.</summary>
+    private async Task<bool> ShouldSkipSessionStartForDisabledOrUngovernedProjectAsync(CancellationToken ct)
     {
         if (_session is not null)
         {
@@ -841,11 +844,13 @@ public sealed class ProjectOrchestrationSessionHost : IAsyncDisposable
 
         using var scope = _scopeFactory.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<SoftwareschmiedeDbContext>();
+        var projectService = scope.ServiceProvider.GetRequiredService<ProjectOrchestrationService>();
         var enabled = await db.Projects.AsNoTracking()
             .Where(x => x.Id == _projectId)
             .Select(x => x.SmartOrchestrationEnabled)
             .FirstOrDefaultAsync(ct).ConfigureAwait(false);
-        if (enabled)
+        var hasRulebook = enabled && await projectService.HasEffectiveOrchestrationRulebookAsync(_projectId, ct).ConfigureAwait(false);
+        if (enabled && hasRulebook)
             return false;
 
         // Neben vorgehaltenen (Pending) zählen auch unterbrochene (Processing) Zwischenprompts:
@@ -860,7 +865,16 @@ public sealed class ProjectOrchestrationSessionHost : IAsyncDisposable
         if (hasPendingUserPrompt)
             return false;
 
-        _currentActivity = "Smarte Orchestrierung deaktiviert";
+        if (enabled)
+        {
+            _currentActivity = "Orchestrierungsregelwerk fehlt";
+            _lastUnhandledError = ProjectOrchestrationService.MissingRulebookMessage;
+        }
+        else
+        {
+            _currentActivity = "Smarte Orchestrierung deaktiviert";
+        }
+
         return true;
     }
 
@@ -932,6 +946,86 @@ public sealed class ProjectOrchestrationSessionHost : IAsyncDisposable
         if (!await projectService.IsSmartOrchestrationEnabledAsync(_projectId, ct).ConfigureAwait(false))
         {
             _currentActivity = "Smarte Orchestrierung deaktiviert";
+            // Keine Revokation während des kontrollierten Abschlusses: Dort beendet die Session
+            // ihre Restverarbeitung und endet ohnehin vollständig — ein vorzeitiger Teardown
+            // würde die evidenzgebundene Abschlusslogik nur konkurrierend unterbrechen.
+            if (!completing && await RevokeGovernedSessionContractIfNeededAsync(ct).ConfigureAwait(false))
+            {
+                NotifyEventsAvailable();
+            }
+
+            return (false, null, null);
+        }
+
+        // DF-4 je Zustellrunde frisch: Ein Bestandsprojekt kann bereits aktiviert gewesen sein,
+        // bevor das Regelwerk Pflicht wurde, oder das Regelwerk kann nachträglich entfernt worden
+        // sein. Dann bleibt die Arbeit durable vorgehalten; es gibt bewusst keine implizite
+        // Ereignis-Verhaltenspolitik und keine stille Weiterverarbeitung.
+        if (!await projectService.HasEffectiveOrchestrationRulebookAsync(_projectId, ct).ConfigureAwait(false))
+        {
+            _currentActivity = "Orchestrierungsregelwerk fehlt";
+            _lastUnhandledError = ProjectOrchestrationService.MissingRulebookMessage;
+            if (!completing && await RevokeGovernedSessionContractIfNeededAsync(ct).ConfigureAwait(false))
+            {
+                NotifyEventsAvailable();
+            }
+
+            return (false, null, null);
+        }
+
+        // Der behebbare DF-4-Konfigurationsbefund ist mit der wirksamen Regelwerkslage behebt:
+        // Er wird hier — nicht erst beim nächsten quittierten Fachschritt — aus dem sichtbaren
+        // Fehlerstand entfernt, damit er bei leerer Queue nicht als bereits gelöster „Fehler"
+        // fortbesteht. Andere Fehlerstände bleiben von dieser gezielten Auflösung unberührt.
+        if (string.Equals(_lastUnhandledError, ProjectOrchestrationService.MissingRulebookMessage, StringComparison.Ordinal))
+        {
+            _lastUnhandledError = null;
+        }
+
+        // Regelwerks-Revokation im laufenden Betrieb: Ein geänderter Regelwerktext kann einer
+        // bereits laufenden Session nicht nachträglich zuverlässig entzogen werden — ihr
+        // Gesprächskontext trägt den alten Stand persistent. Der kontrollierte turn-sichere
+        // Neustart (dieser Vorbereitungspunkt liegt garantiert außerhalb eines Turns) versetzt
+        // die Verarbeitung in eine frische Konversation mit dem wirksamen Stand; die alte
+        // Konversation wird dank des modus-/regelwerkgebundenen Fingerabdrucks niemals per
+        // session/load wieder aufgenommen. Der Vergleich nutzt denselben zusammengesetzten
+        // Regelwerktext, der auch beim Sessionstart verankert wird.
+        if (_session is not null && !_sessionIsUserPromptOnly && !completing)
+        {
+            var promptService = scope.ServiceProvider.GetRequiredService<OrchestrationPromptService>();
+            var currentGlobalPrompt = await promptService.GetAsync(ct).ConfigureAwait(false);
+            var currentProjectPrompt = await projectService.GetOrchestrationPromptAsync(_projectId, ct).ConfigureAwait(false);
+            var currentRulebook = OrchestrationPromptComposer.BuildOrchestrationRulebook(currentGlobalPrompt, currentProjectPrompt);
+            if (!string.Equals(currentRulebook, _sessionOrchestrationRulebook ?? string.Empty, StringComparison.Ordinal))
+            {
+                _currentActivity = "Startet Session wegen geändertem Orchestrierungsregelwerk kontrolliert neu";
+                var endedSessionKey = _sessionKey;
+                await RevokePersistedSessionFingerprintAsync().ConfigureAwait(false);
+                var evidence = await TeardownSessionAsync().ConfigureAwait(false);
+                if (!evidence.IsReliable)
+                {
+                    throw new InvalidOperationException(
+                        "Die Orchestrierungs-Session konnte für den Regelwerkwechsel nicht nachweisbar vollständig beendet werden ("
+                        + (evidence.Failure ?? "Teardown-Nachweis unvollständig")
+                        + "). Ein paralleler Ersatzstart wird zurückgehalten.");
+                }
+
+                await RecordLifecycleAuditAsync("session-rulebook-changed-restart", null, endedSessionKey).ConfigureAwait(false);
+                _logger.LogInformation("Die Orchestrierungs-Session für Projekt {ProjektId} wird wegen einer Regelwerkänderung kontrolliert neu aufgebaut, damit der frühere Vertragskontext nicht fortwirkt.", _projectId);
+                NotifyEventsAvailable();
+                return (false, null, null);
+            }
+        }
+
+        if (await RestartUserPromptOnlySessionForGovernedEventWorkIfNeededAsync(ct).ConfigureAwait(false))
+        {
+            // Der Moduswechsel prompt-only → regelwerkverankert ist ein echter Sessionübergang:
+            // Das Profil eines bereits gestarteten Agenten lässt sich nachträglich nicht
+            // verlässlich umschreiben. Der alte Agent wurde daher evidenzgebunden beendet; der
+            // sofort erneute Weckruf startet dieselbe durable Arbeit im nächsten Schleifenlauf
+            // unter einer frischen, regelwerkverankerten Session fort. Es wird keine durable
+            // Ereigniszeile verworfen oder zusätzlich zugestellt.
+            NotifyEventsAvailable();
             return (false, null, null);
         }
 
@@ -943,6 +1037,104 @@ public sealed class ProjectOrchestrationSessionHost : IAsyncDisposable
             ct,
             recoveryOnly: completing).ConfigureAwait(false);
         return (false, batchId, events);
+    }
+
+    /// <summary>Revidiert den Vertragskontext einer laufenden regelwerkverankerten Session, wenn
+    /// das Projekt nicht mehr regelwerkgesteuert ist (deaktiviert oder ohne wirksames Regelwerk).
+    /// Die alte Konversation trägt das Regelwerk und die Ereignisbehandlungs-Hoheit persistent in
+    /// ihren User-Turns und kann sie nicht zurücknehmen; sie wird daher kontrolliert und
+    /// evidenzgebunden beendet. Eine spätere Zwischenprompt-Session startet frisch im
+    /// eingeschränkten Modus — die alte Konversation wird dank des modus-/regelwerkgebundenen
+    /// Fingerabdrucks niemals per <c>session/load</c> wieder aufgenommen. Der Aufrufpunkt liegt
+    /// in der Zustellvorbereitung garantiert außerhalb eines Turns; die durable Arbeit bleibt
+    /// unverändert vorgehalten.</summary>
+    /// <returns><see langword="true"/>, wenn eine Session beendet wurde.</returns>
+    private async Task<bool> RevokeGovernedSessionContractIfNeededAsync(CancellationToken ct)
+    {
+        if (_session is null || _sessionIsUserPromptOnly)
+            return false;
+
+        _currentActivity = "Beendet regelwerkverankerte Session nach dem Verlust der Steuerungsgrundlage";
+        var endedSessionKey = _sessionKey;
+        await RevokePersistedSessionFingerprintAsync().ConfigureAwait(false);
+        var evidence = await TeardownSessionAsync().ConfigureAwait(false);
+        if (!evidence.IsReliable)
+        {
+            throw new InvalidOperationException(
+                "Die regelwerkverankerte Session konnte nach dem Verlust der Steuerungsgrundlage nicht nachweisbar vollständig beendet werden ("
+                + (evidence.Failure ?? "Teardown-Nachweis unvollständig")
+                + "). Ein paralleler Ersatzstart wird zurückgehalten.");
+        }
+
+        await RecordLifecycleAuditAsync("session-contract-revoked", null, endedSessionKey).ConfigureAwait(false);
+        _logger.LogInformation("Die regelwerkverankerte Orchestrierungs-Session für Projekt {ProjektId} wurde kontrolliert beendet, weil das Projekt nicht mehr regelwerkgesteuert ist; der frühere Vertragskontext wirkt nicht fort.", _projectId);
+        return true;
+    }
+
+    /// <summary>Invalidiert den persistierten Modus-/Regelwerk-Fingerabdruck der Sessionbindung
+    /// monoton, bevor eine regelwerkverankerte Session revoziert oder regelwerkbedingt neu
+    /// aufgebaut wird. Der reine Inhaltshash des Regelwerks wäre nicht monoton: Würde nach einer
+    /// Revokation exakt dasselbe Regelwerk wieder eingetragen, ergäbe der Fingerabdruck exakt
+    /// denselben Wert — <c>session/load</c> nähme die alte, revozierte Konversation inklusive
+    /// ihres gesamten akkumulierten (potenziell injizierten) Kontexts wieder auf. Der Tombstone
+    /// ist eine je Revokation frische Zufallsnonce in einem Wertebereich, der mit berechneten
+    /// Fingerabdrücken (<c>governed-sha256:</c>/<c>prompt-only</c>) niemals kollidiert: Die alte
+    /// Konversation ist damit unabhängig vom künftigen Regelwerktext unwiederbringlich
+    /// ausgeschlossen, die Revokation ist in der Datenhaltung sichtbar, und die Wirkung ist
+    /// absturzsicher, weil die Invalidierung <em>vor</em> dem Teardown durable geschrieben wird
+    /// (ein Absturz danach kann die Aufnahme der alten Konversation nicht mehr freigeben). Der
+    /// nächste regelwerkverankerte Sessionstart überschreibt den Tombstone beim Binden der neuen
+    /// Session mit dem dann wirksamen Fingerabdruck. Ein Schreibfehler wird nicht verschluckt:
+    /// Er tritt als regularer Schleifenfehler auf und der Revokationsversuch wird erneut
+    /// unternommen, statt nicht-monoton fortzufahren.</summary>
+    private async Task RevokePersistedSessionFingerprintAsync()
+    {
+        using var scope = _scopeFactory.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<SoftwareschmiedeDbContext>();
+        var project = await db.Projects.FindAsync([_projectId], CancellationToken.None).ConfigureAwait(false);
+        if (project is null)
+            return;
+        project.OrchestrationSessionFingerprint = "revoked-nonce:" + Guid.NewGuid().ToString("N");
+        await db.SaveChangesAsync(CancellationToken.None).ConfigureAwait(false);
+    }
+
+    /// <summary>Beendet eine ausschließlich für Benutzer-Zwischenprompts gestartete Session
+    /// kontrolliert, sobald dieselbe Projektinstallation wieder regelwerkgesteuerte Ereignisarbeit
+    /// ausführen soll. Der Übergang ist kein in-place-Profilupdate: Backend-Profil, Initialprompt
+    /// und Batch-Verankerung einer Session sind bewusst ein konsistenter Snapshot. Nur nach
+    /// nachweisbarem Ende des Alt-Agenten darf der Ersatzstart erfolgen; andernfalls wird der
+    /// normale evidenz-gegate Fehler-/Wiederholungspfad ausgelöst statt parallel zu arbeiten.</summary>
+    /// <returns><see langword="true"/>, wenn ein Übergangsteardown ausgeführt wurde und die
+    /// Zustellung im nächsten Schleifenlauf unter einer frischen Session neu bewertet werden muss.</returns>
+    private async Task<bool> RestartUserPromptOnlySessionForGovernedEventWorkIfNeededAsync(CancellationToken ct)
+    {
+        if (_session is null || !_sessionIsUserPromptOnly)
+            return false;
+
+        using var scope = _scopeFactory.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<SoftwareschmiedeDbContext>();
+        var hasEventWork = await db.ProjectOrchestrationEvents.AsNoTracking()
+            .AnyAsync(x => x.ProjectId == _projectId
+                && (x.Status == ProjectOrchestrationEventStatus.Pending
+                    || x.Status == ProjectOrchestrationEventStatus.Delivered
+                    || x.Status == ProjectOrchestrationEventStatus.Processing), ct).ConfigureAwait(false);
+        if (!hasEventWork)
+            return false;
+
+        _currentActivity = "Beendet Zwischenprompt-Session für den regelwerkverankerten Neustart";
+        var endedSessionKey = _sessionKey;
+        var evidence = await TeardownSessionAsync().ConfigureAwait(false);
+        if (!evidence.IsReliable)
+        {
+            throw new InvalidOperationException(
+                "Die Zwischenprompt-Session konnte für den regelwerkverankerten Neustart nicht nachweisbar vollständig beendet werden ("
+                + (evidence.Failure ?? "Teardown-Nachweis unvollständig")
+                + "). Ein paralleler Ersatzstart wird zurückgehalten.");
+        }
+
+        await RecordLifecycleAuditAsync("session-rulebook-transition-restart", null, endedSessionKey).ConfigureAwait(false);
+        _logger.LogInformation("Die Zwischenprompt-Session für Projekt {ProjektId} wurde für den Übergang in die regelwerkverankerte Ereignisverarbeitung kontrolliert beendet.", _projectId);
+        return true;
     }
 
     /// <summary>Markiert einen erfolgreich quittierten fachlichen Verarbeitungsschritt. Erst
@@ -1057,7 +1249,10 @@ public sealed class ProjectOrchestrationSessionHost : IAsyncDisposable
         // sitzungsinterne Sequenzmarke desselben Hosts. Damit trägt jede Wiederzustellung mit
         // ungeklärtem Verarbeitungsstand den verbindlichen Hinweis auf mögliche Teilbarbeitung.
         var recoveryHint = events.Any(x => x.ProcessingError is not null || x.LocalSequence <= _recoveryHintUpToSequence);
-        var prompt = OrchestrationPromptComposer.BuildBatchPrompt(events, recoveryHint);
+        var prompt = OrchestrationPromptComposer.BuildBatchPrompt(
+            events,
+            recoveryHint,
+            orchestrationRulebook: _sessionOrchestrationRulebook);
         _mcpServer.OpenDeliveryBatch(sessionKey, batchId);
         try
         {
@@ -1464,17 +1659,20 @@ public sealed class ProjectOrchestrationSessionHost : IAsyncDisposable
 
         string? persistedSessionId;
         string? persistedPluginId;
+        string? persistedFingerprint;
         string globalPrompt;
         string projectPrompt;
         bool smartOrchestrationEnabled;
+        bool hasEffectiveRulebook;
         using (var scope = _scopeFactory.CreateScope())
         {
             var projectService = scope.ServiceProvider.GetRequiredService<ProjectOrchestrationService>();
             var promptService = scope.ServiceProvider.GetRequiredService<OrchestrationPromptService>();
-            (persistedSessionId, persistedPluginId) = await projectService.GetSessionBindingAsync(_projectId, ct).ConfigureAwait(false);
+            (persistedSessionId, persistedPluginId, persistedFingerprint) = await projectService.GetSessionBindingWithFingerprintAsync(_projectId, ct).ConfigureAwait(false);
             globalPrompt = await promptService.GetAsync(ct).ConfigureAwait(false);
             projectPrompt = await projectService.GetOrchestrationPromptAsync(_projectId, ct).ConfigureAwait(false);
             smartOrchestrationEnabled = await projectService.IsSmartOrchestrationEnabledAsync(_projectId, ct).ConfigureAwait(false);
+            hasEffectiveRulebook = await projectService.HasEffectiveOrchestrationRulebookAsync(_projectId, ct).ConfigureAwait(false);
         }
 
         _activePluginId = backend.PluginId;
@@ -1506,11 +1704,35 @@ public sealed class ProjectOrchestrationSessionHost : IAsyncDisposable
             }
         }
 
+        // Der sessionbezogene Systemprompt ist ein Snapshot des beim Sessionstart gelesenen
+        // Regelwerks. Dadurch verwenden Backend-Profil (AGENTS.md/Copilot-Agent), Initialprompt
+        // und alle Batches derselben Session denselben wirksamen Regelstand. Im eingeschränkten
+        // Zwischenprompt-Modus wird das Ereignisregelwerk bewusst nicht verankert: Es beschreibt
+        // typischerweise gerade die in diesem Modus untersagte automatische Ereignisbehandlung.
+        var userPromptOnlySession = !smartOrchestrationEnabled || !hasEffectiveRulebook;
+        var orchestrationRulebook = userPromptOnlySession
+            ? string.Empty
+            : OrchestrationPromptComposer.BuildOrchestrationRulebook(globalPrompt, projectPrompt);
+        _sessionOrchestrationRulebook = orchestrationRulebook;
+        _sessionIsUserPromptOnly = userPromptOnlySession;
+        // Modus-/regelwerkgebundener Fingerabdruck des Vertragskontexts dieser Session. Eine
+        // geladene ACP-Konversation enthält alle früheren User-Turns einschließlich des alten
+        // Initialprompts und des alten Regelwerks — sie kann veränderte oder entfernte Anweisungen
+        // nicht zurücknehmen. Darum bindet dieser Fingerabdruck die Fortsetzbarkeit exakt an
+        // denselben Vertragskontext: Im Zwischenprompt-Modus ist das allein der Modus selbst
+        // (das Ereignisregelwerk wird dort bewusst nicht verankert), im regelwerkverankerten
+        // Modus zusätzlich der Hash des wirksamen Regelwerktexts.
+        var sessionFingerprint = userPromptOnlySession
+            ? "prompt-only"
+            : "governed-sha256:" + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(orchestrationRulebook))).ToLowerInvariant();
         var launch = new OrchestrationAgentProcessLaunch(
             _projectId,
-            OrchestrationPromptComposer.BuildSystemPrompt(),
+            userPromptOnlySession
+                ? OrchestrationPromptComposer.BuildUserPromptOnlySystemPrompt()
+                : OrchestrationPromptComposer.BuildSystemPrompt() + (string.IsNullOrWhiteSpace(orchestrationRulebook) ? string.Empty : "\n\n" + orchestrationRulebook),
             sessionKey,
-            pluginSessionRoot);
+            pluginSessionRoot,
+            userPromptOnlySession);
         // Der sessionbezogene MCP-Schlüssel wird bereits vor backend-start im Host abgelegt:
         // Auch ein hart zeitgekappter, zunächst nicht zurückkehrender Start darf niemals einen
         // irgendwann dennoch registrierten Zugang ohne Teardown-Referenz hinterlassen. Die
@@ -1542,11 +1764,27 @@ public sealed class ProjectOrchestrationSessionHost : IAsyncDisposable
             var effectiveBoundPluginId = string.IsNullOrWhiteSpace(persistedPluginId) ? null : persistedPluginId.Trim();
             var pluginBindingMatches = effectiveBoundPluginId is not null
                 && string.Equals(effectiveBoundPluginId, backend.PluginId, StringComparison.Ordinal);
-            var loadable = !string.IsNullOrWhiteSpace(persistedSessionId) && pluginBindingMatches;
+            // Vertragskontext-Bindung: session/load ist zusätzlich nur zulässig, wenn der
+            // persistierte Modus-/Regelwerk-Fingerabdruck exakt dem aktuellen entspricht. Eine
+            // Abweichung bedeutet, dass die alte Konversation einen anderen Vertragskontext
+            // trägt (anderen Modus oder ein verändertes/entferntes Regelwerk) — sie würde dem
+            // neuen Modus persistent widersprechen und eine Revokation vereiteln. Ein fehlender
+            // Fingerabdruck bei vorhandener Session (Bestand vor der Fingerabdruck-Bindung)
+            // gilt ebenfalls als Abweichung: Der Vertragskontext dieser Konversation ist
+            // unbekannt und wird einmalig kontrolliert neu aufgebaut.
+            var fingerprintMatches = !string.IsNullOrWhiteSpace(persistedFingerprint)
+                && string.Equals(persistedFingerprint, sessionFingerprint, StringComparison.Ordinal);
+            var loadable = !string.IsNullOrWhiteSpace(persistedSessionId) && pluginBindingMatches && fingerprintMatches;
             if (!string.IsNullOrWhiteSpace(persistedSessionId) && !pluginBindingMatches)
             {
                 _logger.LogWarning("Die persistierte Orchestrierungs-Session {SessionId} für Projekt {ProjektId} ist an Plugin '{Gebunden}' gebunden, die aktuelle Auswahl ist '{Aktiv}'; kontrollierter Neuaufbau ohne session/load.", persistedSessionId, _projectId, effectiveBoundPluginId, backend.PluginId);
                 await RecordLifecycleAuditAsync("session-plugin-mismatch", null, persistedSessionId).ConfigureAwait(false);
+                rebuilt = true;
+            }
+            else if (!string.IsNullOrWhiteSpace(persistedSessionId) && !fingerprintMatches)
+            {
+                _logger.LogWarning("Die persistierte Orchestrierungs-Session {SessionId} für Projekt {ProjektId} wurde mit einem anderen Modus oder Regelwerk erzeugt (Fingerabdruck weicht ab); kontrollierter Neuaufbau ohne session/load, damit der frühere Vertragskontext nicht fortwirkt.", persistedSessionId, _projectId);
+                await RecordLifecycleAuditAsync("session-fingerprint-mismatch", null, persistedSessionId).ConfigureAwait(false);
                 rebuilt = true;
             }
 
@@ -1583,7 +1821,7 @@ public sealed class ProjectOrchestrationSessionHost : IAsyncDisposable
                 using (var scope = _scopeFactory.CreateScope())
                 {
                     var projectService = scope.ServiceProvider.GetRequiredService<ProjectOrchestrationService>();
-                    await projectService.SetSessionIdAsync(_projectId, newSessionId, CancellationToken.None, pluginId: backend.PluginId).ConfigureAwait(false);
+                    await projectService.SetSessionIdAsync(_projectId, newSessionId, CancellationToken.None, pluginId: backend.PluginId, sessionFingerprint: sessionFingerprint).ConfigureAwait(false);
                 }
 
                 _boundSessionPluginId = backend.PluginId;
@@ -1644,7 +1882,7 @@ public sealed class ProjectOrchestrationSessionHost : IAsyncDisposable
                 rebuilt,
                 globalPrompt,
                 projectPrompt,
-                userPromptOnly: !smartOrchestrationEnabled);
+                userPromptOnly: userPromptOnlySession);
             await RecordTranscriptAsync("system", initialPrompt, null, sessionKey).ConfigureAwait(false);
             await SendPromptWithTurnTimeoutAsync(session, initialPrompt, ct).ConfigureAwait(false);
             await PersistAgentUpdatesAsync(session).ConfigureAwait(false);
@@ -1683,6 +1921,7 @@ public sealed class ProjectOrchestrationSessionHost : IAsyncDisposable
                 project.OrchestrationTransitionState = ProjectOrchestrationTransitionState.None;
             project.OrchestrationSessionId = null;
             project.OrchestrationSessionPluginId = null;
+            project.OrchestrationSessionFingerprint = null;
             await db.SaveChangesAsync(CancellationToken.None).ConfigureAwait(false);
             _logger.LogInformation("Kontrollierter Orchestrierungsabschluss für Projekt {ProjektId} abgeschlossen.", _projectId);
             return true;
@@ -1962,6 +2201,8 @@ public sealed class ProjectOrchestrationSessionHost : IAsyncDisposable
         var sessionKey = _sessionKey;
         _session = null;
         _sessionKey = null;
+        _sessionOrchestrationRulebook = null;
+        _sessionIsUserPromptOnly = false;
         _hasActiveAgentSession = false;
 
         // Jeder verworfene aktive Agent ist eine eigenständige offene Teardown-Referenz.

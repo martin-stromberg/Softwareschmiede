@@ -47,7 +47,8 @@ public sealed class DevinOrchestrationAgentBackend : IOrchestrationAgentBackend,
         IReadOnlyDictionary<string, string>? additionalEnvironmentVariables,
         string? explicitExecutablePath = null,
         ICredentialStore? credentialStore = null,
-        Action<string>? mcpConfigMutationBeforeStart = null)
+        Action<string>? mcpConfigMutationBeforeStart = null,
+        string? skillSourceDirectoryOverride = null)
     {
         _mcpServer = mcpServer;
         _logger = logger;
@@ -61,7 +62,7 @@ public sealed class DevinOrchestrationAgentBackend : IOrchestrationAgentBackend,
                 ? new DevinNativeExecutableResolver()
                 : DevinNativeExecutableResolver.CreateProduction(null);
         _plugin = new DevinOrchestrationPlugin(resolver, explicitExecutablePath);
-        _layoutFactory = new DevinOrchestrationLayoutFactory();
+        _layoutFactory = new DevinOrchestrationLayoutFactory(skillSourceDirectoryOverride);
         _credentialProvider = credentialProvider;
         _inventoryScanner = inventoryScanner;
         _additionalEnvironmentVariables = additionalEnvironmentVariables is null
@@ -80,7 +81,7 @@ public sealed class DevinOrchestrationAgentBackend : IOrchestrationAgentBackend,
     public async Task<IOrchestrationAgentSession> StartAsync(OrchestrationAgentProcessLaunch launch, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(launch);
-        var access = await _mcpServer.StartSessionAsync(launch.ProjectId, launch.SessionKey, ct).ConfigureAwait(false);
+        var access = await _mcpServer.StartSessionAsync(launch.ProjectId, launch.SessionKey, ct, userPromptOnly: launch.UserPromptOnly).ConfigureAwait(false);
         var secretScope = OrchestrationSecretRedactor.CreateScope();
         secretScope.Add(access.BearerToken);
         try

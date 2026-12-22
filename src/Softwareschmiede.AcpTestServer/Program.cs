@@ -56,6 +56,7 @@ if (string.Equals(scenario, "stderr-exit", StringComparison.OrdinalIgnoreCase))
 // vertragsseitig abgelehnter zweiter Prompt während eines Busy-Turns niemals beim Server ankam).
 var promptLogPath = Environment.GetEnvironmentVariable("ACP_TEST_PROMPT_LOG");
 var requestLogPath = Environment.GetEnvironmentVariable("ACP_TEST_REQUEST_LOG");
+var mcpLogPath = Environment.GetEnvironmentVariable("ACP_TEST_MCP_LOG");
 var expectedApiKey = Environment.GetEnvironmentVariable("ACP_TEST_EXPECTED_API_KEY");
 
 void LogRawFrame(string line)
@@ -132,6 +133,7 @@ var behaviorForeignCanary = "permission-request";
 var behaviorForbiddenWrite = "blocked";
 var behaviorOmitAgentCapabilities = false;
 string? behaviorPromptLog = null;
+string? behaviorMcpLog = null;
 string? behaviorAuthMethodId = null;
 try
 {
@@ -156,6 +158,8 @@ try
             && omitCapabilitiesElement.ValueKind == JsonValueKind.True;
         if (behaviorRoot.TryGetProperty("promptLog", out var promptLogElement) && promptLogElement.ValueKind == JsonValueKind.String)
             behaviorPromptLog = promptLogElement.GetString();
+        if (behaviorRoot.TryGetProperty("mcpLog", out var mcpLogElement) && mcpLogElement.ValueKind == JsonValueKind.String)
+            behaviorMcpLog = mcpLogElement.GetString();
         if (behaviorRoot.TryGetProperty("authMethodId", out var authMethodElement) && authMethodElement.ValueKind == JsonValueKind.String)
             behaviorAuthMethodId = authMethodElement.GetString();
     }
@@ -169,6 +173,8 @@ if (IsKnownScenario(behaviorScenario))
     scenario = behaviorScenario!;
 if (string.IsNullOrWhiteSpace(promptLogPath) && behaviorPromptLog is not null)
     promptLogPath = behaviorPromptLog;
+if (string.IsNullOrWhiteSpace(mcpLogPath) && behaviorMcpLog is not null)
+    mcpLogPath = behaviorMcpLog;
 if (behaviorMcpClient)
 {
     // Die Fake-Devin-Simulation meldet wie die echte CLI immer die Modusstruktur.
@@ -339,7 +345,10 @@ async Task<bool> McpPostAsync(string serverName, object payload)
         if (mcpAuthorization.TryGetValue(serverName, out var authorization) && !string.IsNullOrWhiteSpace(authorization))
             request.Headers.TryAddWithoutValidation("Authorization", authorization);
         request.Headers.TryAddWithoutValidation("MCP-Protocol-Version", "2026-07-28");
-        request.Content = new StringContent(JsonSerializer.Serialize(payload), Encoding.UTF8, "application/json");
+        var payloadJson = JsonSerializer.Serialize(payload);
+        request.Content = new StringContent(payloadJson, Encoding.UTF8, "application/json");
+        if (!string.IsNullOrWhiteSpace(mcpLogPath))
+            File.AppendAllText(mcpLogPath, serverName + " " + payloadJson.ReplaceLineEndings(" ") + "\n");
         using var response = await mcpHttp.SendAsync(request);
         return response.IsSuccessStatusCode;
     }
