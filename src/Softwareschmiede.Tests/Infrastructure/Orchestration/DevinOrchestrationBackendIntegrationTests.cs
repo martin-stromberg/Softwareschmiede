@@ -84,7 +84,15 @@ public sealed class DevinOrchestrationBackendIntegrationTests
             stream.WriteByte(0x7F);
         var restartCapturingMcp = new CapturingMcpServer(harness.McpServer);
         var restartBackend = CreateBackend(restartCapturingMcp, executable, credentialEnvironment, requestLog);
-        var restartSession = await restartBackend.StartAsync(launch, TestContext.Current.CancellationToken);
+        // Produktionsgetreu erhält jeder Sessionstart einen frischen Sessionzugang-Schlüssel
+        // (der Host vergibt je Start eine neue Guid); der widerrufene Schlüssel des Erststarts
+        // darf niemals erneut registriert werden.
+        var restartLaunch = new OrchestrationAgentProcessLaunch(
+            launch.ProjectId,
+            launch.SystemPromptMarkdown,
+            "devin-backend-integration-restart-" + Guid.NewGuid().ToString("N"),
+            launch.SessionRootPath);
+        var restartSession = await restartBackend.StartAsync(restartLaunch, TestContext.Current.CancellationToken);
         try
         {
             var load = async () => await restartSession.LoadSessionAsync(session.SessionId ?? "acp-test-session-1", TestContext.Current.CancellationToken);
@@ -207,7 +215,14 @@ public sealed class DevinOrchestrationBackendIntegrationTests
                 ["ACP_TEST_LOAD_MODES"] = "1",
                 ["ACP_TEST_MODE_UPDATE_OVERRIDE"] = "accept-edits",
             });
-        var secondSession = await secondBackend.StartAsync(launch, TestContext.Current.CancellationToken);
+        // Produktionsgetreu erhält auch der Zweitstart einen frischen Sessionzugang-Schlüssel —
+        // der Schlüssel des Erststarts wurde mit dessen Ende widerrufen und ist nicht mehr registrierbar.
+        var secondLaunch = new OrchestrationAgentProcessLaunch(
+            launch.ProjectId,
+            launch.SystemPromptMarkdown,
+            "devin-backend-mode-load-second-" + Guid.NewGuid().ToString("N"),
+            launch.SessionRootPath);
+        var secondSession = await secondBackend.StartAsync(secondLaunch, TestContext.Current.CancellationToken);
         try
         {
             var load = async () => await secondSession.LoadSessionAsync(sessionId, TestContext.Current.CancellationToken);

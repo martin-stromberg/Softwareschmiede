@@ -374,6 +374,107 @@ public sealed class ProjectOrchestrationHostContinuityTests
         harness.Backend.Launches.Count.Should().BeGreaterThanOrEqualTo(2);
     }
 
+    /// <summary>R3/N2 — der permanente hang→abort→revive-Dauerzyklus: Der Turn hängt strukturell
+    /// und das schleifeninterne in-band-Timeout versagt (hier bewusst lang bemessen). Jeder
+    /// Watchdog-Abbruch wird vom fehlerfrei wirkenden Ersatzhost vererbt; ohne echte quittierte
+    /// Verarbeitung darf die Eskalationszählung niemals durch die gesunde Wiederbelebung gelöscht
+    /// werden — der Dauerzyklus muss als verwertbare Anwender-Meldung eskalieren und nach echter
+    /// Gesundung wieder gelöscht werden.</summary>
+    [Fact]
+    public async Task WatchdogAbortCycle_PermanentHang_ShouldEscalate_AndClearAfterRealRecovery()
+    {
+        await using var harness = new OrchestrationSessionHarness(
+            turnTimeout: TimeSpan.FromSeconds(60),
+            watchdogInterval: TimeSpan.FromMilliseconds(100));
+        harness.Manager.HostMinimumErrorBackoffOverride = TimeSpan.FromMilliseconds(150);
+        harness.Manager.WatchdogTurnHardCapFactor = 0.05;
+        await harness.EnableSmartOrchestrationAsync();
+
+        var blockHangs = true;
+        harness.Backend.PromptHandler = async context =>
+        {
+            if (!IsBatchPrompt(context.Prompt) || !blockHangs)
+                return;
+            // Nicht-kooperativer Dauerhänger: Das schleifeninterne Timeout (60 s) versagt in
+            // dieser Testzeit absichtlich — nur der Watchdog-Backstop wirkt.
+            await Task.Delay(TimeSpan.FromSeconds(90));
+        };
+
+        await harness.IngestEventAsync("ev-dauerzyklus");
+        await harness.Manager.NotifyEventIngestedAsync(harness.ProjectId, TestContext.Current.CancellationToken);
+
+        await OrchestrationSessionHarness.WaitForAsync(
+            () => harness.RuntimeStatus.Snapshot().HasHostContinuity,
+            "Eskalation des permanenten hang→abort→revive-Zyklus ohne echten Verarbeitungsfortschritt",
+            timeoutMilliseconds: 25000);
+
+        var snapshot = harness.RuntimeStatus.Snapshot();
+        snapshot.HostContinuityMessage.Should().Contain("Orchestrierungs-Projekt",
+            "die Eskalation benennt das betroffene Projekt namentlich");
+        harness.Backend.Launches.Count.Should().BeGreaterThanOrEqualTo(2,
+            "der Zyklus läuft nachweislich über mindestens einen Abbruch mit Wiederbelebung");
+
+        // Echte Gesundung: Die Verarbeitung schließt quittiert ab; erst das löscht das
+        // Fehlergedächtnis und damit die Eskalation.
+        blockHangs = false;
+        await OrchestrationSessionHarness.WaitForAsync(
+            async () => (await harness.GetProcessingStateAsync()).GetValueOrDefault(ProjectOrchestrationEventStatus.Completed) == 1,
+            "quittierter Verarbeitungsabschluss nach der Gesundung",
+            timeoutMilliseconds: 25000);
+        await OrchestrationSessionHarness.WaitForAsync(
+            () => !harness.RuntimeStatus.Snapshot().HasHostContinuity,
+            "Löschung der Eskalation nach echter quittierter Verarbeitung",
+            timeoutMilliseconds: 15000);
+    }
+
+    /// <summary>N1 — Verwaister, nicht-kooperativer backend-start im äußeren Abbruchpfad: Der
+    /// Watchdog bricht die Session-Etablierung ab, doch der Start ignoriert den Abbruch und
+    /// materialisiert verspätet eine Session. Solange die Nachräumung nicht nachgewiesen ist,
+    /// darf kein Ersatzagent starten (kein vakuum-artiger Prozessnachweis); die verspätet
+    /// materialisierte Session muss entsorgt werden — symmetrisch zum Turn-Wrapper.</summary>
+    [Fact]
+    public async Task WatchdogAbortDuringBackendStart_ShouldCleanupLateMaterialization_AndBlockReplacementUntilProven()
+    {
+        await using var harness = new OrchestrationSessionHarness(
+            turnTimeout: TimeSpan.FromSeconds(60),
+            watchdogInterval: TimeSpan.FromMilliseconds(150));
+        harness.Manager.HostMinimumErrorBackoffOverride = TimeSpan.FromMilliseconds(150);
+        harness.Manager.WatchdogTurnHardCapFactor = 0.02;
+        await harness.EnableSmartOrchestrationAsync();
+
+        var releaseStart = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        harness.Backend.StartAsyncHook = async (invocation, _) =>
+        {
+            if (invocation != 1)
+                return;
+            // Nicht-kooperativer Start-Hänger: Der Prozessstart reagiert nicht auf den Abbruch
+            // und vollendet erst nach der testseitigen Freigabe — die verspätete Materialisierung.
+            await releaseStart.Task.ConfigureAwait(false);
+        };
+
+        await harness.IngestEventAsync("ev-verwaister-start");
+        await harness.Manager.NotifyEventIngestedAsync(harness.ProjectId, TestContext.Current.CancellationToken);
+
+        // Der Watchdog-Abbruch der Etablierung (harte Kappe 60 s × 0,02 = 1,2 s) ist längst
+        // gelaufen; der verwaiste Start hängt weiter. Bis zur nachgewiesenen Nachräumung darf
+        // kein zweiter logischer Agent entstehen — sonst wäre der Prozessnachweis vakuum-artig.
+        await Task.Delay(4000, TestContext.Current.CancellationToken);
+        harness.Backend.Launches.Count.Should().Be(1,
+            "solange der verwaiste backend-start nicht abgeschlossen nachgeräumt ist, bleibt der Ersatzstart evidenz-gated gesperrt");
+
+        releaseStart.TrySetResult();
+        await OrchestrationSessionHarness.WaitForAsync(
+            () => harness.Backend.DisposeCallCount >= 1,
+            "Nachräumung der verspätet materialisierten Session aus dem abgebrochenen backend-start",
+            timeoutMilliseconds: 15000);
+        await OrchestrationSessionHarness.WaitForAsync(
+            async () => (await harness.GetProcessingStateAsync()).GetValueOrDefault(ProjectOrchestrationEventStatus.Completed) == 1,
+            "kontrollierte Fortsetzung über den Ersatzstart nach dem vollständigen Nachweis",
+            timeoutMilliseconds: 25000);
+        harness.Backend.Launches.Count.Should().BeGreaterThanOrEqualTo(2,
+            "erst nach dem ehrlichen Prozess-/Token-Nachweis entsteht der Ersatzagent");
+    }
+
     /// <summary>Pausenwirksamkeit bereits vor dem ersten Agentenstart: Ein pausiertes Projekt
     /// erzeugt keinen Prozess/Token/Sessionbestand; erst das Pausenende lässt den durable
     /// vorgehaltenen Bestand kontrolliert anlaufen.</summary>

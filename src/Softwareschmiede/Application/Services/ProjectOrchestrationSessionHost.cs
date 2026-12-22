@@ -95,6 +95,7 @@ public sealed class ProjectOrchestrationSessionHost : IAsyncDisposable
     private IOrchestrationAgentSession? _session;
     private string? _sessionKey;
     private int _consecutiveFailures;
+    private int _abandonedEstablishmentCleanupsInFlight;
     private int _watchdogAbortCount;
     private int _watchdogAbortSignaled;
     private long _recoveryHintUpToSequence;
@@ -126,6 +127,13 @@ public sealed class ProjectOrchestrationSessionHost : IAsyncDisposable
     {
         internal IOrchestrationAgentSession? Session { get; } = session;
         internal string? SessionKey { get; } = sessionKey;
+        // Eine Referenz ganz ohne Session-Objekt entsteht nur, wenn der aktive Sessionbestand
+        // bereits vor dem Teardown leer war (insbesondere ein verwaister, zeitlich gekappter
+        // backend-start, dessen Ergebnis nie in den aktiven Bestand zurückkehrte). Dieser Fall
+        // ist nicht vakuum-artig „bewiesen": Solange der gekappte Start noch nicht abgeschlossen
+        // nachgeräumt ist, sperrt der hostweite Zähler der in-flight-Nachräumungen die gesamte
+        // Evidence (HasUnprovenTeardowns/PruneAndAggregate), und eine verspätet materialisierte
+        // Session wird als reale eigene Referenz mit echtem Prozessnachweis nachregistriert.
         internal volatile bool ProcessTreeEnded = session is null;
         internal volatile bool TokenRevoked = sessionKey is null;
         internal volatile string? ProcessError;
@@ -230,6 +238,13 @@ public sealed class ProjectOrchestrationSessionHost : IAsyncDisposable
     {
         get
         {
+            // Ein zeitlich gekappter, noch nicht abgeschlossen nachgeräumter Etablierungsstart
+            // ist selbst ein unbewiesener Zustand: Erst wenn die verwaiste Task beendet und ihr
+            // etwaiges Ergebnis als reale Teardown-Referenz nachgewiesen ist, darf ein Ersatz
+            // starten — sonst wäre der Prozessnachweis vakuum-artig ohne je einen Prozess
+            // geprüft zu haben.
+            if (Volatile.Read(ref _abandonedEstablishmentCleanupsInFlight) > 0)
+                return true;
             lock (_pendingTeardownReferencesSync)
             {
                 return _pendingTeardownReferences.Any(x => !x.IsReliable);
@@ -252,7 +267,7 @@ public sealed class ProjectOrchestrationSessionHost : IAsyncDisposable
             // Ersatzhost wird der Zähler übernommen, sodass ein struktureller hang→abort→revive-
             // Zyklus nicht zählerlos von vorn beginnt.
             Interlocked.Increment(ref _watchdogAbortCount);
-            _consecutiveFailures++;
+            Interlocked.Increment(ref _consecutiveFailures);
             _lastUnhandledError ??= "Der Watchdog hat eine überzogene Blockade der Orchestrierungs-Verarbeitung erkannt und bricht den Host kontrolliert ab.";
         }
         _currentActivity = "Watchdog-Abbruch nach überzogener Verarbeitungsblockade";
@@ -261,7 +276,7 @@ public sealed class ProjectOrchestrationSessionHost : IAsyncDisposable
     }
 
     /// <summary>Anzahl aufeinanderfolgender Session-/Zustellfehler des aktuellen Hosts.</summary>
-    public int ConsecutiveFailureCount => _consecutiveFailures;
+    public int ConsecutiveFailureCount => Volatile.Read(ref _consecutiveFailures);
 
     /// <summary>Geheimnisfreies benutzerbezogenes Devin-/MCP-Inventar des aktuellen Backend-Starts, sofern das Plugin eine solche Inventarisierung besitzt.</summary>
     public string? UserToolingInventorySummary => _userToolingInventorySummary;
@@ -535,7 +550,7 @@ public sealed class ProjectOrchestrationSessionHost : IAsyncDisposable
                     // Abschluss gilt das für bereits zugestellte Recovery-Ereignisse; neue Pending-
                     // Ereignisse bleiben dabei ausgeschlossen. Nicht behandelbare Dauerfehler bleiben
                     // sichtbar offen (Log + Audit), ein Fallback in den klassischen Modus existiert nicht.
-                    _consecutiveFailures++;
+                    Interlocked.Increment(ref _consecutiveFailures);
                     var redactedError = OrchestrationSecretRedactor.Redact(ex.Message);
                     _lastUnhandledError = redactedError;
                     _currentActivity = "Fehlerhaft — kontrollierter Neustart wird vorbereitet";
@@ -935,7 +950,7 @@ public sealed class ProjectOrchestrationSessionHost : IAsyncDisposable
     /// nicht erst das vollständige Leeren einer großen oder kontinuierlich nachlaufenden Queue.</summary>
     private void MarkDeliverySucceeded()
     {
-        _consecutiveFailures = 0;
+        Interlocked.Exchange(ref _consecutiveFailures, 0);
         _lastUnhandledError = null;
         Interlocked.Exchange(ref _watchdogAbortCount, 0);
     }
@@ -1317,6 +1332,15 @@ public sealed class ProjectOrchestrationSessionHost : IAsyncDisposable
             ObserveAbandonedEstablishmentStepTask(stepTask, abandonedResultCleanup);
             throw CreateSessionEstablishmentTimeoutException(stepName);
         }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            // Symmetrisch zum Turn-Wrapper: Auch der äußere Abbruch (Watchdog, Pluginwechsel,
+            // Shutdown) muss die verwaiste Schritt-Task nachräumen — ein nicht-kooperatives
+            // Backend, das den Abbruch ignoriert und den Start später vollendet, darf niemals
+            // einen unbeobachteten, nicht entsorgten Agentenprozess hinterlassen.
+            ObserveAbandonedEstablishmentStepTask(stepTask, abandonedResultCleanup);
+            throw;
+        }
         finally
         {
             if (stepCancellation is not null)
@@ -1349,37 +1373,77 @@ public sealed class ProjectOrchestrationSessionHost : IAsyncDisposable
             return;
         }
 
-        _ = stepTask.ContinueWith(
-            (completed, state) =>
-            {
-                if (!completed.IsCompletedSuccessfully)
-                {
-                    _ = completed.Exception;
-                    return;
-                }
-
-                Task cleanupTask;
-                try
-                {
-                    cleanupTask = ((Func<T, ValueTask>)state!)(completed.Result).AsTask();
-                }
-                catch (Exception ex)
-                {
-                    _logger.LogDebug("Die Nachräumung eines verwaisten Session-Etablierungsergebnisses für Projekt {ProjektId} konnte nicht gestartet werden. Fehler: {Fehler}", _projectId, DescribeExceptionSecretFree(ex));
-                    return;
-                }
-
-                _ = cleanupTask.ContinueWith(
-                    static (faulted, _) => { _ = faulted.Exception; },
-                    null,
-                    CancellationToken.None,
-                    TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
-                    TaskScheduler.Default);
-            },
-            abandonedResultCleanup,
+        // Solange die verwaiste Schritt-Task noch nicht abgeschlossen und ihr etwaiges
+        // Ergebnis (insbesondere eine verspätet materialisierte Agentensession aus
+        // backend-start) nicht nachgeräumt ist, gilt der Teardown-Nachweis dieses Hosts als
+        // unvollständig: Ein Ersatzstart darf nicht auf vakuum-artige Weise („keine Session
+        // bekannt") freigegeben werden, während der gekappte Start noch in der Luft hängt.
+        Interlocked.Increment(ref _abandonedEstablishmentCleanupsInFlight);
+        var observation = ObserveAbandonedCleanupCompletionAsync(stepTask, abandonedResultCleanup);
+        _ = observation.ContinueWith(
+            static (faulted, _) => { _ = faulted.Exception; },
+            null,
             CancellationToken.None,
-            TaskContinuationOptions.ExecuteSynchronously,
+            TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
             TaskScheduler.Default);
+    }
+
+    private async Task ObserveAbandonedCleanupCompletionAsync<T>(Task<T> stepTask, Func<T, ValueTask> abandonedResultCleanup)
+    {
+        try
+        {
+            T result;
+            try
+            {
+                result = await stepTask.ConfigureAwait(false);
+            }
+            catch (Exception)
+            {
+                // Der verwaiste Schritt endete ohne verwertbares Ergebnis (Fehler oder Abbruch);
+                // die Ausnahme ist mit diesem await zuverlässig beobachtet.
+                return;
+            }
+
+            try
+            {
+                await abandonedResultCleanup(result).ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogDebug("Die Nachräumung eines verwaisten Session-Etablierungsergebnisses für Projekt {ProjektId} ist fehlgeschlagen. Fehler: {Fehler}", _projectId, DescribeExceptionSecretFree(ex));
+            }
+        }
+        finally
+        {
+            Interlocked.Decrement(ref _abandonedEstablishmentCleanupsInFlight);
+        }
+    }
+
+    /// <summary>Nachräumung eines verspätet materialisierten <c>backend-start</c>-Ergebnisses:
+    /// Die Session wird zunächst als reale, nicht-geheime Teardown-Referenz hinterlegt — erst
+    /// damit ist der Prozessendenachweis ehrlich (kein vakuum-artiges „session == null"), und
+    /// der idempotente Tokenwiderruf des Nachweis-/Reaper-Pfads erfasst denselben Sessionzugang
+    /// erneut. Erst dann wird die Session entsorgt und der Prozessnachweis unmittelbar
+    /// aktualisiert; die dynamische Nachprüfung des Referenzbestands übernimmt den Rest.</summary>
+    private async ValueTask DisposeAbandonedBackendStartSessionAsync(IOrchestrationAgentSession abandonedSession, string sessionKey)
+    {
+        var reference = new PendingTeardownReference(abandonedSession, sessionKey);
+        lock (_pendingTeardownReferencesSync)
+        {
+            _pendingTeardownReferences.Add(reference);
+        }
+
+        try
+        {
+            await abandonedSession.DisposeAsync().ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            reference.ProcessError = OrchestrationSecretRedactor.Redact(ex.Message);
+            _logger.LogDebug("Die Entsorgung der verspätet materialisierten Orchestrierungs-Session für Projekt {ProjektId} ist fehlgeschlagen. Fehler: {Fehler}", _projectId, DescribeExceptionSecretFree(ex));
+        }
+
+        RefreshProcessProof(reference);
     }
 
     private async Task EnsureSessionAsync(CancellationToken ct)
@@ -1458,7 +1522,7 @@ public sealed class ProjectOrchestrationSessionHost : IAsyncDisposable
             "backend-start",
             stepCt => backend.StartAsync(launch, stepCt),
             ct,
-            static abandonedSession => abandonedSession.DisposeAsync()).ConfigureAwait(false);
+            abandonedSession => DisposeAbandonedBackendStartSessionAsync(abandonedSession, sessionKey)).ConfigureAwait(false);
         _session = session;
         _sessionKey = sessionKey;
         _userToolingInventorySummary = backend is IOrchestrationUserToolingInventoryDiagnostics inventoryDiagnostics
@@ -1833,6 +1897,17 @@ public sealed class ProjectOrchestrationSessionHost : IAsyncDisposable
 
     private OrchestrationSessionTeardownEvidence PruneAndAggregatePendingTeardownEvidence()
     {
+        if (Volatile.Read(ref _abandonedEstablishmentCleanupsInFlight) > 0)
+        {
+            // Ein gekappter Etablierungsstart ist noch nicht abgeschlossen nachgeräumt: Ob aus
+            // ihm noch ein Agentenprozess materialisiert, ist ungeklärt — der Nachweis darf
+            // nicht vakuum-artig als erbracht gelten.
+            return new OrchestrationSessionTeardownEvidence(
+                false,
+                false,
+                "Ein zeitlich gekappter, verwaister Sessionstart ist noch nicht abgeschlossen nachgeräumt; der Prozess- und Token-Nachweis ist erst nach seinem Ende möglich.");
+        }
+
         PendingTeardownReference[] unresolved;
         lock (_pendingTeardownReferencesSync)
         {

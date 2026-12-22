@@ -68,6 +68,19 @@ public sealed class OrchestrationMcpServer : IOrchestrationMcpServer, IDisposabl
         // nicht oder nicht vollständig lief — verliert damit spätestens beim Ersatzzugang
         // seine Wirksamkeit, statt unbefristet autorisiert zu bleiben.
         var now = DateTimeOffset.UtcNow;
+        // Durable Widerrufs-Wirkung gegen verspätete Erstregistrierungen: Ein Sessionzugang
+        // entsteht pro Sessionstart genau einmal mit einem frischen Schlüssel. Wurde dieser
+        // Schlüssel bereits widerrufen (etwa weil ein zeitlich gekappter, verwaister Start die
+        // Registrierung erst nach dem Teardown vollendet), darf keine wirksame Registrierung
+        // mehr entstehen — der Widerruf eines damals noch nicht existierenden Zugangs wäre
+        // sonst ein No-op und die späte Registrierung danach wirksam.
+        var alreadyRevoked = await db.OrchestrationMcpTokens
+            .AnyAsync(x => x.ProjectId == projectId && x.SessionId == sessionId && x.RevokedUtc != null, ct);
+        if (alreadyRevoked)
+        {
+            throw new InvalidOperationException("Der interne MCP-Sessionzugang dieser Session wurde bereits widerrufen; eine verspätete Erstregistrierung nach dem Widerruf ist nicht mehr zulässig.");
+        }
+
         var predecessors = await db.OrchestrationMcpTokens
             .Where(x => x.ProjectId == projectId && x.RevokedUtc == null)
             .ToListAsync(ct);

@@ -65,6 +65,12 @@ internal sealed class FakeOrchestrationAgentBackend : IOrchestrationAgentBackend
     /// fehlschlagen (z. B. simulierte verbindliche Mode-Fehler beim frischen Neuaufbau).</summary>
     public int FailNewSessionCount { get; set; }
 
+    /// <summary>Optionaler Hook im Backend-Start nach der MCP-Zugangserzeugung und vor der
+    /// Rückgabe der Session — spiegelt die produktive Reihenfolge (erst Zugang, dann Prozessstart).
+    /// Der erste Parameter ist die bereits erhöhte Startnummer; damit lassen sich nicht-kooperative
+    /// Start-Hänger (ignorieren das Abbruchtoken) und verspätet materialisierende Starts scripten.</summary>
+    public Func<int, CancellationToken, Task>? StartAsyncHook { get; set; }
+
     /// <summary>Optionaler Hook vor dem eigentlichen session/new-Ergebnis. Der erste Parameter ist
     /// die bereits erhöhte Aufrufnummer; damit lassen sich gezielt erste Etablierungs-Hänge und
     /// spätere gesunde Versuche scripten.</summary>
@@ -118,6 +124,8 @@ internal sealed class FakeOrchestrationAgentBackend : IOrchestrationAgentBackend
     /// beendet verzögerte oder gehaltene Turns bei seiner Auslösung (Turn-Abbruch des Pluginwechsels).</param>
     internal sealed record FakePromptContext(string SessionId, string Prompt, OrchestrationAgentProcessLaunch Launch, CancellationToken CancellationToken);
 
+    private int _startInvocationCount;
+
     public async Task<IOrchestrationAgentSession> StartAsync(OrchestrationAgentProcessLaunch launch, CancellationToken ct)
     {
         Launches.Add(launch);
@@ -125,6 +133,10 @@ internal sealed class FakeOrchestrationAgentBackend : IOrchestrationAgentBackend
         {
             AccessBySessionKey[launch.SessionKey] = await _mcpServer.StartSessionAsync(launch.ProjectId, launch.SessionKey, ct);
         }
+
+        var invocation = Interlocked.Increment(ref _startInvocationCount);
+        if (StartAsyncHook is not null)
+            await StartAsyncHook(invocation, ct).ConfigureAwait(false);
 
         return new FakeAgentSession(this, launch);
     }

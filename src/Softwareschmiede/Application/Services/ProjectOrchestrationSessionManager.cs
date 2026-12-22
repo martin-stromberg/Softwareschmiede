@@ -1006,9 +1006,16 @@ public sealed class ProjectOrchestrationSessionManager : IAsyncDisposable, IDisp
         var entries = _hostRegistry.GetEntrySnapshots().ToDictionary(x => x.Key, x => x.Value);
         foreach (var projectId in candidateIds)
         {
+            // Ein vererbter Watchdog-Abbruchzähler größer null ist ein eigenständiges
+            // Unhealthy-Kriterium: Er wird erst durch einen erfolgreich quittierten fachlichen
+            // Verarbeitungsschritt gelöscht. Dadurch zählt der permanente hang→abort→revive-
+            // Zyklus (strukturell hängender Turn, dessen in-band-Timeout versagt) in jedem Takt
+            // als betroffen — die gesunde Wiederbelebung ohne echten Verarbeitungsfortschritt
+            // löscht die Zählung nicht mehr versehentlich.
             var unhealthy = !entries.TryGetValue(projectId, out var entry)
                 || entry.RunTask.IsCompleted
-                || entry.Host.LastUnhandledError is not null;
+                || entry.Host.LastUnhandledError is not null
+                || entry.Host.WatchdogAbortCount > 0;
             if (!unhealthy)
             {
                 _watchdogUnhealthyTicks.Remove(projectId);
@@ -1055,9 +1062,9 @@ public sealed class ProjectOrchestrationSessionManager : IAsyncDisposable, IDisp
         _runtimeStatus?.ReportHostContinuity(
             $"Die automatische Verarbeitung für {projectPart} ist seit mindestens fünf Minuten wiederholt fehlgeschlagen und derzeit unterbrochen. "
             + "Ihre Ereignisse sind sicher gespeichert und gehen nicht verloren; die Anwendung versucht weiterhin automatisch, die Verarbeitung fortzusetzen. "
-            + "Öffnen Sie zuerst die Projektdetailansicht dieses Projekts und prüfen Sie den dort angezeigten Sessionfehler. Prüfen Sie danach unter „Einstellungen → Automatisierung → Aufgaben ausführen“, "
-            + "welches Orchestrierungs-Plugin ausgewählt ist, und ob die zugehörige Copilot- oder Devin-Installation auf diesem Rechner vorhanden und startbar ist. "
-            + "Wenn das Projekt vorerst nicht verarbeitet werden soll, pausieren Sie es in der Orchestrierungs-Kachel der Projektdetailansicht; die automatischen Startversuche werden dann ebenfalls angehalten. "
+            + "Prüfen Sie zuerst den Sessionfehler in der Projektdetailansicht dieses Projekts, danach das Auswahlfeld „Orchestrierungs-Plugin“ in diesem Bereich "
+            + "und ob die zugehörige Copilot- oder Devin-Installation auf diesem Rechner vorhanden und startbar ist. "
+            + "Soll das Projekt vorerst nicht verarbeitet werden, pausieren Sie es in der Orchestrierungs-Kachel der Projektdetailansicht. "
             + "Bleibt die Meldung bestehen, sichern Sie das Anwendungsprotokoll und wenden Sie sich an den Support.",
             DateTimeOffset.UtcNow);
     }
