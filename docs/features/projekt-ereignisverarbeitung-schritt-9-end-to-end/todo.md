@@ -14,7 +14,7 @@ Hinweis: Dieser Schritt ist ein projektweiter Nachweis-/Vorbereitungsschritt ohn
 | [x] | 5 | Umsetzungsplanung | `plan.md` |
 | [ ] | 5a | Offene Punkte / Produktentscheidungen dem Nutzer vorlegen (Eskalation) | `plan.md` Abschnitt „Entscheidungsvorlagen" |
 | [ ] | 5b/c | Planprüfung und Planungscommit (nach Nutzerentscheidungen) | `plan-check.md` |
-| [ ] | A | Teil A: Vorbereitung Sample-Calculator + Testinstallation | `vorbereitung-nachweis/` |
-| [ ] | AK6 | Lokale Probe der Kette | `ak6-lokale-probe/` |
+| [~] | A | Teil A: Repo-Bootstrap erledigt (a1-a3); App-Installation + Testinstallation = Nutzerhandlungen U1-U8 vorbereitet und dokumentiert | `vorbereitung-nachweis/` |
+| [~] | AK6 | Lokale Probe: Design festgelegt, Ausführung als Update-Gate gegen finalen Installationsstand sequenziert | `ak6-lokale-probe/probe-design.md` |
 | [ ] | B | Teil B: Externe Nachweisführung (Drehbuch) | `nachweis/` |
 | [ ] | – | Abschlussbericht / Abnahme | `schritt-9-abnahme.md` |
