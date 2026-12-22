@@ -70,10 +70,8 @@
   <data name="Orch_SmartToggleTitle" xml:space="preserve"><value>Smart orchestration for this project</value></data>
   <data name="Orch_StatusLabel" xml:space="preserve"><value>Status:</value></data>
   <data name="Orch_SessionLabel" xml:space="preserve"><value>Session:</value></data>
-  <data name="Orch_TranscriptTitle" xml:space="preserve"><value>Session transcript</value></data>
-  <data name="Orch_TranscriptSubtitle" xml:space="preserve"><value>Chronological</value></data>
+  <data name="Orch_TranscriptTitle" xml:space="preserve"><value>Session transcript (chronological)</value></data>
   <data name="Orch_InterPromptTitle" xml:space="preserve"><value>Intermediate prompt to the running session</value></data>
-  <data name="Orch_InterPromptPlaceholder" xml:space="preserve"><value>Enter an instruction or priority change…</value></data>
   <data name="Orch_InterPromptSend" xml:space="preserve"><value>Send intermediate prompt</value></data>
   <data name="Orch_InterPromptHistory" xml:space="preserve"><value>Intermediate prompt history</value></data>
   <data name="Orch_PromptTitle" xml:space="preserve"><value>Project-specific orchestration prompt</value></data>
@@ -83,8 +81,47 @@
   <data name="Orch_PauseTitle" xml:space="preserve"><value>Project-specific pause</value></data>
   <data name="Orch_AuditTitle" xml:space="preserve"><value>Audit view</value></data>
   <data name="Orch_AuditFilterHint" xml:space="preserve"><value>Filter (applies immediately while typing) — e.g. by tool, outcome or repository</value></data>
-  <data name="Orch_AuditFilterPlaceholder" xml:space="preserve"><value>Filter tools…</value></data>
   <data name="Orch_BatchLabel" xml:space="preserve"><value>batch</value></data>
+  <data name="Orch_StatusNoActiveSession" xml:space="preserve"><value>No active session</value></data>
+  <data name="Orch_StatusActive" xml:space="preserve"><value>Active</value></data>
+  <data name="Orch_StatusPaused" xml:space="preserve"><value>Paused</value></data>
+  <data name="Orch_StatusFaulted" xml:space="preserve"><value>Faulted</value></data>
+  <data name="Orch_StatusControlledCompletion" xml:space="preserve"><value>Orchestration sessions are being completed in a controlled manner — no action required.</value></data>
+  <data name="Orch_PluginStatusActiveFormat" xml:space="preserve"><value>Plugin: {0} — active</value></data>
+  <data name="Orch_PluginStatusReadyFormat" xml:space="preserve"><value>Plugin: {0} — ready</value></data>
+  <data name="Orch_PluginStatusFaultedFormat" xml:space="preserve"><value>Plugin: {0} — faulted</value></data>
+  <data name="Orch_UserToolingInventoryPrefix" xml:space="preserve"><value>Your user-level Devin configuration: </value></data>
+  <data name="Orch_ActivityFormat" xml:space="preserve"><value>{0} — queued events: {1}, pending intermediate prompts: {2}, processing: {3}</value></data>
+  <data name="Orch_PauseNone" xml:space="preserve"><value>No pause</value></data>
+  <data name="Orch_PauseIndefinite" xml:space="preserve"><value>Paused indefinitely — new orchestration steps are queued</value></data>
+  <data name="Orch_PauseUntilFormat" xml:space="preserve"><value>Paused until {0}</value></data>
+  <data name="Orch_PauseStart" xml:space="preserve"><value>Start pause</value></data>
+  <data name="Orch_PauseEnd" xml:space="preserve"><value>End pause</value></data>
+  <data name="Orch_SmartToggleActivate" xml:space="preserve"><value>Activate</value></data>
+  <data name="Orch_SmartToggleDeactivate" xml:space="preserve"><value>Deactivate</value></data>
+  <data name="Orch_SmartEnabledText" xml:space="preserve"><value>Activated — events of this project are orchestrated. Note: when deactivated, newly incoming events are permanently rejected and not caught up; queued work is preserved. For mere queueing without losses, use the project-specific pause.</value></data>
+  <data name="Orch_SmartDisabledText" xml:space="preserve"><value>Deactivated — automatic processing is switched off for this project: newly incoming events are not processed but permanently rejected and are not caught up even after reactivation (traceable in the audit). Events already queued, on the other hand, are preserved and are continued automatically upon reactivation — no restart is required.</value></data>
+  <data name="Orch_LoadErrorFormat" xml:space="preserve"><value>The orchestration section could not be loaded: {0}</value></data>
+  <data name="Orch_InterPromptUnavailableNoSession" xml:space="preserve"><value>Intermediate prompts are currently unavailable because no orchestration session exists for this project. As soon as a session is active, you can send additional instructions here.</value></data>
+  <data name="Orch_InterPromptUnavailableQuarantine" xml:space="preserve"><value>Intermediate prompts are currently unavailable: the termination of the previous session has not yet been fully verified. The check continues automatically.</value></data>
+  <data name="Orch_InterPromptUnavailableCompletion" xml:space="preserve"><value>Intermediate prompts are currently unavailable: the existing session is being completed in a controlled manner. After the next session start you can send intermediate prompts again.</value></data>
+  <data name="Orch_QuarantineReasonTimeout" xml:space="preserve"><value>the controlled termination could not be fully verified in time</value></data>
+  <data name="Orch_QuarantineReasonFailsafe" xml:space="preserve"><value>after an unexpected runtime end it could not be fully verified that no process remnants remained</value></data>
+  <data name="Orch_QuarantineReasonUnknown" xml:space="preserve"><value>the complete termination of the previous session has not yet been verified</value></data>
+  <data name="Orch_QuarantineTextFormat" xml:space="preserve"><value>Quarantined since {0}: {1}. To protect against duplicate running sessions, this project is temporarily excluded from orchestration. The verification is repeated automatically in the background; no action is required. Should the verification permanently fail to complete, you can lift the lock by switching the processing mode in the settings or by restarting the application.</value></data>
+  <data name="Orch_ErrorMissingRulebook" xml:space="preserve"><value>Configuration required: smart orchestration needs your processing rules — without instructions on how to handle incoming events, the agent cannot work meaningfully; there is deliberately no implicit default behavior. Enter a text in the field “Project-specific orchestration prompt” further down on this page, or configure a global orchestration prompt in the settings (Smart orchestration section). Events already queued are preserved and are continued automatically afterwards — nothing is lost.</value></data>
+  <data name="Orch_ErrorSessionFormat" xml:space="preserve"><value>Session error: an orchestration step has failed. The session is automatically rebuilt in a controlled manner; durably queued events and intermediate prompts are not lost. You do not need to repeat anything manually. If the error occurs repeatedly, check the selected orchestration plugin and its connection. If automatic processing remains permanently interrupted, a detailed message with further steps appears under “Settings → Automation → Run tasks”. Technical cause: {0}</value></data>
+  <data name="Orch_ErrorUserPromptFormat" xml:space="preserve"><value>Intermediate prompt: the last delivery attempt was not clearly acknowledged. The prompt remains queued and is delivered again automatically — please do not send it again while it is in the queue; otherwise the input may be processed twice. Technical cause: {0}</value></data>
+  <data name="Orch_OpPromptSaved" xml:space="preserve"><value>The project-specific orchestration prompt has been saved. It takes effect at the next session start.</value></data>
+  <data name="Orch_OpPromptReset" xml:space="preserve"><value>The project-specific orchestration prompt has been reset; future sessions start without an additional prompt.</value></data>
+  <data name="Orch_OpInterPromptEnqueued" xml:space="preserve"><value>The intermediate prompt has been durably queued and will be delivered asynchronously after the running turn.</value></data>
+  <data name="Orch_OpPauseStarted" xml:space="preserve"><value>Orchestration has been paused. Running tasks remain unaffected; new steps are queued.</value></data>
+  <data name="Orch_OpPauseEnded" xml:space="preserve"><value>The orchestration pause has ended. Queued steps are now delivered in sequence.</value></data>
+  <data name="Orch_OpSmartActivated" xml:space="preserve"><value>Smart orchestration has been activated for this project. Queued and new events are now processed.</value></data>
+  <data name="Orch_OpSmartDeactivated" xml:space="preserve"><value>Smart orchestration has been deactivated for this project. Automatic processing is switched off: newly incoming events are permanently rejected and not caught up (traceable in the audit); events already queued are preserved and are continued only after reactivation.</value></data>
+  <data name="Orch_OpSmartContinuationHint" xml:space="preserve"><value> Note: the continuation of queued work could not be triggered immediately — it will happen at the latest with the next incoming event or application restart; toggling the switch off and on again also triggers it.</value></data>
+  <data name="Orch_DateHeaderFormat" xml:space="preserve"><value>dddd, MMMM d, yyyy</value></data>
+  <data name="Orch_AuditErrorCodeFormat" xml:space="preserve"><value> — error code {0}</value></data>
   <data name="Scm_Title" xml:space="preserve"><value>SCM events</value></data>
   <data name="Scm_BackToDashboard" xml:space="preserve"><value>Dashboard</value></data>
   <data name="Scm_FilterLabel" xml:space="preserve"><value>Show:</value></data>
@@ -96,7 +133,6 @@
   <data name="Scm_ColStatus" xml:space="preserve"><value>Status</value></data>
   <data name="Scm_NavigateToTask" xml:space="preserve"><value>Go to task</value></data>
   <data name="Scm_OriginTooltip" xml:space="preserve"><value>Origin – the address can be copied</value></data>
-  <data name="Scm_CliSessionFormat" xml:space="preserve"><value>CLI session: {0}</value></data>
   <data name="Scm_Open" xml:space="preserve"><value>Open / select CLI</value></data>
   <data name="Scm_Retry" xml:space="preserve"><value>Check again</value></data>
   <data name="Scm_Force" xml:space="preserve"><value>Process now…</value></data>
@@ -127,7 +163,6 @@
   <data name="Set_AppendixIssueComment" xml:space="preserve"><value>Issue comment (classic mode only)</value></data>
   <data name="Set_AppendixPullRequest" xml:space="preserve"><value>Pull request (classic mode only)</value></data>
   <data name="Set_AppendixPullRequestComment" xml:space="preserve"><value>Pull request comment (incl. reviews — classic mode only)</value></data>
-  <data name="Set_ClassicModeBadge" xml:space="preserve"><value>Classic mode only</value></data>
   <data name="Scm_CliSessionPrefix" xml:space="preserve"><value>CLI session: </value></data>
   <data name="Set_AutoStartTasks" xml:space="preserve"><value>Start tasks automatically</value></data>
   <data name="Set_AutoStartTasksHelp" xml:space="preserve"><value>When disabled, no SCM sources are queried and no tasks are started automatically. Events already received are preserved and can still be opened, checked or cancelled manually. The change takes effect without a restart.</value></data>

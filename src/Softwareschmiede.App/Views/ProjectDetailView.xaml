@@ -319,7 +319,7 @@
                                    Visibility="{Binding OrchestrationOperationMessage, Converter={StaticResource NullOrEmptyToVisibilityConverter}}" />
 
                         <!-- Verlauf -->
-                        <TextBlock Text="Session-Verlauf (chronologisch)"
+                        <TextBlock Text="{loc:Loc Orch_TranscriptTitle}"
                                    FontWeight="SemiBold"
                                    Foreground="{DynamicResource PrimaryTextBrush}"
                                    Margin="0,0,0,6" />

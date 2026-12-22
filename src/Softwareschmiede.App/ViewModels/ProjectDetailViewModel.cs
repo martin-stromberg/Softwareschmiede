@@ -8,6 +8,7 @@ using System.Windows.Input;
 using System.Windows.Threading;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using Softwareschmiede.App.Localization;
 using Softwareschmiede.App.Services;
 using Softwareschmiede.Application.Services;
 using Softwareschmiede.Domain.Entities;
@@ -72,7 +73,7 @@ public sealed class ProjectDetailViewModel : ViewModelBase, IDisposable
     private bool _isOrchestrationSectionVisible;
     private string _orchestrationPluginStatusText = string.Empty;
     private string? _orchestrationUserToolingInventoryText;
-    private string _orchestrationStatusText = "Keine aktive Session";
+    private string _orchestrationStatusText = UiStrings.Get("Orch_StatusNoActiveSession");
     private string _orchestrationSessionText = "—";
     private string _orchestrationActivityText = "—";
     private string? _orchestrationErrorText;
@@ -87,7 +88,7 @@ public sealed class ProjectDetailViewModel : ViewModelBase, IDisposable
     private readonly DispatcherTimer _orchestrationRefreshTimer;
     private readonly CancellationTokenSource _orchestrationRefreshCts = new();
     private bool _orchestrationRefreshInProgress;
-    private string _orchestrationPauseText = "Keine Pause";
+    private string _orchestrationPauseText = UiStrings.Get("Orch_PauseNone");
     private string? _orchestrationAuditFilterText;
     private string? _orchestrationOperationMessage;
 
@@ -386,7 +387,9 @@ public sealed class ProjectDetailViewModel : ViewModelBase, IDisposable
     }
 
     /// <summary>Beschriftung der manuellen Pausensteuerung.</summary>
-    public string OrchestrationPauseButtonText => IsOrchestrationPaused ? "Pause beenden" : "Pause starten";
+    public string OrchestrationPauseButtonText => IsOrchestrationPaused
+        ? UiStrings.Get("Orch_PauseEnd")
+        : UiStrings.Get("Orch_PauseStart");
 
     /// <summary>Ob die smarte Orchestrierung für dieses Projekt aktiviert ist.</summary>
     public bool IsSmartOrchestrationEnabled
@@ -409,11 +412,13 @@ public sealed class ProjectDetailViewModel : ViewModelBase, IDisposable
     /// während bereits vorgehaltene erhalten bleiben und bei Aktivierung ohne Neustart fortgesetzt
     /// werden.</summary>
     public string SmartOrchestrationEnabledText => IsSmartOrchestrationEnabled
-        ? "Aktiviert — Ereignisse dieses Projekts werden orchestriert. Hinweis: Bei Deaktivierung werden neu eingehende Ereignisse endgültig abgelehnt und nicht nachgeholt; vorgehaltene Arbeit bleibt erhalten. Zum bloßen Vorhalten ohne Verluste steht die projektbezogene Pause bereit."
-        : "Deaktiviert — die automatische Verarbeitung ist für dieses Projekt ausgeschaltet: Neu eingehende Ereignisse werden nicht verarbeitet, sondern endgültig abgelehnt und auch nach einer erneuten Aktivierung nicht nachgeholt (im Audit nachvollziehbar). Bereits vorgehaltene Ereignisse bleiben dagegen erhalten und werden bei erneuter Aktivierung automatisch fortgesetzt — ein Neustart ist nicht erforderlich.";
+        ? UiStrings.Get("Orch_SmartEnabledText")
+        : UiStrings.Get("Orch_SmartDisabledText");
 
     /// <summary>Beschriftung der Umschaltung der smarten Orchestrierung.</summary>
-    public string SmartOrchestrationToggleButtonText => IsSmartOrchestrationEnabled ? "Deaktivieren" : "Aktivieren";
+    public string SmartOrchestrationToggleButtonText => IsSmartOrchestrationEnabled
+        ? UiStrings.Get("Orch_SmartToggleDeactivate")
+        : UiStrings.Get("Orch_SmartToggleActivate");
 
     /// <summary>Freitextfilter für Repository-, Werkzeug-, Batch- und Korrelationsbezüge im Audit.</summary>
     public string? OrchestrationAuditFilterText
@@ -780,7 +785,7 @@ public sealed class ProjectDetailViewModel : ViewModelBase, IDisposable
         catch (Exception ex)
         {
             _logger.LogWarning(ex, "Orchestrierungs-Einsicht für Projekt {ProjektId} konnte nicht geladen werden.", _projectId);
-            OrchestrationOperationMessage = $"Der Orchestrierungsbereich konnte nicht geladen werden: {ex.Message}";
+            OrchestrationOperationMessage = string.Format(UiStrings.Get("Orch_LoadErrorFormat"), ex.Message);
         }
     }
 
@@ -801,11 +806,13 @@ public sealed class ProjectDetailViewModel : ViewModelBase, IDisposable
         var faulted = insight.PluginRuntimeState == OrchestrationPluginRuntimeState.Faulted
             || !string.IsNullOrWhiteSpace(insight.LastUnhandledError);
         if (faulted)
-            return $"Plugin: {displayName} — fehlerhaft";
+            return string.Format(UiStrings.Get("Orch_PluginStatusFaultedFormat"), displayName);
 
-        return insight.PluginRuntimeState == OrchestrationPluginRuntimeState.Active
-            ? $"Plugin: {displayName} — aktiv"
-            : $"Plugin: {displayName} — bereit";
+        return string.Format(
+            UiStrings.Get(insight.PluginRuntimeState == OrchestrationPluginRuntimeState.Active
+                ? "Orch_PluginStatusActiveFormat"
+                : "Orch_PluginStatusReadyFormat"),
+            displayName);
     }
 
     private void ApplyOrchestrationInsight(ProjectOrchestrationInsight insight)
@@ -819,14 +826,14 @@ public sealed class ProjectDetailViewModel : ViewModelBase, IDisposable
         OrchestrationStatusText = quarantined
             ? BuildQuarantineStatusText(insight.Quarantine!)
             : insight.ControlledCompletionRequested
-            ? "Orchestrierungs-Sessions werden kontrolliert abgeschlossen — Sie müssen nichts tun."
+            ? UiStrings.Get("Orch_StatusControlledCompletion")
             : hasOpenError
-                ? "Fehlerhaft"
+                ? UiStrings.Get("Orch_StatusFaulted")
                 : insight.IsPaused
-                    ? "Pausiert"
+                    ? UiStrings.Get("Orch_StatusPaused")
                     : hasSession
-                        ? "Aktiv"
-                        : "Keine aktive Session";
+                        ? UiStrings.Get("Orch_StatusActive")
+                        : UiStrings.Get("Orch_StatusNoActiveSession");
         OrchestrationPluginStatusText = quarantined ? string.Empty : BuildPluginStatusText(insight);
         // Die Zwischenprompt-Annahme folgt exakt der Fachlogik des Dienstes: zustellfähig ist ein
         // Prompt nur mit bestehender Session oder laufendem Host, außerhalb des kontrollierten
@@ -846,18 +853,23 @@ public sealed class ProjectDetailViewModel : ViewModelBase, IDisposable
             insight.ControlledCompletionRequested);
         OrchestrationUserToolingInventoryText = string.IsNullOrWhiteSpace(insight.UserToolingInventorySummary)
             ? null
-            : "Ihre benutzerbezogene Devin-Konfiguration: " + insight.UserToolingInventorySummary;
+            : UiStrings.Get("Orch_UserToolingInventoryPrefix") + insight.UserToolingInventorySummary;
         OrchestrationSessionText = insight.RuntimeSessionId ?? insight.PersistedSessionId ?? "—";
-        OrchestrationActivityText = $"{insight.RuntimeActivity} — vorgehaltene Ereignisse: {insight.PendingEventCount}, wartende Zwischenprompts: {insight.PendingUserPromptCount}, in Verarbeitung: {insight.ProcessingUserPromptCount}";
+        OrchestrationActivityText = string.Format(
+            UiStrings.Get("Orch_ActivityFormat"),
+            insight.RuntimeActivity,
+            insight.PendingEventCount,
+            insight.PendingUserPromptCount,
+            insight.ProcessingUserPromptCount);
         OrchestrationErrorText = BuildOpenOrchestrationErrorText(insight);
         OrchestrationErrorIsConfigurationBlocker = IsMissingRulebookFinding(insight);
         IsOrchestrationPaused = insight.IsPaused;
         IsSmartOrchestrationEnabled = insight.SmartOrchestrationEnabled;
         OrchestrationPauseText = insight.IsPaused
             ? insight.PausedUntilUtc.HasValue
-                ? $"Pausiert bis {insight.PausedUntilUtc.Value.ToLocalTime():dd.MM.yyyy HH:mm:ss}"
-                : "Unbefristet pausiert — neue Orchestrierungsschritte werden vorgehalten"
-            : "Keine Pause";
+                ? string.Format(UiStrings.Get("Orch_PauseUntilFormat"), insight.PausedUntilUtc.Value.LocalDateTime.ToString("G"))
+                : UiStrings.Get("Orch_PauseIndefinite")
+            : UiStrings.Get("Orch_PauseNone");
 
         // Ein ungespeicherter Entwurf darf durch eine Statusaktualisierung nicht verworfen werden.
         if (OrchestrationPromptText == _orchestrationPromptOriginalText)
@@ -872,29 +884,29 @@ public sealed class ProjectDetailViewModel : ViewModelBase, IDisposable
         if (deliverable)
             return null;
         if (quarantined)
-            return "Zwischenprompts sind derzeit nicht verfügbar: Die Beendigung der vorherigen Session ist noch nicht vollständig nachgewiesen. Die Prüfung läuft automatisch weiter.";
+            return UiStrings.Get("Orch_InterPromptUnavailableQuarantine");
         if (controlledCompletionRequested)
-            return "Zwischenprompts sind derzeit nicht verfügbar: Die vorhandene Session wird kontrolliert abgeschlossen. Nach dem nächsten Sessionstart können Sie wieder Zwischenprompts senden.";
-        return "Zwischenprompts sind derzeit nicht verfügbar, weil für dieses Projekt keine Orchestrierungs-Session besteht. Sobald eine Session aktiv ist, können Sie hier zusätzliche Anweisungen senden.";
+            return UiStrings.Get("Orch_InterPromptUnavailableCompletion");
+        return UiStrings.Get("Orch_InterPromptUnavailableNoSession");
     }
 
     internal static string BuildQuarantineStatusText(ProjectOrchestrationQuarantineSnapshot quarantine)
     {
-        var reason = quarantine.Outcome switch
+        var reasonKey = quarantine.Outcome switch
         {
-            "timeout-unresolved" => "die kontrollierte Beendigung konnte nicht rechtzeitig vollständig nachgewiesen werden",
-            "failsafe-unproven" => "nach einem unerwarteten Laufzeitende konnte nicht vollständig nachgewiesen werden, dass keine Prozessreste verblieben sind",
-            _ => "die vollständige Beendigung der früheren Session ist noch nicht nachgewiesen",
+            "timeout-unresolved" => "Orch_QuarantineReasonTimeout",
+            "failsafe-unproven" => "Orch_QuarantineReasonFailsafe",
+            _ => "Orch_QuarantineReasonUnknown",
         };
-        return $"Quarantäne seit {quarantine.SinceUtc.ToLocalTime():dd.MM.yyyy HH:mm:ss}: {reason}. "
-            + "Zum Schutz vor doppelt laufenden Sessions ist dieses Projekt vorübergehend von der Orchestrierung ausgeschlossen. "
-            + "Der Nachweis wird im Hintergrund automatisch wiederholt; Sie müssen nichts tun. "
-            // Ehrlicher Ausweg statt falschem Dauerversprechen: Auf Systemen ohne nutzbare
-            // OS-Prozessgruppen-Überwachung (kein Job Object) kann der degradierte Nachweis in
-            // dieser Anwendungsinstanz grundsätzlich nie verlässlich werden — die Wiederholung
-            // wäre dort aussichtslos. Die Sperre ist flüchtig und nicht evidence-gated gegenüber
-            // dem kontrollierten Moduswechsel, daher benennt der Text beide realen Auswege.
-            + "Sollte der Nachweis dauerhaft ausbleiben, können Sie die Sperre durch einen Wechsel des Verarbeitungsmodus in den Einstellungen oder einen Neustart der Anwendung aufheben.";
+        // Ehrlicher Ausweg statt falschem Dauerversprechen: Auf Systemen ohne nutzbare
+        // OS-Prozessgruppen-Überwachung (kein Job Object) kann der degradierte Nachweis in
+        // dieser Anwendungsinstanz grundsätzlich nie verlässlich werden — die Wiederholung
+        // wäre dort aussichtslos. Die Sperre ist flüchtig und nicht evidence-gated gegenüber
+        // dem kontrollierten Moduswechsel, daher benennt der Text beide realen Auswege.
+        return string.Format(
+            UiStrings.Get("Orch_QuarantineTextFormat"),
+            quarantine.SinceUtc.LocalDateTime.ToString("G"),
+            UiStrings.Get(reasonKey));
     }
 
     /// <summary>Liefert, ob der sichtbare Orchestrierungsbefund der behebbare
@@ -915,25 +927,16 @@ public sealed class ProjectDetailViewModel : ViewModelBase, IDisposable
                 // Sessionfehler: Kein automatischer Neuaufbau und kein Pluginwechsel behebt ihn —
                 // nur das Eintragen eines Prompts. Die Rahmung sagt das ausdrücklich und nimmt
                 // mit dem durable-Erhalt-Hinweis die ungerechtfertigte Alarmwirkung heraus.
-                lines.Add(
-                    "Konfiguration erforderlich: Die smarte Orchestrierung benötigt Ihre fachlichen Bearbeitungsregeln — ohne Anweisung, wie mit eingehenden Ereignissen umzugehen ist, kann der Agent nicht sinnvoll arbeiten; ein implizites Standardverhalten gibt es bewusst nicht. "
-                    + "Tragen Sie einen Text im Feld „Projektbezogener Orchestrierungs-Prompt“ weiter unten auf dieser Seite ein, oder hinterlegen Sie projektübergreifend einen globalen Orchestrierungs-Prompt in den Einstellungen (Abschnitt Smarte Orchestrierung). "
-                    + "Bereits vorgehaltene Ereignisse bleiben erhalten und werden danach automatisch fortgesetzt — es geht nichts verloren.");
+                lines.Add(UiStrings.Get("Orch_ErrorMissingRulebook"));
             }
             else
             {
-                lines.Add(
-                    "Sessionfehler: Ein Orchestrierungsschritt ist fehlgeschlagen. Die Session wird automatisch kontrolliert neu aufgebaut; durable vorgehaltene Ereignisse und Zwischenprompts gehen nicht verloren. "
-                    + "Sie müssen nichts manuell wiederholen. Tritt der Fehler wiederholt auf, prüfen Sie das ausgewählte Orchestrierungs-Plugin und dessen Verbindung. "
-                    + "Bleibt die automatische Verarbeitung dauerhaft unterbrochen, erscheint eine ausführliche Meldung mit weiteren Schritten unter „Einstellungen → Automatisierung → Aufgaben ausführen“. "
-                    + $"Technische Ursache: {insight.LastUnhandledError}");
+                lines.Add(string.Format(UiStrings.Get("Orch_ErrorSessionFormat"), insight.LastUnhandledError));
             }
         }
         if (!string.IsNullOrWhiteSpace(insight.LastUserPromptError))
         {
-            lines.Add(
-                "Zwischenprompt: Der letzte Zustellversuch wurde nicht eindeutig quittiert. Der Prompt bleibt vorgehalten und wird automatisch erneut zugestellt — bitte nicht erneut senden, solange er in der Warteschlange steht; sonst kann die Eingabe doppelt verarbeitet werden. "
-                + $"Technische Ursache: {insight.LastUserPromptError}");
+            lines.Add(string.Format(UiStrings.Get("Orch_ErrorUserPromptFormat"), insight.LastUserPromptError));
         }
         return lines.Count == 0 ? null : string.Join(Environment.NewLine, lines);
     }
@@ -946,7 +949,7 @@ public sealed class ProjectDetailViewModel : ViewModelBase, IDisposable
             var service = scope.ServiceProvider.GetRequiredService<ProjectOrchestrationService>();
             await service.SetOrchestrationPromptAsync(_projectId, OrchestrationPromptText, ct);
             _orchestrationPromptOriginalText = OrchestrationPromptText;
-            OrchestrationOperationMessage = "Der projektbezogene Orchestrierungs-Prompt wurde gespeichert. Er wird beim nächsten Sessionstart wirksam.";
+            OrchestrationOperationMessage = UiStrings.Get("Orch_OpPromptSaved");
             await LoadOrchestrationDataAsync(ct);
         }
         catch (OperationCanceledException)
@@ -964,8 +967,8 @@ public sealed class ProjectDetailViewModel : ViewModelBase, IDisposable
     {
         OrchestrationPromptText = string.Empty;
         await SaveOrchestrationPromptAsync(ct);
-        if (OrchestrationOperationMessage?.Contains("gespeichert", StringComparison.Ordinal) == true)
-            OrchestrationOperationMessage = "Der projektbezogene Orchestrierungs-Prompt wurde zurückgesetzt; künftige Sessions starten ohne Zusatzprompt.";
+        if (OrchestrationOperationMessage == UiStrings.Get("Orch_OpPromptSaved"))
+            OrchestrationOperationMessage = UiStrings.Get("Orch_OpPromptReset");
     }
 
     private async Task SendIntermediatePromptAsync(CancellationToken ct)
@@ -976,7 +979,7 @@ public sealed class ProjectDetailViewModel : ViewModelBase, IDisposable
             var service = scope.ServiceProvider.GetRequiredService<ProjectOrchestrationUserPromptService>();
             await service.EnqueueAsync(_projectId, IntermediatePromptText, ct);
             IntermediatePromptText = string.Empty;
-            OrchestrationOperationMessage = "Der Zwischenprompt wurde durable vorgehalten und wird asynchron nach dem laufenden Turn zugestellt.";
+            OrchestrationOperationMessage = UiStrings.Get("Orch_OpInterPromptEnqueued");
             await LoadOrchestrationDataAsync(ct);
         }
         catch (OperationCanceledException)
@@ -1000,8 +1003,8 @@ public sealed class ProjectDetailViewModel : ViewModelBase, IDisposable
             await service.SetPausedAsync(_projectId, targetPaused, ct);
             _serviceProvider.GetRequiredService<ProjectOrchestrationSessionManager>().NotifyExistingHost(_projectId);
             OrchestrationOperationMessage = targetPaused
-                ? "Die Orchestrierung wurde pausiert. Laufende Aufgaben bleiben unberührt; neue Schritte werden vorgehalten."
-                : "Die Orchestrierungspause wurde beendet. Vorgehaltene Schritte werden nun sequenziert zugestellt.";
+                ? UiStrings.Get("Orch_OpPauseStarted")
+                : UiStrings.Get("Orch_OpPauseEnded");
             await LoadOrchestrationDataAsync(ct);
         }
         catch (OperationCanceledException)
@@ -1044,13 +1047,13 @@ public sealed class ProjectDetailViewModel : ViewModelBase, IDisposable
                 catch (Exception reactivationException)
                 {
                     _logger.LogWarning(reactivationException, "Der Wiederanstoß vorgehaltener Arbeit nach der Aktivierung der smarten Orchestrierung für Projekt {ProjektId} ist fehlgeschlagen; der Schalter selbst ist wirksam aktiviert.", _projectId);
-                    continuationHint = " Hinweis: Die Fortsetzung vorgehaltener Arbeit konnte nicht sofort angestoßen werden — sie erfolgt spätestens beim nächsten eingehenden Ereignis oder Anwendungsneustart; ein erneutes Aus- und Einschalten stößt sie ebenfalls an.";
+                    continuationHint = UiStrings.Get("Orch_OpSmartContinuationHint");
                 }
             }
 
             OrchestrationOperationMessage = targetEnabled
-                ? "Die smarte Orchestrierung wurde für dieses Projekt aktiviert. Vorgehaltene und neue Ereignisse werden nun verarbeitet." + continuationHint
-                : "Die smarte Orchestrierung wurde für dieses Projekt deaktiviert. Die automatische Verarbeitung ist ausgeschaltet: Neu eingehende Ereignisse werden endgültig abgelehnt und nicht nachgeholt (im Audit nachvollziehbar); bereits vorgehaltene bleiben erhalten und werden erst nach einer erneuten Aktivierung fortgesetzt.";
+                ? UiStrings.Get("Orch_OpSmartActivated") + continuationHint
+                : UiStrings.Get("Orch_OpSmartDeactivated");
             await LoadOrchestrationDataAsync(ct);
         }
         catch (OperationCanceledException)

@@ -32,7 +32,7 @@ public abstract record OrchestrationTranscriptDisplayItem
             {
                 result.Add(new OrchestrationDateHeaderItem
                 {
-                    Title = local.ToString("dddd, dd.MM.yyyy"),
+                    Title = local.ToString(UiStrings.Get("Orch_DateHeaderFormat")),
                 });
                 currentDate = date;
                 currentWindow = null;
@@ -218,7 +218,7 @@ public sealed record OrchestrationAuditDisplayItem
             TimeLabel = entry.TimestampUtc.ToLocalTime().ToString("HH:mm:ss"),
             ToolLabel = ProjectOrchestrationAuditDisplayNames.FormatToolName(entry.ToolName),
             OutcomeLabel = ProjectOrchestrationAuditDisplayNames.FormatOutcome(entry.Outcome),
-            ErrorLabel = string.IsNullOrWhiteSpace(entry.ErrorCode) ? string.Empty : $" — Fehlercode {entry.ErrorCode}",
+            ErrorLabel = string.IsNullOrWhiteSpace(entry.ErrorCode) ? string.Empty : string.Format(UiStrings.Get("Orch_AuditErrorCodeFormat"), entry.ErrorCode),
             RepositoryAddress = entry.CanonicalRepositoryAddress,
             TechnicalLabel = technicalDetail,
             IsSuccess = !isFailure && entry.Outcome.Contains("success", StringComparison.OrdinalIgnoreCase),
