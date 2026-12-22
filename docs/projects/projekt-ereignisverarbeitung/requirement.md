@@ -165,3 +165,12 @@ Die folgenden diagnostischen Vorbefunde vom 2026-12-20 entstanden bei der ersten
 8. **Zertifizierungslücke:** Die Aktivierungszertifizierung prüft Prozessmodell und MCP-Vertrag, aber nicht die End-to-End-Abholfähigkeit der Ereignisse.
 9. **Positivbefund:** Die Grundkette funktionierte nach dem Token-Fix erstmals End-to-End (Webhook → Status-Server → Smart-Stream → Pull → Orchestrierungs-Host → Devin-ACP-Session → automatische Aufgabenerstellung → Klon).
 10. **Technischer Kontext:** Die smarte Orchestrierung nutzt Devin über ACP; der Orchestrierer-Systemprompt ist hartcodiert in `OrchestrationPromptComposer.BuildSystemPrompt` plus AGENTS.md-Profil.
+
+
+## Ergänzende Anforderung (nachträglich aufgenommen, 2026-12-22)
+
+**Mehrere KI-Sessions pro Aufgabe mit Zweckbeschreibung:** Der Orchestrator soll mehrere KI-Ausführungen pro Aufgabe starten können. Jede so gestartete Session erhält eine Zweckbeschreibung, damit sie wiedergefunden und gezielt wieder angesprochen werden kann.
+
+Hintergrundgedanke: getrennte Rollen pro Aufgabe — z. B. eine Ausführung für die Umsetzung und eine zweite, die für den Review des erstellten Pull Requests gestartet wird. Der PR-Kommentar, der sich aus dem Review ergibt, wird dann wieder an die Umsetzungssession gegeben (Review-Schleife über getrennte Sessions).
+
+Aufgenommen als Kandidat für einen späteren Projektabschnitt bzw. einen zusätzlichen Entwicklungsschritt nach den bestehenden Schritten 1-10. Ausprägung offen: Zuordnung Zweck→Session, Adressierbarkeit durch den Orchestrator (MCP-Werkzeug?), Lebenszyklus der Nebensessions, Zusammenhang mit der Aufgaben-Dedupe. Einordnung erfolgt bei der nächsten Projektplan-Fortschreibung oder nach Abschluss von Schritt 10.
