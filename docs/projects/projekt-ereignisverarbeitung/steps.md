@@ -13,4 +13,5 @@ Branch: `projekt-ereignisverarbeitung`
 | 7 | Orchestrierer-Batching — gesammelte Zustellung anstehender Ereignisse | 6 | `projekt-ereignisverarbeitung-schritt-7-batching` | Abgeschlossen | Abgenommen (`schritt-7-abnahme.md`) |
 | 8 | Erstellung des Event-Behandlungs-Skills im Nutzerinterview | 6 | `projekt-ereignisverarbeitung-schritt-8-event-skill` | Abgeschlossen | Abgenommen 2026-12-22 (`schritt-8-abnahme.md`) |
 | 9 | End-to-End-Nachweis im Sample-Calculator-Repository | 6, 7, 8 | `projekt-ereignisverarbeitung-schritt-9-end-to-end` | Offen | ungeprüft |
+| 9b | GitHub-Schreibwerkzeuge im Orchestrierungs-MCP-Vertrag (Kommentar, Reaktion, Zuweisung, Body-Edit — auditiert, bestätigungsgeschützt, projektgebunden) | 6 | `projekt-ereignisverarbeitung-schritt-9b-mcp-github-write` | Offen | ungeprüft — Nutzerentscheidung 2026-12-22 aus E2E-Befund |
 | 10 | Modernisierter Redesign der Orchestrierungs-Oberflächen (Google Stitch) | 9 | `projekt-ereignisverarbeitung-schritt-10-ui-redesign` | Offen | ungeprüft |
