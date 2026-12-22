@@ -23,7 +23,7 @@ Nein, sofern es exakt wie geplant am `IngestedUtc` des ältesten Pending-Ereigni
 
 ### 4. Ist die Zwischenprompt-Priorität wirklich geschützt?
 
-Der Plan verlangt ein weckempfindliches Warten mit erneuter vollständiger Bewertung statt eines blinden `Task.Delay`. Das ist notwendig und hinreichend: `_wake` wird auch bei `NotifyUserPromptEnqueuedAsync` ausgelöst; die erneute Bewertung erreicht `TryDeliverNextUserPromptAsync` vor der Batchbildung. Der geplante Test AS4 ist der entscheidende Regressionstest. Ohne diese Implementierungsform wäre der Plan nicht erfüllt — daher ist sie als verbindlicher Punkt in AP2 festgehalten.
+Der Plan verlangt ein weckempfindliches Warten mit erneuter vollständiger Bewertung statt eines blinden `Task.Delay`. Das ist notwendig und hinreichend: `_wake` wird auch bei `NotifyUserPromptEnqueuedAsync` ausgelöst; die erneute Bewertung erreicht `TryDeliverNextUserPromptAsync` vor der Batchbildung. Auch der Zeitablauf selbst führt zunächst zu einer finalen Bewertung statt unmittelbar zur Batchbildung, damit ein unmittelbar am Fensterende durable eingereihter Zwischenprompt nicht hinter den Batch fallen kann. Der geplante Test AS4 ist der entscheidende Regressionstest. Ohne diese Implementierungsform wäre der Plan nicht erfüllt — daher ist sie als verbindlicher Punkt in AP2 festgehalten.
 
 ### 5. Watchdog-/Turn-Timeout-Interaktion
 

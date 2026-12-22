@@ -167,6 +167,12 @@ Retention-feste Idempotenzmarke?
         │   keine durable Aufnahme, kein Watermark, keine Host-Benachrichtigung
         └─ true: Absender-Policy, durable Aufnahme und Watermark;
             ScmSmartWorkOrderPullService benachrichtigt den Session-Host
+    ↓
+ProjectOrchestrationSessionHost bewertet vor CreateDeliveryBatchAsync das feste,
+nicht gleitende Sammelfenster (produktiv 2 s ab IngestedUtc des ältesten frischen
+Pending-Ereignisses); Weckung/Fensterende → erneute vollständige Bewertung mit
+Zwischenprompt-Vorrang, danach erst durable Batchbildung. Recovery/Abschluss,
+volle Batches und gealterter Backlog warten nicht zusätzlich.
 ```
 
 ## Converter
