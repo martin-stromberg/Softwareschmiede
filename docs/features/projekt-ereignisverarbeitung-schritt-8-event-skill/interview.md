@@ -91,3 +91,9 @@ Alle thematischen Runden abgeschlossen. Nächster Schritt: Skill-Entwurf durch d
 ## Abnahme-Iteration 1 (Nutzeranmerkung)
 Nutzer: Rahmenauftrag ergänzen — Orchestrierer ist verantwortlich für die automatisierte Weiterentwicklung der Anwendungen des Repositorys. Selbstzuweisung sobald keine offenen Fragen mehr (außer gegenteilige Anweisung kommentiert). Happy-Path: alle Issues enden zeitnah in einem Pre-Release ohne Eingreifen von Ownern/Kollaborateuren. Qualitätskontrolle mit dem Pre-Release ist eine wichtige Aufgabe.
 → Eingearbeitet als neuer Abschnitt „Rahmenauftrag" (nach der Einleitung, vor der Ereignisverwaltung).
+
+## Protokoll-Nachtrag (nach Abnahmebefunden B1/B2)
+
+**Offenlegung der Agenten-Ableitung:** Der Skill-Satz „Solange offene Fragen bestehen, arbeitest du an ihrer Klärung (Analyse, Rückfragen per Kommentar) statt zu warten" ist eine abgeleitete Regel ohne direkten Interview-Wortlaut. Sie wurde dem Nutzer bei der Vorstellung der Abnahme-Iteration 1 explizit transparent gemacht („eine redaktionelle Ergänzung, die ich transparent mache … streng genommen nicht dein Wortlaut. Sag, falls du das anders willst") und vom Nutzer nicht beanstandet; die anschließende Gesamtabnahme deckt sie ausdrücklich mit ab.
+
+**Übergangsfrage Merge (aus Runde-1-Protokoll, offener Punkt):** Die konkrete Übergangsweise wurde nicht separat befragt, sondern im Skill-Entwurf konkretisiert (ohne Mehr-Sessions-Fähigkeit kein automatisierter Merge; stattdessen Kommentar-Bitte um manuellen Abschluss) und dem Nutzer bei der Entwurfsvorstellung ausdrücklich erläutert („Sag gern, wenn du die Übergangsweise anders willst"). Die Nutzerantwort war die Rahmenauftrag-Anmerkung ohne Beanstandung dieser Regel, gefolgt von der Gesamtabnahme. Damit gilt die Übergangsweise als durch den Nutzer bestätigt.

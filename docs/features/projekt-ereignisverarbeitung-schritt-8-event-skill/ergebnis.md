@@ -1,7 +1,7 @@
 # Schritt 8 — Ergebnisdokumentation
 
 ## Interview und Abnahme
-- Interview: `interview.md` (drei Runden + Abnahme-Iteration 1), durchgeführt 2026-12-22 — Inhaltsermittlung ausschließlich durch den Nutzer, keine Agenten-Ableitung
+- Interview: `interview.md` (drei Runden + Abnahme-Iteration 1), durchgeführt 2026-12-22 — Inhaltsermittlung durch den Nutzer; genau eine abgeleitete Regel (Klärung offener Fragen statt Warten) wurde dem Nutzer transparent offengelegt und nicht beanstandet — Protokoll-Nachtrag in `interview.md`
 - Nutzerabnahme: erteilt („Ja, finde ich gut. passt so.") nach Einarbeitung der Rahmenauftrag-Anmerkung (AK3 erfüllt)
 
 ## Ablage (AK2, externe Komponente)
