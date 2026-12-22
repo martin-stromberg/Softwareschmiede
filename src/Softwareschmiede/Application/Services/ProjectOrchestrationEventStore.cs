@@ -147,6 +147,41 @@ public sealed class ProjectOrchestrationEventStore(SoftwareschmiedeDbContext db,
     /// <summary>Verbindliches maximales Byte-Budget normalisierten JSONs je Zustell-Batch (1 MiB).</summary>
     public const int MaximumBatchNormalizedPayloadUtf8Bytes = 1024 * 1024;
 
+    /// <summary>Rein lesender Momentaufnahme der aktuell zustellbaren Pending-Ereignisse für
+    /// die zeitlich begrenzte Sammelfenster-Entscheidung des Zustell-Hosts. Der Snapshot ändert
+    /// keinen Lifecycle-Status; die eigentliche Batchbildung bleibt ausschließlich der
+    /// transaktionale <see cref="CreateDeliveryBatchAsync(Guid, int, int, CancellationToken, bool)"/>-Pfad.</summary>
+    /// <param name="Count">Anzahl aktuell zustellbarer Pending-Ereignisse.</param>
+    /// <param name="OldestIngestedUtc">Durable Aufnahmezeitpunkt des ältesten zustellbaren Pending-Ereignisses.</param>
+    public sealed record PendingBatchingSnapshot(int Count, DateTimeOffset OldestIngestedUtc);
+
+    /// <summary>Liest Anzahl und ältesten Aufnahmezeitpunkt der aktuell zustellbaren
+    /// Pending-Ereignisse eines Projekts. Die Filterlogik entspricht der späteren Batchbildung;
+    /// insbesondere berücksichtigt <paramref name="recoveryOnly"/> denselben Ausschluss neuer,
+    /// niemals zugestellter Pending-Ereignisse im kontrollierten Abschluss.</summary>
+    public async Task<PendingBatchingSnapshot?> GetPendingBatchingSnapshotAsync(
+        Guid projectId, bool recoveryOnly = false, CancellationToken ct = default)
+    {
+        var query = db.ProjectOrchestrationEvents.AsNoTracking()
+            .Where(x => x.ProjectId == projectId && x.Status == ProjectOrchestrationEventStatus.Pending);
+        if (recoveryOnly)
+        {
+            query = query.Where(x => x.ProcessingError == RedeliveryUncertaintyMarker);
+        }
+
+        var count = await query.CountAsync(ct);
+        if (count == 0)
+        {
+            return null;
+        }
+
+        var oldestIngestedUtc = await query
+            .OrderBy(x => x.LocalSequence)
+            .Select(x => x.IngestedUtc)
+            .FirstAsync(ct);
+        return new PendingBatchingSnapshot(count, oldestIngestedUtc);
+    }
+
     /// <summary>Durable Wiederzustellungsmarkierung am Ereignis: Eine frühere Zustellung wurde
     /// nicht quittiert oder der Verarbeitungsstand ist nach einem Neustart ungeklärt — die
     /// Wiederzustellung erhält deshalb verbindlich den Recovery-Hinweis auf mögliche

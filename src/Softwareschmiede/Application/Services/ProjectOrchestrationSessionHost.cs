@@ -77,6 +77,14 @@ public sealed class ProjectOrchestrationSessionHost : IAsyncDisposable
     /// Bearbeitungszeiten reiner Vermittlungsturns; sie ist über den Konstruktor injizierbar.</summary>
     private static readonly TimeSpan DefaultTurnTimeout = TimeSpan.FromMinutes(10);
 
+    /// <summary>Produktives, fest begrenztes Sammelfenster frischer Orchestrierungsereignisse.
+    /// Zwei Sekunden sind klein gegenüber dem minütlichen Pull-Takt und für die asynchrone
+    /// Hintergrundverarbeitung praktisch unspürbar, aber groß genug, die unmittelbar aufeinanderfolgenden
+    /// Aufnahmeschritte eines typischen Pull-Bursts einzusammeln. Die Deadline wird am durable
+    /// Aufnahmezeitpunkt des ältesten Pending-Ereignisses verankert und startet bei weiteren
+    /// Ereignissen niemals erneut.</summary>
+    public static readonly TimeSpan DefaultEventBatchCollectionWindow = TimeSpan.FromSeconds(2);
+
     private readonly Guid _projectId;
     private readonly IServiceScopeFactory _scopeFactory;
     private readonly IOrchestrationAgentBackendFactory _backendFactory;
@@ -89,6 +97,7 @@ public sealed class ProjectOrchestrationSessionHost : IAsyncDisposable
     private readonly TimeSpan _tokenRevocationTimeout;
     private readonly TimeSpan _turnTimeout;
     private readonly TimeSpan _minimumErrorBackoff;
+    private readonly TimeSpan _eventBatchCollectionWindow;
     private readonly Func<string, Task>? _cleanupFailureHook;
     private long _turnStartedUtcTicks;
     private long _turnStartedTimestamp;
@@ -158,7 +167,8 @@ public sealed class ProjectOrchestrationSessionHost : IAsyncDisposable
         TimeSpan? tokenRevocationTimeout = null,
         TimeSpan? turnTimeout = null,
         Func<string, Task>? cleanupFailureHook = null,
-        TimeSpan? minimumErrorBackoff = null)
+        TimeSpan? minimumErrorBackoff = null,
+        TimeSpan? eventBatchCollectionWindow = null)
     {
         _projectId = projectId;
         _scopeFactory = scopeFactory;
@@ -171,6 +181,9 @@ public sealed class ProjectOrchestrationSessionHost : IAsyncDisposable
         _tokenRevocationTimeout = tokenRevocationTimeout ?? TokenRevocationTimeout;
         _turnTimeout = turnTimeout ?? DefaultTurnTimeout;
         _minimumErrorBackoff = minimumErrorBackoff ?? MinimumBackoff;
+        _eventBatchCollectionWindow = eventBatchCollectionWindow ?? DefaultEventBatchCollectionWindow;
+        if (_eventBatchCollectionWindow < TimeSpan.Zero)
+            throw new InvalidOperationException("Das Ereignis-Sammelfenster darf nicht negativ sein.");
         _cleanupFailureHook = cleanupFailureHook;
     }
 
@@ -796,7 +809,7 @@ public sealed class ProjectOrchestrationSessionHost : IAsyncDisposable
         while (!ct.IsCancellationRequested)
         {
             var preparation = await PrepareNextDeliveryAsync(ct).ConfigureAwait(false);
-            if (preparation.UserPromptDelivered)
+            if (preparation.UserPromptDelivered || preparation.RetryPreparation)
                 continue;
             if (preparation.BatchId is null)
                 break;
@@ -910,7 +923,7 @@ public sealed class ProjectOrchestrationSessionHost : IAsyncDisposable
     /// Ereignis-Batch durable vorbereiten. Benutzer-Zwischenprompts haben vor einem neuen Batch
     /// Vorrang; ihre Zustellung ist dann bereits abgeschlossen und die äußere Schleife beginnt
     /// erneut, damit die Reihenfolge nach jedem quittierten Turn erneut bewertet wird.</summary>
-    private async Task<(bool UserPromptDelivered, Guid? BatchId, IReadOnlyList<ProjectOrchestrationEvent>? Events)> PrepareNextDeliveryAsync(CancellationToken ct)
+    private async Task<(bool UserPromptDelivered, bool RetryPreparation, Guid? BatchId, IReadOnlyList<ProjectOrchestrationEvent>? Events)> PrepareNextDeliveryAsync(CancellationToken ct)
     {
         using var scope = _scopeFactory.CreateScope();
         var projectService = scope.ServiceProvider.GetRequiredService<ProjectOrchestrationService>();
@@ -924,7 +937,7 @@ public sealed class ProjectOrchestrationSessionHost : IAsyncDisposable
             // Zustellung neuer Benutzer-Zwischenprompts. Vorgehaltene und neue Ereignisse/Prompts
             // bleiben durable gespeichert und werden nach dem Pausenende verarbeitet.
             _currentActivity = "Pausiert";
-            return (false, null, null);
+            return (false, false, null, null);
         }
 
         if (!completing && await TryDeliverNextUserPromptAsync(ct).ConfigureAwait(false))
@@ -932,7 +945,7 @@ public sealed class ProjectOrchestrationSessionHost : IAsyncDisposable
             // FIFO der Benutzerprompts hat Vorrang vor einem weiteren neuen Ereignis-Batch.
             // Ein während eines Turns eingehender Prompt erreicht diesen Punkt erst nach dessen
             // quittiertem Ende; dadurch bleibt die Zustellung streng turn-sequenziert.
-            return (true, null, null);
+            return (true, false, null, null);
         }
 
         // Projektbezogener Schalter: Bei deaktivierter smarter Orchestrierung werden keine
@@ -954,7 +967,7 @@ public sealed class ProjectOrchestrationSessionHost : IAsyncDisposable
                 NotifyEventsAvailable();
             }
 
-            return (false, null, null);
+            return (false, false, null, null);
         }
 
         // DF-4 je Zustellrunde frisch: Ein Bestandsprojekt kann bereits aktiviert gewesen sein,
@@ -970,7 +983,7 @@ public sealed class ProjectOrchestrationSessionHost : IAsyncDisposable
                 NotifyEventsAvailable();
             }
 
-            return (false, null, null);
+            return (false, false, null, null);
         }
 
         // Der behebbare DF-4-Konfigurationsbefund ist mit der wirksamen Regelwerkslage behebt:
@@ -1013,7 +1026,7 @@ public sealed class ProjectOrchestrationSessionHost : IAsyncDisposable
                 await RecordLifecycleAuditAsync("session-rulebook-changed-restart", null, endedSessionKey).ConfigureAwait(false);
                 _logger.LogInformation("Die Orchestrierungs-Session für Projekt {ProjektId} wird wegen einer Regelwerkänderung kontrolliert neu aufgebaut, damit der frühere Vertragskontext nicht fortwirkt.", _projectId);
                 NotifyEventsAvailable();
-                return (false, null, null);
+                return (false, false, null, null);
             }
         }
 
@@ -1026,17 +1039,70 @@ public sealed class ProjectOrchestrationSessionHost : IAsyncDisposable
             // unter einer frischen, regelwerkverankerten Session fort. Es wird keine durable
             // Ereigniszeile verworfen oder zusätzlich zugestellt.
             NotifyEventsAvailable();
-            return (false, null, null);
+            return (false, false, null, null);
         }
 
         var store = scope.ServiceProvider.GetRequiredService<ProjectOrchestrationEventStore>();
+        if (!await WaitForEventBatchCollectionWindowIfNeededAsync(store, completing, ct).ConfigureAwait(false))
+        {
+            // Eine Weckung unterbrach das Sammelfenster vor dessen Ablauf. Die äußere
+            // Zustellschleife beginnt die vollständige Vorbereitung sofort erneut — damit
+            // behält ein inzwischen eingetroffener Benutzer-Zwischenprompt seinen Vorrang.
+            // Die Deadline selbst wird dadurch nicht verlängert: Sie wird bei jeder Bewertung
+            // erneut vom durable Aufnahmezeitpunkt des ältesten Pending-Ereignisses abgeleitet.
+            return (false, true, null, null);
+        }
+
         var (batchId, events) = await store.CreateDeliveryBatchAsync(
             _projectId,
             ProjectOrchestrationEventStore.MaximumBatchEvents,
             ProjectOrchestrationEventStore.MaximumBatchNormalizedPayloadUtf8Bytes,
             ct,
             recoveryOnly: completing).ConfigureAwait(false);
-        return (false, batchId, events);
+        return (false, false, batchId, events);
+    }
+
+    /// <summary>Wartet vor der Batchbildung frischer Ereignisse höchstens bis zum festen,
+    /// nicht gleitenden Ende des Sammelfensters. Die Deadline leitet sich ausschließlich vom
+    /// durable Aufnahmezeitpunkt des ältesten Pending-Ereignisses ab — ein später eintreffendes
+    /// Ereignis startet das Fenster niemals erneut. Das Warten ist weck- und abbruchempfindlich:
+    /// Jede Rückkehr aus dem Warten — ob durch Weckung oder Zeitablauf — führt zunächst zu einer
+    /// erneuten vollständigen Bewertung (insbesondere der vorrangigen Zwischenprompt-FIFO). Erst
+    /// diese erneute Bewertung stellt fest, dass die durable verankerte Deadline überschritten ist,
+    /// und gibt die Batchbildung frei; dadurch kann selbst ein unmittelbar am Fensterende
+    /// eingehender Zwischenprompt nicht hinter den Batch fallen.</summary>
+    /// <returns><see langword="true"/>, wenn die Deadline bereits überschritten ist oder kein
+    /// Warten erforderlich ist; <see langword="false"/>, wenn eine erneute vollständige Bewertung
+    /// erforderlich ist.</returns>
+    private async Task<bool> WaitForEventBatchCollectionWindowIfNeededAsync(
+        ProjectOrchestrationEventStore store,
+        bool recoveryOnly,
+        CancellationToken ct)
+    {
+        if (recoveryOnly || _eventBatchCollectionWindow <= TimeSpan.Zero)
+        {
+            return true;
+        }
+
+        var snapshot = await store.GetPendingBatchingSnapshotAsync(_projectId, recoveryOnly: false, ct).ConfigureAwait(false);
+        if (snapshot is null || snapshot.Count >= ProjectOrchestrationEventStore.MaximumBatchEvents)
+        {
+            // Ohne Pending-Stand gibt es nichts zu sammeln; ein bereits voller Batch muss nicht
+            // künstlich zurückgehalten werden, weil ohnehin ein Folgebatch entstehen würde.
+            return true;
+        }
+
+        var remaining = snapshot.OldestIngestedUtc.Add(_eventBatchCollectionWindow) - DateTimeOffset.UtcNow;
+        if (remaining <= TimeSpan.Zero)
+        {
+            // Alter Backlog (Recovery, Pause, Neustart, Watchdog-Rescan) hat sein zeitliches
+            // Sammelfenster bereits hinter sich und wird ohne künstliche Zusatzverzögerung verarbeitet.
+            return true;
+        }
+
+        _currentActivity = "Sammelt Ereignisse für gemeinsame Zustellung";
+        await _wake.WaitAsync(remaining, ct).ConfigureAwait(false);
+        return false;
     }
 
     /// <summary>Revidiert den Vertragskontext einer laufenden regelwerkverankerten Session, wenn

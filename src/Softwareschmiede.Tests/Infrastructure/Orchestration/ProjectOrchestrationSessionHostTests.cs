@@ -66,6 +66,193 @@ public sealed class ProjectOrchestrationSessionHostTests
         systemPrompt.Should().NotContain("Du bewertest SCM-Ereignisse", "der Host-Vertrag bleibt generisch");
     }
 
+    /// <summary>AK1-Diagnose: Unter der alten, rein verfügbarkeitsgetriebenen Betriebsweise
+    /// (hier kontrolliert als Fenster Null injiziert) wird das erste Ereignis bereits als Batch
+    /// der Größe 1 zugestellt, bevor das zweite überhaupt im durable Speicher vorliegt.</summary>
+    [Fact]
+    public async Task Session_AvailabilityDrivenBatching_ShouldDeliverFirstEvent_AsSingleEventBatch()
+    {
+        await using var harness = new OrchestrationSessionHarness(eventBatchCollectionWindow: TimeSpan.Zero);
+        await harness.EnableSmartOrchestrationAsync();
+        await harness.IngestEventAsync("ev-normalfall-eins");
+        await harness.Manager.NotifyEventIngestedAsync(harness.ProjectId, TestContext.Current.CancellationToken);
+        await OrchestrationSessionHarness.WaitForAsync(
+            () => harness.Backend.Prompts.Any(p => IsBatchPrompt(p.Prompt) && p.Prompt.Contains("ev-normalfall-eins")),
+            "erste verfügbarkeitsgetriebene Zustellung");
+
+        // Erst jetzt liegt das zweite Ereignis durable vor — die erste Batchbildung ist damit
+        // nachweislich bereits erfolgt. Das ist exakt die Auslöseordnung des bisherigen Normalbetriebs.
+        await harness.IngestEventAsync("ev-normalfall-zwei");
+        await harness.Manager.NotifyEventIngestedAsync(harness.ProjectId, TestContext.Current.CancellationToken);
+        await OrchestrationSessionHarness.WaitForAsync(
+            async () => (await harness.GetProcessingStateAsync()).GetValueOrDefault(ProjectOrchestrationEventStatus.Completed) == 2,
+            "Abschluss beider Ereignisse");
+
+        var batchPrompts = harness.Backend.Prompts.Where(p => IsBatchPrompt(p.Prompt)).Select(p => p.Prompt).ToArray();
+        batchPrompts.Should().HaveCount(2, "die verfügbarkeitsgetriebene Zustellung erzeugt getrennte Batches");
+        batchPrompts[0].Should().Contain("ev-normalfall-eins").And.NotContain("ev-normalfall-zwei",
+            "der erste Normalbetrieb-Batch ist ein Batch der Größe 1");
+        batchPrompts[1].Should().Contain("ev-normalfall-zwei").And.NotContain("ev-normalfall-eins");
+    }
+
+    /// <summary>AK2: Mehrere Ereignisse, die innerhalb des kurzen festen Sammelfensters
+    /// nacheinander durable aufgenommen werden, erreichen den Orchestrieren gemeinsam in einem
+    /// einzigen Batch-Prompt statt als Folgeeinzelzustellungen.</summary>
+    [Fact]
+    public async Task Session_ShouldCollectEventsArrivingDuringWindow_IntoSingleBatchPrompt()
+    {
+        await using var harness = new OrchestrationSessionHarness(eventBatchCollectionWindow: TimeSpan.FromMilliseconds(700));
+        await harness.EnableSmartOrchestrationAsync();
+        await harness.IngestEventAsync("ev-burst-eins");
+        await harness.Manager.NotifyEventIngestedAsync(harness.ProjectId, TestContext.Current.CancellationToken);
+        await Task.Delay(80, TestContext.Current.CancellationToken);
+        await harness.IngestEventAsync("ev-burst-zwei");
+        await harness.Manager.NotifyEventIngestedAsync(harness.ProjectId, TestContext.Current.CancellationToken);
+        await Task.Delay(80, TestContext.Current.CancellationToken);
+        await harness.IngestEventAsync("ev-burst-drei");
+        await harness.Manager.NotifyEventIngestedAsync(harness.ProjectId, TestContext.Current.CancellationToken);
+
+        await OrchestrationSessionHarness.WaitForAsync(
+            async () => (await harness.GetProcessingStateAsync()).GetValueOrDefault(ProjectOrchestrationEventStatus.Completed) == 3,
+            "gemeinsamer Abschluss der drei Burst-Ereignisse");
+
+        var batchPrompts = harness.Backend.Prompts.Where(p => IsBatchPrompt(p.Prompt)).Select(p => p.Prompt).ToArray();
+        batchPrompts.Should().HaveCount(1, "alle drei Ereignisse desselben Sammelfensters bilden einen gemeinsamen Batch");
+        batchPrompts[0].Should().Contain("ev-burst-eins").And.Contain("ev-burst-zwei").And.Contain("ev-burst-drei");
+        batchPrompts[0].IndexOf("ev-burst-eins", StringComparison.Ordinal).Should().BeLessThan(
+            batchPrompts[0].IndexOf("ev-burst-zwei", StringComparison.Ordinal), "die lokale Sequenzreihenfolge bleibt erhalten");
+        batchPrompts[0].IndexOf("ev-burst-zwei", StringComparison.Ordinal).Should().BeLessThan(
+            batchPrompts[0].IndexOf("ev-burst-drei", StringComparison.Ordinal));
+    }
+
+    /// <summary>AK3: Das Sammelfenster ist reell, aber fest begrenzt — ein einzelnes frisches
+    /// Ereignis wird nicht sofort und dennoch nach der kleinen injizierten Fensterdauer zugestellt.
+    /// Der Nachweis nutzt die durable Ingested-/Delivered-Zeitstempel statt fragiler Wall-Clock-Messung
+    /// des Testprozesses.</summary>
+    [Fact]
+    public async Task Session_ShouldDelaySingleFreshEvent_OnlyWithinBoundedCollectionWindow()
+    {
+        var window = TimeSpan.FromMilliseconds(450);
+        await using var harness = new OrchestrationSessionHarness(eventBatchCollectionWindow: window);
+        await harness.EnableSmartOrchestrationAsync();
+
+        // Die Session wird zuerst betriebswarm gemacht, damit Process-Start/ACP-Handshake die
+        // reine Fensterentscheidung des zweiten Ereignisses nicht verdecken.
+        await harness.IngestEventAsync("ev-warmup");
+        await harness.Manager.NotifyEventIngestedAsync(harness.ProjectId, TestContext.Current.CancellationToken);
+        await OrchestrationSessionHarness.WaitForAsync(
+            async () => (await harness.GetProcessingStateAsync()).GetValueOrDefault(ProjectOrchestrationEventStatus.Completed) == 1,
+            "Warmup-Zustellung");
+
+        await harness.IngestEventAsync("ev-einzeln-begrenzt");
+        await harness.Manager.NotifyEventIngestedAsync(harness.ProjectId, TestContext.Current.CancellationToken);
+        await OrchestrationSessionHarness.WaitForAsync(
+            async () => (await harness.GetProcessingStateAsync()).GetValueOrDefault(ProjectOrchestrationEventStatus.Completed) == 2,
+            "begrenzte Einzelzustellung nach dem Sammelfenster");
+
+        using var scope = harness.Provider.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<SoftwareschmiedeDbContext>();
+        var entry = await db.ProjectOrchestrationEvents.AsNoTracking()
+            .SingleAsync(x => x.ProjectId == harness.ProjectId && x.EventKey == "ev-einzeln-begrenzt", TestContext.Current.CancellationToken);
+        entry.DeliveredUtc.Should().NotBeNull();
+        var delay = entry.DeliveredUtc!.Value - entry.IngestedUtc;
+        delay.Should().BeGreaterThanOrEqualTo(TimeSpan.FromMilliseconds(350),
+            "das Fenster muss reell greifen und darf nicht nur deklariert sein");
+        delay.Should().BeLessThan(TimeSpan.FromSeconds(4),
+            "das kleine Testfenster ist fest begrenzt und hält einzelne Ereignisse nicht nennenswert zurück");
+    }
+
+    /// <summary>AK3: Bereits gealterte vorgehaltene Arbeit (Recovery, Pause, Neustart oder
+    /// Watchdog-Rescan) hat ihr zeitliches Sammelfenster bereits hinter sich und wird nicht noch
+    /// einmal künstlich zurückgehalten. Der Test misst erst nach einem Warmup, damit der einmalige
+    /// Sessionaufbau nicht als angebliche Wartezeit in die Messung einfließt.</summary>
+    [Fact]
+    public async Task Session_ShouldNotDelayAgedPendingEvent_ForCollectionWindow()
+    {
+        var window = TimeSpan.FromSeconds(2);
+        await using var harness = new OrchestrationSessionHarness(eventBatchCollectionWindow: window);
+        await harness.EnableSmartOrchestrationAsync();
+
+        await harness.IngestEventAsync("ev-warmup-gealtert");
+        using (var scope = harness.Provider.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<SoftwareschmiedeDbContext>();
+            var warmup = await db.ProjectOrchestrationEvents.SingleAsync(
+                x => x.ProjectId == harness.ProjectId && x.EventKey == "ev-warmup-gealtert", TestContext.Current.CancellationToken);
+            warmup.IngestedUtc = DateTimeOffset.UtcNow.AddSeconds(-10);
+            await db.SaveChangesAsync(TestContext.Current.CancellationToken);
+        }
+
+        await harness.Manager.NotifyEventIngestedAsync(harness.ProjectId, TestContext.Current.CancellationToken);
+        await OrchestrationSessionHarness.WaitForAsync(
+            async () => (await harness.GetProcessingStateAsync()).GetValueOrDefault(ProjectOrchestrationEventStatus.Completed) == 1,
+            "Warmup-Zustellung gealterter Arbeit");
+
+        await harness.IngestEventAsync("ev-gealterter-backlog");
+        using (var scope = harness.Provider.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<SoftwareschmiedeDbContext>();
+            var backlog = await db.ProjectOrchestrationEvents.SingleAsync(
+                x => x.ProjectId == harness.ProjectId && x.EventKey == "ev-gealterter-backlog", TestContext.Current.CancellationToken);
+            backlog.IngestedUtc = DateTimeOffset.UtcNow.AddSeconds(-10);
+            await db.SaveChangesAsync(TestContext.Current.CancellationToken);
+        }
+
+        var startedUtc = DateTimeOffset.UtcNow;
+        await harness.Manager.NotifyEventIngestedAsync(harness.ProjectId, TestContext.Current.CancellationToken);
+        await OrchestrationSessionHarness.WaitForAsync(
+            () => harness.Backend.Prompts.Any(p => IsBatchPrompt(p.Prompt) && p.Prompt.Contains("ev-gealterter-backlog")),
+            "sofortige Zustellung gealterten Backlogs");
+        var elapsed = DateTimeOffset.UtcNow - startedUtc;
+        elapsed.Should().BeLessThan(TimeSpan.FromMilliseconds(1500),
+            "das zwei Sekunden lange frische Fenster darf bereits gealterte Arbeit nicht erneut verzögern");
+    }
+
+    /// <summary>AK3/Leitplanke Schritt 1: Ein während des Ereignis-Sammelfensters eingehender
+    /// Zwischenprompt wird weiterhin vor dem Ereignisbatch zugestellt. Das Fenster darf die
+    /// ausdrückliche Anwenderaktion nicht hinter die spätere Batchbildung fallen lassen.</summary>
+    [Fact]
+    public async Task Session_ShouldDeliverUserPromptBeforeEventBatch_WhenPromptArrivesDuringCollectionWindow()
+    {
+        await using var harness = new OrchestrationSessionHarness(eventBatchCollectionWindow: TimeSpan.FromMilliseconds(600));
+        await harness.EnableSmartOrchestrationAsync();
+        await harness.IngestEventAsync("ev-wartet-im-fenster");
+        await harness.Manager.NotifyEventIngestedAsync(harness.ProjectId, TestContext.Current.CancellationToken);
+        await Task.Delay(80, TestContext.Current.CancellationToken);
+        var promptId = await harness.IngestUserPromptAsync("ZWISCHENPROMPT-WAEHREND-SAMMELFENSTER");
+
+        await OrchestrationSessionHarness.WaitForAsync(
+            async () =>
+            {
+                using var scope = harness.Provider.CreateScope();
+                var db = scope.ServiceProvider.GetRequiredService<SoftwareschmiedeDbContext>();
+                return await db.ProjectOrchestrationUserPrompts.AnyAsync(
+                    x => x.Id == promptId && x.Status == ProjectOrchestrationUserPromptStatus.Completed,
+                    TestContext.Current.CancellationToken);
+            },
+            "Zwischenprompt vor dem Ereignisbatch abgeschlossen");
+        await OrchestrationSessionHarness.WaitForAsync(
+            async () => (await harness.GetProcessingStateAsync()).GetValueOrDefault(ProjectOrchestrationEventStatus.Completed) == 1,
+            "Ereignisbatch nach dem Zwischenprompt abgeschlossen");
+
+        var orderedPrompts = harness.Backend.Prompts.Select(p => p.Prompt).ToArray();
+        var userPromptIndex = Array.FindIndex(orderedPrompts, x => x.Contains("ZWISCHENPROMPT-WAEHREND-SAMMELFENSTER", StringComparison.Ordinal));
+        var eventBatchIndex = Array.FindIndex(orderedPrompts, x => IsBatchPrompt(x) && x.Contains("ev-wartet-im-fenster", StringComparison.Ordinal));
+        userPromptIndex.Should().BeGreaterThanOrEqualTo(0);
+        eventBatchIndex.Should().BeGreaterThanOrEqualTo(0);
+        userPromptIndex.Should().BeLessThan(eventBatchIndex,
+            "die ausdrückliche Anwenderaktion hat Vorrang und fällt nicht hinter das Ereignis-Sammelfenster");
+    }
+
+    /// <summary>Die produktive Designfestlegung ist ein fester, kurzer Sekundenwert: zwei
+    /// Sekunden — klein gegenüber dem minütlichen Pull-Takt und dennoch groß genug für die
+    /// unmittelbar aufeinanderfolgenden Aufnahmeschritte eines Pull-Bursts.</summary>
+    [Fact]
+    public void DefaultEventBatchCollectionWindow_ShouldBeTwoSeconds()
+    {
+        ProjectOrchestrationSessionHost.DefaultEventBatchCollectionWindow.Should().Be(TimeSpan.FromSeconds(2));
+    }
+
     /// <summary>Die verbindlichen Batchgrenzen: Mehr als 32 Ereignisse erzeugen mehrere
     /// sequenzgeordnete Batches; das 1-MiB-Budget normalisierten JSONs begrenzt den Batch ebenfalls.</summary>
     [Fact]

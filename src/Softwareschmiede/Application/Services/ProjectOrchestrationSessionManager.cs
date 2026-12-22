@@ -64,6 +64,7 @@ public sealed class ProjectOrchestrationSessionManager : IAsyncDisposable, IDisp
     private readonly ProjectOrchestrationHostRegistry _hostRegistry;
     private readonly ProjectOrchestrationRecoverySupervisor _recoverySupervisor;
     private readonly TimeSpan? _turnTimeout;
+    private readonly TimeSpan? _eventBatchCollectionWindow;
     private readonly Func<string, Task>? _hostCleanupFailureHook;
     private readonly SmartOrchestrationRuntimeStatus? _runtimeStatus;
     private readonly TimeSpan? _watchdogInterval;
@@ -149,6 +150,9 @@ public sealed class ProjectOrchestrationSessionManager : IAsyncDisposable, IDisp
     /// <param name="hostCleanupFailureHook">Testseitige Fehler-Injektion in den host-seitigen
     /// Fehlerbehandlungs-/Cleanup-Pfad (wird den Hosts durchgereicht; der Produktivcode übergibt
     /// ihn niemals).</param>
+    /// <param name="eventBatchCollectionWindow">Fest begrenztes Sammelfenster frischer Ereignisse
+    /// vor der Batchbildung; <see langword="null"/> nutzt den produktiven Host-Standard von zwei
+    /// Sekunden. Die Injektion dient deterministischen Tests; es gibt keine Anwenderkonfiguration.</param>
     public ProjectOrchestrationSessionManager(
         IServiceScopeFactory scopeFactory,
         IOrchestrationMcpServer mcpServer,
@@ -166,7 +170,8 @@ public sealed class ProjectOrchestrationSessionManager : IAsyncDisposable, IDisp
         TimeSpan? tokenRevocationTimeout = null,
         TimeSpan? turnTimeout = null,
         TimeSpan? watchdogInterval = null,
-        Func<string, Task>? hostCleanupFailureHook = null)
+        Func<string, Task>? hostCleanupFailureHook = null,
+        TimeSpan? eventBatchCollectionWindow = null)
     {
         _scopeFactory = scopeFactory;
         _mcpServer = mcpServer;
@@ -174,6 +179,7 @@ public sealed class ProjectOrchestrationSessionManager : IAsyncDisposable, IDisp
         _loggerFactory = loggerFactory;
         _logger = logger;
         _turnTimeout = turnTimeout;
+        _eventBatchCollectionWindow = eventBatchCollectionWindow;
         _hostCleanupFailureHook = hostCleanupFailureHook;
         _runtimeStatus = runtimeStatus;
         _watchdogInterval = watchdogInterval;
@@ -1381,7 +1387,8 @@ public sealed class ProjectOrchestrationSessionManager : IAsyncDisposable, IDisp
             _tokenRevocationTimeout,
             _turnTimeout,
             _hostCleanupFailureHook,
-            HostMinimumErrorBackoffOverride);
+            HostMinimumErrorBackoffOverride,
+            _eventBatchCollectionWindow);
     }
 
     /// <summary>Dünner fachlicher Übergabepunkt an die Host-Registry. Der verwendete Sperr-
