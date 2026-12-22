@@ -763,7 +763,13 @@ public sealed class OrchestrationMcpToolService(
 
     private async Task<JsonObject> StartCreatedWorkItemAsync(WorkItem workItem, GitRepository repository, bool created, CancellationToken ct)
     {
-        if (!await TryStartExecutionAsync(workItem, repository, ct))
+        var start = await TryStartExecutionAsync(workItem, repository, ct);
+        if (start.State == ExecutionStartState.PluginConfigurationError)
+        {
+            return PluginConfigurationErrorResult(workItem.Id, start.PluginError!);
+        }
+
+        if (start.State == ExecutionStartState.AlreadyActive)
         {
             return ErrorResult("ALREADY_ACTIVE", "Für diese Aufgabe läuft bereits eine KI-Ausführung.", false,
                 new JsonObject { ["workItemId"] = workItem.Id.ToString("N") });
@@ -805,7 +811,13 @@ public sealed class OrchestrationMcpToolService(
             return ErrorResult("NOT_FOUND", "Das Repository der Aufgabe wurde nicht gefunden.", false);
         }
 
-        if (!await TryStartExecutionAsync(workItem, repository, ct))
+        var start = await TryStartExecutionAsync(workItem, repository, ct);
+        if (start.State == ExecutionStartState.PluginConfigurationError)
+        {
+            return PluginConfigurationErrorResult(workItem.Id, start.PluginError!);
+        }
+
+        if (start.State == ExecutionStartState.AlreadyActive)
         {
             return SuccessResult(result =>
             {
@@ -1012,22 +1024,50 @@ public sealed class OrchestrationMcpToolService(
         return ex.Message.Contains(prefix, StringComparison.Ordinal);
     }
 
-    private async Task<bool> TryStartExecutionAsync(WorkItem workItem, GitRepository repository, CancellationToken ct)
+    private enum ExecutionStartState
+    {
+        Started,
+        AlreadyActive,
+        PluginConfigurationError,
+    }
+
+    private sealed record ExecutionStartResult(ExecutionStartState State, PluginConfigurationException? PluginError = null);
+
+    private async Task<ExecutionStartResult> TryStartExecutionAsync(WorkItem workItem, GitRepository repository, CancellationToken ct)
     {
         if (execution.IsRunning(workItem.Id))
         {
-            return false;
+            return new(ExecutionStartState.AlreadyActive);
         }
 
         try
         {
             await execution.StartOrRestartAsync(workItem, repository, ct);
-            return true;
+            return new(ExecutionStartState.Started);
+        }
+        catch (PluginConfigurationException ex)
+        {
+            return new(ExecutionStartState.PluginConfigurationError, ex);
         }
         catch (InvalidOperationException)
         {
-            return false;
+            return new(ExecutionStartState.AlreadyActive);
         }
+    }
+
+    private static JsonObject PluginConfigurationErrorResult(Guid workItemId, PluginConfigurationException exception)
+    {
+        return ErrorResult(
+            "PLUGIN_CONFIGURATION",
+            exception.Message,
+            retryable: false,
+            new JsonObject
+            {
+                ["workItemId"] = workItemId.ToString("N"),
+                ["configuredFallbackChain"] = true,
+                ["ignoredPluginPrefixes"] = new JsonArray(exception.IgnoredPluginPrefixes
+                    .Select(prefix => (JsonNode?)JsonValue.Create(prefix)).ToArray()),
+            });
     }
 
     private sealed record WorkItemLookup(WorkItem? WorkItem, JsonObject? Error);

@@ -329,6 +329,7 @@ public sealed partial class App : System.Windows.Application
         services.AddScoped<ProjectOrchestrationInsightService>();
         services.AddScoped<ProjectOrchestrationUserPromptService>();
         services.AddScoped<OrchestrationMcpToolService>();
+        services.AddScoped<IOrchestratedWorkItemStarter, StrictOrchestratedWorkItemStarter>();
         services.AddScoped<IOrchestrationExecutionGateway, OrchestrationExecutionGateway>();
         services.AddSingleton<OrchestrationMcpServer>();
         services.AddSingleton<IOrchestrationMcpServer>(sp => sp.GetRequiredService<OrchestrationMcpServer>());

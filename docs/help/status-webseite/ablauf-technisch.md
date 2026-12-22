@@ -265,7 +265,10 @@ nicht vorhanden behandelt.
    Lease-Ablauf ab. Nur der Gewinner erhält den vollständigen Auftrag; verlierende
    Parallel-Claims erhalten 409 ohne Auftragsdaten.
 3. `POST /{orderId}/claims/release` ruft `ReleaseAsync` und stellt den Auftrag
-   ohne Erhöhung des Versuchszählers wieder auf `Pending`.
+   zunächst wieder auf `Pending`. Da die Freigabe im Smart-Pull-Vertrag die
+   Nichtzuständigkeitsmeldung der Instanz ist, erhöht sie den Zustellversuchszähler;
+   nach der Maximalversuchszahl endet der Auftrag mit verständlicher Diagnose
+   sichtbar als `Failed`, statt unbegrenzt erneut zugestellt zu werden.
 4. `POST /{orderId}/completion` validiert den gemeldeten Ausgang. `Completed`
    ruft `MarkCompletedAsync`; `Failed` erfordert eine Diagnose und ruft
    `RecordFailureAsync`. Die Antwort enthält den serverseitig resultierenden

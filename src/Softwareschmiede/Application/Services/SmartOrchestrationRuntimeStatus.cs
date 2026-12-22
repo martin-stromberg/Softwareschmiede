@@ -17,6 +17,7 @@ public sealed class SmartOrchestrationRuntimeStatus
     private DateTimeOffset? _quarantineSinceUtc;
     private string? _hostContinuityMessage;
     private DateTimeOffset? _hostContinuitySinceUtc;
+    private readonly Dictionary<string, (string Message, DateTimeOffset SinceUtc)> _assignmentProblems = new(StringComparer.Ordinal);
 
     /// <summary>Wird nach jeder tatsächlichen Zustandsänderung ausgelöst (Fehler gemeldet oder
     /// gelöscht, Quarantäne gemeldet oder gelöscht, aktiver Plugin-Kontext geändert). Das Ereignis
@@ -133,6 +134,36 @@ public sealed class SmartOrchestrationRuntimeStatus
         RaiseChanged();
     }
 
+    /// <summary>Meldet ein nicht zugeordnetes oder konfliktbehaftetes SCM-Ereignis. Der Schlüssel
+    /// ist ereignisscharf, damit mehrere offene Zuordnungsprobleme nebeneinander sichtbar bleiben und
+    /// eine spätere erfolgreiche Zuordnung nur das eigene Problem löscht.</summary>
+    public void ReportAssignmentProblem(string problemKey, string message, DateTimeOffset nowUtc)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(problemKey);
+        ArgumentException.ThrowIfNullOrWhiteSpace(message);
+        message = OrchestrationSecretRedactor.Redact(message);
+        lock (_sync)
+        {
+            if (_assignmentProblems.TryGetValue(problemKey, out var existing)
+                && string.Equals(existing.Message, message, StringComparison.Ordinal))
+                return;
+            _assignmentProblems[problemKey] = (message, existing.SinceUtc == default ? nowUtc : existing.SinceUtc);
+        }
+        RaiseChanged();
+    }
+
+    /// <summary>Löscht ein ereignisscharfes Zuordnungsproblem nach erfolgreicher eindeutiger Zuordnung.</summary>
+    public void ClearAssignmentProblem(string problemKey)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(problemKey);
+        lock (_sync)
+        {
+            if (!_assignmentProblems.Remove(problemKey))
+                return;
+        }
+        RaiseChanged();
+    }
+
     /// <summary>Meldet den aktiven geheimnisfreien Plugin-Kontext der smarten Orchestrierung
     /// (die zuletzt verbindlich persistierte Auswahl). Der Kontext ist reine Diagnoseinformation
     /// und verändert niemals die Verarbeitung.</summary>
@@ -161,8 +192,23 @@ public sealed class SmartOrchestrationRuntimeStatus
                 _quarantineMessage,
                 _quarantineSinceUtc,
                 _hostContinuityMessage,
-                _hostContinuitySinceUtc);
+                _hostContinuitySinceUtc,
+                _assignmentProblems.Count == 0 ? null : BuildAssignmentMessage(),
+                _assignmentProblems.Count == 0 ? null : _assignmentProblems.Values.Min(x => x.SinceUtc),
+                _assignmentProblems.Count);
         }
+    }
+
+    private string BuildAssignmentMessage()
+    {
+        var ordered = _assignmentProblems.Values.OrderBy(x => x.SinceUtc).ToList();
+        var lines = ordered.Take(3).Select(x => x.Message).ToList();
+        if (ordered.Count > 3)
+            lines.Add($"… und {ordered.Count - 3} weitere nicht zugeordnete Ereignisse.");
+        return ordered.Count == 1
+            ? lines[0]
+            : $"{ordered.Count} Ereignisse sind aktuell nicht eindeutig zugeordnet:" + Environment.NewLine
+                + string.Join(Environment.NewLine, lines);
     }
 }
 
@@ -177,6 +223,9 @@ public sealed class SmartOrchestrationRuntimeStatus
 /// <param name="HostContinuityMessage">Die verständliche Diagnose einer dauerhaft erfolglosen
 /// Verarbeitungswiederbelebung oder <see langword="null"/>; unabhängig von den übrigen Zuständen.</param>
 /// <param name="HostContinuitySinceUtc">Der erste Sichtbarkeitszeitpunkt des aktuellen Host-Kontinuitätszustands.</param>
+/// <param name="AssignmentMessage">Die kompakte Diagnose offener Ereignis-Zuordnungsprobleme oder <see langword="null"/>.</param>
+/// <param name="AssignmentSinceUtc">Der erste Sichtbarkeitszeitpunkt des ältesten offenen Zuordnungsproblems.</param>
+/// <param name="AssignmentProblemCount">Die Anzahl ereignisscharf offener Zuordnungsprobleme.</param>
 public sealed record SmartOrchestrationRuntimeSnapshot(
     string? ErrorMessage,
     DateTimeOffset? SinceUtc,
@@ -185,7 +234,10 @@ public sealed record SmartOrchestrationRuntimeSnapshot(
     string? QuarantineMessage = null,
     DateTimeOffset? QuarantineSinceUtc = null,
     string? HostContinuityMessage = null,
-    DateTimeOffset? HostContinuitySinceUtc = null)
+    DateTimeOffset? HostContinuitySinceUtc = null,
+    string? AssignmentMessage = null,
+    DateTimeOffset? AssignmentSinceUtc = null,
+    int AssignmentProblemCount = 0)
 {
     /// <summary>Ob aktuell ein offener Fehlerzustand vorliegt.</summary>
     public bool HasError => !string.IsNullOrWhiteSpace(ErrorMessage);
@@ -196,4 +248,7 @@ public sealed record SmartOrchestrationRuntimeSnapshot(
     /// <summary>Ob aktuell ein offener Host-Kontinuitätszustand vorliegt (dauerhaft erfolglose
     /// Verarbeitungswiederbelebung mindestens eines Projekts); unabhängig von den übrigen Zuständen.</summary>
     public bool HasHostContinuity => !string.IsNullOrWhiteSpace(HostContinuityMessage);
+
+    /// <summary>Ob aktuell nicht zugeordnete oder konfliktbehaftete Ereignisse offen sind.</summary>
+    public bool HasAssignmentProblems => AssignmentProblemCount > 0;
 }

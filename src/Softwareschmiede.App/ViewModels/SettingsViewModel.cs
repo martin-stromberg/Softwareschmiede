@@ -634,6 +634,11 @@ public sealed class SettingsViewModel : ViewModelBase, IDisposable
             var continuitySince = runtimeError.HostContinuitySinceUtc?.ToLocalTime().ToString("g") ?? "unbekannt";
             runtimeLines.Add($"Verarbeitungsunterbrechung — erkannt seit {continuitySince}: {runtimeError.HostContinuityMessage}");
         }
+        if (runtimeError?.HasAssignmentProblems == true)
+        {
+            var assignmentSince = runtimeError.AssignmentSinceUtc?.ToLocalTime().ToString("g") ?? "unbekannt";
+            runtimeLines.Add($"Nicht zugeordnete Ereignisse — erkannt seit {assignmentSince}: {runtimeError.AssignmentMessage}");
+        }
         SmartOrchestrationRuntimeErrorText = string.Join(Environment.NewLine, runtimeLines);
     }
 

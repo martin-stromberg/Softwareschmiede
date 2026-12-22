@@ -34,11 +34,54 @@ public interface IOrchestrationExecutionGateway
     Task<bool> SendPromptAsync(Guid workItemId, string promptText, CancellationToken ct);
 }
 
+/// <summary>Fachlicher Konfigurationsfehler der automatischen CLI-Auswahl. Im Gegensatz zu einem
+/// bereits laufenden oder sonstwie ungültigen Arbeitszustand darf ein orchestrierter Start hier niemals
+/// auf ein beliebiges Ersatzplugin ausweichen.</summary>
+public sealed class PluginConfigurationException(string message, IReadOnlyList<string> ignoredPluginPrefixes)
+    : InvalidOperationException(message)
+{
+    /// <summary>Konfigurierte, aber nicht ausführbare Plugin-Zuordnungen aus der Fallbackkette.</summary>
+    public IReadOnlyList<string> IgnoredPluginPrefixes { get; } = ignoredPluginPrefixes;
+}
+
+/// <summary>Ausführungsnaht für den tatsächlichen Prozessstart nach der bereits erfolgten,
+/// aktivierungsbewussten Plugin-Auflösung.</summary>
+public interface IOrchestratedWorkItemStarter
+{
+    /// <summary>Startet den Erststart oder den Neustart im vorhandenen Klon mit genau dem aufgelösten Plugin.</summary>
+    Task StartOrRestartAsync(WorkItem workItem, GitRepository repository, string aiPluginPrefix, CancellationToken ct);
+}
+
+/// <summary>Produktive Startnaht. Beide Startpfade bleiben strict, damit auch ein spätes
+/// Plugin-Versagen niemals ein Ersatzplugin wählt.</summary>
+public sealed class StrictOrchestratedWorkItemStarter(DevelopmentProcessService developmentProcess) : IOrchestratedWorkItemStarter
+{
+    /// <inheritdoc/>
+    public async Task StartOrRestartAsync(WorkItem workItem, GitRepository repository, string aiPluginPrefix, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(workItem.LocalClonePath))
+        {
+            await developmentProcess.StartProcessAndCliAsync(
+                workItem.Id,
+                repository.RepositoryUrl,
+                repository.DefaultSourceBranchName ?? workItem.BaseBranchName,
+                aiPluginPrefix,
+                ct,
+                strictPluginSelection: true);
+            return;
+        }
+
+        await developmentProcess.RestartCliAsync(workItem.Id, aiPluginPrefix, null, ct, strictPluginSelection: true);
+    }
+}
+
 /// <summary>Produktiver Ausführungsadapter auf Basis der bestehenden manuellen Services.</summary>
 public sealed class OrchestrationExecutionGateway(
     DevelopmentProcessService developmentProcess,
     AiExecutionService aiExecution,
     PromptScheduleDispatchService promptDispatch,
+    PluginSelectionService pluginSelection,
+    IOrchestratedWorkItemStarter workItemStarter,
     IWorkItemActivityRecorder? activityRecorder = null) : IOrchestrationExecutionGateway
 {
     /// <inheritdoc/>
@@ -55,18 +98,22 @@ public sealed class OrchestrationExecutionGateway(
     {
         ArgumentNullException.ThrowIfNull(workItem);
         ArgumentNullException.ThrowIfNull(repository);
-        if (string.IsNullOrWhiteSpace(workItem.LocalClonePath))
+        var resolution = await pluginSelection.ResolveEnabledDevelopmentAutomationPluginWithProjectScopeAsync(
+            workItem.AiPluginPrefix,
+            workItem.ProjectId,
+            ct);
+        if (resolution.PluginPrefix is null)
         {
-            await developmentProcess.StartProcessAndCliAsync(
-                workItem.Id,
-                repository.RepositoryUrl,
-                repository.DefaultSourceBranchName ?? workItem.BaseBranchName,
-                workItem.AiPluginPrefix,
-                ct);
-            return;
+            var ignored = resolution.IgnoredPluginPrefixes.Count == 0
+                ? "keine konfigurierte Zuordnung"
+                : string.Join(", ", resolution.IgnoredPluginPrefixes);
+            throw new PluginConfigurationException(
+                "Keine ausführbare Entwicklungs-CLI konfiguriert. Die Kette Aufgaben-Plugin → Projekt-Default → " +
+                $"globaler Default → Standard-CLI enthält kein installiertes und aktiviertes Plugin. Ignorierte Zuordnungen: {ignored}.",
+                resolution.IgnoredPluginPrefixes);
         }
 
-        await developmentProcess.RestartCliAsync(workItem.Id, workItem.AiPluginPrefix, null, ct);
+        await workItemStarter.StartOrRestartAsync(workItem, repository, resolution.PluginPrefix, ct);
     }
 
     /// <inheritdoc/>

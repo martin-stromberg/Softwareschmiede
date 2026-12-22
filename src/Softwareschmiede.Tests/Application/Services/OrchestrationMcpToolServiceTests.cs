@@ -42,6 +42,7 @@ public sealed class OrchestrationMcpToolServiceTests
         public int CompleteCalls { get; private set; }
         public int StartCalls { get; private set; }
         public bool PromptDeliverySucceeds { get; set; } = true;
+        public Exception? StartException { get; set; }
 
         public bool IsRunning(Guid workItemId) => Running.Contains(workItemId);
         public WorkItemRunStatus? GetLiveRunStatus(Guid workItemId) => Running.Contains(workItemId) ? WorkItemRunStatus.Running : null;
@@ -49,6 +50,8 @@ public sealed class OrchestrationMcpToolServiceTests
         public Task StartOrRestartAsync(WorkItem workItem, GitRepository repository, CancellationToken ct)
         {
             StartCalls++;
+            if (StartException is not null)
+                throw StartException;
             Running.Add(workItem.Id);
             return Task.CompletedTask;
         }
@@ -757,7 +760,7 @@ public sealed class OrchestrationMcpToolServiceTests
         AiExecutionService aiExecution,
         FakeWorkItemActivityRecorder activityRecorder)
     {
-        var gateway = new OrchestrationExecutionGateway(null!, aiExecution, null!, activityRecorder);
+        var gateway = new OrchestrationExecutionGateway(null!, aiExecution, null!, null!, null!, activityRecorder);
         return new OrchestrationMcpToolService(
             harness.Db,
             new ProjectOrchestrationAuditService(harness.Db, NullLogger<ProjectOrchestrationAuditService>.Instance),
@@ -1127,6 +1130,35 @@ public sealed class OrchestrationMcpToolServiceTests
         replay["result"]!["state"]!.GetValue<string>().Should().Be("alreadyActive");
     }
 
+    /// <summary>Eine nicht ausführbare CLI-Konfiguration ist ein strukturierter nicht retrybarer
+    /// PLUGIN_CONFIGURATION-Fehler und wird nicht als bereits aktive Ausführung falsch positiv gemeldet.</summary>
+    [Fact]
+    public async Task StartCli_PluginConfigurationFailure_ReturnsDistinctError()
+    {
+        using var harness = new Harness();
+        var projectId = await harness.AddProjectAsync();
+        var workItem = await harness.AddWorkItemAsync(projectId);
+        var repository = await harness.AddRepositoryAsync(projectId);
+        workItem.GitRepositoryId = repository.Id;
+        await harness.Db.SaveChangesAsync(TestContext.Current.CancellationToken);
+        harness.Execution.StartException = new PluginConfigurationException(
+            "Keine ausführbare Entwicklungs-CLI konfiguriert.",
+            ["deactivated-ai"]);
+
+        var result = await harness.Service.ExecuteAsync(harness.Session(projectId), "start_cli", new JsonObject
+        {
+            ["requestId"] = "plugin-error",
+            ["workItemId"] = workItem.Id.ToString("N"),
+        }, null, TestContext.Current.CancellationToken);
+
+        ErrorCode(result).Should().Be("PLUGIN_CONFIGURATION");
+        result["error"]!["retryable"]!.GetValue<bool>().Should().BeFalse();
+        result["error"]!["details"]!["configuredFallbackChain"]!.GetValue<bool>().Should().BeTrue();
+        result["error"]!["details"]!["ignoredPluginPrefixes"]!.AsArray()
+            .Select(x => x!.GetValue<string>()).Should().Equal("deactivated-ai");
+        harness.Execution.Running.Should().NotContain(workItem.Id);
+    }
+
     /// <summary>start_issue_task legt die Aufgabe über den Providerpfad an, stößt die Ausführung an und
     /// dedupliziert eine zweite Anlage desselben Issues; die Idempotenzwiederholung liefert das gespeicherte Ergebnis.</summary>
     [Fact]
@@ -1175,6 +1207,35 @@ public sealed class OrchestrationMcpToolServiceTests
         var replay = await harness.Service.ExecuteAsync(session, "start_issue_task", Args("it1"), null, ct);
         replay["result"]!["created"]!.GetValue<bool>().Should().BeTrue();
         harness.Execution.StartCalls.Should().Be(startsBefore);
+    }
+
+    /// <summary>Die neu erstellten Startwerkzeuge verwenden denselben PLUGIN_CONFIGURATION-Vertrag:
+    /// Ein Plugin-Konfigurationsfehler bei start_issue_task wird weder als Erfolg noch als ALREADY_ACTIVE gemeldet.</summary>
+    [Fact]
+    public async Task StartIssueTask_PluginConfigurationFailure_ReturnsDistinctError()
+    {
+        using var harness = new Harness();
+        var projectId = await harness.AddProjectAsync();
+        await harness.AddRepositoryAsync(projectId);
+        var plugin = CreateEventPlugin();
+        plugin.As<IScmEventSource>()
+            .Setup(x => x.ReadIssueAsync(It.IsAny<ScmEventReference>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new Issue(42, "Issue-Titel", "Issue-Text", [], null, "https://github.com/owner/repo/issues/42"));
+        harness.PluginManager.ScmPlugins.Add(plugin.Object);
+        harness.Execution.StartException = new PluginConfigurationException(
+            "Keine ausführbare Entwicklungs-CLI konfiguriert.",
+            ["missing-ai"]);
+
+        var result = await harness.Service.ExecuteAsync(harness.Session(projectId), "start_issue_task", new JsonObject
+        {
+            ["requestId"] = "it-plugin-error",
+            ["repositoryNodeId"] = "owner/repo",
+            ["issueNumber"] = 42,
+        }, null, TestContext.Current.CancellationToken);
+
+        ErrorCode(result).Should().Be("PLUGIN_CONFIGURATION");
+        result["error"]!["details"]!["ignoredPluginPrefixes"]!.AsArray()
+            .Select(x => x!.GetValue<string>()).Should().Equal("missing-ai");
     }
 
     /// <summary>Ein Issue, das beim Provider nicht existiert, liefert NOT_FOUND; ein nicht zum Projekt

@@ -282,10 +282,10 @@ public sealed class ScmWorkOrderStoreTests
         (await store.ListAvailableAsync(10, ct)).Select(o => o.Id).Should().Equal(order.Id);
     }
 
-    /// <summary>Die Lease-Freigabe ist owner-gebunden und macht den Auftrag ohne
-    /// Versuchszähler sofort wieder abholbar.</summary>
+    /// <summary>Die Lease-Freigabe ist owner-gebunden, zählt Nichtzuständigkeit als Zustellversuch,
+    /// macht den Auftrag zunächst sofort wieder abholbar und endet nach MaxAttempts sichtbar terminal.</summary>
     [Fact]
-    public async Task ReleaseIsOwnerBoundAndMakesOrderAvailableAgain()
+    public async Task ReleaseIsOwnerBoundRetriesFinitelyAndTerminatesVisibly()
     {
         using var testDb = new StatusServerTestDb();
         var ct = TestContext.Current.CancellationToken;
@@ -300,9 +300,27 @@ public sealed class ScmWorkOrderStoreTests
         testDb.Context.ChangeTracker.Clear();
         var stored = await testDb.Context.ScmWorkOrders.AsNoTracking().SingleAsync(ct);
         stored.Status.Should().Be(ScmWorkOrderStatus.Pending);
-        stored.AttemptCount.Should().Be(0);
+        stored.AttemptCount.Should().Be(1);
+        stored.LastError.Should().Contain("nicht anwendbar");
         stored.LeaseOwner.Should().BeNull();
         (await store.ListAvailableAsync(10, ct)).Select(o => o.Id).Should().Equal(order.Id);
+
+        for (var attempt = 2; attempt <= ScmWorkOrderStore.MaxAttempts; attempt++)
+        {
+            testDb.Context.ChangeTracker.Clear();
+            (await store.TryReserveAsync(order.Id, "app-a", TimeSpan.FromMinutes(5), ct)).Should().BeTrue();
+            testDb.Context.ChangeTracker.Clear();
+            (await store.ReleaseAsync(order.Id, "app-a", ct)).Should().BeTrue();
+        }
+
+        testDb.Context.ChangeTracker.Clear();
+        var terminal = await testDb.Context.ScmWorkOrders.AsNoTracking().SingleAsync(ct);
+        terminal.AttemptCount.Should().Be(ScmWorkOrderStore.MaxAttempts);
+        terminal.Status.Should().Be(ScmWorkOrderStatus.Failed);
+        terminal.FailedUtc.Should().Be(time.GetUtcNow());
+        terminal.LastError.Should().Contain("nicht anwendbar");
+        (await store.ListAvailableAsync(10, ct)).Should().BeEmpty();
+        (await store.TryReserveAsync(order.Id, "app-a", TimeSpan.FromMinutes(1), ct)).Should().BeFalse();
     }
 
     private static async Task<ScmWorkOrder> SeedOrderAsync(

@@ -54,8 +54,18 @@ public sealed class SmartOrchestrationIngestionService(
     AppSettingService settings,
     ProjectOrchestrationEventStore eventStore,
     ProjectOrchestrationAuditService auditService,
-    ILogger<SmartOrchestrationIngestionService> logger)
+    ILogger<SmartOrchestrationIngestionService> logger,
+    SmartOrchestrationRuntimeStatus? runtimeStatus = null)
 {
+    private static string AssignmentKey(ScmWorkOrderDto order, ScmNormalizedEvent normalized)
+        => normalized.EventKey ?? normalized.DeliveryId ?? order.OrderId.ToString("N");
+
+    private void ReportAssignmentProblem(ScmWorkOrderDto order, ScmNormalizedEvent normalized, string message)
+        => runtimeStatus?.ReportAssignmentProblem(AssignmentKey(order, normalized), message, DateTimeOffset.UtcNow);
+
+    private void ClearAssignmentProblem(ScmWorkOrderDto order, ScmNormalizedEvent normalized)
+        => runtimeStatus?.ClearAssignmentProblem(AssignmentKey(order, normalized));
+
     /// <summary>Prüft Zuständigkeit und Berechtigung und nimmt das normalisierte Ereignis durable auf.</summary>
     /// <param name="order">Der reservierte Arbeitsauftrag der smarten Consumer-Art.</param>
     /// <param name="ct">Abbruchtoken.</param>
@@ -80,6 +90,8 @@ public sealed class SmartOrchestrationIngestionService(
         if (plugin is not IScmEventSource source)
         {
             logger.LogDebug("Der smarte SCM-Arbeitsauftrag {OrderId} gehört zu unbekanntem Provider {Provider} und wird freigegeben.", order.OrderId, eventRepository.ProviderPrefix);
+            ReportAssignmentProblem(order, normalized,
+                $"Ereignis {normalized.EventKey} ({eventRepository.Owner}/{eventRepository.Name}) kann nicht zugeordnet werden, weil das SCM-Plugin '{eventRepository.ProviderPrefix}' auf dieser Instanz nicht verfügbar ist. Installieren oder aktivieren Sie das passende Plugin auf der zuständigen Instanz.");
             return new SmartIngestionResult(SmartIngestionOutcome.NotApplicable, null);
         }
 
@@ -99,6 +111,8 @@ public sealed class SmartOrchestrationIngestionService(
         {
             logger.LogDebug("Der smarte SCM-Arbeitsauftrag {OrderId} gehört zum lokal nicht registrierten Repository {Owner}/{Name} und wird freigegeben.",
                 order.OrderId, eventRepository.Owner, eventRepository.Name);
+            ReportAssignmentProblem(order, normalized,
+                $"Ereignis {normalized.EventKey} ({eventRepository.Owner}/{eventRepository.Name}) ist keinem aktiven lokalen Projekt zugeordnet. Ordnen Sie das Repository auf der zuständigen Instanz genau einem Projekt zu.");
             return new SmartIngestionResult(SmartIngestionOutcome.NotApplicable, null);
         }
 
@@ -113,6 +127,7 @@ public sealed class SmartOrchestrationIngestionService(
                 : $"Das Repository {eventRepository.Owner}/{eventRepository.Name} ist Teil einer unaufgelösten Mehrfachzuordnung aus einem älteren Datenbestand und daher nicht eindeutig zugeordnet. Lösen Sie den Konflikt in der Projektverwaltung.";
             logger.LogWarning("Der smarte SCM-Arbeitsauftrag {OrderId} betrifft ein nicht eindeutig zugeordnetes Repository {Owner}/{Name} und endet als Failed.",
                 order.OrderId, eventRepository.Owner, eventRepository.Name);
+            ReportAssignmentProblem(order, normalized, $"Ereignis {normalized.EventKey}: {diagnosis}");
             return new SmartIngestionResult(SmartIngestionOutcome.Failed, null, diagnosis);
         }
 
@@ -133,8 +148,12 @@ public sealed class SmartOrchestrationIngestionService(
                     StringComparison.OrdinalIgnoreCase))
             {
                 logger.LogWarning("Die lokale Repository-Auflösung für den smarten SCM-Arbeitsauftrag {OrderId} widerspricht der Auftragsidentität; der Auftrag wird freigegeben.", order.OrderId);
+                ReportAssignmentProblem(order, normalized,
+                    $"Ereignis {normalized.EventKey} ({eventRepository.Owner}/{eventRepository.Name}) ist zwar einem lokalen Repository zugeordnet, die Verifikation widerspricht jedoch der Ereignisidentität. Prüfen Sie die Repository-Zuordnung.");
                 return new SmartIngestionResult(SmartIngestionOutcome.NotApplicable, null);
             }
+
+            ClearAssignmentProblem(order, normalized);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
         catch (Exception ex)

@@ -419,8 +419,10 @@ public sealed class ScmWorkOrderStore
         return rows == 1;
     }
 
-    /// <summary>Gibt eine owner-gebundene laufende Reservierung atomar wieder für die allgemeine Abholung frei,
-    /// ohne einen Verarbeitungsversuch oder Endstatus zu registrieren.</summary>
+    /// <summary>Gibt eine owner-gebundene laufende Reservierung atomar wieder für die allgemeine Abholung frei.
+    /// Ein Release ist im Smart-Pull-Vertrag die Nichtzuständigkeitsmeldung der Instanz; er wird deshalb als
+    /// Zustellversuch gezählt und führt nach MaxAttempts zu einem sichtbaren terminalen Failed-Zustand statt
+    /// zu einem unendlichen Release-Loop.</summary>
     /// <param name="id">Die Auftrags-Id.</param>
     /// <param name="owner">Der Reservierungsbesitzer.</param>
     /// <param name="cancellationToken">Abbruchtoken.</param>
@@ -432,9 +434,14 @@ public sealed class ScmWorkOrderStore
         var ownerValue = owner.Trim();
         var pendingStatus = ScmWorkOrderStatus.Pending.ToString();
         var runningStatus = ScmWorkOrderStatus.Running.ToString();
+        var failedStatus = ScmWorkOrderStatus.Failed.ToString();
+        const string diagnosis = "Mindestens eine reservierende Instanz hat den Auftrag als nicht anwendbar freigegeben; nächste Prüfstelle sind Projektzuordnung und Smart-Orchestrierungs-Aktivierung der zuständigen Instanz.";
         var rows = await _db.Database.ExecuteSqlAsync($"""
             UPDATE "ScmWorkOrders"
-            SET "Status" = {pendingStatus},
+            SET "Status" = CASE WHEN "AttemptCount" + 1 >= {MaxAttempts} THEN {failedStatus} ELSE {pendingStatus} END,
+                "AttemptCount" = "AttemptCount" + 1,
+                "LastError" = {diagnosis},
+                "FailedUtc" = CASE WHEN "AttemptCount" + 1 >= {MaxAttempts} THEN {nowMs} ELSE NULL END,
                 "LeaseOwner" = NULL,
                 "LeaseUntilUtc" = NULL,
                 "UpdatedUtc" = {nowMs}
