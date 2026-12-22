@@ -122,3 +122,18 @@ wurde durch den Anwender angenommen — Betriebsvoraussetzung, die im Bootstrap 
 
 PR-Begleitung/Zwei-Phasen-Bearbeitung, erfolgreiche GitHub-Schreibwirkungen, CI-Umgang,
 Pre-Release — Beobachtung laeuft (Phase 3).
+
+### Korrigierte Nachweisstrategie (Anwenderentscheidung 2026-12-22 spaet)
+
+ENTFAELLT die Idee, Issue #1 zu verwerfen und stattdessen ein frisches Issue #2 als Nachweisobjekt
+zu nutzen. Der Anwender entschied: Issue #1 soll zu Ende orchestriert werden — der kontaminierte
+Zustand ist der reale Pruefstein fuer die Fortsetzungsfaehigkeit halbfertiger Aufgaben, also genau
+fuer die Schritt-11-Zustandskonsistenz unter echten Bedingungen. Ablauf der weiteren Nachweisfuehrung:
+
+1. Abwarten, ob der Worker den PR gegen staging erstellt (mit Closes #1)
+2. Pruefen, ob die PR-Pruefung/Review-Phase greift (Zwei-Phasen-Bearbeitung) und der Merge gegen staging erfolgt
+3. Nach Installation des naechsten Releases (Schritte 10+11) und Wiederanlauf der Orchestrierungs-Session:
+   Erwartung ist Zustandsrekonstruktion mit erkannter Inkonsistenz (in Umsetzung ohne Aufbereitung/
+   Uebernahme) und Rekonsiliation — verspaetete Aufbereitung, Selbstzuweisung, transparente Dokumentation
+4. Ein frisches Issue #2 kann danach zusaetzlich den sauberen Pfad von Anfang an beweisen
+   (z. B. die geplante Division-durch-null-Behandlung, E3)
