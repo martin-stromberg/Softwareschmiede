@@ -1,7 +1,16 @@
 # Umsetzungsplan — Schritt 9: End-to-End-Nachweis Sample-Calculator
 
 **Datum:** 2026-12-22 · **Eingaben:** `requirement.md`, `inventory.md`
-**Status:** Planungsentwurf — Start der Umsetzung erst nach Nutzerentscheidungen zu E1–E5 (Abschnitt 1).
+**Status:** Nutzerentscheidungen E1–E5 eingetroffen (2026-12-22) — Umsetzung freigegeben. Entscheidungsprotokoll in Abschnitt 1.
+
+## Entscheidungsprotokoll (Nutzer, 2026-12-22)
+
+- **E1 — entschieden (Variante E1b, erweitert):** Die Anwendung entsteht **vollständig über Issues durch die Automatisierung selbst**. Das Repo ist Sandbox. Issue #1 = Initialanlage der Anwendung (Addition, Subtraktion, Multiplikation, Division); spätere Issues erweitern den Rechner. Teil A richtet nur die Infrastruktur-Basis ein (main mit README + Workflow-Gerüst, staging) — **kein Anwendungscode** durch den Agenten.
+- **E2 — entschieden wie vorgeschlagen:** Push auf staging → Tests → Pre-Release mit einfachem Tag-Schema, ohne semantic-release; separater `pr-ci.yml` für PR-Checks. „Installation" für den Real-Testlauf = Release-ZIP herunterladen/entpacken + Testlauf.
+- **E3 — entschieden:** Erste Erweiterungs-Beispielaufgabe nach der Initialanlage: Division-durch-Null-Behandlung. (Hinweis: Da Issue #1 bereits Division umfasst, ist der genaue Aufgabentext so zu gestalten, dass die Division-durch-Null-Behandlung als eigenständige Erweiterung/Verbesserung greifbar ist — der Agent darf die Issue-Texte im Rahmen des Freiraums gestalten.)
+- **E4 — entschieden:** Der Agent versucht die GitHub-App-Installationserweiterung über die API. Falls Rechte nicht reichen: exakte Nutzerhandlung dokumentieren und eskalieren.
+- **E5 — entschieden:** Issue-Anlage und Zuweisung werden per `gh` durch den Agenten ausgelöst (keine Nutzerhandlung). Neuanlage und Zuweisung **zeitlich getrennt** (Zuweisung erst nach abgeschlossener Aufbereitungsphase, mindestens ~15 min später). Die Selbstzuweisungs-Regel des Skills kann der manuellen Zuweisung zuvorkommen — beide Varianten gelten als gültiger Nachweis; das beobachtete Verhalten wird festgehalten.
+- **Freiraum Issue-Gestaltung:** Der Agent darf Issue-Texte so gestalten, dass interessante Verhaltensweisen getestet werden (z. B. bewusst leicht unterbestimmt, um den Klärungsprozess zu prüfen) — Designentscheidungen werden im Drehbuch dokumentiert.
 
 ---
 
@@ -59,7 +68,7 @@
 
 | # | Aufgabe | Nachweisartefakt |
 |---|---------|------------------|
-| A1 | Initial-Inhalt im Sample-Repo anlegen (gemäß E1): `main` mit Minimal-Taschenrechner + Tests + README; `staging`-Branch davon abzweigen; ggf. Branch-Schutz-Hinweise dokumentieren (Schutz selbst: Entscheidung/Nutzerhandlung) | `vorbereitung-nachweis/a1-repo-init.md` (Commit-SHAs, `gh api`-Auszüge) |
+| A1 | Infrastruktur-Basis im Sample-Repo anlegen (E1-Entscheidung): initialer Commit auf `main` **nur** mit README + `.github/workflows/` (pr-ci.yml, staging-release.yml) — **kein Anwendungscode**; `staging`-Branch davon abzweigen; beides pushen (ausdrücklich vom Nutzer freigegeben — Sandbox-Repo). Der Anwendungscode entsteht ausschließlich durch die orchestrierte Bearbeitung von Issue #1 | `vorbereitung-nachweis/a1-repo-init.md` (Commit-SHAs, `gh api`-Auszüge) |
 | A2 | Minimaler PR-CI-Workflow `.github/workflows/pr-ci.yml` (Tests bei PRs gegen `staging`) anlegen, per Test-PR verifizieren, Test-PR wieder schließen/mergen | `vorbereitung-nachweis/a2-pr-ci.md` (Workflow-Run-Links) |
 | A3 | Minimaler Pre-Release-Workflow `.github/workflows/staging-ci.yml` (gemäß E2) anlegen; Trockenverifizierung durch Push auf `staging`; erstes Pre-Release entsteht | `vorbereitung-nachweis/a3-prerelease.md` (Release-URL, Tag) |
 | A4 | Negativprobe-Vorbereitung AK4: in der Testinstallation mindestens ein weiteres Projekt mit deaktiviertem Schalter dokumentiert benennen (welches, ergibt sich aus der Nutzer-Installation — Erhebung gemeinsam mit Nutzeraktion B-Teil) | `vorbereitung-nachweis/a4-negativprobe.md` |
@@ -73,8 +82,8 @@
 | N3 | Ergänzungsprompt konfigurieren: globaler Prompt „Beachte den Skill `softwareschmiede-scm-events` …" (Wortlaut aus Schritt-8-`ergebnis.md`) in Einstellungen → Smarte Orchestrierung; optional projektbezogener Ergänzungsprompt mit Installations-/Testlauf-Anweisung für den Pre-Release-Realtest des Sample-Repos (Formulierung gemeinsam mit Agenten konkretisieren) | Schritt-8-externe-Verifikation, wird hier erledigt |
 | N4 | Token „Smarte Orchestrierung" in den Remote-Status-Einstellungen hinterlegen (Zwei-Token-Modell); Smart-Verarbeitungsmodus aktivieren — das fail-closed Gating erzwingt erfolgreiche Diagnose + Pull-Probe | Schritt-3-AK6-Verifikation, wird hier erledigt; **Leitplanke 1:** falls die Aktivierung einen Instanz-Neustart erfordert, vorher aktive Ausführungen prüfen/abwarten, im Zweifel Nutzer fragen |
 | N5 | Per-Projekt-Schalter: Sample-Calculator aktiviert, alle übrigen deaktiviert | zusammen mit N4; Dokumentation der Schalterzustände als AK4-Negativprobe-Basis |
-| N6 | Beispiel-Issue anlegen (falls E5 = Nutzer legt an) | zeitlich getrennt von der Zuweisung (siehe E5) |
-| N7 | Zuweisung des Issues an `softwarewerkstatt` nach abgeschlossener Aufbereitung | Nutzerhandlung, Teil des Drehbuchs |
+| ~~N6~~ | ~~Beispiel-Issue anlegen~~ — **entfallen durch E5-Entscheidung:** der Agent löst Issue-Anlage per `gh` selbst aus; der Nutzer hat bestätigt „Ereignismeldungen sind Ereignismeldungen" | wird zu Drehbuchschritt B1 |
+| ~~N7~~ | ~~Zuweisung~~ — **entfallen/verändert durch E5:** Zuweisung per `gh` durch den Agenten, zeitlich getrennt (≥ ~15 min nach Neuanlage bzw. nach abgeschlossener Aufbereitung). Beobachtung: die Selbstzuweisungs-Regel des Skills kann zuvorkommen — beide Varianten gelten als gültiger Nachweis | wird zu Drehbuchschritt B4 |
 | N8 | Manueller Admin-Merge des PR nach Kommentar-Bitte des Orchestrierers | erwartete Übergangs-Interaktion (Residuum B5), Teil des Drehbuchs |
 
 ### 2c. AK6 — Lokale Probe der Kette (vor externer Nachweisführung, lokal verifizierbar)
@@ -124,4 +133,4 @@ Ausgangszustand: Sample-Repo mit `main`+`staging`, Pre-Release-Workflow aktiv, A
 
 ## 6. Offene Punkte
 
-Die Entscheidungsvorlagen E1–E5 (Abschnitt 1) sind die offenen Punkte — Umsetzungsstart erst nach Nutzerantwort. Keine weiteren ungeklärten technischen Fragen; die Detailfragen zur Wiederverwendung der Schritt-2/3-Testhost-Infrastruktur für AK6 werden bei der Umsetzung aus den vorhandenen Nachweisen gezogen (Aufgabe des Ausführenden, keine Produktentscheidung).
+Die Entscheidungen E1–E5 sind gefallen (siehe Entscheidungsprotokoll). Keine offenen Punkte mehr; die Detailfragen zur Wiederverwendung der Schritt-2/3-Testhost-Infrastruktur für AK6 werden bei der Umsetzung aus den vorhandenen Nachweisen gezogen (Aufgabe des Ausführenden, keine Produktentscheidung).
