@@ -337,4 +337,66 @@ public sealed class ProjectOrchestrationEventStoreTests : IDisposable
         db.Entry(marker).CurrentValues.Properties.Select(x => x.Name).Should().NotContain(x => x.Contains("Payload"),
             "die retentionfeste Marke darf keine Payload- oder Inhaltsfelder besitzen");
     }
+
+    /// <summary>Die fensterbewusste Batchbildung unterdrückt atomar einen Batch, dessen ältestes
+    /// Ereignis noch innerhalb des Sammelfensters liegt: Die Ereignisse bleiben unveraendert
+    /// vorgehalten und werden erst nach Ablauf der am Aufnahmezeitpunkt verankerten Deadline
+    /// gebündelt. Damit kann kein frisches Ereignis das Fenster über die Lücke zwischen
+    /// vorgelagerter Fensterbewertung und Batchbildung umgehen.</summary>
+    [Fact]
+    public async Task CreateDeliveryBatchWithCollectionWindow_WithholdsFreshOldestEvent_UntilWindowDeadline()
+    {
+        using var db = CreateContext();
+        var projectId = await AddProjectAsync(db);
+        var sut = new ProjectOrchestrationEventStore(db, NullLogger<ProjectOrchestrationEventStore>.Instance);
+        var window = TimeSpan.FromMinutes(5);
+        await sut.IngestAsync(projectId, CreateInput("fenster-frisch"), TestContext.Current.CancellationToken);
+
+        var withheld = await sut.CreateDeliveryBatchWithCollectionWindowAsync(
+            projectId, 32, 1024 * 1024, window, TestContext.Current.CancellationToken);
+
+        withheld.WithheldByCollectionWindow.Should().BeTrue("das älteste Ereignis liegt noch im Sammelfenster");
+        withheld.BatchId.Should().BeNull();
+        var unveraendert = await db.ProjectOrchestrationEvents.AsNoTracking().SingleAsync(TestContext.Current.CancellationToken);
+        unveraendert.Status.Should().Be(ProjectOrchestrationEventStatus.Pending, "die unterdrückte Batchbildung verändert den durable Bestand nicht");
+        unveraendert.BatchId.Should().BeNull();
+        unveraendert.DeliveredUtc.Should().BeNull();
+
+        // Gealterte Aufnahme (Deadline bereits überschritten): dieselbe Bewertung bildet den Batch.
+        var entry = await db.ProjectOrchestrationEvents.SingleAsync(TestContext.Current.CancellationToken);
+        entry.IngestedUtc = DateTimeOffset.UtcNow.Add(-window).AddSeconds(-1);
+        await db.SaveChangesAsync(TestContext.Current.CancellationToken);
+        db.ChangeTracker.Clear();
+
+        var formed = await sut.CreateDeliveryBatchWithCollectionWindowAsync(
+            projectId, 32, 1024 * 1024, window, TestContext.Current.CancellationToken);
+
+        formed.WithheldByCollectionWindow.Should().BeFalse();
+        formed.BatchId.Should().NotBeNull();
+        formed.Events.Should().HaveCount(1);
+    }
+
+    /// <summary>Gemischter Bestand: Gehört das älteste Ereignis bereits hinter dem Fenster, werden
+    /// frische Folgeereignisse desselben Bursts vollständig mitgebündelt — das Fenster frischer
+    /// Folgeereignisse verzögert einen bereits reifen Batch niemals erneut.</summary>
+    [Fact]
+    public async Task CreateDeliveryBatchWithCollectionWindow_AgedOldestEvent_IncludesFreshFollowers()
+    {
+        using var db = CreateContext();
+        var projectId = await AddProjectAsync(db);
+        var sut = new ProjectOrchestrationEventStore(db, NullLogger<ProjectOrchestrationEventStore>.Instance);
+        var window = TimeSpan.FromMinutes(5);
+        await sut.IngestAsync(projectId, CreateInput("burst-alt"), TestContext.Current.CancellationToken);
+        await sut.IngestAsync(projectId, CreateInput("burst-frisch"), TestContext.Current.CancellationToken);
+        var oldest = await db.ProjectOrchestrationEvents.SingleAsync(x => x.EventKey == "burst-alt", TestContext.Current.CancellationToken);
+        oldest.IngestedUtc = DateTimeOffset.UtcNow.Add(-window).AddSeconds(-1);
+        await db.SaveChangesAsync(TestContext.Current.CancellationToken);
+        db.ChangeTracker.Clear();
+
+        var formed = await sut.CreateDeliveryBatchWithCollectionWindowAsync(
+            projectId, 32, 1024 * 1024, window, TestContext.Current.CancellationToken);
+
+        formed.WithheldByCollectionWindow.Should().BeFalse();
+        formed.Events.Should().HaveCount(2, "das frische Folgeereignis gehört zum selben Burst und wird mitgebündelt");
+    }
 }

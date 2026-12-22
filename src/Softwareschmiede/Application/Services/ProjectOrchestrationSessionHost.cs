@@ -1055,13 +1055,28 @@ public sealed class ProjectOrchestrationSessionHost : IAsyncDisposable
             return (false, true, null, null);
         }
 
-        var (batchId, events) = await store.CreateDeliveryBatchAsync(
+        // Die Fensterentscheidung ist atomar in die Batchbildungstransaktion eingebettet: Ein
+        // Ereignis, dessen durable Aufnahme in die Lücke zwischen der vorgelagerten
+        // Fensterbewertung und diesem Aufruf fällt, umgeht das Sammelfenster damit nicht mehr.
+        var creation = await store.CreateDeliveryBatchWithCollectionWindowAsync(
             _projectId,
             ProjectOrchestrationEventStore.MaximumBatchEvents,
             ProjectOrchestrationEventStore.MaximumBatchNormalizedPayloadUtf8Bytes,
+            _eventBatchCollectionWindow,
             ct,
             recoveryOnly: completing).ConfigureAwait(false);
-        return (false, false, batchId, events);
+        if (creation.WithheldByCollectionWindow)
+        {
+            // Die Batchbildung wurde unterdrückt, weil das älteste frische Ereignis noch im
+            // Sammelfenster liegt. Die erneute vollständige Bewertung trifft das durable
+            // Ereignis jetzt nachweisbar im Pending-Stand an und wartet die verbleibende,
+            // am Aufnahmezeitpunkt verankerte Fensterdauer, statt in den ungebundenen
+            // Leerlauftakt zu fallen — ein Busy-Spin entsteht nicht, weil genau dieses
+            // Warten den Schleifendurchlauf bis zum Deadline-Ende blockiert.
+            return (false, true, null, null);
+        }
+
+        return (false, false, creation.BatchId, creation.Events);
     }
 
     /// <summary>Wartet vor der Batchbildung frischer Ereignisse höchstens bis zum festen,
