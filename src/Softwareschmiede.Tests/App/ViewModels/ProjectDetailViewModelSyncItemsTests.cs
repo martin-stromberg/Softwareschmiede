@@ -10,7 +10,7 @@ namespace Softwareschmiede.Tests.App.ViewModels;
 /// (Scrollposition und Markierung bleiben erhalten), neue Einträge werden gezielt angehängt,
 /// einzelne inhaltliche Fortschreibungen werden gezielt ersetzt, und nur eine strukturell
 /// veränderte Menge (Filterwechsel, Kürzung am Anfang) führt zum vollständigen Austausch.</summary>
-public sealed class ProjectDetailViewModelSyncLinesTests
+public sealed class ProjectDetailViewModelSyncItemsTests
 {
     private static (ObservableCollection<string> Target, List<NotifyCollectionChangedEventArgs> Events) CreateObservedTarget(params string[] initial)
     {
@@ -27,7 +27,7 @@ public sealed class ProjectDetailViewModelSyncLinesTests
     {
         var (target, events) = CreateObservedTarget("zeile-1", "zeile-2", "zeile-3");
 
-        ProjectDetailViewModel.SyncLines(target, ["zeile-1", "zeile-2", "zeile-3"]);
+        DisplayListSync.SyncItems(target, ["zeile-1", "zeile-2", "zeile-3"]);
 
         events.Should().BeEmpty("ein unveränderter Stand darf keine Collection-Änderung auslösen");
         target.Should().Equal("zeile-1", "zeile-2", "zeile-3");
@@ -40,7 +40,7 @@ public sealed class ProjectDetailViewModelSyncLinesTests
     {
         var (target, events) = CreateObservedTarget("zeile-1", "zeile-2");
 
-        ProjectDetailViewModel.SyncLines(target, ["zeile-1", "zeile-2", "zeile-3", "zeile-4"]);
+        DisplayListSync.SyncItems(target, ["zeile-1", "zeile-2", "zeile-3", "zeile-4"]);
 
         target.Should().Equal("zeile-1", "zeile-2", "zeile-3", "zeile-4");
         events.Should().HaveCount(2, "genau die zwei neuen Einträge werden angehängt");
@@ -56,7 +56,7 @@ public sealed class ProjectDetailViewModelSyncLinesTests
     {
         var (target, events) = CreateObservedTarget("eintrag-a", "status: vorgehalten", "eintrag-c");
 
-        ProjectDetailViewModel.SyncLines(target, ["eintrag-a", "status: zugestellt", "eintrag-c"]);
+        DisplayListSync.SyncItems(target, ["eintrag-a", "status: zugestellt", "eintrag-c"]);
 
         target.Should().Equal("eintrag-a", "status: zugestellt", "eintrag-c");
         events.Should().ContainSingle(x => x.Action == NotifyCollectionChangedAction.Replace,
@@ -74,7 +74,7 @@ public sealed class ProjectDetailViewModelSyncLinesTests
         var (target, events) = CreateObservedTarget("alpha-1", "beta-1", "alpha-2", "beta-2");
 
         // Aktiver Filter „alpha": Die sichtbare Menge ist keine Obermenge des bisherigen Stands.
-        ProjectDetailViewModel.SyncLines(target, ["alpha-1", "alpha-2"]);
+        DisplayListSync.SyncItems(target, ["alpha-1", "alpha-2"]);
 
         target.Should().Equal("alpha-1", "alpha-2");
         events.Should().Contain(x => x.Action == NotifyCollectionChangedAction.Reset || x.Action == NotifyCollectionChangedAction.Remove,
@@ -88,11 +88,11 @@ public sealed class ProjectDetailViewModelSyncLinesTests
     {
         var (target, events) = CreateObservedTarget("alpha-1", "alpha-2");
 
-        ProjectDetailViewModel.SyncLines(target, ["alpha-1", "beta-1", "alpha-2", "beta-2"]);
+        DisplayListSync.SyncItems(target, ["alpha-1", "beta-1", "alpha-2", "beta-2"]);
         target.Should().Equal("alpha-1", "beta-1", "alpha-2", "beta-2");
 
         events.Clear();
-        ProjectDetailViewModel.SyncLines(target, ["alpha-1", "beta-1", "alpha-2", "beta-2", "alpha-3"]);
+        DisplayListSync.SyncItems(target, ["alpha-1", "beta-1", "alpha-2", "beta-2", "alpha-3"]);
 
         target.Should().Equal("alpha-1", "beta-1", "alpha-2", "beta-2", "alpha-3");
         events.Should().ContainSingle(x => x.Action == NotifyCollectionChangedAction.Add,
@@ -106,7 +106,7 @@ public sealed class ProjectDetailViewModelSyncLinesTests
     {
         var (target, _) = CreateObservedTarget("alt-1", "alt-2", "neu-1");
 
-        ProjectDetailViewModel.SyncLines(target, ["neu-1"]);
+        DisplayListSync.SyncItems(target, ["neu-1"]);
 
         target.Should().Equal("neu-1");
     }
@@ -117,7 +117,7 @@ public sealed class ProjectDetailViewModelSyncLinesTests
     {
         var (target, _) = CreateObservedTarget();
 
-        ProjectDetailViewModel.SyncLines(target, ["erste", "zweite"]);
+        DisplayListSync.SyncItems(target, ["erste", "zweite"]);
 
         target.Should().Equal("erste", "zweite");
     }
@@ -128,7 +128,7 @@ public sealed class ProjectDetailViewModelSyncLinesTests
     {
         var (target, _) = CreateObservedTarget("zeile-1");
 
-        ProjectDetailViewModel.SyncLines(target, []);
+        DisplayListSync.SyncItems(target, []);
 
         target.Should().BeEmpty();
     }

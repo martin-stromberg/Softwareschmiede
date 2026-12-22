@@ -174,12 +174,15 @@ public sealed class ProjectDetailOrchestrationPluginStatusTests
             TimestampUtc = DateTimeOffset.UtcNow,
         };
 
-        var text = ProjectDetailViewModel.FormatAuditEntry(entry);
+        var item = OrchestrationAuditDisplayItem.FromDomain(entry);
 
-        text.Should().Contain("Pull-Request-Aufgabe starten: erfolgreich");
-        text.Should().Contain("Technische Kennung: Vorgang corr-1");
-        text.Should().NotContain("start_pull_request_task");
-        text.Should().NotContain("Success");
+        item.ToolLabel.Should().Be("Pull-Request-Aufgabe starten");
+        item.OutcomeLabel.Should().Be("erfolgreich");
+        item.TechnicalLabel.Should().Contain("Vorgang corr-1");
+        item.ToolLabel.Should().NotContain("start_pull_request_task");
+        item.OutcomeLabel.Should().NotContain("Success");
+        item.IsSuccess.Should().BeTrue();
+        item.IsFailure.Should().BeFalse();
     }
 
     /// <summary>Batch- und Vorgangskennungen stehen nicht mehr in der Primärzeile, sondern
@@ -200,16 +203,13 @@ public sealed class ProjectDetailOrchestrationPluginStatusTests
             TimestampUtc = DateTimeOffset.UtcNow,
         };
 
-        var text = ProjectDetailViewModel.FormatAuditEntry(entry);
-        var lines = text.Split('\n');
+        var item = OrchestrationAuditDisplayItem.FromDomain(entry);
 
-        lines[0].Should().NotContain(batchId.ToString(), "die vollständige Batch-GUID belastet die Primärzeile nicht");
-        lines[0].Should().NotContain(correlationId, "die vollständige Vorgangskennung belastet die Primärzeile nicht");
-        text.Should().NotContain(batchId.ToString(), "die Batch-GUID wird nirgends vollständig ausgeschrieben");
-        text.Should().NotContain(correlationId, "die Vorgangskennung wird nirgends vollständig ausgeschrieben");
-        var detailLine = lines.Single(x => x.Contains("Technische Kennungen", StringComparison.Ordinal));
-        detailLine.Should().Contain("Batch " + batchId.ToString()[..8], "die Batch-Kennung bleibt gekürzt nachvollziehbar");
-        detailLine.Should().Contain("Vorgang " + correlationId[..8], "die Vorgangskennung bleibt gekürzt nachvollziehbar");
+        item.ToolLabel.Should().NotContain(batchId.ToString(), "die vollständige Batch-GUID belastet die Kopfzeile nicht");
+        item.TechnicalLabel.Should().NotContain(batchId.ToString(), "die Batch-GUID wird nirgends vollständig ausgeschrieben");
+        item.TechnicalLabel.Should().NotContain(correlationId, "die Vorgangskennung wird nirgends vollständig ausgeschrieben");
+        item.TechnicalLabel.Should().Contain("Batch " + batchId.ToString()[..8], "die Batch-Kennung bleibt gekürzt nachvollziehbar");
+        item.TechnicalLabel.Should().Contain("Vorgang " + correlationId[..8], "die Vorgangskennung bleibt gekürzt nachvollziehbar");
     }
 
     /// <summary>Lebenszyklus-Auditeinträge der Session werden in der produktiven Datenform
@@ -229,11 +229,12 @@ public sealed class ProjectDetailOrchestrationPluginStatusTests
             TimestampUtc = DateTimeOffset.UtcNow,
         };
 
-        var text = ProjectDetailViewModel.FormatAuditEntry(entry);
+        var item = OrchestrationAuditDisplayItem.FromDomain(entry);
 
-        text.Should().Contain("Orchestrierungs-Session: Session für Pluginwechsel beendet");
-        text.Should().NotContain("orchestration_session");
-        text.Should().NotContain("session-terminated-plugin-switch");
+        item.ToolLabel.Should().Be("Orchestrierungs-Session");
+        item.OutcomeLabel.Should().Be("Session für Pluginwechsel beendet");
+        item.ToolLabel.Should().NotContain("orchestration_session");
+        item.OutcomeLabel.Should().NotContain("session-terminated-plugin-switch");
     }
 
     /// <summary>Zusammengesetzte Lebenszyklus-Ergebnisse der produktiven Form
@@ -253,10 +254,11 @@ public sealed class ProjectDetailOrchestrationPluginStatusTests
             TimestampUtc = DateTimeOffset.UtcNow,
         };
 
-        var text = ProjectDetailViewModel.FormatAuditEntry(entry);
+        var item = OrchestrationAuditDisplayItem.FromDomain(entry);
 
-        text.Should().Contain("Orchestrierungs-Session: Sessionfehler aufgetreten — InvalidOperationException");
-        text.Should().NotContain("session-error");
+        item.ToolLabel.Should().Be("Orchestrierungs-Session");
+        item.OutcomeLabel.Should().Be("Sessionfehler aufgetreten — InvalidOperationException");
+        item.OutcomeLabel.Should().NotContain("session-error");
     }
 
     /// <summary>Die Batch-Kennung des Session-Verlaufs steht wie in der Audit-Einsicht
@@ -276,14 +278,13 @@ public sealed class ProjectDetailOrchestrationPluginStatusTests
             TimestampUtc = DateTimeOffset.UtcNow,
         };
 
-        var text = ProjectDetailViewModel.FormatTranscriptEntry(entry);
-        var lines = text.Split('\n');
+        var items = OrchestrationTranscriptDisplayItem.BuildList([entry]);
+        var item = items.OfType<OrchestrationTranscriptEntryItem>().Single();
 
-        lines[0].Should().NotContain(batchId.ToString(), "die vollständige Batch-GUID belastet die Primärzeile nicht");
-        lines[0].Should().NotContain("Batch", "die Kopfzeile bleibt frei von technischen Kennungen");
-        text.Should().NotContain(batchId.ToString(), "die Batch-GUID wird nirgends vollständig ausgeschrieben");
-        var detailLine = lines.Single(x => x.Contains("Technische Kennung", StringComparison.Ordinal));
-        detailLine.Should().Contain("Batch " + batchId.ToString()[..8], "die gekürzte Kennung bleibt zur Korrelation mit der Audit-Einsicht nachvollziehbar");
+        item.TechnicalLabel.Should().NotContain(batchId.ToString(), "die Batch-GUID wird nirgends vollständig ausgeschrieben");
+        item.TechnicalLabel.Should().Contain(batchId.ToString()[..8], "die gekürzte Kennung bleibt zur Korrelation mit der Audit-Einsicht nachvollziehbar");
+        item.EntryKind.Should().Be("event-batch");
+        item.TypeLabel.Should().Be("Ereignisbatch");
     }
 
     /// <summary>Einträge ohne Batch-Bezug erzeugen keine technische Detailzeile.</summary>
@@ -299,9 +300,14 @@ public sealed class ProjectDetailOrchestrationPluginStatusTests
             TimestampUtc = DateTimeOffset.UtcNow,
         };
 
-        var text = ProjectDetailViewModel.FormatTranscriptEntry(entry);
+        var items = OrchestrationTranscriptDisplayItem.BuildList([entry]);
+        var item = items.OfType<OrchestrationTranscriptEntryItem>().Single();
 
-        text.Should().NotContain("Technische Kennung");
-        text.Should().Contain("Antworttext");
+        item.TechnicalLabel.Should().BeEmpty();
+        item.Text.Should().Be("Antworttext");
+        item.EntryKind.Should().Be("agent");
+        item.IsError.Should().BeFalse();
+        items.OfType<OrchestrationDateHeaderItem>().Should().ContainSingle("die Timeline beginnt mit einem Datumstrenner");
+        items.OfType<OrchestrationSectionHeaderItem>().Should().ContainSingle("die Zeitabschnitte gliedern die Chronologie");
     }
 }

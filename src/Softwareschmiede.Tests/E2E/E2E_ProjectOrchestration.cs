@@ -579,7 +579,21 @@ public partial class End2EndTest
     private static string ReadListText(Window mainWindow, string automationName)
     {
         var list = WaitForElement(mainWindow, cf => cf.ByName(automationName), Short).AsListBox();
-        return string.Join("\n---\n", list.Items.Select(x => x.Text));
+        return string.Join("\n---\n", list.Items.Select(ReadItemText));
+    }
+
+    /// <summary>Liest den vollständigen sichtbaren Text eines Listeneintrags. Seit dem
+    /// Timeline-Redesign sind die Einträge komponierte visuelle Bäume (Badge, Kopfzeile,
+    /// umbrechender Beitragstext); der aggregierte UIA-Name des Eintrags enthält dann nur
+    /// einen Ausschnitt. Die Abnahme liest deshalb alle enthaltenen Textelemente — sie prüft
+    /// denselben sichtbaren Inhalt, den die Anwenderin tatsächlich sieht.</summary>
+    private static string ReadItemText(ListBoxItem item)
+    {
+        var texts = item.FindAllDescendants(cf => cf.ByControlType(FlaUI.Core.Definitions.ControlType.Text))
+            .Select(x => x.Name)
+            .Where(x => !string.IsNullOrWhiteSpace(x))
+            .ToList();
+        return texts.Count == 0 ? item.Text : string.Join("\n", texts);
     }
 
     private static string WaitForListTextAsync(Window mainWindow, string automationName, string expected, string? absent = null)
