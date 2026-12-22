@@ -156,3 +156,75 @@ public sealed class SqliteHardeningTests : IDisposable
         }
     }
 }
+
+/// <summary>Regressionstests zum Produktivincident 2026-12-22 (Update-Race): Ein scheiternder
+/// WAL-Übergang bei fremd gehaltener Datenbankdatei darf niemals fatal sein, und die Umstellung
+/// wird nach Freigabe selbstheilend nachgeholt.</summary>
+public sealed class SqliteHardeningWalConcurrencyTests : IDisposable
+{
+    private readonly string _databasePath = Path.Combine(Path.GetTempPath(), "sws-sqlite-walrace-" + Guid.NewGuid().ToString("N") + ".db");
+
+    /// <summary>Produktivincident 2026-12-22: Beim Update-Restart hielt die noch nicht vollständig
+    /// beendete Vorgängerinstanz die Datenbankdatei, als die neue Instanz beim ersten Verbindungsöffnen
+    /// <c>PRAGMA journal_mode=WAL</c> ausführte — der Übergang schlug fehl und brach den Anwendungsstart
+    /// fatal ab. Der Vertrag ist jetzt: Ein scheiternder WAL-Übergang ist niemals fatal (WAL ist eine
+    /// Optimierung, keine Korrektheitsbedingung), die Datei bleibt unmarkiert, und die nächste
+    /// Verbindungsöffnung nach Freigabe der Datei stellt den Modus selbstheilend nach.</summary>
+    [Fact]
+    public void WalApplication_WhenFileHeldByOtherConnection_IsNonFatalAndSelfHealing()
+    {
+        SqliteHardeningConnectionInterceptor.ResetWalTrackingForTests();
+
+        // Arrange: Die „Altinstanz" legt die Datei im Rollback-Journal an und hält sie offen.
+        using var legacyHolder = new SqliteConnection($"Data Source={_databasePath}");
+        legacyHolder.Open();
+        using (var setup = legacyHolder.CreateCommand())
+        {
+            setup.CommandText = "PRAGMA journal_mode=delete; CREATE TABLE t(x); INSERT INTO t VALUES (1);";
+            setup.ExecuteNonQuery();
+        }
+
+        // Act 1: Die „neue Instanz" öffnet gehärtet, solange die Altinstanz die Datei hält.
+        // Der WAL-Versuch darf — egal ob er in dieser Konstellation gelingt oder scheitert —
+        // auf keinen Fall die Verbindungsöffnung brechen.
+        var interceptor = new SqliteHardeningConnectionInterceptor(5000);
+        using var newInstance = new SqliteConnection($"Data Source={_databasePath}");
+        newInstance.Open();
+        var act = () => interceptor.ConnectionOpened(newInstance, null!);
+        act.Should().NotThrow("ein scheiternder WAL-Übergang darf niemals fatal sein — er ist keine Korrektheitsbedingung");
+
+        // Die Verbindung ist in jedem Fall funktionsfähig.
+        using (var read = newInstance.CreateCommand())
+        {
+            read.CommandText = "SELECT COUNT(*) FROM t;";
+            Convert.ToInt32(read.ExecuteScalar()).Should().Be(1);
+        }
+
+        legacyHolder.Dispose();
+
+        // Act 2: Nach Freigabe der Datei stellt die nächste Verbindungsöffnung den WAL-Modus
+        // selbstheilend nach — entweder weil der erste Versuch bereits erfolgreich war oder weil
+        // die Datei unmarkiert blieb und der Retry greift.
+        SqliteHardeningConnectionInterceptor.ResetWalTrackingForTests();
+        using var afterRelease = new SqliteConnection($"Data Source={_databasePath}");
+        afterRelease.Open();
+        interceptor.ConnectionOpened(afterRelease, null!);
+        using (var pragma = afterRelease.CreateCommand())
+        {
+            pragma.CommandText = "PRAGMA journal_mode;";
+            (pragma.ExecuteScalar() as string).Should().Be("wal", "nach Freigabe der Datei wird der WAL-Modus selbstheilend nachgeholt");
+        }
+    }
+
+    /// <summary>Räumt die temporären Datenbankdateien des Tests ab.</summary>
+    public void Dispose()
+    {
+        SqliteConnection.ClearAllPools();
+        foreach (var suffix in new[] { "", "-wal", "-shm", "-journal" })
+        {
+            var candidate = _databasePath + suffix;
+            if (File.Exists(candidate))
+                File.Delete(candidate);
+        }
+    }
+}
