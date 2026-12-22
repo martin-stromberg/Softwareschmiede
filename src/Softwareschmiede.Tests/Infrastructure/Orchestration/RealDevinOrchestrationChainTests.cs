@@ -113,9 +113,9 @@ public sealed class RealDevinOrchestrationChainTests
             get { lock (_sync) return _accesses.ToArray(); }
         }
 
-        public async Task<OrchestrationMcpSessionAccess> StartSessionAsync(Guid projectId, string sessionId, CancellationToken ct = default)
+        public async Task<OrchestrationMcpSessionAccess> StartSessionAsync(Guid projectId, string sessionId, CancellationToken ct = default, bool userPromptOnly = false)
         {
-            var access = await inner.StartSessionAsync(projectId, sessionId, ct).ConfigureAwait(false);
+            var access = await inner.StartSessionAsync(projectId, sessionId, ct, userPromptOnly).ConfigureAwait(false);
             lock (_sync) _accesses.Add(access);
             return access;
         }

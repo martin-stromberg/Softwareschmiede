@@ -128,7 +128,7 @@ public sealed class ProjectOrchestrationDisposeBudgetTests
 
         public int EndSessionCallCount;
 
-        public Task<OrchestrationMcpSessionAccess> StartSessionAsync(Guid projectId, string sessionId, CancellationToken ct = default)
+        public Task<OrchestrationMcpSessionAccess> StartSessionAsync(Guid projectId, string sessionId, CancellationToken ct = default, bool userPromptOnly = false)
             => Task.FromResult(new OrchestrationMcpSessionAccess(EndpointUrl, "test-token-" + Guid.NewGuid().ToString("N"), projectId, sessionId));
 
         public Task EndSessionAsync(Guid projectId, string sessionId, CancellationToken ct = default)

@@ -154,8 +154,8 @@ public sealed class OrchestrationMcpToolServiceTests
             return workItem;
         }
 
-        public McpSessionContext Session(Guid projectId, string sessionId = "session-1", Guid? batchId = null)
-            => new(projectId, sessionId, batchId);
+        public McpSessionContext Session(Guid projectId, string sessionId = "session-1", Guid? batchId = null, bool userPromptOnly = false)
+            => new(projectId, sessionId, batchId, userPromptOnly);
 
         public void Dispose() => Db.Dispose();
     }
@@ -636,6 +636,61 @@ public sealed class OrchestrationMcpToolServiceTests
         await harness.Db.SaveChangesAsync(ct);
         var visible = await harness.Service.ExecuteAsync(harness.Session(projectId), "list_project_events", new JsonObject(), null, ct);
         visible["ok"]!.GetValue<bool>().Should().BeTrue("nach dem Nacherfassen des Regelwerks ist der Bestand sofort sichtbar");
+    }
+
+    /// <summary>Vertragskontext-Bindung der Ereignisexposition an die abfragende Session: Eine als
+    /// Zwischenprompt-Session registrierte (niemals regelwerkverankerte) Session kann auch bei
+    /// aktiviertem Projekt mit wirksamem Regelwerk keine Ereignisdaten lesen — sie überdauert die
+    /// Aktivierung ohne offene Ereignisarbeit potenziell unbefristet, und ohne die modusgebundene
+    /// Sperre läse sie historische Ereignisdaten, ohne dass das Regelwerk je in ihrem
+    /// Vertragskontext existierte. Umgekehrt bleibt eine regelwerkverankerte Session desselben
+    /// Projekts unverändert leseberechtigt, und die Zwischenprompt-Arbeit (Aufgabenstand) der
+    /// eingeschränkten Session bleibt unbeschädigt verfügbar.</summary>
+    [Fact]
+    public async Task ListProjectEvents_UserPromptOnlySession_ExposesNoEventData_EvenInGovernedProject()
+    {
+        using var harness = new Harness();
+        var projectId = await harness.AddProjectAsync();
+        var ct = TestContext.Current.CancellationToken;
+        var workItem = await harness.AddWorkItemAsync(projectId);
+        harness.Db.ProjectOrchestrationEvents.Add(new ProjectOrchestrationEvent
+        {
+            Id = Guid.NewGuid(),
+            ProjectId = projectId,
+            LocalSequence = 1,
+            EventKey = "geheimer-eventkey-prompt-only",
+            EventType = "test",
+            Kind = "test",
+            NormalizedPayload = """{"kind":"test","secretMarker":"darf-nicht-leaken"}""",
+            OccurredUtc = DateTimeOffset.UtcNow,
+            IngestedUtc = DateTimeOffset.UtcNow,
+            Status = ProjectOrchestrationEventStatus.Pending,
+        });
+        await harness.Db.SaveChangesAsync(ct);
+
+        // Korridor 1: Die Zwischenprompt-Session im inzwischen regelwerkgesteuerten Projekt —
+        // die globalen Sperren (Schalter + wirksames Regelwerk) greifen nicht, erst der
+        // Session-Modus schließt die Exposition deterministisch.
+        var promptOnly = await harness.Service.ExecuteAsync(
+            harness.Session(projectId, userPromptOnly: true), "list_project_events", new JsonObject(), null, ct);
+
+        promptOnly["ok"]!.GetValue<bool>().Should().BeFalse("eine niemals regelwerkverankerte Session darf keine Ereignisdaten lesen");
+        ErrorCode(promptOnly).Should().Be("ORCHESTRATION_SESSION_NOT_GOVERNED");
+        promptOnly.ToJsonString().Should().NotContain("geheimer-eventkey-prompt-only").And.NotContain("darf-nicht-leaken",
+            "keinerlei Ereignisdaten oder Nutzlastinhalte dürfen leaken");
+
+        // Die Zwischenprompt-Arbeit (Aufgabenstand) bleibt derselben Session unbeschädigt verfügbar.
+        var workItems = await harness.Service.ExecuteAsync(
+            harness.Session(projectId, userPromptOnly: true), "list_work_items", new JsonObject(), null, ct);
+        workItems["ok"]!.GetValue<bool>().Should().BeTrue("nur die Ereignisexposition ist modusgebunden");
+        workItems["result"]!["workItems"]!.AsArray().Should().Contain(x => x!["workItemId"]!.GetValue<string>() == workItem.Id.ToString("N"));
+
+        // Korridor 2: Die regelwerkverankerte Session desselben Projekts liest denselben Bestand
+        // unverändert — die Sperre bindet an den Session-Modus, nicht pauschal ans Projekt.
+        var governed = await harness.Service.ExecuteAsync(
+            harness.Session(projectId), "list_project_events", new JsonObject(), null, ct);
+        governed["ok"]!.GetValue<bool>().Should().BeTrue("die regelwerkverankerte Session bleibt leseberechtigt");
+        governed["result"]!["events"]!.AsArray().Should().Contain(x => x!["eventKey"]!.GetValue<string>() == "geheimer-eventkey-prompt-only");
     }
 
     // ---------- Test-Doubles für die SCM-Plugin-Grenze ----------

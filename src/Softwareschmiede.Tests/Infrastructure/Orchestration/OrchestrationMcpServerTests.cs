@@ -559,4 +559,57 @@ public sealed class OrchestrationMcpServerTests
         structured.GetProperty("ok").GetBoolean().Should().BeFalse();
         structured.GetProperty("error").GetProperty("code").GetString().Should().Be("VALIDATION_FAILED");
     }
+    /// <summary>Modusgebundene Ereignisexposition über den echten HTTP-Stack: Ein Token, das für
+    /// eine Zwischenprompt-Session (ohne Regelwerkverankerung) registriert wurde, kann
+    /// list_project_events auch bei aktiviertem, regelwerkgesteuertem Projekt nicht aufrufen —
+    /// der Modus-Snapshot der Token-Registrierung schließt den Korridor, in dem eine niemals
+    /// regelwerkverankerte Session die Aktivierung ohne offene Ereignisarbeit unbefristet
+    /// überdauert. Ein regelwerkverankert registriertes Token desselben Projekts liest denselben
+    /// Bestand unverändert.</summary>
+    [Fact]
+    public async Task ListProjectEvents_UserPromptOnlyRegistration_IsDenied_OverRealHttpStack()
+    {
+        using var harness = new ServerHarness();
+        using var client = new HttpClient();
+        var ct = TestContext.Current.CancellationToken;
+        using (var scope = harness.Provider.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<SoftwareschmiedeDbContext>();
+            var project = await db.Projects.SingleAsync(x => x.Id == harness.ProjectId, ct);
+            project.OrchestrationPrompt = "Regeln";
+            db.ProjectOrchestrationEvents.Add(new ProjectOrchestrationEvent
+            {
+                Id = Guid.NewGuid(),
+                ProjectId = harness.ProjectId,
+                LocalSequence = 1,
+                EventKey = "modus-geheimer-eventkey",
+                EventType = "test",
+                Kind = "test",
+                NormalizedPayload = """{"kind":"test"}""",
+                OccurredUtc = DateTimeOffset.UtcNow,
+                IngestedUtc = DateTimeOffset.UtcNow,
+                Status = ProjectOrchestrationEventStatus.Pending,
+            });
+            await db.SaveChangesAsync(ct);
+        }
+
+        var promptOnlyAccess = await harness.Server.StartSessionAsync(harness.ProjectId, "session-zwischenprompt", ct, userPromptOnly: true);
+        var denied = await PostAsync(client, promptOnlyAccess.EndpointUrl, promptOnlyAccess.BearerToken, "tools/call",
+            new { name = "list_project_events", arguments = new { } });
+        var deniedText = denied.RootElement.GetProperty("result").GetProperty("content")[0].GetProperty("text").GetString();
+        deniedText.Should().Contain("ORCHESTRATION_SESSION_NOT_GOVERNED",
+            "die ohne Regelwerkverankerung registrierte Session darf keine Ereignisdaten lesen");
+        deniedText.Should().NotContain("modus-geheimer-eventkey", "keinerlei Ereignisdaten dürfen leaken");
+
+        // Korridor 2: Die regelwerkverankert registrierte Session liest denselben Bestand.
+        // (Die Neuregistrierung widerruft das Zwischenprompt-Token desselben Projekts — die
+        // fachliche Ein-Session-Bindung; der Lesetest des ersten Tokens ist oben bereits belegt.)
+        var governedAccess = await harness.Server.StartSessionAsync(harness.ProjectId, "session-governed", ct);
+        var visible = await PostAsync(client, governedAccess.EndpointUrl, governedAccess.BearerToken, "tools/call",
+            new { name = "list_project_events", arguments = new { } });
+        var visibleText = visible.RootElement.GetProperty("result").GetProperty("content")[0].GetProperty("text").GetString();
+        visibleText.Should().Contain("\"ok\":true", "die regelwerkverankerte Session bleibt leseberechtigt");
+        visibleText.Should().Contain("modus-geheimer-eventkey");
+    }
+
 }

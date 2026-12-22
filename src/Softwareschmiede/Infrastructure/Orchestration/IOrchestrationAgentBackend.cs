@@ -11,11 +11,16 @@ namespace Softwareschmiede.Infrastructure.Orchestration;
 /// <param name="SessionRootPath">Geschütztes Wurzelverzeichnis der Session. Bei einem Neustart
 /// mit <c>session/load</c> wird dasselbe Verzeichnis wiederverwendet, damit das kontrollierte
 /// <c>COPILOT_HOME</c> und die Session-Historie erhalten bleiben.</param>
+/// <param name="UserPromptOnly">Ob diese Session im eingeschränkten Zwischenprompt-Modus ohne
+/// Regelwerkverankerung gestartet wird. Der Modus ist ein unveränderlicher Session-Snapshot und
+/// wird in die MCP-Sessionregistrierung übernommen: Ereignisdaten sind ausschließlich
+/// regelwerkverankerten Sessions zugänglich.</param>
 public sealed record OrchestrationAgentProcessLaunch(
     Guid ProjectId,
     string SystemPromptMarkdown,
     string SessionKey,
-    string SessionRootPath);
+    string SessionRootPath,
+    bool UserPromptOnly = false);
 
 /// <summary>Eine laufende, isolierte Orchestrierungs-Agenten-Session. Die Implementierung
 /// serialisiert nicht: Der aufrufende Host garantiert die sequenzielle Nutzung.</summary>

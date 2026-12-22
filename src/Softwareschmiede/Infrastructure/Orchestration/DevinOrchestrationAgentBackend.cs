@@ -81,7 +81,7 @@ public sealed class DevinOrchestrationAgentBackend : IOrchestrationAgentBackend,
     public async Task<IOrchestrationAgentSession> StartAsync(OrchestrationAgentProcessLaunch launch, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(launch);
-        var access = await _mcpServer.StartSessionAsync(launch.ProjectId, launch.SessionKey, ct).ConfigureAwait(false);
+        var access = await _mcpServer.StartSessionAsync(launch.ProjectId, launch.SessionKey, ct, userPromptOnly: launch.UserPromptOnly).ConfigureAwait(false);
         var secretScope = OrchestrationSecretRedactor.CreateScope();
         secretScope.Add(access.BearerToken);
         try

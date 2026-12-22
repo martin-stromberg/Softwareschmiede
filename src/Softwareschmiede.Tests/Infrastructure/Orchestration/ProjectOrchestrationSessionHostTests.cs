@@ -296,6 +296,87 @@ public sealed class ProjectOrchestrationSessionHostTests
         }
     }
 
+    /// <summary>Revokations-Monotonie (R2): Wird die Steuerungsgrundlage entzogen und anschließend
+    /// mit einem gegenüber dem revozierten Stand identischen Regelwerk wiederhergestellt, darf die
+    /// alte, revozierte Konversation niemals per session/load wieder aufgenommen werden — sie trüge
+    /// ihren gesamten akkumulierten, potenziell injizierten Kontext weiter. Die vor dem Teardown
+    /// durable geschriebene Tombstone-Nonce im persistierten Fingerabdruck erzwingt den
+    /// kontrollierten Neuaufbau unabhängig vom wiederhergestellten Regelwerktext.</summary>
+    [Fact]
+    public async Task Session_ShouldNotResumeRevokedConversation_WhenIdenticalRulebookRestoredAfterRevocation()
+    {
+        await using var harness = new OrchestrationSessionHarness();
+        await harness.EnableSmartOrchestrationAsync();
+        await harness.IngestEventAsync("ev-vor-entzug");
+        await harness.Manager.NotifyEventIngestedAsync(harness.ProjectId, TestContext.Current.CancellationToken);
+        await OrchestrationSessionHarness.WaitForAsync(
+            async () => (await harness.GetProcessingStateAsync()).GetValueOrDefault(ProjectOrchestrationEventStatus.Completed) == 1,
+            "Zustellung unter der regelwerkverankerten Session");
+        var persistedId = await harness.GetPersistedSessionIdAsync();
+        persistedId.Should().NotBeNullOrWhiteSpace();
+
+        // Entzug der Steuerungsgrundlage im laufenden Betrieb: Das Projekt wird deaktiviert;
+        // die regelwerkverankerte Session muss kontrolliert enden (Schleifenintervall 120 ms).
+        await harness.SetSmartOrchestrationEnabledAsync(false);
+        await OrchestrationSessionHarness.WaitForAsync(
+            async () =>
+            {
+                using var waitScope = harness.Provider.CreateScope();
+                var waitDb = waitScope.ServiceProvider.GetRequiredService<SoftwareschmiedeDbContext>();
+                return await waitDb.ProjectOrchestrationAuditEntries.AsNoTracking()
+                    .AnyAsync(x => x.ProjectId == harness.ProjectId && x.Outcome.StartsWith("session-contract-revoked"), TestContext.Current.CancellationToken);
+            },
+            "Revokations-Audit nach dem Entzug der Steuerungsgrundlage");
+
+        // R3: Der Revokations-Auditeintrag identifiziert die beendete Session — der Schlüssel wird
+        // vor dem Teardown gesichert statt nach dem Geräumt-Werden des Sessionzustands leer zu bleiben.
+        using (var auditScope = harness.Provider.CreateScope())
+        {
+            var auditDb = auditScope.ServiceProvider.GetRequiredService<SoftwareschmiedeDbContext>();
+            var revocation = await auditDb.ProjectOrchestrationAuditEntries.AsNoTracking()
+                .SingleAsync(x => x.ProjectId == harness.ProjectId && x.Outcome.StartsWith("session-contract-revoked"), TestContext.Current.CancellationToken);
+            revocation.SessionId.Should().NotBeNullOrWhiteSpace("der Auditeintrag muss die revozierte Session identifizieren");
+        }
+
+        // Der persistierte Fingerabdruck ist monoton invalidiert: ein Tombstone, der mit keinem
+        // berechneten Fingerabdruck mehr kollidieren kann — auch nicht bei identischem Regelwerk.
+        using (var fingerprintScope = harness.Provider.CreateScope())
+        {
+            var fingerprintDb = fingerprintScope.ServiceProvider.GetRequiredService<SoftwareschmiedeDbContext>();
+            var fingerprint = await fingerprintDb.Projects.AsNoTracking()
+                .Where(x => x.Id == harness.ProjectId)
+                .Select(x => x.OrchestrationSessionFingerprint)
+                .SingleAsync(TestContext.Current.CancellationToken);
+            fingerprint.Should().StartWith("revoked-nonce:", "die Revokation invalidiert den Fingerabdruck monoton und sichtbar");
+        }
+
+        // Wiederherstellung mit identischem Regelwerk (der globale Harness-Regelwerktext blieb
+        // unverändert): Ohne die monotone Invalidierung ergäbe der reine Inhaltshash exakt denselben
+        // Fingerabdruck und die revozierte Konversation würde wieder aufgenommen.
+        await harness.SetSmartOrchestrationEnabledAsync(true);
+        await harness.IngestEventAsync("ev-nach-wiederherstellung");
+        await harness.Manager.NotifyEventIngestedAsync(harness.ProjectId, TestContext.Current.CancellationToken);
+        await OrchestrationSessionHarness.WaitForAsync(
+            async () => (await harness.GetProcessingStateAsync()).GetValueOrDefault(ProjectOrchestrationEventStatus.Completed) == 2,
+            "Zustellung nach der Reaktivierung");
+
+        harness.Backend.LoadSessionCount.Should().Be(0,
+            "die alte, revozierte Konversation wird trotz identischem Regelwerk niemals wieder aufgenommen");
+        harness.Backend.NewSessionCount.Should().Be(2,
+            "beide Starts bauen kontrolliert neu auf");
+        var newPersistedId = await harness.GetPersistedSessionIdAsync();
+        newPersistedId.Should().NotBe(persistedId, "die neue Session ersetzt die Bindung der revozierten");
+
+        using var verifyScope = harness.Provider.CreateScope();
+        var verifyDb = verifyScope.ServiceProvider.GetRequiredService<SoftwareschmiedeDbContext>();
+        var outcomes = await verifyDb.ProjectOrchestrationAuditEntries.AsNoTracking()
+            .Where(x => x.ProjectId == harness.ProjectId)
+            .Select(x => x.Outcome)
+            .ToListAsync(TestContext.Current.CancellationToken);
+        outcomes.Should().Contain(x => x.StartsWith("session-fingerprint-mismatch"),
+            "der Neuaufbau nach der Wiederherstellung ist der belegte Fingerabdruck-Mismatch-Pfad");
+    }
+
     /// <summary>Eine nicht ladbare Session führt zum kontrollierten Neuaufbau: neue Session,
     /// neue persistierte SessionId, Neuaufbau-Initialprompt mit Wiederherstellungsanweisung.</summary>
     [Fact]

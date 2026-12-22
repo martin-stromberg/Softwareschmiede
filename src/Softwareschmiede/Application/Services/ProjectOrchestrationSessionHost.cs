@@ -999,6 +999,8 @@ public sealed class ProjectOrchestrationSessionHost : IAsyncDisposable
             if (!string.Equals(currentRulebook, _sessionOrchestrationRulebook ?? string.Empty, StringComparison.Ordinal))
             {
                 _currentActivity = "Startet Session wegen geändertem Orchestrierungsregelwerk kontrolliert neu";
+                var endedSessionKey = _sessionKey;
+                await RevokePersistedSessionFingerprintAsync().ConfigureAwait(false);
                 var evidence = await TeardownSessionAsync().ConfigureAwait(false);
                 if (!evidence.IsReliable)
                 {
@@ -1008,7 +1010,7 @@ public sealed class ProjectOrchestrationSessionHost : IAsyncDisposable
                         + "). Ein paralleler Ersatzstart wird zurückgehalten.");
                 }
 
-                await RecordLifecycleAuditAsync("session-rulebook-changed-restart", null, null).ConfigureAwait(false);
+                await RecordLifecycleAuditAsync("session-rulebook-changed-restart", null, endedSessionKey).ConfigureAwait(false);
                 _logger.LogInformation("Die Orchestrierungs-Session für Projekt {ProjektId} wird wegen einer Regelwerkänderung kontrolliert neu aufgebaut, damit der frühere Vertragskontext nicht fortwirkt.", _projectId);
                 NotifyEventsAvailable();
                 return (false, null, null);
@@ -1053,6 +1055,8 @@ public sealed class ProjectOrchestrationSessionHost : IAsyncDisposable
             return false;
 
         _currentActivity = "Beendet regelwerkverankerte Session nach dem Verlust der Steuerungsgrundlage";
+        var endedSessionKey = _sessionKey;
+        await RevokePersistedSessionFingerprintAsync().ConfigureAwait(false);
         var evidence = await TeardownSessionAsync().ConfigureAwait(false);
         if (!evidence.IsReliable)
         {
@@ -1062,9 +1066,36 @@ public sealed class ProjectOrchestrationSessionHost : IAsyncDisposable
                 + "). Ein paralleler Ersatzstart wird zurückgehalten.");
         }
 
-        await RecordLifecycleAuditAsync("session-contract-revoked", null, null).ConfigureAwait(false);
+        await RecordLifecycleAuditAsync("session-contract-revoked", null, endedSessionKey).ConfigureAwait(false);
         _logger.LogInformation("Die regelwerkverankerte Orchestrierungs-Session für Projekt {ProjektId} wurde kontrolliert beendet, weil das Projekt nicht mehr regelwerkgesteuert ist; der frühere Vertragskontext wirkt nicht fort.", _projectId);
         return true;
+    }
+
+    /// <summary>Invalidiert den persistierten Modus-/Regelwerk-Fingerabdruck der Sessionbindung
+    /// monoton, bevor eine regelwerkverankerte Session revoziert oder regelwerkbedingt neu
+    /// aufgebaut wird. Der reine Inhaltshash des Regelwerks wäre nicht monoton: Würde nach einer
+    /// Revokation exakt dasselbe Regelwerk wieder eingetragen, ergäbe der Fingerabdruck exakt
+    /// denselben Wert — <c>session/load</c> nähme die alte, revozierte Konversation inklusive
+    /// ihres gesamten akkumulierten (potenziell injizierten) Kontexts wieder auf. Der Tombstone
+    /// ist eine je Revokation frische Zufallsnonce in einem Wertebereich, der mit berechneten
+    /// Fingerabdrücken (<c>governed-sha256:</c>/<c>prompt-only</c>) niemals kollidiert: Die alte
+    /// Konversation ist damit unabhängig vom künftigen Regelwerktext unwiederbringlich
+    /// ausgeschlossen, die Revokation ist in der Datenhaltung sichtbar, und die Wirkung ist
+    /// absturzsicher, weil die Invalidierung <em>vor</em> dem Teardown durable geschrieben wird
+    /// (ein Absturz danach kann die Aufnahme der alten Konversation nicht mehr freigeben). Der
+    /// nächste regelwerkverankerte Sessionstart überschreibt den Tombstone beim Binden der neuen
+    /// Session mit dem dann wirksamen Fingerabdruck. Ein Schreibfehler wird nicht verschluckt:
+    /// Er tritt als regularer Schleifenfehler auf und der Revokationsversuch wird erneut
+    /// unternommen, statt nicht-monoton fortzufahren.</summary>
+    private async Task RevokePersistedSessionFingerprintAsync()
+    {
+        using var scope = _scopeFactory.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<SoftwareschmiedeDbContext>();
+        var project = await db.Projects.FindAsync([_projectId], CancellationToken.None).ConfigureAwait(false);
+        if (project is null)
+            return;
+        project.OrchestrationSessionFingerprint = "revoked-nonce:" + Guid.NewGuid().ToString("N");
+        await db.SaveChangesAsync(CancellationToken.None).ConfigureAwait(false);
     }
 
     /// <summary>Beendet eine ausschließlich für Benutzer-Zwischenprompts gestartete Session
@@ -1091,6 +1122,7 @@ public sealed class ProjectOrchestrationSessionHost : IAsyncDisposable
             return false;
 
         _currentActivity = "Beendet Zwischenprompt-Session für den regelwerkverankerten Neustart";
+        var endedSessionKey = _sessionKey;
         var evidence = await TeardownSessionAsync().ConfigureAwait(false);
         if (!evidence.IsReliable)
         {
@@ -1100,7 +1132,7 @@ public sealed class ProjectOrchestrationSessionHost : IAsyncDisposable
                 + "). Ein paralleler Ersatzstart wird zurückgehalten.");
         }
 
-        await RecordLifecycleAuditAsync("session-rulebook-transition-restart", null, null).ConfigureAwait(false);
+        await RecordLifecycleAuditAsync("session-rulebook-transition-restart", null, endedSessionKey).ConfigureAwait(false);
         _logger.LogInformation("Die Zwischenprompt-Session für Projekt {ProjektId} wurde für den Übergang in die regelwerkverankerte Ereignisverarbeitung kontrolliert beendet.", _projectId);
         return true;
     }
@@ -1699,7 +1731,8 @@ public sealed class ProjectOrchestrationSessionHost : IAsyncDisposable
                 ? OrchestrationPromptComposer.BuildUserPromptOnlySystemPrompt()
                 : OrchestrationPromptComposer.BuildSystemPrompt() + (string.IsNullOrWhiteSpace(orchestrationRulebook) ? string.Empty : "\n\n" + orchestrationRulebook),
             sessionKey,
-            pluginSessionRoot);
+            pluginSessionRoot,
+            userPromptOnlySession);
         // Der sessionbezogene MCP-Schlüssel wird bereits vor backend-start im Host abgelegt:
         // Auch ein hart zeitgekappter, zunächst nicht zurückkehrender Start darf niemals einen
         // irgendwann dennoch registrierten Zugang ohne Teardown-Referenz hinterlassen. Die

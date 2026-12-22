@@ -33,7 +33,7 @@ public sealed class OrchestrationMcpServer : IOrchestrationMcpServer, IDisposabl
     private readonly Task _receiveLoop;
     private bool _disposed;
 
-    private sealed record SessionRegistration(Guid ProjectId, string SessionId);
+    private sealed record SessionRegistration(Guid ProjectId, string SessionId, bool UserPromptOnly);
 
     /// <summary>Startet den Server sofort auf einem freien Loopback-Port.</summary>
     public OrchestrationMcpServer(IServiceScopeFactory scopeFactory, ILogger<OrchestrationMcpServer> logger)
@@ -52,7 +52,7 @@ public sealed class OrchestrationMcpServer : IOrchestrationMcpServer, IDisposabl
     public string EndpointUrl { get; }
 
     /// <inheritdoc/>
-    public async Task<OrchestrationMcpSessionAccess> StartSessionAsync(Guid projectId, string sessionId, CancellationToken ct = default)
+    public async Task<OrchestrationMcpSessionAccess> StartSessionAsync(Guid projectId, string sessionId, CancellationToken ct = default, bool userPromptOnly = false)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(sessionId);
         var tokenBytes = RandomNumberGenerator.GetBytes(32);
@@ -99,7 +99,7 @@ public sealed class OrchestrationMcpServer : IOrchestrationMcpServer, IDisposabl
             CreatedUtc = now,
         });
         await db.SaveChangesAsync(ct);
-        _sessionsByTokenHash[hash] = new SessionRegistration(projectId, sessionId);
+        _sessionsByTokenHash[hash] = new SessionRegistration(projectId, sessionId, userPromptOnly);
         _logger.LogInformation("Interner MCP-Session-Zugang für Projekt {ProjektId} (Session {SessionId}) erzeugt.", projectId, sessionId);
         return new OrchestrationMcpSessionAccess(EndpointUrl, bearerToken, projectId, sessionId);
     }
@@ -276,7 +276,7 @@ public sealed class OrchestrationMcpServer : IOrchestrationMcpServer, IDisposabl
         if (_sessionsByTokenHash.TryGetValue(hash, out var registration))
         {
             return new McpSessionContext(registration.ProjectId, registration.SessionId,
-                GetCurrentDeliveryBatch(registration.SessionId));
+                GetCurrentDeliveryBatch(registration.SessionId), registration.UserPromptOnly);
         }
 
         // Persistierte Tokens werden nach einem Prozess-/Server-Neustart niemals wieder in die

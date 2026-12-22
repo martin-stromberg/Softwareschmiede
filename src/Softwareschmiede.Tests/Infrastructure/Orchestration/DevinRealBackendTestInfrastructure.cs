@@ -133,9 +133,9 @@ internal static class DevinRealBackendTestInfrastructure
             get { lock (_sync) return _accesses.Count == 0 ? null : _accesses[^1]; }
         }
 
-        public async Task<OrchestrationMcpSessionAccess> StartSessionAsync(Guid projectId, string sessionId, CancellationToken ct = default)
+        public async Task<OrchestrationMcpSessionAccess> StartSessionAsync(Guid projectId, string sessionId, CancellationToken ct = default, bool userPromptOnly = false)
         {
-            var access = await inner.StartSessionAsync(projectId, sessionId, ct);
+            var access = await inner.StartSessionAsync(projectId, sessionId, ct, userPromptOnly);
             lock (_sync) _accesses.Add(access);
             return access;
         }

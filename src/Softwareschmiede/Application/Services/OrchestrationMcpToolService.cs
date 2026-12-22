@@ -193,6 +193,25 @@ public sealed class OrchestrationMcpToolService(
                 true);
         }
 
+        // Vertragskontext-Bindung der Ereignisexposition an die abfragende Session selbst
+        // (deterministisch, kein Modellgehorsam): Die beiden projektbezogenen Sperren oben kennen
+        // nur den globalen Zustand. Eine als Zwischenprompt-Session gestartete (niemals
+        // regelwerkverankerte) Session überdauert die Aktivierung der smarten Orchestrierung aber
+        // potenziell unbefristet, solange keine offene Ereignisarbeit den Modusübergang auslöst —
+        // ohne diese dritte Sperre könnte sie sämtliche historischen Ereignisdaten lesen, ohne
+        // dass das Regelwerk je in ihrem Vertragskontext existierte. Der Modus ist ein
+        // unveränderlicher Snapshot des Sessionstarts und wird mit der Token-Registrierung
+        // serverseitig geführt. Betroffen ist ausschließlich die Ereignisexposition: Die
+        // Zwischenprompt-Arbeit (Aufgabenstand, mutierende Werkzeuge) bleibt unbeschädigt
+        // verfügbar; sobald regelwerkverankerte Ereignisarbeit ansteht, endet die
+        // Zwischenprompt-Ausnahme über den kontrollierten Modusübergang des Hosts.
+        if (session.IsUserPromptOnly)
+        {
+            return ErrorResult("ORCHESTRATION_SESSION_NOT_GOVERNED",
+                "Diese Session wurde als Zwischenprompt-Session ohne Regelwerkverankerung gestartet; Ereignisdaten sind ausschließlich regelwerkverankerten Orchestrierungs-Sessions zugänglich.",
+                true);
+        }
+
         var after = 0L;
         if (arguments["afterSequence"] is JsonValue afterValue)
         {

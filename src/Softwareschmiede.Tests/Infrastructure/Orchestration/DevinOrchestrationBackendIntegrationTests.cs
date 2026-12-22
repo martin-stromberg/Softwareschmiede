@@ -371,9 +371,9 @@ public sealed class DevinOrchestrationBackendIntegrationTests
         public OrchestrationMcpSessionAccess? LastAccess { get; private set; }
         public string EndpointUrl => inner.EndpointUrl;
 
-        public async Task<OrchestrationMcpSessionAccess> StartSessionAsync(Guid projectId, string sessionId, CancellationToken ct = default)
+        public async Task<OrchestrationMcpSessionAccess> StartSessionAsync(Guid projectId, string sessionId, CancellationToken ct = default, bool userPromptOnly = false)
         {
-            LastAccess = await inner.StartSessionAsync(projectId, sessionId, ct);
+            LastAccess = await inner.StartSessionAsync(projectId, sessionId, ct, userPromptOnly);
             return LastAccess;
         }
 
