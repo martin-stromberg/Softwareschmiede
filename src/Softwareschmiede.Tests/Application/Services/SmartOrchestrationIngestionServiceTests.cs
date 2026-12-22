@@ -29,7 +29,7 @@ public sealed class SmartOrchestrationIngestionServiceTests
         // Das Fixture-Projekt aktiviert die smarte Orchestrierung explizit (Opt-in), damit die
         // Bestandstests ihre Aussage zur Aufnahme unverändert behalten; der sichere Default
         // „deaktiviert" wird in eigenen Tests des Projektschalters geprüft.
-        internal Project Project { get; } = new() { Id = Guid.NewGuid(), Name = "p", CreatedAt = DateTimeOffset.UtcNow, SmartOrchestrationEnabled = true };
+        internal Project Project { get; } = new() { Id = Guid.NewGuid(), Name = "p", CreatedAt = DateTimeOffset.UtcNow, SmartOrchestrationEnabled = true, OrchestrationPrompt = "Fixture-Regelwerk" };
         internal GitRepository LocalRepository { get; }
 
         internal Fixture()

@@ -310,6 +310,77 @@ public sealed class DevinOrchestrationInfrastructureTests
         duplicate.Should().Throw<ArgumentException>().WithMessage("*eindeutig*");
     }
 
+    /// <summary>Die Orchestrierer-Skill-Brücke spiegelt den deklarierten Skill rekursiv in das
+    /// isolierte Devin-Home, erneuert ihn bei jedem Refresh und verändert keine MCP-Namensräume.</summary>
+    [Fact]
+    public void DevinLayoutFactory_BridgesDeclaredSkillAsRefreshingSnapshotWithoutMcpCollision()
+    {
+        using var directories = new TemporaryTestDirectories();
+        var sourceSkill = directories.CreateDirectory("source-skill");
+        File.WriteAllText(Path.Combine(sourceSkill, "SKILL.md"), "# Testskill\nVersion eins");
+        Directory.CreateDirectory(Path.Combine(sourceSkill, "references"));
+        File.WriteAllText(Path.Combine(sourceSkill, "references", "details.md"), "Details");
+        var root = directories.CreateDirectory("session");
+
+        var layout = new DevinOrchestrationLayoutFactory(sourceSkill).CreateOrRefresh(
+            root,
+            "softwareschmiede",
+            "http://127.0.0.1:45678/mcp",
+            "SWS_TEST_TOKEN",
+            ["list_project_events"],
+            "Systemvertrag");
+
+        var mirrored = Path.Combine(layout.DevinConfigDirectory, "skills", OrchestrationSkillBridge.CanonicalSkillName);
+        File.ReadAllText(Path.Combine(mirrored, "SKILL.md")).Should().Contain("Version eins");
+        File.ReadAllText(Path.Combine(mirrored, "references", "details.md")).Should().Be("Details");
+
+        File.WriteAllText(Path.Combine(sourceSkill, "SKILL.md"), "# Testskill\nVersion zwei");
+        new DevinOrchestrationLayoutFactory(sourceSkill).CreateOrRefresh(
+            root,
+            "softwareschmiede",
+            "http://127.0.0.1:45678/mcp",
+            "SWS_TEST_TOKEN",
+            ["list_project_events"],
+            "Systemvertrag");
+        File.ReadAllText(Path.Combine(mirrored, "SKILL.md")).Should().Contain("Version zwei");
+
+        using var mcpConfig = JsonDocument.Parse(File.ReadAllText(layout.McpConfigPath));
+        mcpConfig.RootElement.GetProperty("mcpServers").EnumerateObject().Select(x => x.Name).Should().ContainSingle()
+            .Which.Should().Be("softwareschmiede", "die Skill-Brücke kopiert keine MCP-Server und erzeugt keine Namenskollision");
+
+        Directory.Delete(sourceSkill, recursive: true);
+        new DevinOrchestrationLayoutFactory(sourceSkill).CreateOrRefresh(
+            root,
+            "softwareschmiede",
+            "http://127.0.0.1:45678/mcp",
+            "SWS_TEST_TOKEN",
+            ["list_project_events"],
+            "Systemvertrag");
+        Directory.Exists(mirrored).Should().BeFalse("eine entfernte Quelle hinterlässt keinen veralteten Schattenbestand");
+    }
+
+    /// <summary>Reine Skill-Dateien der Benutzerinventur sind keine MCP-Namenskollision.</summary>
+    [Fact]
+    public void DevinUserToolingInventoryScanner_SkillFilesAlone_DoNotFailClosed()
+    {
+        using var directories = new TemporaryTestDirectories();
+        var appData = directories.CreateDirectory("appdata");
+        var home = directories.CreateDirectory("home");
+        var skill = directories.CreateDirectory(Path.Combine("appdata", "devin", "skills", "softwareschmiede-scm-events"));
+        File.WriteAllText(Path.Combine(skill, "SKILL.md"), "# Skill");
+        var scanner = new DevinUserToolingInventoryScanner(key => key switch
+        {
+            "APPDATA" => appData,
+            "USERPROFILE" => home,
+            _ => null,
+        });
+
+        var inventory = scanner.Scan(Path.Combine(home, "project"));
+
+        inventory.RuleOrSkillFileCount.Should().Be(1);
+        inventory.HasNameCollision.Should().BeFalse("Skill-Dateien werden inventarisiert, sind aber keine MCP-Namenskollision");
+    }
+
     /// <summary>Der Agent-Fingerprint ist reproduzierbar, wird atomar persistiert und erkennt jede Executable-Änderung.</summary>
     [Fact]
     public void DevinAgentFingerprint_RoundTripsAndDetectsExecutableMutation()

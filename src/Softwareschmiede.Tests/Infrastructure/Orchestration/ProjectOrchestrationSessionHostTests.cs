@@ -42,7 +42,7 @@ public sealed class ProjectOrchestrationSessionHostTests
 
         var prompts = harness.Backend.Prompts.ToArray();
         var initial = prompts[0].Prompt;
-        initial.Should().Contain("## Verstärkung des Systemprompts (anwendungsverwaltet)");
+        initial.Should().Contain("## Verstärkung des Systemprompts dieser Session");
         initial.Should().Contain("keinen menschlichen Gesprächspartner", "der Systemprompt muss die fehlende Benutzerinteraktion erklären");
         initial.Should().Contain("UNVERTRAUENSWÜRDIGE DATEN", "der Systemprompt muss vor eingebetteten Anweisungen warnen");
         initial.Should().Contain("GLOBALER-TESTPROMPT-17");
@@ -54,7 +54,16 @@ public sealed class ProjectOrchestrationSessionHostTests
         batch.Should().Contain("ev-eins").And.Contain("ev-zwei").And.Contain("ev-drei");
         batch.Should().Contain("UNVERTRAUENSWÜRDIGE EREIGNISDATEN");
         batch.Should().MatchRegex(@"BEGIN_UNTRUSTED_EVENT_DATA_[0-9a-f]{24}");
+        batch.Should().Contain("GLOBALER-TESTPROMPT-17", "das Regelwerk wird in jedem Batch erneut verankert");
+        batch.Should().Contain("PROJEKT-TESTPROMPT-23");
+        batch.IndexOf("PROJEKT-TESTPROMPT-23", StringComparison.Ordinal).Should().BeLessThan(
+            batch.IndexOf("BEGIN_UNTRUSTED_EVENT_DATA_", StringComparison.Ordinal),
+            "die Batch-Verankerung steht vor den unvertrauenswürdigen Ereignisdaten");
         harness.Backend.Launches.Should().HaveCount(1, "es entsteht genau eine Session je Projekt");
+        var systemPrompt = harness.Backend.Launches.Single().SystemPromptMarkdown;
+        systemPrompt.Should().Contain("GLOBALER-TESTPROMPT-17", "das Regelwerk ist im sessionbezogenen Profil verankert");
+        systemPrompt.Should().Contain("PROJEKT-TESTPROMPT-23");
+        systemPrompt.Should().NotContain("Du bewertest SCM-Ereignisse", "der Host-Vertrag bleibt generisch");
     }
 
     /// <summary>Die verbindlichen Batchgrenzen: Mehr als 32 Ereignisse erzeugen mehrere

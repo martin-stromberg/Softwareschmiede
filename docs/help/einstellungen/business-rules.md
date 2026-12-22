@@ -35,12 +35,12 @@
 - Standard- und Migrationswert ist `ClassicMonitoring`; fehlende oder unbekannte Persistenzwerte sind klassisch
 - Smarte Aktivierung ist nur zulässig, wenn die GitHub-App vollständig eingerichtet ist, die Rechte-/Webhook-Migrationsdiagnose erfolgreich und ohne fehlende Voraussetzungen vorliegt, keine Repository-Mehrfachzuordnung besteht und das ausgewählte Orchestrierungs-Plugin zertifiziert nachweisbar ist
 - Der v1-Katalog enthält `github-copilot-cli` mit versionsfester nativer Copilot CLI 1.0.125 sowie `devin-acp` mit kompatibilitätsbasierter Aktivierungsprobe; unbekannte Plugins, Shims, abweichende Copilot-Versionen oder eine nicht bestandene Devin-Probe werden nicht akzeptiert
-- Der globale Orchestrierungs-Prompt ist optional, aber auf höchstens 64 KiB UTF-8 begrenzt
+- Der globale Orchestrierungs-Prompt ist auf höchstens 64 KiB UTF-8 begrenzt; für die Ereignisverarbeitung eines Projekts muss er oder der projektbezogene Prompt nichtleer sein
 
 **Verhalten:**
 
 - Eine verweigerte smarte Aktivierung zeigt alle erkannten Gründe und verändert den bisher wirksamen Modus nicht; es entsteht keine halb gespeicherte Modusentscheidung
-- Im smarten Modus sind klassischer Pull-/Inbox-Abruf, Kontomodus, Trigger-/Verzögerungs-Keyword und klassische Prompt-Anhänge außer Kraft und ausgeblendet; ihre persistierten Werte bleiben erhalten
+- Im smarten Modus sind klassischer Pull-/Inbox-Abruf, Kontomodus, Trigger-/Verzögerungs-Keyword und klassische Prompt-Anhänge außer Kraft und ausgeblendet; die `scm.prompt.append.*`-Anhänge werden weder ausgewertet noch migriert, ihre persistierten Werte bleiben aber erhalten
 - Auch im global aktivierten smarten Modus werden Ereignisse deaktivierter Projekte nicht verarbeitet; sie werden an der projektbezogenen Ingestion nachvollziehbar abgelehnt. Der sichere Default `false` gilt für Bestands- und Neuprojekte, die Aktivierung ist bewusster Opt-in in der Projektdetailansicht und wirkt ohne Neustart
 - Ein smarter Laufzeitfehler wird sichtbar gemeldet und führt niemals zu klassischem Pull-Fallback oder automatischem Moduswechsel
 - Beim smart→klassisch-Wechsel wird zuerst der klassische Modus samt Resume-Watermark durable gespeichert, danach der kontrollierte Orchestrierungsabschluss gestartet. Klassische `sinceUtc`-Berechnungen fallen nicht vor diesen Watermark zurück

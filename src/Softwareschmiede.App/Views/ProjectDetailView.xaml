@@ -392,7 +392,7 @@
                                    FontWeight="SemiBold"
                                    Foreground="{DynamicResource PrimaryTextBrush}"
                                    Margin="0,0,0,6" />
-                        <TextBlock Text="Leer bedeutet kein zusätzlicher Prompt. Änderungen werden validiert gespeichert und beim nächsten Sessionstart wirksam."
+                        <TextBlock Text="Leer bedeutet kein zusätzlicher Prompt. Das wirksame Regelwerk kombiniert diesen Text mit dem globalen Orchestrierungs-Prompt; mindestens einer der beiden muss gefüllt sein, sonst wird die smarte Orchestrierung nicht aktiviert beziehungsweise die Ereignisverarbeitung mit einem behebbaren Befund angehalten. Änderungen werden validiert gespeichert und beim nächsten Sessionstart wirksam."
                                    Foreground="{DynamicResource SecondaryTextBrush}"
                                    TextWrapping="Wrap"
                                    Margin="0,0,0,4" />

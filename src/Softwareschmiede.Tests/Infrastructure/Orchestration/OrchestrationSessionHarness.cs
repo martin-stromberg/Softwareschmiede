@@ -78,6 +78,10 @@ internal sealed class OrchestrationSessionHarness : IAsyncDisposable
             // Schalter (sicherer Default: deaktiviert) wird daher als Fixture-Vorgabe aktiviert.
             // Tests der Schaltersemantik schalten explizit über SetSmartOrchestrationEnabledAsync um.
             db.Projects.Add(new Project { Id = ProjectId, Name = "Orchestrierungs-Projekt", CreatedAt = DateTimeOffset.UtcNow, SmartOrchestrationEnabled = true });
+            // Das Harness prüft Orchestrierungsmechanik unter einem wirksamen DF-4-Regelwerk.
+            // Tests der Regelwerkpflicht können diesen Fixture-Wert gezielt leeren; produktive
+            // Neuinstallationen erhalten dagegen keinen automatischen Inhalt.
+            db.OrchestrationPrompts.Add(new OrchestrationPrompt { Key = OrchestrationPrompt.GlobalKey, PromptText = "Harness-Regelwerk" });
             db.GitRepositories.Add(new GitRepository
             {
                 Id = Guid.NewGuid(),

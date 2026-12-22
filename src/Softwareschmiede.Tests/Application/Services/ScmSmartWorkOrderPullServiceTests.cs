@@ -38,7 +38,7 @@ public sealed class SmartWorkOrderPullServiceTests
         internal Mock<IGitPlugin> Git { get; } = new();
         // Das Fixture-Projekt aktiviert die smarte Orchestrierung explizit (Opt-in); der sichere
         // Default „deaktiviert" wird in eigenen Tests des Projektschalters geprüft.
-        internal Project Project { get; } = new() { Id = Guid.NewGuid(), Name = "p", CreatedAt = DateTimeOffset.UtcNow, SmartOrchestrationEnabled = true };
+        internal Project Project { get; } = new() { Id = Guid.NewGuid(), Name = "p", CreatedAt = DateTimeOffset.UtcNow, SmartOrchestrationEnabled = true, OrchestrationPrompt = "Fixture-Regelwerk" };
         internal ScmEventStartupGate StartupGate { get; } = new();
         internal InMemoryCredentialStore Credentials { get; } = new();
         internal OrchestrationMcpServer McpServer { get; }

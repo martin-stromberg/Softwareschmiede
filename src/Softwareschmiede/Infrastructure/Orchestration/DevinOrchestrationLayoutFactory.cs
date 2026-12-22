@@ -123,6 +123,13 @@ internal sealed class DevinOrchestrationLayoutFactory
     /// <summary>Eindeutiger geheimnisfreier Nachweis, dass das kontrollierte Orchestrierungsprofil wirksam geladen wurde.</summary>
     internal const string ProfileMarker = "SOFTWARESCHMIEDE_DEVIN_ORCHESTRATOR_PROFILE_ACTIVE";
 
+    private readonly string? _skillSourceDirectoryOverride;
+
+    internal DevinOrchestrationLayoutFactory(string? skillSourceDirectoryOverride = null)
+    {
+        _skillSourceDirectoryOverride = skillSourceDirectoryOverride;
+    }
+
 
     internal DevinOrchestrationLayout CreateOrRefresh(
         string sessionRoot,
@@ -159,6 +166,9 @@ internal sealed class DevinOrchestrationLayoutFactory
             OrchestrationLayoutSecurity.CreatePrivateDirectory(directory);
         }
 
+        OrchestrationSkillBridge.RefreshSkillMirror(
+            Path.Combine(layout.DevinConfigDirectory, "skills", OrchestrationSkillBridge.CanonicalSkillName),
+            _skillSourceDirectoryOverride);
         WriteMcpConfig(layout.McpConfigPath, mcpServerName, mcpServerUrl, tokenEnvironmentVariable, injectionMode);
         WritePermissionConfig(layout.ConfigPath, mcpServerName, allowedTools);
         WriteAgentsProfile(layout.AgentsPath, systemPromptMarkdown);

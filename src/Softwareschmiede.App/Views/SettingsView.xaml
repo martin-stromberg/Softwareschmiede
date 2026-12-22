@@ -559,7 +559,7 @@
                                          VerticalScrollBarVisibility="Auto"
                                          Padding="8,6"
                                          BorderBrush="{DynamicResource BorderBrush}" />
-                                <TextBlock Text="Zusätzliche projektübergreifende Steuerungsanweisung für die Orchestrierung. Maximal 64 KiB UTF-8; der Text wird als eigener persistenter Datensatz gespeichert und niemals trunkiert. Bereits laufende Sessions behalten ihre bisherige Anweisung; eine Änderung wirkt erst beim nächsten kontrollierten Sessionstart."
+                                <TextBlock Text="Zusätzliche projektübergreifende Steuerungsanweisung für die Orchestrierung. Maximal 64 KiB UTF-8; der Text wird als eigener persistenter Datensatz gespeichert und niemals trunkiert. Er wird zusammen mit einem etwaigen projektbezogenen Prompt im Agentenprofil und in jedem Ereignisbatch verankert; wenn weder ein globaler noch ein projektbezogener Prompt gefüllt ist, ist die smarte Orchestrierung eines Projekts nicht aktivierbar. Ein Verweis auf den Skill „softwareschmiede-scm-events“ kann hier zentral erfolgen; die Datei wird vom Anwender unter „%USERPROFILE%\.agents\skills\softwareschmiede-scm-events\SKILL.md“ bereitgestellt und von der Anwendung nur gelesen. Bereits laufende Sessions behalten ihre bisherige Anweisung; eine Änderung wirkt erst beim nächsten kontrollierten Sessionstart."
                                            Foreground="{DynamicResource SecondaryTextBrush}"
                                            TextWrapping="Wrap"
                                            Margin="0,4,0,0" />
@@ -652,15 +652,15 @@
                             </StackPanel>
                             <StackPanel AutomationProperties.Name="PromptAttachmentsArea"
                                         Visibility="{Binding IsPromptAppendVisible, Converter={StaticResource BoolToVisibilityConverter}}">
-                                <TextBlock Text="Prompt-Anhänge"
+                                <TextBlock Text="Prompt-Anhänge (wirken nur im klassischen Modus)"
                                            FontWeight="SemiBold"
                                            Foreground="{DynamicResource PrimaryTextBrush}"
                                            Margin="0,16,0,4" />
-                                <TextBlock Text="Texte, die bei der Zustellung automatisch an das SCM-Ereignis angehängt werden — z. B. Hinweise auf verfügbare Skills oder Bearbeitungsregeln, ohne sie in jedem Kommentar zu nennen. Der allgemeine Anhang wird zuerst eingefügt, danach der zur Ereignisart passende. Ein leeres Feld hängt nichts an. Die Anhänge verändern weder den gespeicherten Ereignistext noch die Trigger-Prüfung."
+                                <TextBlock Text="Texte, die bei der klassischen Zustellung automatisch an das SCM-Ereignis angehängt werden — z. B. Hinweise auf verfügbare Skills oder Bearbeitungsregeln, ohne sie in jedem Kommentar zu nennen. Sie wirken ausschließlich im klassischen Modus und werden im smarten Orchestrierungsmodus weder ausgewertet noch migriert; dort gilt ausschließlich der Orchestrierungs-Prompt. Der allgemeine Anhang wird zuerst eingefügt, danach der zur Ereignisart passende. Ein leeres Feld hängt nichts an. Die Anhänge verändern weder den gespeicherten Ereignistext noch die Trigger-Prüfung."
                                            Foreground="{DynamicResource SecondaryTextBrush}"
                                            TextWrapping="Wrap"
                                            Margin="0,0,0,8" />
-                                <TextBlock Text="Allgemein (alle Ereignisarten)"
+                                <TextBlock Text="Allgemein (alle Ereignisarten — wirkt nur im klassischen Modus)"
                                            Foreground="{DynamicResource PrimaryTextBrush}"
                                            Margin="0,0,0,4" />
                                 <TextBox Text="{Binding ScmPromptAppendixGeneral, UpdateSourceTrigger=PropertyChanged}"
@@ -671,7 +671,7 @@
                                          VerticalScrollBarVisibility="Auto"
                                          Padding="8,6"
                                          BorderBrush="{DynamicResource BorderBrush}" />
-                                <TextBlock Text="Issue"
+                                <TextBlock Text="Issue (wirkt nur im klassischen Modus)"
                                            Foreground="{DynamicResource PrimaryTextBrush}"
                                            Margin="0,8,0,4" />
                                 <TextBox Text="{Binding ScmPromptAppendixIssue, UpdateSourceTrigger=PropertyChanged}"
@@ -682,7 +682,7 @@
                                          VerticalScrollBarVisibility="Auto"
                                          Padding="8,6"
                                          BorderBrush="{DynamicResource BorderBrush}" />
-                                <TextBlock Text="Issue-Kommentar"
+                                <TextBlock Text="Issue-Kommentar (wirkt nur im klassischen Modus)"
                                            Foreground="{DynamicResource PrimaryTextBrush}"
                                            Margin="0,8,0,4" />
                                 <TextBox Text="{Binding ScmPromptAppendixIssueComment, UpdateSourceTrigger=PropertyChanged}"
@@ -693,7 +693,7 @@
                                          VerticalScrollBarVisibility="Auto"
                                          Padding="8,6"
                                          BorderBrush="{DynamicResource BorderBrush}" />
-                                <TextBlock Text="Pull Request"
+                                <TextBlock Text="Pull Request (wirkt nur im klassischen Modus)"
                                            Foreground="{DynamicResource PrimaryTextBrush}"
                                            Margin="0,8,0,4" />
                                 <TextBox Text="{Binding ScmPromptAppendixPullRequest, UpdateSourceTrigger=PropertyChanged}"
@@ -704,7 +704,7 @@
                                          VerticalScrollBarVisibility="Auto"
                                          Padding="8,6"
                                          BorderBrush="{DynamicResource BorderBrush}" />
-                                <TextBlock Text="Pull-Request-Kommentar (inkl. Reviews)"
+                                <TextBlock Text="Pull-Request-Kommentar (inkl. Reviews — wirkt nur im klassischen Modus)"
                                            Foreground="{DynamicResource PrimaryTextBrush}"
                                            Margin="0,8,0,4" />
                                 <TextBox Text="{Binding ScmPromptAppendixPullRequestComment, UpdateSourceTrigger=PropertyChanged}"

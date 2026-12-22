@@ -238,12 +238,72 @@ public sealed class DevinOrchestrationBackendIntegrationTests
         }
     }
 
+    /// <summary>Lokale Praxisabnahme des Prompt-Vertrags gegen den deterministischen ACP-Testserver:
+    /// Das anwenderhoheitliche Regelwerk wird im real geschriebenen Devin-Profil und im transportierten
+    /// Initialprompt nachgewiesen; die Skill-Quelle liegt als Datei-Snapshot im isolierten Home; und die
+    /// im Regelwerk enthaltene vertragliche Werkzeuganweisung führt in der CLI-Simulation zu einem
+    /// beobachtbaren MCP-Werkzeugaufruf. Das ersetzt keine externe Restverifikation der echten CLI,
+    /// prüft aber die vollständige lokale Produktkette statt nur statischer Textbausteine.</summary>
+    [Fact]
+    public async Task DevinBackend_PracticalPromptContract_AnchorsRulebookBridgesSkillAndFollowsContractInstruction()
+    {
+        await using var harness = new OrchestrationSessionHarness();
+        using var directories = new TemporaryTestDirectories();
+        const string apiKey = "devin-backend-integration-api-key-9f27";
+        var credentialEnvironment = CreateControlledDevinCredential(directories, apiKey);
+        var executable = CopyAcpTestServerAsDevinExecutable(directories.Root);
+        var requestLog = Path.Combine(directories.Root, "acp-requests.ndjson");
+        var promptLog = Path.Combine(directories.Root, "acp-prompts.log");
+        var mcpLog = Path.Combine(directories.Root, "acp-mcp.log");
+        var sourceSkill = directories.CreateDirectory("source-skill");
+        File.WriteAllText(Path.Combine(sourceSkill, "SKILL.md"), "# Lokaler Orchestrierungs-Testskill\nDiese Datei ist der Quell-Snapshot.");
+        File.WriteAllText(Path.Combine(directories.Root, "acp-testserver-behavior.json"),
+            "{\"mcpClient\":true,\"contractBehavior\":\"call\",\"mcpHandshake\":\"legacy\",\"promptLog\":\"" + promptLog.Replace('\\', '/') + "\",\"mcpLog\":\"" + mcpLog.Replace('\\', '/') + "\"}");
+        var capturingMcp = new CapturingMcpServer(harness.McpServer);
+        var backend = CreateBackend(capturingMcp, executable, credentialEnvironment, requestLog, skillSourceDirectoryOverride: sourceSkill);
+        const string globalToken = "GLOBAL-BEFOLGUNGSTOKEN-6A41";
+        const string projectToken = "PROJEKT-BEFOLGUNGSTOKEN-9C27";
+        var globalPrompt = "Verwende bei SCM-Ereignissen den Skill softwareschmiede-scm-events. Nachweis: " + globalToken;
+        var projectPrompt = "Behandle das erste Ereignis durch genau einen Aufruf von mcp__softwareschmiede__list_project_events ohne Argumente. Nachweis: " + projectToken;
+        var launch = new OrchestrationAgentProcessLaunch(
+            harness.ProjectId,
+            OrchestrationPromptComposer.BuildSessionSystemPrompt(globalPrompt, projectPrompt),
+            "devin-prompt-contract-" + Guid.NewGuid().ToString("N"),
+            harness.SessionRootPath);
+
+        var session = await backend.StartAsync(launch, TestContext.Current.CancellationToken);
+        try
+        {
+            var devinConfig = Path.Combine(harness.SessionRootPath, "home", "AppData", "Roaming", "devin");
+            var agents = File.ReadAllText(Path.Combine(devinConfig, "AGENTS.md"));
+            agents.Should().Contain(globalToken).And.Contain(projectToken);
+            agents.Should().Contain("Anwenderhoheitliches Orchestrierungsregelwerk");
+            File.Exists(Path.Combine(devinConfig, "skills", OrchestrationSkillBridge.CanonicalSkillName, "SKILL.md"))
+                .Should().BeTrue("der deklarierte Skill liegt als Snapshot im isolierten Devin-Home");
+
+            await session.StartNewSessionAsync(TestContext.Current.CancellationToken);
+            var initialPrompt = OrchestrationPromptComposer.BuildInitialPrompt(false, false, globalPrompt, projectPrompt);
+            await session.SendPromptAndWaitTurnEndAsync(initialPrompt, TestContext.Current.CancellationToken);
+
+            var transportedPrompts = File.ReadAllText(promptLog);
+            transportedPrompts.Should().Contain(globalToken).And.Contain(projectToken);
+            var observedMcp = File.ReadAllText(mcpLog);
+            observedMcp.Should().Contain("\"method\":\"tools/call\"", "die Simulation hat die Regelwerkanweisung tatsächlich als Werkzeugnutzung befolgt");
+            observedMcp.Should().Contain("\"name\":\"list_project_events\"");
+        }
+        finally
+        {
+            await session.DisposeAsync();
+        }
+    }
+
     private static DevinOrchestrationAgentBackend CreateBackend(
         CapturingMcpServer mcpServer,
         string executable,
         Func<string, string?> controlledEnvironment,
         string requestLog,
-        IReadOnlyDictionary<string, string>? environmentOverrides = null)
+        IReadOnlyDictionary<string, string>? environmentOverrides = null,
+        string? skillSourceDirectoryOverride = null)
     {
         var additionalEnvironment = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
         {
@@ -265,7 +325,8 @@ public sealed class DevinOrchestrationBackendIntegrationTests
             new DevinCredentialProvider(controlledEnvironment),
             new DevinUserToolingInventoryScanner(controlledEnvironment),
             additionalEnvironment,
-            executable);
+            executable,
+            skillSourceDirectoryOverride: skillSourceDirectoryOverride);
     }
 
     private static Func<string, string?> CreateControlledDevinCredential(TemporaryTestDirectories directories, string apiKey)

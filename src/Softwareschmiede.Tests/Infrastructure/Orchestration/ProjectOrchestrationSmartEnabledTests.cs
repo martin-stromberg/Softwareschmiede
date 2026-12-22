@@ -53,6 +53,102 @@ public sealed class ProjectOrchestrationSmartEnabledTests
         auditCount.Should().Be(0, "das Pausieren ist Normalzustand und erzeugt keine Audit-Ablehnungs-Einträge");
     }
 
+    /// <summary>Ein Sessionstart nur für einen Benutzer-Zwischenprompt verankert das
+    /// Ereignis-Regelwerk nicht: Der eingeschränkte Modus bleibt prompt-only, obwohl globaler
+    /// und projektbezogener Orchestrierungs-Prompt eingerichtet sind.</summary>
+    [Fact]
+    public async Task DisabledProject_UserPromptOnlySession_ShouldNotAnchorOrchestrationRulebook()
+    {
+        await using var harness = new OrchestrationSessionHarness();
+        await harness.EnableSmartOrchestrationAsync();
+        await harness.SetGlobalPromptAsync("GLOBAL-REGELWERK-NICHT-IM-PROMPT-ONLY");
+        await harness.SetProjectPromptAsync("PROJEKT-REGELWERK-NICHT-IM-PROMPT-ONLY");
+        await harness.SetSmartOrchestrationEnabledAsync(false);
+
+        await harness.IngestUserPromptAsync("nur-dieser-ausdrueckliche-auftrag");
+        await OrchestrationSessionHarness.WaitForAsync(
+            () => harness.Backend.Prompts.Any(p => p.Prompt.Contains("nur-dieser-ausdrueckliche-auftrag", StringComparison.Ordinal)),
+            "Zustellung des Zwischenprompts im eingeschränkten Modus");
+
+        harness.Backend.Launches.Should().HaveCount(1);
+        var systemPrompt = harness.Backend.Launches.Single().SystemPromptMarkdown;
+        systemPrompt.Should().NotContain("GLOBAL-REGELWERK-NICHT-IM-PROMPT-ONLY");
+        systemPrompt.Should().NotContain("PROJEKT-REGELWERK-NICHT-IM-PROMPT-ONLY");
+        systemPrompt.Should().Contain("ausschließlich die ausdrücklichen Aufträge");
+        var initial = harness.Backend.Prompts.First().Prompt;
+        initial.Should().Contain("Eingeschränkter Modus");
+        initial.Should().NotContain("GLOBAL-REGELWERK-NICHT-IM-PROMPT-ONLY");
+        initial.Should().NotContain("PROJEKT-REGELWERK-NICHT-IM-PROMPT-ONLY");
+        harness.Backend.Prompts.Should().NotContain(p => IsBatchPrompt(p.Prompt), "es wird kein Ereignisbatch gebildet");
+    }
+
+    /// <summary>Der Übergang prompt-only → regelwerkverankert bei bereits bestehender Session ist
+    /// ein kontrollierter Sessionübergang: Die alte Zwischenprompt-Session wird nicht einfach für
+    /// Ereignisse weiterverwendet, sondern beendet; die durable Ereignisarbeit läuft unter einem
+    /// neuen, regelwerkverankerten Profil weiter.</summary>
+    [Fact]
+    public async Task UserPromptOnlySession_ShouldRestartWithRulebook_WhenProjectBecomesGoverned()
+    {
+        await using var harness = new OrchestrationSessionHarness();
+        await harness.EnableSmartOrchestrationAsync();
+        await harness.SetGlobalPromptAsync("GLOBAL-REGELWERK-FUER-UEBERGANG");
+        await harness.SetSmartOrchestrationEnabledAsync(false);
+
+        await harness.IngestUserPromptAsync("ausdruecklicher-zwischenprompt-vor-aktivierung");
+        await OrchestrationSessionHarness.WaitForAsync(
+            () => harness.Backend.Prompts.Any(p => p.Prompt.Contains("ausdruecklicher-zwischenprompt-vor-aktivierung", StringComparison.Ordinal)),
+            "Zustellung des Zwischenprompts vor der Aktivierung");
+        harness.Backend.Launches.Should().HaveCount(1);
+        harness.Backend.Launches.Single().SystemPromptMarkdown.Should().NotContain("GLOBAL-REGELWERK-FUER-UEBERGANG");
+
+        await harness.SetSmartOrchestrationEnabledAsync(true);
+        await harness.IngestEventAsync("ev-nach-reaktivierung");
+        await harness.Manager.NotifyEventIngestedAsync(harness.ProjectId, TestContext.Current.CancellationToken);
+
+        await OrchestrationSessionHarness.WaitForAsync(
+            async () => (await harness.GetProcessingStateAsync()).GetValueOrDefault(ProjectOrchestrationEventStatus.Completed) == 1,
+            "regelwerkverankerte Zustellung nach dem kontrollierten Sessionübergang");
+
+        harness.Backend.Launches.Should().HaveCount(2, "die prompt-only-Session wird nicht in-place weiterverwendet");
+        harness.Backend.Launches.Should().ContainSingle(x => !x.SystemPromptMarkdown.Contains("GLOBAL-REGELWERK-FUER-UEBERGANG", StringComparison.Ordinal),
+            "die ursprüngliche Zwischenprompt-Session bleibt regelwerklos");
+        harness.Backend.Launches.Should().ContainSingle(x => x.SystemPromptMarkdown.Contains("GLOBAL-REGELWERK-FUER-UEBERGANG", StringComparison.Ordinal),
+            "die Ersatzsession ist regelwerkverankert");
+        harness.Backend.Prompts.Where(p => IsBatchPrompt(p.Prompt))
+            .Should().ContainSingle(p => p.Prompt.Contains("ev-nach-reaktivierung", StringComparison.Ordinal)
+                && p.Prompt.Contains("GLOBAL-REGELWERK-FUER-UEBERGANG", StringComparison.Ordinal),
+                "der Ereignisbatch trägt denselben Regelwerk-Snapshot wie die neue Session");
+    }
+
+    /// <summary>DF-4-Laufzeitregel: Ein bereits aktivierter Bestand ohne wirksames Regelwerk
+    /// verarbeitet nicht still weiter; nach Eintragung eines Regelwerks wird die durable Arbeit
+    /// ohne manuellen Eingriff in die Durable-Daten fortgesetzt.</summary>
+    [Fact]
+    public async Task EnabledProject_WithoutRulebook_ShouldBlockEventDelivery_UntilRulebookExists()
+    {
+        await using var harness = new OrchestrationSessionHarness();
+        await harness.EnableSmartOrchestrationAsync();
+        await harness.SetGlobalPromptAsync(string.Empty);
+        await harness.IngestEventAsync("ev-ungesteuert");
+
+        await harness.Manager.NotifyEventIngestedAsync(harness.ProjectId, TestContext.Current.CancellationToken);
+        await Task.Delay(1000, TestContext.Current.CancellationToken);
+
+        harness.Backend.Launches.Should().BeEmpty("ohne Regelwerk startet keine Ereignisverarbeitung");
+        var blockedState = await harness.GetProcessingStateAsync();
+        blockedState.GetValueOrDefault(ProjectOrchestrationEventStatus.Pending).Should().Be(1, "das Ereignis bleibt durable vorgehalten");
+        harness.Manager.GetRuntimeSnapshot(harness.ProjectId)?.LastUnhandledError.Should().Contain("kein wirksames Orchestrierungsregelwerk");
+
+        await harness.SetProjectPromptAsync("projektregel-nachgetragen");
+        await harness.Manager.NotifyProjectReactivatedAsync(harness.ProjectId, TestContext.Current.CancellationToken);
+
+        await OrchestrationSessionHarness.WaitForAsync(
+            async () => (await harness.GetProcessingStateAsync()).GetValueOrDefault(ProjectOrchestrationEventStatus.Completed) == 1,
+            "Fortsetzung nach Eintragung des Regelwerks");
+        harness.Backend.Launches.Should().HaveCount(1);
+        harness.Backend.Launches.Single().SystemPromptMarkdown.Should().Contain("projektregel-nachgetragen");
+    }
+
     /// <summary>Der kritische Bestandsfall: durable pending/delivered Bestand oder persistierte
     /// Session → Deaktivierung → Neustart/Rescan stellt nichts wieder her und liefert nichts zu;
     /// die Reaktivierung setzt den Bestand ohne Neustart fort.</summary>

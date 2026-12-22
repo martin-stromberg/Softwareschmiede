@@ -420,6 +420,25 @@ public partial class End2EndTest
         await using var db = OpenTestDbContext();
         var project = await db.Projects.SingleAsync(x => x.Name == projectName, TestContext.Current.CancellationToken);
         project.OrchestrationPrompt = "PROJEKTPROMPT-E2E";
+        // Diese konsolidierte UI-Abnahme setzt später den projektbezogenen Prompt bewusst auf
+        // leer zurück, während das Projekt aktiviert bleibt und weitere Ereignisse zugestellt
+        // werden sollen. Das globale Regelwerk hält die DF-4-Voraussetzung dann wirksam; die
+        // projektbezogene Prompt-Aufbewahrung bleibt dennoch real geprüft.
+        var globalPrompt = db.OrchestrationPrompts.SingleOrDefault(x => x.Key == OrchestrationPrompt.GlobalKey);
+        if (globalPrompt is null)
+        {
+            db.OrchestrationPrompts.Add(new OrchestrationPrompt
+            {
+                Key = OrchestrationPrompt.GlobalKey,
+                PromptText = "GLOBALPROMPT-E2E",
+            });
+        }
+        else
+        {
+            globalPrompt.PromptText = "GLOBALPROMPT-E2E";
+            globalPrompt.UpdatedUtc = DateTimeOffset.UtcNow;
+        }
+
         // Der projektbezogene Schalter gilt seit der vollständigen Downstream-Wirkung auch für
         // durable Bestände: Szenarien, die die Orchestrierungsverarbeitung selbst prüfen,
         // aktivieren ihn als Fixture-Vorgabe; die Schalterabnahme selbst startet bewusst

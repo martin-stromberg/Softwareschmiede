@@ -120,7 +120,7 @@ public sealed class RealCopilotOrchestrationChainTests
         {
             var db = scope.ServiceProvider.GetRequiredService<SoftwareschmiedeDbContext>();
             db.Database.Migrate();
-            db.Projects.Add(new Project { Id = projectId, Name = "Real-Chain-Projekt", CreatedAt = DateTimeOffset.UtcNow, SmartOrchestrationEnabled = true });
+            db.Projects.Add(new Project { Id = projectId, Name = "Real-Chain-Projekt", CreatedAt = DateTimeOffset.UtcNow, SmartOrchestrationEnabled = true, OrchestrationPrompt = "Testketten-Regelwerk: Lies zugestellte Ereignisdaten bei Bedarf über list_project_events, führe keine mutierende Aktion aus und beende jeden Turn mit einer kurzen Bestätigung." });
             db.SaveChanges();
             var settings = scope.ServiceProvider.GetRequiredService<AppSettingService>();
             await settings.SetSmartOrchestrationInternalEnabledAsync(true, TestContext.Current.CancellationToken);

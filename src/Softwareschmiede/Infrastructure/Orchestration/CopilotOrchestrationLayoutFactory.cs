@@ -14,10 +14,12 @@ internal sealed record CopilotOrchestrationLayout(
 internal sealed class CopilotOrchestrationLayoutFactory
 {
     private readonly string _sourceCopilotHome;
+    private readonly string? _skillSourceDirectoryOverride;
 
-    internal CopilotOrchestrationLayoutFactory(string? sourceCopilotHome = null)
+    internal CopilotOrchestrationLayoutFactory(string? sourceCopilotHome = null, string? skillSourceDirectoryOverride = null)
     {
         _sourceCopilotHome = sourceCopilotHome ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".copilot");
+        _skillSourceDirectoryOverride = skillSourceDirectoryOverride;
     }
 
     internal CopilotOrchestrationLayout Create(
@@ -57,6 +59,7 @@ internal sealed class CopilotOrchestrationLayoutFactory
         OrchestrationLayoutSecurity.CreatePrivateDirectory(layout.WorkingDirectory);
         OrchestrationLayoutSecurity.CreatePrivateDirectory(Path.GetDirectoryName(layout.AgentProfilePath)!);
         OrchestrationLayoutSecurity.EnsureOutsideGitRepository(layout.WorkingDirectory);
+        RefreshSkillBridge(layout);
 
         WriteMinimalConfig(layout.ConfigPath);
         WriteAgentProfile(layout, agentName, mcpServerName, allowedTools, systemPromptMarkdown);
@@ -98,10 +101,16 @@ internal sealed class CopilotOrchestrationLayoutFactory
             expectedConfig,
             Path.Combine(sessionRoot, "copilot-home", "agents", agentName + ".agent.md"),
             Path.Combine(sessionRoot, "mcp-config.json"));
+        RefreshSkillBridge(layout);
         WriteAgentProfile(layout, agentName, mcpServerName, allowedTools, systemPromptMarkdown);
         WriteMcpConfig(layout, mcpServerName, mcpServerUrl, tokenEnvironmentVariable, allowedTools);
         return layout;
     }
+
+    private void RefreshSkillBridge(CopilotOrchestrationLayout layout)
+        => OrchestrationSkillBridge.RefreshSkillMirror(
+            Path.Combine(layout.CopilotHome, "skills", OrchestrationSkillBridge.CanonicalSkillName),
+            _skillSourceDirectoryOverride);
 
     private static void WriteAgentProfile(CopilotOrchestrationLayout layout, string agentName, string mcpServerName, IReadOnlyList<string> allowedTools, string? systemPromptMarkdown)
         => File.WriteAllText(layout.AgentProfilePath, BuildAgentProfile(agentName, mcpServerName, allowedTools, systemPromptMarkdown), System.Text.Encoding.UTF8);

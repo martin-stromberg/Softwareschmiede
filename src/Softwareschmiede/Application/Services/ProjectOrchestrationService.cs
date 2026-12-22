@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
+using Softwareschmiede.Domain.Entities;
 using Softwareschmiede.Domain.Enums;
 using Softwareschmiede.Infrastructure.Data;
 
@@ -9,6 +10,29 @@ namespace Softwareschmiede.Application.Services;
 /// Orchestrierungs-Session, projektbezogener Orchestrierungs-Prompt und projektbezogene Pause.</summary>
 public sealed class ProjectOrchestrationService(SoftwareschmiedeDbContext db, ILogger<ProjectOrchestrationService> logger)
 {
+    /// <summary>Handlungsleitender DF-4-Befund für ein fehlendes wirksames Regelwerk.</summary>
+    public const string MissingRulebookMessage =
+        "Die smarte Orchestrierung kann nicht aktiviert oder fortgesetzt werden, weil kein wirksames Orchestrierungsregelwerk eingerichtet ist. Tragen Sie entweder einen globalen Orchestrierungs-Prompt in den Einstellungen oder einen projektbezogenen Orchestrierungs-Prompt im Projekt ein.";
+
+    /// <summary>Liefert, ob für das Projekt ein wirksames Orchestrierungsregelwerk besteht.
+    /// Wirksam ist die Kombination aus globalem und projektbezogenem Ergänzungsprompt; mindestens
+    /// einer muss nichtleer sein.</summary>
+    public async Task<bool> HasEffectiveOrchestrationRulebookAsync(Guid projectId, CancellationToken ct = default)
+    {
+        var projectPrompt = await db.Projects.AsNoTracking()
+            .Where(x => x.Id == projectId)
+            .Select(x => x.OrchestrationPrompt)
+            .FirstOrDefaultAsync(ct);
+        if (!string.IsNullOrWhiteSpace(projectPrompt))
+            return true;
+
+        var globalPrompt = await db.OrchestrationPrompts.AsNoTracking()
+            .Where(x => x.Key == OrchestrationPrompt.GlobalKey)
+            .Select(x => x.PromptText)
+            .FirstOrDefaultAsync(ct);
+        return !string.IsNullOrWhiteSpace(globalPrompt);
+    }
+
     /// <summary>Liefert die persistierte SessionId der Orchestrierungs-Session des Projekts.</summary>
     public async Task<string?> GetSessionIdAsync(Guid projectId, CancellationToken ct = default)
         => await db.Projects.AsNoTracking()
@@ -155,6 +179,14 @@ public sealed class ProjectOrchestrationService(SoftwareschmiedeDbContext db, IL
     {
         var project = await db.Projects.FindAsync([projectId], ct)
             ?? throw new InvalidOperationException($"Projekt {projectId} nicht gefunden.");
+        if (enabled && !await HasEffectiveOrchestrationRulebookAsync(projectId, ct))
+        {
+            // DF-4: Ohne anwenderhoheitliches Regelwerk existiert bewusst keine implizite
+            // Ereignis-Verhaltenspolitik. Die Aktivierung wird daher fail-closed verweigert,
+            // statt ein formal aktiviertes, aber fachlich ungesteuertes Projekt zu erzeugen.
+            throw new InvalidOperationException(MissingRulebookMessage);
+        }
+
         project.SmartOrchestrationEnabled = enabled;
         await db.SaveChangesAsync(ct);
         logger.LogInformation("Smarte Orchestrierung für Projekt {ProjektId} auf {Aktiviert} gesetzt.", projectId, enabled);
