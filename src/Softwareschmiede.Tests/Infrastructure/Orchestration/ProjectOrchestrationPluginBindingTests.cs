@@ -73,11 +73,9 @@ public sealed class ProjectOrchestrationPluginBindingTests
 
         const string boundSessionId = "bound-copilot-session";
         harness.AgentStore.KnownSessionIds[boundSessionId] = 0;
-        using (var scope = harness.Provider.CreateScope())
-        {
-            await scope.ServiceProvider.GetRequiredService<ProjectOrchestrationService>()
-                .SetSessionIdAsync(harness.ProjectId, boundSessionId, ct: TestContext.Current.CancellationToken, pluginId: "github-copilot-cli");
-        }
+        // Das Harness persistiert dabei den zum aktuellen Regelwerk passenden Vertragskontext-
+        // Fingerabdruck — ohne ihn wäre die Bindung seit der Fingerabdruck-Bindung nicht ladbar.
+        await harness.SetPersistedSessionIdAsync(boundSessionId);
 
         await harness.IngestEventAsync("ev-match");
         await harness.Manager.NotifyEventIngestedAsync(harness.ProjectId, TestContext.Current.CancellationToken);

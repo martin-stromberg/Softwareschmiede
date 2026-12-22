@@ -252,7 +252,23 @@ internal sealed class OrchestrationSessionHarness : IAsyncDisposable
     public async Task SetPersistedSessionIdAsync(string sessionId)
     {
         using var scope = Provider.CreateScope();
-        await scope.ServiceProvider.GetRequiredService<ProjectOrchestrationService>().SetSessionIdAsync(ProjectId, sessionId);
+        var projectService = scope.ServiceProvider.GetRequiredService<ProjectOrchestrationService>();
+        // Der Host bindet session/load seit der Vertragskontext-Bindung an den Modus-/Regelwerk-
+        // Fingerabdruck. Das Harness persistiert daher denselben Fingerabdruck, den der Host beim
+        // nächsten Start selbst berechnen würde — nur so bildet der Test den ehrlichen
+        // Wiederherstellungspfad „gleicher Vertragskontext" ab statt versehentlich den
+        // Neuaufbauweg bei unbekanntem Kontext (Altbestand ohne Fingerabdruck) zu prüfen.
+        var promptService = scope.ServiceProvider.GetRequiredService<OrchestrationPromptService>();
+        var globalPrompt = await promptService.GetAsync(TestContext.Current.CancellationToken);
+        var projectPrompt = await projectService.GetOrchestrationPromptAsync(ProjectId, TestContext.Current.CancellationToken);
+        var enabled = await projectService.IsSmartOrchestrationEnabledAsync(ProjectId, TestContext.Current.CancellationToken);
+        var hasRulebook = await projectService.HasEffectiveOrchestrationRulebookAsync(ProjectId, TestContext.Current.CancellationToken);
+        var userPromptOnly = !enabled || !hasRulebook;
+        var fingerprint = userPromptOnly
+            ? "prompt-only"
+            : "governed-sha256:" + Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
+                System.Text.Encoding.UTF8.GetBytes(OrchestrationPromptComposer.BuildOrchestrationRulebook(globalPrompt, projectPrompt)))).ToLowerInvariant();
+        await projectService.SetSessionIdAsync(ProjectId, sessionId, sessionFingerprint: fingerprint);
     }
 
     /// <summary>Wartet bis eine Bedingung eintritt; schlägt nach dem Timeout fehl.</summary>

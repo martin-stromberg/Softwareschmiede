@@ -76,6 +76,7 @@ public sealed class ProjectDetailViewModel : ViewModelBase, IDisposable
     private string _orchestrationSessionText = "—";
     private string _orchestrationActivityText = "—";
     private string? _orchestrationErrorText;
+    private bool _orchestrationErrorIsConfigurationBlocker;
     private string _orchestrationPromptText = string.Empty;
     private string _orchestrationPromptOriginalText = string.Empty;
     private bool _intermediatePromptDeliverable;
@@ -317,6 +318,15 @@ public sealed class ProjectDetailViewModel : ViewModelBase, IDisposable
     {
         get => _orchestrationErrorText;
         private set => SetProperty(ref _orchestrationErrorText, value);
+    }
+
+    /// <summary>Ob der offene Orchestrierungsbefund ein behebbarer Konfigurationsblocker
+    /// (fehlendes Regelwerk) statt eines transitorischen Sessionfehlers ist — steuert die
+    /// weniger alarmierende Warndarstellung statt der Fehlerfarbe.</summary>
+    public bool OrchestrationErrorIsConfigurationBlocker
+    {
+        get => _orchestrationErrorIsConfigurationBlocker;
+        private set => SetProperty(ref _orchestrationErrorIsConfigurationBlocker, value);
     }
 
     /// <summary>Bearbeitbarer projektbezogener Orchestrierungs-Prompt. Leer bedeutet „kein zusätzlicher Prompt“.</summary>
@@ -839,6 +849,7 @@ public sealed class ProjectDetailViewModel : ViewModelBase, IDisposable
         OrchestrationSessionText = insight.RuntimeSessionId ?? insight.PersistedSessionId ?? "—";
         OrchestrationActivityText = $"{insight.RuntimeActivity} — vorgehaltene Ereignisse: {insight.PendingEventCount}, wartende Zwischenprompts: {insight.PendingUserPromptCount}, in Verarbeitung: {insight.ProcessingUserPromptCount}";
         OrchestrationErrorText = BuildOpenOrchestrationErrorText(insight);
+        OrchestrationErrorIsConfigurationBlocker = IsMissingRulebookFinding(insight);
         IsOrchestrationPaused = insight.IsPaused;
         IsSmartOrchestrationEnabled = insight.SmartOrchestrationEnabled;
         OrchestrationPauseText = insight.IsPaused
@@ -885,16 +896,37 @@ public sealed class ProjectDetailViewModel : ViewModelBase, IDisposable
             + "Sollte der Nachweis dauerhaft ausbleiben, können Sie die Sperre durch einen Wechsel des Verarbeitungsmodus in den Einstellungen oder einen Neustart der Anwendung aufheben.";
     }
 
+    /// <summary>Liefert, ob der sichtbare Orchestrierungsbefund der behebbare
+    /// DF-4-Konfigurationsblocker ist statt eines transitorischen Sessionfehlers. Steuert die
+    /// weniger alarmierende Darstellung: Ein fehlendes Regelwerk ist ein behebbarer
+    /// Konfigurationszustand ohne Datenverlust — kein Fehlverhalten der Anwendung.</summary>
+    internal static bool IsMissingRulebookFinding(ProjectOrchestrationInsight insight)
+        => string.Equals(insight.LastUnhandledError, ProjectOrchestrationService.MissingRulebookMessage, StringComparison.Ordinal);
+
     internal static string? BuildOpenOrchestrationErrorText(ProjectOrchestrationInsight insight)
     {
         var lines = new List<string>();
         if (!string.IsNullOrWhiteSpace(insight.LastUnhandledError))
         {
-            lines.Add(
-                "Sessionfehler: Ein Orchestrierungsschritt ist fehlgeschlagen. Die Session wird automatisch kontrolliert neu aufgebaut; durable vorgehaltene Ereignisse und Zwischenprompts gehen nicht verloren. "
-                + "Sie müssen nichts manuell wiederholen. Tritt der Fehler wiederholt auf, prüfen Sie das ausgewählte Orchestrierungs-Plugin und dessen Verbindung. "
-                + "Bleibt die automatische Verarbeitung dauerhaft unterbrochen, erscheint eine ausführliche Meldung mit weiteren Schritten unter „Einstellungen → Automatisierung → Aufgaben ausführen“. "
-                + $"Technische Ursache: {insight.LastUnhandledError}");
+            if (IsMissingRulebookFinding(insight))
+            {
+                // Der DF-4-Befund ist ein behebbarer Konfigurationsblocker, kein transienter
+                // Sessionfehler: Kein automatischer Neuaufbau und kein Pluginwechsel behebt ihn —
+                // nur das Eintragen eines Prompts. Die Rahmung sagt das ausdrücklich und nimmt
+                // mit dem durable-Erhalt-Hinweis die ungerechtfertigte Alarmwirkung heraus.
+                lines.Add(
+                    "Konfiguration erforderlich: Die smarte Orchestrierung benötigt Ihre fachlichen Bearbeitungsregeln — ohne Anweisung, wie mit eingehenden Ereignissen umzugehen ist, kann der Agent nicht sinnvoll arbeiten; ein implizites Standardverhalten gibt es bewusst nicht. "
+                    + "Tragen Sie einen Text im Feld „Projektbezogener Orchestrierungs-Prompt“ weiter unten auf dieser Seite ein, oder hinterlegen Sie projektübergreifend einen globalen Orchestrierungs-Prompt in den Einstellungen (Abschnitt Smarte Orchestrierung). "
+                    + "Bereits vorgehaltene Ereignisse bleiben erhalten und werden danach automatisch fortgesetzt — es geht nichts verloren.");
+            }
+            else
+            {
+                lines.Add(
+                    "Sessionfehler: Ein Orchestrierungsschritt ist fehlgeschlagen. Die Session wird automatisch kontrolliert neu aufgebaut; durable vorgehaltene Ereignisse und Zwischenprompts gehen nicht verloren. "
+                    + "Sie müssen nichts manuell wiederholen. Tritt der Fehler wiederholt auf, prüfen Sie das ausgewählte Orchestrierungs-Plugin und dessen Verbindung. "
+                    + "Bleibt die automatische Verarbeitung dauerhaft unterbrochen, erscheint eine ausführliche Meldung mit weiteren Schritten unter „Einstellungen → Automatisierung → Aufgaben ausführen“. "
+                    + $"Technische Ursache: {insight.LastUnhandledError}");
+            }
         }
         if (!string.IsNullOrWhiteSpace(insight.LastUserPromptError))
         {

@@ -13,21 +13,34 @@ public sealed class PullRequestMonitoringService : PeriodicBackgroundService
     private static readonly TimeSpan PollingInterval = TimeSpan.FromMinutes(2);
     private readonly IServiceScopeFactory _scopeFactory;
     private readonly TimeProvider _timeProvider;
+    private readonly ScmEventStartupGate? _startupGate;
 
     /// <summary>Erstellt eine neue Instanz des <see cref="PullRequestMonitoringService"/>.</summary>
     public PullRequestMonitoringService(
         IServiceScopeFactory scopeFactory,
         TimeProvider timeProvider,
-        ILogger<PullRequestMonitoringService> logger)
+        ILogger<PullRequestMonitoringService> logger,
+        ScmEventStartupGate? startupGate = null)
         : base(PollingInterval, timeProvider, logger, "Pull-Request-Monitoring ist fehlgeschlagen.")
     {
         _scopeFactory = scopeFactory;
         _timeProvider = timeProvider;
+        _startupGate = startupGate;
     }
 
     /// <summary>Fuehrt einen einzelnen Monitoring-Durchlauf aus.</summary>
     public override async Task RunOnceAsync(CancellationToken ct = default)
     {
+        // Wie die SCM-Hintergrunddienste erst nach der Datenbankmigration starten: Der Dienst
+        // wird als Hosted Service mit dem Host gestartet, die Migration läuft erst unmittelbar
+        // danach — ohne dieses Gate pollt er auf einer frischen oder noch nicht migrierten
+        // Datenbank wiederholt in „no such table: PullRequestReferenzen". In Produktion ist das
+        // Gate gesetzt; die optionale Abhängigkeit hält direkte Testkonstruktionen unverändert.
+        if (_startupGate is not null)
+        {
+            await _startupGate.WaitAsync(ct);
+        }
+
         using var scope = _scopeFactory.CreateScope();
         var references = scope.ServiceProvider.GetRequiredService<PullRequestReferenceService>();
         var due = await references.GetDueForMonitoringAsync(_timeProvider.GetUtcNow(), 20, ct);

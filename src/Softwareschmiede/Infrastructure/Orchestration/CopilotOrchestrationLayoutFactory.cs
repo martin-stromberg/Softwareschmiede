@@ -29,7 +29,8 @@ internal sealed class CopilotOrchestrationLayoutFactory
         string tokenEnvironmentVariable,
         string agentName,
         IReadOnlyList<string> allowedTools,
-        string? systemPromptMarkdown = null)
+        string? systemPromptMarkdown = null,
+        bool bridgeSkill = true)
     {
         sessionRoot = Path.GetFullPath(sessionRoot);
         OrchestrationLayoutSecurity.ValidateName(mcpServerName, nameof(mcpServerName), "Konfiguration");
@@ -59,7 +60,10 @@ internal sealed class CopilotOrchestrationLayoutFactory
         OrchestrationLayoutSecurity.CreatePrivateDirectory(layout.WorkingDirectory);
         OrchestrationLayoutSecurity.CreatePrivateDirectory(Path.GetDirectoryName(layout.AgentProfilePath)!);
         OrchestrationLayoutSecurity.EnsureOutsideGitRepository(layout.WorkingDirectory);
-        RefreshSkillBridge(layout);
+        // Die Skill-Brücke ist eine explizite Option: Zertifizierungen übergeben bridgeSkill: false,
+        // damit die feste Probe niemals durch den frei veränderlichen Benutzer-Skill kontaminiert wird.
+        if (bridgeSkill)
+            RefreshSkillBridge(layout);
 
         WriteMinimalConfig(layout.ConfigPath);
         WriteAgentProfile(layout, agentName, mcpServerName, allowedTools, systemPromptMarkdown);
@@ -80,13 +84,14 @@ internal sealed class CopilotOrchestrationLayoutFactory
         string tokenEnvironmentVariable,
         string agentName,
         IReadOnlyList<string> allowedTools,
-        string? systemPromptMarkdown = null)
+        string? systemPromptMarkdown = null,
+        bool bridgeSkill = true)
     {
         sessionRoot = Path.GetFullPath(sessionRoot);
         var expectedConfig = Path.Combine(sessionRoot, "copilot-home", "config.json");
         if (!File.Exists(expectedConfig))
         {
-            return Create(sessionRoot, mcpServerName, mcpServerUrl, tokenEnvironmentVariable, agentName, allowedTools, systemPromptMarkdown);
+            return Create(sessionRoot, mcpServerName, mcpServerUrl, tokenEnvironmentVariable, agentName, allowedTools, systemPromptMarkdown, bridgeSkill);
         }
 
         OrchestrationLayoutSecurity.ValidateName(mcpServerName, nameof(mcpServerName), "Konfiguration");
@@ -101,7 +106,8 @@ internal sealed class CopilotOrchestrationLayoutFactory
             expectedConfig,
             Path.Combine(sessionRoot, "copilot-home", "agents", agentName + ".agent.md"),
             Path.Combine(sessionRoot, "mcp-config.json"));
-        RefreshSkillBridge(layout);
+        if (bridgeSkill)
+            RefreshSkillBridge(layout);
         WriteAgentProfile(layout, agentName, mcpServerName, allowedTools, systemPromptMarkdown);
         WriteMcpConfig(layout, mcpServerName, mcpServerUrl, tokenEnvironmentVariable, allowedTools);
         return layout;

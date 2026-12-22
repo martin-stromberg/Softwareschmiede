@@ -245,7 +245,7 @@ public sealed class DevinOrchestrationBackendIntegrationTests
     /// beobachtbaren MCP-Werkzeugaufruf. Das ersetzt keine externe Restverifikation der echten CLI,
     /// prüft aber die vollständige lokale Produktkette statt nur statischer Textbausteine.</summary>
     [Fact]
-    public async Task DevinBackend_PracticalPromptContract_AnchorsRulebookBridgesSkillAndFollowsContractInstruction()
+    public async Task DevinBackend_PracticalPromptContract_AnchorsRulebookBridgesSkillAndTransportsContractInstruction()
     {
         await using var harness = new OrchestrationSessionHarness();
         using var directories = new TemporaryTestDirectories();

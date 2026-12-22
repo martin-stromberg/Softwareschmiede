@@ -170,8 +170,10 @@ public sealed class OrchestrationPromptTests
         var act = () => sut.SetSmartOrchestrationEnabledAsync(project.Id, true, TestContext.Current.CancellationToken);
 
         var ex = (await act.Should().ThrowAsync<InvalidOperationException>()).Which;
-        ex.Message.Should().Contain("kein wirksames Orchestrierungsregelwerk");
-        ex.Message.Should().Contain("globalen Orchestrierungs-Prompt").And.Contain("projektbezogenen Orchestrierungs-Prompt");
+        ex.Message.Should().Contain("implizites Standardverhalten", "der Befund benennt den Grund der Regelwerkpflicht");
+        ex.Message.Should().Contain("globalen Orchestrierungs-Prompt").And.Contain("Projektbezogener Orchestrierungs-Prompt",
+            "der Befund nennt beide zulässigen Eintragungsorte");
+        ex.Message.Should().Contain("vorgehaltene Ereignisse bleiben erhalten", "der Befund nimmt die Alarmwirkung heraus");
         (await db.Projects.AsNoTracking().SingleAsync(x => x.Id == project.Id, TestContext.Current.CancellationToken))
             .SmartOrchestrationEnabled.Should().BeFalse("die verweigerte Aktivierung wird nicht persistent");
     }

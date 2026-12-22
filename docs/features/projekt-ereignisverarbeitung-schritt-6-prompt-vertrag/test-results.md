@@ -21,7 +21,11 @@ Ergebnis: **erfolgreich**, 0 Warnungen, 0 Fehler.
 SOFTWARESCHMIEDE_SKIP_CONPTY_TESTS=1 dotnet test src/Softwareschmiede.Tests/Softwareschmiede.Tests.csproj --filter "Category!=OsInterface"
 ```
 
-Finaler Lauf nach Abschluss der Reviewiteration: **bestanden** — 3897 erfolgreich, 0 fehlgeschlagen, 3 übersprungen, 3900 gesamt, Dauer 7 min 11 s. Die Übersprungenen sind die bekannten plattformbedingten Skips (Linux/macOS-Shutdown-Auflösung sowie Nicht-Windows-Verzeichnisöffnung) ohne Bezug zu diesem Schritt. `SOFTWARESCHMIEDE_SKIP_CONPTY_TESTS=1` ist der ausschließlich für diese Agentensandbox vorgeschriebene Schalter.
+Finaler Lauf nach Abschluss der ersten Reviewiteration: **bestanden** — 3897 erfolgreich, 0 fehlgeschlagen, 3 übersprungen, 3900 gesamt, Dauer 7 min 11 s.
+
+**Finaler Lauf nach Abschluss der zweiten Reviewiteration (unabhängige Reviews): bestanden — 3905 erfolgreich, 0 fehlgeschlagen, 3 übersprungen, 3908 gesamt, Dauer 7 min 4 s.** Der Zuwachs um acht Tests umfasst die neuen Regressionstests der Iteration (Skill-Brücken-Härtung 6×, Regelwerk-fail-closed `ORCHESTRATION_RULEBOOK_MISSING`, Fingerabdruck-gebundener Neuaufbau). Die Übersprungenen sind die bekannten plattformbedingten Skips (Linux/macOS-Shutdown-Auflösung sowie Nicht-Windows-Verzeichnisöffnung) ohne Bezug zu diesem Schritt. `SOFTWARESCHMIEDE_SKIP_CONPTY_TESTS=1` ist der ausschließlich für diese Agentensandbox vorgeschriebene Schalter.
+
+Zwischenstand der zweiten Iteration: Der erste volle Lauf nach den Produktionsfixes zeigte 3895 erfolgreich / 4 fehlgeschlagen — alle vier waren nicht angepasste Testbehauptungen auf das neue Sollverhalten (geänderter DF-4-Meldungstext, Fingerabdruck in der Plugin-Bindungs-Testfixture, Revokations-Kontinuitätserwartung) und keine Produktdefekte; sie wurden testseitig korrigiert, die gezielten Nachläufe der betroffenen Klassen waren vollständig grün (29/29, 15/15, 6/6), und der oben genannte finale Gesamtlauf bestätigt die Lane.
 
 ### Testverlauf / Flake-Einordnung
 
@@ -35,17 +39,17 @@ Finaler Lauf nach Abschluss der Reviewiteration: **bestanden** — 3897 erfolgre
 dotnet format Softwareschmiede.slnx --verify-no-changes
 ```
 
-Ergebnis: **sauber** (Exit-Code 0, keine Abweichungen).
+Ergebnis: **sauber** (Exit-Code 0, keine Abweichungen) — bestätigt nach Abschluss beider Reviewiterationen.
 
 ## Lokale Praxisabnahme AK7
 
 ```text
-SOFTWARESCHMIEDE_SKIP_CONPTY_TESTS=1 dotnet test src/Softwareschmiede.Tests/Softwareschmiede.Tests.csproj --filter "FullyQualifiedName~DevinOrchestrationBackendIntegrationTests.DevinBackend_PracticalPromptContract_AnchorsRulebookBridgesSkillAndFollowsContractInstruction"
+SOFTWARESCHMIEDE_SKIP_CONPTY_TESTS=1 dotnet test src/Softwareschmiede.Tests/Softwareschmiede.Tests.csproj --filter "FullyQualifiedName~DevinOrchestrationBackendIntegrationTests.DevinBackend_PracticalPromptContract_AnchorsRulebookBridgesSkillAndTransportsContractInstruction"
 ```
 
 Ergebnis: **bestanden** — 1 erfolgreich, 0 fehlgeschlagen, Dauer ca. 2 s.
 
-Der Test `DevinBackend_PracticalPromptContract_AnchorsRulebookBridgesSkillAndFollowsContractInstruction` nutzt den realen produktiven Devin-Orchestrierungsbackend-Pfad mit der deterministischen ACP-Testserver-CLI und weist die vollständige lokale Produktkette nach:
+Der Test `DevinBackend_PracticalPromptContract_AnchorsRulebookBridgesSkillAndTransportsContractInstruction` nutzt den realen produktiven Devin-Orchestrierungsbackend-Pfad mit der deterministischen ACP-Testserver-CLI und weist die vollständige lokale Produktkette nach:
 
 1. Globales und projektbezogenes Regelwerk enthalten eindeutige Befolgungstoken (`GLOBAL-BEFOLGUNGSTOKEN-6A41`, `PROJEKT-BEFOLGUNGSTOKEN-9C27`).
 2. Beide Token stehen in der tatsächlich geschriebenen `AGENTS.md` des isolierten Devin-Homes und im über ACP transportierten Initialprompt.
@@ -64,7 +68,7 @@ Ehrliche Grenze: Das ist eine lokale CLI-Simulation gegen den kontrollierten ACP
 | **AK4 — Regelwerk als Pflicht** | `SetSmartOrchestrationEnabledAsync_WithoutRulebook_IsDeniedWithActionableFinding`, `SetSmartOrchestrationEnabledAsync_AcceptsProjectOrGlobalRulebook`, `EnabledProject_WithoutRulebook_ShouldBlockEventDelivery_UntilRulebookExists`, `UserPromptOnlySession_ShouldRestartWithRulebook_WhenProjectBecomesGoverned` | bestanden |
 | **AK5 — ehrliche Anhangskennzeichnung** | `OrchestrationPromptUiTextTests.SettingsView_ShouldMarkAllClassicAppendicesAndExplainSmartRulebook` prüft alle fünf `scm.prompt.append.*`-Kennzeichnungen und die smarte Regelwerk-Erklärung in den Einstellungen; `ProjectDetailView_ShouldExplainCombinedRulebookAndActivationFinding` prüft die Projektansicht | bestanden |
 | **AK6 — Regression und Negativscope** | `SmartOrchestrationProductionCode_DoesNotReadClassicPromptAppendices` und `OrchestrationSkillBridge_IsNotWiredIntoWorkersOrGeneralApplicationServices` als Architektur-/Negativscope-Tests; bestehende klassische Prompt-Anhangs- und SCM-Verarbeitungstests laufen unverändert in der stabilen Lane mit | bestanden |
-| **AK7 — lokaler Praxistest** | `DevinBackend_PracticalPromptContract_AnchorsRulebookBridgesSkillAndFollowsContractInstruction` mit real geschriebenem Profil, transportiertem Prompt, Skill-Snapshot und beobachtetem MCP-`tools/call` | bestanden lokal; externe Restverifikation offen |
+| **AK7 — lokaler Praxistest** | `DevinBackend_PracticalPromptContract_AnchorsRulebookBridgesSkillAndTransportsContractInstruction` mit real geschriebenem Profil, transportiertem Prompt, Skill-Snapshot und beobachtetem MCP-`tools/call` | bestanden lokal; externe Restverifikation offen |
 
 ## Weitere sicherheitsrelevante Nachweise
 
@@ -90,6 +94,8 @@ SOFTWARESCHMIEDE_SKIP_CONPTY_TESTS=1 dotnet test src/Softwareschmiede.Tests/Soft
 ```
 
 Ergebnis: **bestanden** — 1 erfolgreich, 0 fehlgeschlagen, Dauer 23 s. Die E2E deckt weiterhin Sichtbarkeit, Opt-in, Session/Verlauf, Zwischenprompt, Prompt-Persistenz und -Ablehnung, Pause/Bündelung, Auditfilter sowie Deaktivierung in einer realen App-Instanz ab. Ihre Fixture nutzt jetzt ein globales Testregelwerk, damit der später im Szenario zurückgesetzte projektbezogene Prompt die DF-4-Voraussetzung nicht unbeabsichtigt entfernt.
+
+Korrektur der Stabilitätsaussage nach der unabhängigen Verifikation (Befund F2): Die Einmalbeobachtung „bestanden (1/1)" ist als Stabilitätsaussage nicht belastbar — in der unabhängigen Verifikation schlug derselbe Test bei identischem Code in 2 von 3 Läufen an identischer Stelle fehl (Timeout beim Wiederauffinden der Projektkachelliste nach dem kontrollierten App-Neustart), ein Lauf war grün. Es handelt sich um einen echten Flake im Neustart-Wiederauffinden der Kachelliste, nicht um einen Schritt-6-Produktdefekt (Fehlstelle liegt vor jeder smarten Aktivierung). Der in demselben Zug aufgefallene wiederholte Hintergrundfehler `SQLite Error 1: no such table: PullRequestReferenzen` wurde in der Review-Iteration ursächlich behoben: Der `PullRequestMonitoringService` startete als Hosted Service vor Abschluss der Datenbankmigration und pollt jetzt — wie die übrigen Hintergrunddienste — erst nach dem `ScmEventStartupGate`; der Neustart-Flake selbst (FlaUI-Wiederauffinden) ist eine eigene, weiterhin offene Beobachtung ohne erkannten Produktzusammenhang.
 
 Eine vollständige OS-Interface-Lane wurde nicht ausgeführt; sie ist in dieser Sandbox weiterhin nicht Teil der stabilen Lane. Der Schritt erzeugt keinen neuen Navigationsfluss; die konkreten XAML-Texte sind zusätzlich quellnah abgesichert.
 

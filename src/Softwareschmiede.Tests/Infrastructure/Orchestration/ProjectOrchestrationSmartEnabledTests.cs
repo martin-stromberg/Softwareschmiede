@@ -137,7 +137,7 @@ public sealed class ProjectOrchestrationSmartEnabledTests
         harness.Backend.Launches.Should().BeEmpty("ohne Regelwerk startet keine Ereignisverarbeitung");
         var blockedState = await harness.GetProcessingStateAsync();
         blockedState.GetValueOrDefault(ProjectOrchestrationEventStatus.Pending).Should().Be(1, "das Ereignis bleibt durable vorgehalten");
-        harness.Manager.GetRuntimeSnapshot(harness.ProjectId)?.LastUnhandledError.Should().Contain("kein wirksames Orchestrierungsregelwerk");
+        harness.Manager.GetRuntimeSnapshot(harness.ProjectId)?.LastUnhandledError.Should().Be(Softwareschmiede.Application.Services.ProjectOrchestrationService.MissingRulebookMessage);
 
         await harness.SetProjectPromptAsync("projektregel-nachgetragen");
         await harness.Manager.NotifyProjectReactivatedAsync(harness.ProjectId, TestContext.Current.CancellationToken);
@@ -234,13 +234,19 @@ public sealed class ProjectOrchestrationSmartEnabledTests
             "erste Zustellung vor der Deaktivierung");
         harness.Manager.ActiveHostCount.Should().Be(1);
 
-        // Deaktivierung bei laufendem Host: kein harter Abbruch, aber keine neue
+        // Deaktivierung bei laufendem Host: kein harter Abbruch des Hosts, aber keine neue
         // ereignisgetriebene Zustellung mehr — auch nicht über die Ingest-Benachrichtigung.
+        // Zusätzlich wird die regelwerkverankerte Session kontrolliert beendet (Vertragskontext-
+        // Revokation): Sie trüge bereits gelesene Ereignisdaten und die Verarbeitungshoheit des
+        // Regelwerks persistent in ihrem Gesprächskontext, obwohl die Steuerungsgrundlage
+        // entfallen ist.
         await harness.SetSmartOrchestrationEnabledAsync(false);
         await harness.IngestEventAsync("ev-waehrend-deaktiviert");
         await harness.Manager.NotifyEventIngestedAsync(harness.ProjectId, TestContext.Current.CancellationToken);
         harness.Manager.NotifyExistingHost(harness.ProjectId);
-        await Task.Delay(1200, TestContext.Current.CancellationToken);
+        await OrchestrationSessionHarness.WaitForAsync(
+            () => harness.Backend.DisposeCallCount >= 1,
+            "kontrollierte Revokation der regelwerkverankerten Session nach der Deaktivierung");
 
         var pausedState = await harness.GetProcessingStateAsync();
         pausedState.GetValueOrDefault(ProjectOrchestrationEventStatus.Pending).Should().Be(1, "das neue Ereignis wird während der Deaktivierung nicht zugestellt");
@@ -248,21 +254,25 @@ public sealed class ProjectOrchestrationSmartEnabledTests
             .Should().NotContain(p => p.Prompt.Contains("ev-waehrend-deaktiviert"));
         harness.Manager.ActiveHostCount.Should().Be(1, "der laufende Host wird nicht hart beendet");
 
-        // Der Benutzer-Zwischenprompt ist eine ausdrückliche Anwenderaktion und bleibt zustellbar.
+        // Der Benutzer-Zwischenprompt ist eine ausdrückliche Anwenderaktion und bleibt zustellbar —
+        // nach der Revokation in einer frischen, eingeschränkten prompt-only-Session.
         await harness.IngestUserPromptAsync("zwischenprompt-bei-deaktiviertem-projekt");
         await OrchestrationSessionHarness.WaitForAsync(
             () => harness.Backend.Prompts.Any(p => p.Prompt.Contains("zwischenprompt-bei-deaktiviertem-projekt")),
             "Zustellung des Zwischenprompts trotz deaktivierter Ereignis-Orchestrierung");
+        harness.Backend.Launches.Should().HaveCount(2, "der Zwischenprompt läuft in einer frischen prompt-only-Session, nicht in der revidierten Vertragskonversation");
         var stateAfterPrompt = await harness.GetProcessingStateAsync();
         stateAfterPrompt.GetValueOrDefault(ProjectOrchestrationEventStatus.Pending).Should().Be(1, "das Ereignis bleibt auch nach dem Zwischenprompt-Turn vorgehalten");
 
-        // Reaktivierung: Der vorgehaltene Bestand wird ohne Neustart sequenzgetreu fortgesetzt.
+        // Reaktivierung: Der vorgehaltene Bestand wird ohne Anwendungsneustart sequenzgetreu
+        // fortgesetzt — unter einer frischen regelwerkverankerten Session, weil der Übergang
+        // prompt-only → governed ein kontrollierter Sessionübergang ist.
         await harness.SetSmartOrchestrationEnabledAsync(true);
         await harness.Manager.NotifyProjectReactivatedAsync(harness.ProjectId, TestContext.Current.CancellationToken);
         await OrchestrationSessionHarness.WaitForAsync(
             async () => (await harness.GetProcessingStateAsync()).GetValueOrDefault(ProjectOrchestrationEventStatus.Completed) == 2,
             "Fortsetzung des vorgehaltenen Ereignisses nach der Reaktivierung");
-        harness.Backend.Launches.Should().HaveCount(1, "die bestehende Session wird weiterverwendet — kein Neustart erforderlich");
+        harness.Backend.Launches.Should().HaveCount(3, "die regelwerkverankerte Fortsetzung läuft unter einer frischen Session — die alte Vertragskonversation wirkt nicht fort");
     }
 
     /// <summary>Die Aktivierung ohne durable Arbeit erzeugt keine Orchestrierung: Erst ein

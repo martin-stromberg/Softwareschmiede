@@ -786,7 +786,8 @@ public sealed class DevinOrchestrationCertifier
             ServerName,
             server.McpUrl,
             TokenEnvironmentVariable,
-            contractToolNames);
+            contractToolNames,
+            bridgeSkill: false);
         if (release && canaryServer is not null)
         {
             // Dokumentierte Modellnähe des Foreign-Canary: Er wird in die kontrollierte

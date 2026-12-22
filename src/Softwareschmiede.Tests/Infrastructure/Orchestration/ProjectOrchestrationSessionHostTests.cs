@@ -163,6 +163,13 @@ public sealed class ProjectOrchestrationSessionHostTests
             var initial = backend2.Prompts.First().Prompt;
             initial.Should().Contain("Neustart der Orchestrierungs-Session");
             initial.Should().Contain("vorherige Arbeit");
+            // F4-Regressionsschutz: Die Regelwerk-Verankerung gilt ausdrücklich auch für die
+            // wiederhergestellte (geladene) Session — im Neustart-Initialprompt, im sessionbezogenen
+            // Systemprompt und in jedem nachfolgenden Ereignisbatch.
+            initial.Should().Contain("Harness-Regelwerk", "das wirksame Regelwerk ist im Neustart-Initialprompt der wiederhergestellten Session verankert");
+            backend2.Launches.Should().NotBeEmpty();
+            backend2.Launches.Last().SystemPromptMarkdown.Should().Contain("Harness-Regelwerk",
+                "das wirksame Regelwerk ist im Systemprompt der wiederhergestellten Session verankert");
             backend2.Prompts.Where(p => IsBatchPrompt(p.Prompt))
                 .Should().NotContain(p => p.Prompt.Contains("ev-vor-neustart"),
                     "bereits abgeschlossene Ereignisse werden nicht erneut zugestellt");
@@ -238,6 +245,54 @@ public sealed class ProjectOrchestrationSessionHostTests
             backend2.Prompts.Where(p => IsBatchPrompt(p.Prompt))
                 .Should().NotContain(p => p.Prompt.Contains("ev-abgeschlossen"),
                     "abgeschlossene Ereignisse werden niemals erneut zugestellt");
+        }
+    }
+
+    /// <summary>Vertragskontext-Bindung: Wurde das Regelwerk nach dem Persistieren der Session
+    /// geändert, darf die alte Konversation nicht per session/load fortgesetzt werden — sie trüge
+    /// den veränderten oder entfernten Vertragskontext persistent weiter. Der Host baut kontrolliert
+    /// neu auf und verankert den wirksamen Stand. Umgekehrt bleibt die Session bei unverändertem
+    /// Regelwerk ladbar (abgedeckt durch den Neustart-Test oben).</summary>
+    [Fact]
+    public async Task Session_ShouldNotLoad_WhenRulebookChangedSinceSessionPersisted()
+    {
+        await using var harness = new OrchestrationSessionHarness();
+        await harness.EnableSmartOrchestrationAsync();
+        await harness.IngestEventAsync("ev-vor-regelwerkwechsel");
+        await harness.Manager.NotifyEventIngestedAsync(harness.ProjectId, TestContext.Current.CancellationToken);
+        await OrchestrationSessionHarness.WaitForAsync(
+            async () => (await harness.GetProcessingStateAsync()).GetValueOrDefault(ProjectOrchestrationEventStatus.Completed) == 1,
+            "Zustellung vor dem Regelwerkwechsel");
+        var persistedId = await harness.GetPersistedSessionIdAsync();
+        persistedId.Should().NotBeNullOrWhiteSpace();
+        await harness.Manager.DisposeAsync();
+
+        // Regelwerkänderung zwischen den Anwendungsläufen: Der Fingerabdruck der persistierten
+        // Session weicht nun vom wirksamen Vertragskontext ab.
+        await harness.SetGlobalPromptAsync("GEAENDERTES-REGELWERK-42");
+
+        var backend2 = new FakeOrchestrationAgentBackend(harness.AgentStore);
+        var manager2 = new ProjectOrchestrationSessionManager(
+            harness.Provider.GetRequiredService<IServiceScopeFactory>(),
+            harness.McpServer,
+            new FixedOrchestrationAgentBackendFactory(backend2),
+            NullLoggerFactory.Instance,
+            NullLogger<ProjectOrchestrationSessionManager>.Instance,
+            Path.Combine(Path.GetTempPath(), "orch-test-fp-" + Guid.NewGuid().ToString("N")),
+            TimeSpan.FromMilliseconds(120));
+        await using (manager2)
+        {
+            await manager2.RestoreSessionsAsync(TestContext.Current.CancellationToken);
+            await OrchestrationSessionHarness.WaitForAsync(
+                () => backend2.Prompts.Count >= 1, "Initialprompt nach dem kontrollierten Neuaufbau");
+
+            backend2.LoadSessionCount.Should().Be(0, "die Konversation mit dem alten Vertragskontext wird nicht geladen");
+            backend2.NewSessionCount.Should().BeGreaterThanOrEqualTo(1, "stattdessen wird kontrolliert neu aufgebaut");
+            var initial = backend2.Prompts.First().Prompt;
+            initial.Should().Contain("GEAENDERTES-REGELWERK-42", "der wirksame Regelwerkstand wird verankert");
+            initial.Should().NotContain("Harness-Regelwerk", "der frühere Vertragskontext wirkt nicht fort");
+            var newPersistedId = await harness.GetPersistedSessionIdAsync();
+            newPersistedId.Should().NotBe(persistedId, "die neue Session ersetzt die Bindung der alten");
         }
     }
 

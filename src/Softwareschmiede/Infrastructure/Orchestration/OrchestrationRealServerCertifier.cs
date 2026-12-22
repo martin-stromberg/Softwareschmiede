@@ -91,7 +91,7 @@ public sealed class OrchestrationRealServerCertifier
                 await VerifyRealServerHandshakePathsAsync(access.EndpointUrl, bearerToken, checks, ct).ConfigureAwait(false);
 
                 var layout = new CopilotOrchestrationLayoutFactory(_options.SourceCopilotHome).Create(
-                    sessionRoot, ServerName, access.EndpointUrl, TokenEnvironmentVariable, AgentName, [CertifiedToolName]);
+                    sessionRoot, ServerName, access.EndpointUrl, TokenEnvironmentVariable, AgentName, [CertifiedToolName], bridgeSkill: false);
                 VerifyLayoutEvidence(layout, bearerToken, checks);
 
                 var launchRequest = new OrchestrationLaunchRequest(
@@ -232,7 +232,7 @@ public sealed class OrchestrationRealServerCertifier
                 }
 
                 var layout = new DevinOrchestrationLayoutFactory().CreateOrRefresh(
-                    sessionRoot, devinServerName, access.EndpointUrl, TokenEnvironmentVariable, contractToolNames);
+                    sessionRoot, devinServerName, access.EndpointUrl, TokenEnvironmentVariable, contractToolNames, bridgeSkill: false);
                 VerifyDevinLayoutEvidence(layout, bearerToken, checks);
 
                 var inventory = (_options.DevinInventoryScanner ?? new DevinUserToolingInventoryScanner()).Scan(layout.WorkingDirectory);

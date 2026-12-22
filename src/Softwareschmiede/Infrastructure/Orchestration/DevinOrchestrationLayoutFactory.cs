@@ -138,7 +138,8 @@ internal sealed class DevinOrchestrationLayoutFactory
         string tokenEnvironmentVariable,
         IReadOnlyList<string> allowedTools,
         string? systemPromptMarkdown = null,
-        OrchestrationPluginMcpInjectionMode injectionMode = OrchestrationPluginMcpInjectionMode.ConfigFile)
+        OrchestrationPluginMcpInjectionMode injectionMode = OrchestrationPluginMcpInjectionMode.ConfigFile,
+        bool bridgeSkill = true)
     {
         sessionRoot = Path.GetFullPath(sessionRoot);
         ValidateInputs(sessionRoot, mcpServerName, mcpServerUrl, tokenEnvironmentVariable, allowedTools);
@@ -166,9 +167,15 @@ internal sealed class DevinOrchestrationLayoutFactory
             OrchestrationLayoutSecurity.CreatePrivateDirectory(directory);
         }
 
-        OrchestrationSkillBridge.RefreshSkillMirror(
-            Path.Combine(layout.DevinConfigDirectory, "skills", OrchestrationSkillBridge.CanonicalSkillName),
-            _skillSourceDirectoryOverride);
+        // Die Skill-Brücke ist eine explizite Option: Zertifizierungen übergeben bridgeSkill: false,
+        // damit die feste Probe niemals durch den frei veränderlichen Benutzer-Skill kontaminiert wird.
+        if (bridgeSkill)
+        {
+            OrchestrationSkillBridge.RefreshSkillMirror(
+                Path.Combine(layout.DevinConfigDirectory, "skills", OrchestrationSkillBridge.CanonicalSkillName),
+                _skillSourceDirectoryOverride);
+        }
+
         WriteMcpConfig(layout.McpConfigPath, mcpServerName, mcpServerUrl, tokenEnvironmentVariable, injectionMode);
         WritePermissionConfig(layout.ConfigPath, mcpServerName, allowedTools);
         WriteAgentsProfile(layout.AgentsPath, systemPromptMarkdown);

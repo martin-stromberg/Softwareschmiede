@@ -133,7 +133,7 @@ public sealed class OrchestrationMcpToolServiceTests
             // Der Werkzeugvertrag wird im Kontext eines orchestrierten Projekts geprüft — der sichere
             // CLR-Default false würde die Ereignisexposition des Schutzschalters auslösen; der
             // deaktivierte Fall ist separat belegt.
-            var project = new Project { Id = Guid.NewGuid(), Name = name, CreatedAt = DateTimeOffset.UtcNow, SmartOrchestrationEnabled = true };
+            var project = new Project { Id = Guid.NewGuid(), Name = name, CreatedAt = DateTimeOffset.UtcNow, SmartOrchestrationEnabled = true, OrchestrationPrompt = "Regeln" };
             Db.Projects.Add(project);
             await Db.SaveChangesAsync(TestContext.Current.CancellationToken);
             return project.Id;
@@ -593,6 +593,49 @@ public sealed class OrchestrationMcpToolServiceTests
         var visible = await harness.Service.ExecuteAsync(harness.Session(projectId), "list_project_events", new JsonObject(), null, ct);
         visible["ok"]!.GetValue<bool>().Should().BeTrue("nach der Reaktivierung ist der Bestand sofort wieder sichtbar");
         visible["result"]!["events"]!.AsArray().Should().Contain(x => x!["eventKey"]!.GetValue<string>() == "geheimer-eventkey");
+    }
+
+    /// <summary>Fail-closed auch bei fehlendem wirksamen Regelwerk: Ohne projekt- und globalen
+    /// Orchestrierungs-Prompt exponiert list_project_events keinerlei Ereignisdaten — ein Aufwecken
+    /// unter der Zwischenprompt-Ausnahme darf den durable vorgehaltenen Bestand nicht unangetastet
+    /// lesen können. Nach dem Nacherfassen des Regelwerks ist der Bestand ohne Neustart sofort
+    /// sichtbar (frische Prüfung je Aufruf). Mutierende Werkzeuge bleiben bewusst verfügbar, weil
+    /// die Zwischenprompt-Ausnahme genau diesen Modus legitim freigibt.</summary>
+    [Fact]
+    public async Task ListProjectEvents_WithoutRulebook_ExposesNoEventData_UntilRulebookCaptured()
+    {
+        using var harness = new Harness();
+        var projectId = await harness.AddProjectAsync();
+        var ct = TestContext.Current.CancellationToken;
+        harness.Db.ProjectOrchestrationEvents.Add(new ProjectOrchestrationEvent
+        {
+            Id = Guid.NewGuid(),
+            ProjectId = projectId,
+            LocalSequence = 1,
+            EventKey = "geheimer-eventkey-ohne-regelwerk",
+            EventType = "test",
+            Kind = "test",
+            NormalizedPayload = """{"kind":"test"}""",
+            OccurredUtc = DateTimeOffset.UtcNow,
+            IngestedUtc = DateTimeOffset.UtcNow,
+            Status = ProjectOrchestrationEventStatus.Pending,
+        });
+        var project = await harness.Db.Projects.SingleAsync(x => x.Id == projectId, ct);
+        project.OrchestrationPrompt = null;
+        await harness.Db.SaveChangesAsync(ct);
+
+        var denied = await harness.Service.ExecuteAsync(harness.Session(projectId), "list_project_events", new JsonObject(), null, ct);
+
+        denied["ok"]!.GetValue<bool>().Should().BeFalse("ohne wirksames Regelwerk wird die Ereignisexposition verweigert");
+        ErrorCode(denied).Should().Be("ORCHESTRATION_RULEBOOK_MISSING");
+        denied.ToJsonString().Should().NotContain("geheimer-eventkey-ohne-regelwerk",
+            "keinerlei Ereignisdaten dürfen leaken");
+
+        // Nacherfassung des Regelwerks: frische Prüfung je Aufruf — sofort wieder sichtbar.
+        project.OrchestrationPrompt = "Regeln";
+        await harness.Db.SaveChangesAsync(ct);
+        var visible = await harness.Service.ExecuteAsync(harness.Session(projectId), "list_project_events", new JsonObject(), null, ct);
+        visible["ok"]!.GetValue<bool>().Should().BeTrue("nach dem Nacherfassen des Regelwerks ist der Bestand sofort sichtbar");
     }
 
     // ---------- Test-Doubles für die SCM-Plugin-Grenze ----------
