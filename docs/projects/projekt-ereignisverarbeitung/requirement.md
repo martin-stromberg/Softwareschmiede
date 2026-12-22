@@ -190,3 +190,7 @@ Der Orchestrierer wird heute ausschließlich durch eingehende SCM-Ereignisse gew
 - Wechselwirkung mit dem Batching (Pings sammeln sich nicht sinnlos; ein Ping bei leerer Lage ist ein no-op)
 - Unterscheidbarkeit von SCM-Ereignissen (der Orchestrierer muss den Ping als systeminternen Anlass erkennen — er löst keine Kommentare/Reaktionen an GitHub aus)
 - Verhältnis zum bestehenden Schritt-4-Watchdog: Der Watchdog garantiert die Kontinuität des Host-Turns; der Ping ist die fachliche Lageprüfung durch den Orchestrierer selbst — komplementäre Ebenen, keine Doppelung
+
+### Ergänzende Nutzerkritik zur UI (2026-12-22, für Schritt 10) — Session-Verlauf
+
+Der Nutzer hat den „Session-Verlauf (chronologisch)" in der Projekt-Detailansicht als „grausam" beanstandet (Screenshot `C:\Session-Verlauf-Chronologisch.png`). Konkrete Defekte: (1) Textzeilen werden horizontal geclippt statt umgebrochen — Inhalt bricht mitten im Wort ab und ist nicht erfassbar; (2) keine visuelle Struktur/Hierarchie — monochrome Textwand ohne Unterscheidung von Zeitstempel, Akteur und Inhalt; (3) Fragmente wirken wie rohe Stream-Chunks statt aufbereiteter Verlaufsbeiträge. Der Redesign-Schritt 10 muss den Session-Verlauf als erstklassiges, lesbares Element gestalten — er ist fachlich zentral, weil er die einzige direkte Sicht des Nutzers auf die Orchestrierer-Arbeit ist.
