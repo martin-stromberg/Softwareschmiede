@@ -255,6 +255,35 @@ public sealed class ProjectOrchestrationEventStore(SoftwareschmiedeDbContext db,
             throw new InvalidOperationException("Das Byte-Budget eines Ereignis-Batches muss positiv sein.");
 
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
+        // Projektbezogener Schalter, erneut gelesen innerhalb derselben Transaktion wie die
+        // eigentliche Batchbildung: Der vorgelagerte Enabled-Gate des Zustell-Hosts
+        // (PrepareNextDeliveryAsync) und die Batchbildung liegen SQLite-Roundtrips auseinander;
+        // fällt eine Deaktivierung in diese Lücke, würden Ereignisse eines inzwischen
+        // deaktivierten Projekts dennoch gebündelt und zugestellt — ein Vertragsbruch der
+        // Schalter-Semantik (TOCTOU). Weil SQLite Schreiber datenbankweit serialisiert, ist die
+        // hier transaktionsintern gelesene Schalterstellung zur Batchbildung lückenlos
+        // serialisierbar: Entweder die Deaktivierung ist vor diesem Snapshot wirksam geworden
+        // (dann wird nicht gebündelt), oder die Batchbildung ordnet sich serialisierbar vor der
+        // Deaktivierung ein (dann ist die Zustellung zulässig). Der Bestand bleibt im
+        // Sperrfall unverändert vorgehalten und wird nach einer Reaktivierung sequenzgetreu
+        // fortgesetzt — analog zur Sammelfenster-Unterdrückung weiter unten.
+        // Die Prüfung gilt ausnahmslos auch für Recovery-Batches des kontrollierten Abschlusses:
+        // Der Enabled-Gate des Hosts unterscheidet dort bewusst nicht (die Schalter-Sperre greift
+        // „auch für Wiederzustellungen mit ungeklärtem Verarbeitungsstand"); ein davon abweichender
+        // transaktionaler Rückhalt würde genau im Race-Fenster Zustellungen freigeben, die der
+        // vorgelagerte Gate deterministisch verweigert. Der reguläre Abschluss bleibt unverändert
+        // möglich, weil der Moduswechsel den projektbezogenen Schalter nicht verändert.
+        // Fehlt der Projektdatensatz, gilt fail-safe „deaktiviert" (bool-Projektion ohne Treffer).
+        var projectEnabled = await db.Projects
+            .Where(x => x.Id == projectId)
+            .Select(x => x.SmartOrchestrationEnabled)
+            .FirstOrDefaultAsync(ct);
+        if (!projectEnabled)
+        {
+            await transaction.CommitAsync(ct);
+            return new DeliveryBatchCreation(null, [], false);
+        }
+
         // Mehr Kandidaten laden als der Batch maximal umfasst, damit das Byte-Budget
         // sequenzgetreu ausgeschöpft werden kann, ohne kleinere Folgeereignisse vorzuziehen.
         var query = db.ProjectOrchestrationEvents

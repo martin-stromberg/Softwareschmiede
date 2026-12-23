@@ -201,3 +201,52 @@ XML-Dokumentationskommentar des Tests festgehalten. Kein Produktionscode geände
   `SOFTWARESCHMIEDE_SKIP_WPF_E2E_TESTS=1` übersprungen werden und mit dem Permission-Auto-Response nichts
   zu tun haben. Separat zu untersuchen; nicht Gegenstand dieser Nacharbeit.
 - `dotnet format Softwareschmiede.slnx --verify-no-changes`: sauber.
+
+## TOCTOU-Fix #600
+
+Auftragsfremder Mitbefund, hier bewusst mitbearbeitet wegen CI-Kopplung: konstruktiv bewiesene
+Produktions-Race in der Ereignis-Zustellung. Der vorgelagerte Enabled-Gate in
+`ProjectOrchestrationSessionHost.PrepareNextDeliveryAsync` las den Projektschalter
+`SmartOrchestrationEnabled` mehrere SQLite-Roundtrips vor der eigentlichen Batchbildung; fielen
+Deaktivierung und Ingestion in dieses Fenster, wurden Ereignisse eines inzwischen deaktivierten
+Projekts dennoch gebündelt und zugestellt — Vertragsbruch der Schalter-Semantik.
+
+### Fix
+
+`ProjectOrchestrationEventStore.CreateDeliveryBatchCoreAsync` liest den Projektschalter nun
+innerhalb derselben SQLite-Transaktion wie die Batchbildung erneut (Präzedenzfall:
+Sammelfenster-Unterdrückung). Bei deaktiviertem oder fehlendem Projekt (fail-safe) wird kein Batch
+gebildet; der durable Bestand bleibt unverändert vorgehalten und setzt nach einer Reaktivierung
+sequenzgetreu fort. Die Entscheidung ist zur Batchbildung lückenlos serialisierbar, weil SQLite
+Schreiber datenbankweit serialisiert.
+
+**Entscheidung `recoveryOnly`:** Die Sperre gilt ausnahmslos auch für Recovery-Batches des
+kontrollierten Abschlusses. Begründung: Der bestehende Host-Gate unterscheidet dort bewusst nicht
+— sein Kommentar benennt ausdrücklich, dass die Schalterprüfung „auch für Wiederzustellungen mit
+ungeklärtem Verarbeitungsstand" vollständig greift. Eine Recovery-Ausnahme im transaktionalen
+Rückhalt würde genau im Race-Fenster Zustellungen freigeben, die der Gate deterministisch
+verweigert. Der reguläre kontrollierte Abschluss bleibt unverändert möglich, weil der
+Moduswechsel den projektbezogenen Schalter nicht verändert (kein Codepfad setzt
+`SmartOrchestrationEnabled` beim Übergang auf `false`). Die Revokationslogik in
+`PrepareNextDeliveryAsync` ist unverändert; `CreateDeliveryBatch*` hat produktiv genau einen
+Aufrufer (per grep verifiziert).
+
+### Verifikationszahlen
+
+- Voller Build `dotnet build Softwareschmiede.slnx`: 0 Fehler, 0 Warnungen.
+- Reguläre Lane `dotnet test src/Softwareschmiede.Tests/Softwareschmiede.Tests.csproj --filter
+  "Category!=OsInterface"` (synchron, mit `SOFTWARESCHMIEDE_SKIP_CONPTY_TESTS=1`):
+  **3955 bestanden, 3 übersprungen, 1 Fehler, gesamt 3959** (Dauer 7 min). Der eine Fehler
+  (`ConsoleTestViewModelTests.StepBefore_UntilEnd_ShowsStatusCompleted`) ist ein nachgewiesen
+  timing-flaky, fachlich nicht verwandter ViewModel-Test (8-ms-Überschreitung einer
+  WaitUntil-Polling-Bedingung): isoliert erneut ausgeführt **bestanden**, ohne jede
+  Codeänderung an dieser Stelle.
+- Garantie-Nachweis `RunningHost_ShouldPauseEventDelivery_WhenDisabled_ButKeepUserPromptsAndResumeOnReactivation`:
+  unverändert **bestanden**.
+- Neuer deterministischer Store-Test
+  `CreateDeliveryBatch_DisabledProject_NeverFormsBatch_UntilReactivation`: beweist die
+  transaktionale Sperre direkt am Store ohne Timing-Rennen — deaktiviertes Projekt bildet weder
+  normale noch fensterbewusste noch Recovery-Batches, der Bestand bleibt unverändert, nach der
+  Reaktivierung setzt die Bündelung sequenzgetreu fort. Gesamte
+  `ProjectOrchestrationEventStoreTests`: **16/16 bestanden** (inkl. des neuen Tests).
+- `dotnet format Softwareschmiede.slnx --verify-no-changes`: sauber (Exit 0).

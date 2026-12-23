@@ -35,7 +35,10 @@ public sealed class ProjectOrchestrationEventStoreTests : IDisposable
 
     private static async Task<Guid> AddProjectAsync(SoftwareschmiedeDbContext db, string name = "Ereignisprojekt")
     {
-        var project = new Project { Id = Guid.NewGuid(), Name = name, CreatedAt = DateTimeOffset.UtcNow };
+        // Die transaktionale Enabled-Sperre der Batchbildung (TOCTOU-Fix) verweigert Batches
+        // für deaktivierte Projekte; der reguläre Zustellpfad dieser Tests spiegelt daher den
+        // produktiven Normalfall eines aktivierten Projekts.
+        var project = new Project { Id = Guid.NewGuid(), Name = name, CreatedAt = DateTimeOffset.UtcNow, SmartOrchestrationEnabled = true };
         db.Projects.Add(project);
         await db.SaveChangesAsync(TestContext.Current.CancellationToken);
         return project.Id;
@@ -398,5 +401,63 @@ public sealed class ProjectOrchestrationEventStoreTests : IDisposable
 
         formed.WithheldByCollectionWindow.Should().BeFalse();
         formed.Events.Should().HaveCount(2, "das frische Folgeereignis gehört zum selben Burst und wird mitgebündelt");
+    }
+
+    /// <summary>Transaktionale Enabled-Sperre der Batchbildung (TOCTOU-Fix): Ein nach der
+    /// Deaktivierung des Projekts durable vorgehaltenes Ereignis darf unabhängig von jeder
+    /// vorgelagerten Gate-Bewertung niemals in einen Batch gelangen — weder im normalen Pfad
+    /// noch im fensterbewussten noch im Recovery-Pfad des kontrollierten Abschlusses. Die
+    /// Schalterstellung wird dafür innerhalb derselben Transaktion wie die Batchbildung erneut
+    /// gelesen; der Bestand bleibt unverändert vorgehalten und wird nach der Reaktivierung
+    /// sequenzgetreu fortgesetzt. Der Test beweist die Sperre deterministisch direkt am Store,
+    /// statt sich auf ein Timing-Rennen zu verlassen.</summary>
+    [Fact]
+    public async Task CreateDeliveryBatch_DisabledProject_NeverFormsBatch_UntilReactivation()
+    {
+        using var db = CreateContext();
+        var projectId = await AddProjectAsync(db);
+        var sut = new ProjectOrchestrationEventStore(db, NullLogger<ProjectOrchestrationEventStore>.Instance);
+        var window = TimeSpan.Zero;
+        await sut.IngestAsync(projectId, CreateInput("toctou-frisch"), TestContext.Current.CancellationToken);
+        // Recovery-Kandidat: früher zugestellt und wegen ungeklärtem Verarbeitungsstand zurückgestellt.
+        await sut.IngestAsync(projectId, CreateInput("toctou-recovery"), TestContext.Current.CancellationToken);
+        var recoveryEntry = await db.ProjectOrchestrationEvents.SingleAsync(x => x.EventKey == "toctou-recovery", TestContext.Current.CancellationToken);
+        recoveryEntry.ProcessingError = ProjectOrchestrationEventStore.RedeliveryUncertaintyMarker;
+        await db.SaveChangesAsync(TestContext.Current.CancellationToken);
+
+        // Deaktivierung nach der Aufnahme — genau der Bewirkungsfall der bewiesenen Race.
+        var project = await db.Projects.SingleAsync(x => x.Id == projectId, TestContext.Current.CancellationToken);
+        project.SmartOrchestrationEnabled = false;
+        await db.SaveChangesAsync(TestContext.Current.CancellationToken);
+        db.ChangeTracker.Clear();
+
+        var normal = await sut.CreateDeliveryBatchAsync(projectId, 32, 1024 * 1024, TestContext.Current.CancellationToken);
+        normal.BatchId.Should().BeNull("ein deaktiviertes Projekt bildet keinen normalen Batch — der vorgelagerte Host-Gate kann die Race nicht abfangen");
+        normal.Events.Should().BeEmpty();
+
+        var windowed = await sut.CreateDeliveryBatchWithCollectionWindowAsync(
+            projectId, 32, 1024 * 1024, window, TestContext.Current.CancellationToken);
+        windowed.BatchId.Should().BeNull("die fensterbewusste Bildung nutzt denselben transaktionalen Rückhalt");
+        windowed.WithheldByCollectionWindow.Should().BeFalse("die Unterdrückung ist keine Fensterwirkung, sondern die Schalter-Sperre");
+
+        var recovery = await sut.CreateDeliveryBatchAsync(projectId, 32, 1024 * 1024, TestContext.Current.CancellationToken, recoveryOnly: true);
+        recovery.BatchId.Should().BeNull("die Schalter-Sperre gilt fachlich auch für Wiederzustellungen mit ungeklärtem Verarbeitungsstand");
+        recovery.Events.Should().BeEmpty();
+
+        var bestand = await db.ProjectOrchestrationEvents.AsNoTracking().ToListAsync(TestContext.Current.CancellationToken);
+        bestand.Should().HaveCount(2);
+        bestand.Should().OnlyContain(x => x.Status == ProjectOrchestrationEventStatus.Pending && x.BatchId == null && x.DeliveredUtc == null,
+            "die unterdrückte Batchbildung verändert den durable Bestand nicht");
+
+        // Reaktivierung: der vorgehaltene Bestand setzt sequenzgetreu fort.
+        var reaktiviert = await db.Projects.SingleAsync(x => x.Id == projectId, TestContext.Current.CancellationToken);
+        reaktiviert.SmartOrchestrationEnabled = true;
+        await db.SaveChangesAsync(TestContext.Current.CancellationToken);
+        db.ChangeTracker.Clear();
+
+        var formed = await sut.CreateDeliveryBatchAsync(projectId, 32, 1024 * 1024, TestContext.Current.CancellationToken);
+        formed.BatchId.Should().NotBeNull("nach der Reaktivierung wird der vorgehaltene Bestand wieder gebündelt");
+        formed.Events.Should().HaveCount(2);
+        formed.Events.Select(x => x.LocalSequence).Should().BeInAscendingOrder("die Fortsetzung folgt der lokalen Zustellsequenz");
     }
 }
