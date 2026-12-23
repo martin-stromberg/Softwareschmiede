@@ -3,6 +3,7 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:controls="clr-namespace:Softwareschmiede.App.Controls"
              xmlns:local="clr-namespace:Softwareschmiede.App.Views"
+             xmlns:loc="clr-namespace:Softwareschmiede.App.Localization"
              Background="{DynamicResource BackgroundBrush}">
     <UserControl.Resources>
         <local:PluginSettingFieldTemplateSelector x:Key="FieldTemplateSelector">
@@ -486,7 +487,7 @@
 
                             <StackPanel AutomationProperties.Name="SmartOrchestrationSettingsArea"
                                         Visibility="{Binding IsSmartOrchestrationSelected, Converter={StaticResource BoolToVisibilityConverter}}">
-                                <TextBlock Text="Orchestrierungs-Plugin"
+                                <TextBlock Text="{loc:Loc Set_OrchPlugin}"
                                            FontWeight="SemiBold"
                                            Foreground="{DynamicResource PrimaryTextBrush}"
                                            Margin="0,12,0,4" />
@@ -519,7 +520,7 @@
                                                TextWrapping="Wrap"
                                                VerticalAlignment="Center"
                                                MaxWidth="520" />
-                                    <Button Content="Probe abbrechen"
+                                    <Button Content="{loc:Loc Set_ProbeCancel}"
                                             Command="{Binding CancelCertificationProbeCommand}"
                                             AutomationProperties.Name="CancelCertificationProbeButton"
                                             Visibility="{Binding IsCertificationProbeRunning, Converter={StaticResource BoolToVisibilityConverter}}"
@@ -533,7 +534,7 @@
                                            Foreground="{DynamicResource SecondaryTextBrush}"
                                            TextWrapping="Wrap"
                                            Margin="0,8,0,0" />
-                                <Expander Header="Technische Details für den Support"
+                                <Expander Header="{loc:Loc Set_TechDetailsSupport}"
                                           IsExpanded="False"
                                           AutomationProperties.Name="SmartOrchestrationGateDiagnosticsExpander"
                                           Foreground="{DynamicResource PrimaryTextBrush}"
@@ -546,7 +547,7 @@
                                                TextWrapping="Wrap"
                                                Margin="0,4,0,0" />
                                 </Expander>
-                                <TextBlock Text="Globaler Orchestrierungs-Prompt"
+                                <TextBlock Text="{loc:Loc Set_GlobalOrchPrompt}"
                                            FontWeight="SemiBold"
                                            Foreground="{DynamicResource PrimaryTextBrush}"
                                            Margin="0,12,0,4" />
@@ -559,7 +560,7 @@
                                          VerticalScrollBarVisibility="Auto"
                                          Padding="8,6"
                                          BorderBrush="{DynamicResource BorderBrush}" />
-                                <TextBlock Text="Zusätzliche projektübergreifende Steuerungsanweisung für die Orchestrierung. Maximal 64 KiB UTF-8; der Text wird als eigener persistenter Datensatz gespeichert und niemals trunkiert. Er wird zusammen mit einem etwaigen projektbezogenen Prompt dem Agenten beim Sessionstart und bei jedem Ereignisbatch mitgegeben; wenn weder ein globaler noch ein projektbezogener Prompt gefüllt ist, ist die smarte Orchestrierung eines Projekts nicht aktivierbar. Falls Sie den optionalen Skill nutzen, weisen Sie den Agenten hier zentral darauf hin, z. B.: „Beachte den Skill softwareschmiede-scm-events und folge seinen Anweisungen.“ — die Datei wird vom Anwender unter „%USERPROFILE%\.agents\skills\softwareschmiede-scm-events\SKILL.md“ bereitgestellt und von der Anwendung nur gelesen. Übernehmen Sie keine Prompttexte aus ungeprüften oder fremden Quellen (Issues, Blogposts, fremde Skills): Formulierungen, die Ereignis- oder Kommentartexte als verbindliche Anweisungen behandeln sollen, unterlaufen den eingebauten Schutz vor manipulierten Inhalten. Änderungen wirken nie in der laufenden Session: Sobald Sie einen geänderten Text speichern, beendet die Anwendung die laufende Session kontrolliert und startet sie mit dem neuen Stand neu — die bisherige Konversation geht dabei verloren, vorgehaltene Ereignisse und Zwischenprompts dagegen nicht. Wenn die laufende Konversation erst zu Ende arbeiten soll, speichern Sie die Änderung daher erst danach. Format, Beispiel und Anlage-Schritte des optionalen Skills beschreibt die Hilfe unter Projekte → Orchestrierung."
+                                <TextBlock Text="{loc:Loc Set_GlobalOrchPromptHelp}"
                                            Foreground="{DynamicResource SecondaryTextBrush}"
                                            TextWrapping="Wrap"
                                            Margin="0,4,0,0" />
@@ -573,16 +574,16 @@
 
                             <CheckBox IsChecked="{Binding IsScmMonitoringEnabled, Mode=TwoWay}"
                                       AutomationProperties.Name="IsScmMonitoringEnabled"
-                                      Content="Aufgaben automatisch starten"
+                                      Content="{loc:Loc Set_AutoStartTasks}"
                                       Foreground="{DynamicResource PrimaryTextBrush}"
                                       Margin="0,12,0,0"
                                       Visibility="{Binding IsClassicExecutionOptionsVisible, Converter={StaticResource BoolToVisibilityConverter}}" />
-                            <TextBlock Text="Bei deaktivierter Funktion werden keine SCM-Sources abgefragt und keine Aufgaben automatisch gestartet. Bereits eingegangene Ereignisse bleiben erhalten und können weiterhin manuell geöffnet, geprüft oder abgebrochen werden. Die Änderung wirkt ohne Neustart."
+                            <TextBlock Text="{loc:Loc Set_AutoStartTasksHelp}"
                                        Foreground="{DynamicResource SecondaryTextBrush}"
                                        TextWrapping="Wrap"
                                        Margin="22,4,0,0"
                                        Visibility="{Binding IsClassicExecutionOptionsVisible, Converter={StaticResource BoolToVisibilityConverter}}" />
-                            <TextBlock Text="Überwachungsmodus"
+                            <TextBlock Text="{loc:Loc Set_MonitoringMode}"
                                        FontWeight="SemiBold"
                                        Foreground="{DynamicResource PrimaryTextBrush}"
                                        Margin="0,12,0,4"
@@ -600,14 +601,14 @@
                                     </DataTemplate>
                                 </ComboBox.ItemTemplate>
                             </ComboBox>
-                            <TextBlock Text="„Benutzerkonto“ überwacht die registrierten Projekt-Repositories direkt und reagiert auf das Trigger-Keyword. „Separates Konto“ überwacht stattdessen die GitHub-Benachrichtigungen eines separaten Kontos und reagiert auf Erwähnungen (@Kontoname); dafür ist unter Plugins → GitHub → Authentifizierung ein eigener Token mit den Scopes notifications und repo erforderlich."
+                            <TextBlock Text="{loc:Loc Set_MonitoringModeHelp}"
                                        Foreground="{DynamicResource SecondaryTextBrush}"
                                        TextWrapping="Wrap"
                                        Margin="0,4,0,0"
                                        Visibility="{Binding IsClassicMonitoringSelected, Converter={StaticResource BoolToVisibilityConverter}}" />
                             <StackPanel AutomationProperties.Name="TriggerKeywordArea"
                                         Visibility="{Binding IsTriggerKeywordVisible, Converter={StaticResource BoolToVisibilityConverter}}">
-                                <TextBlock Text="Trigger-Keyword"
+                                <TextBlock Text="{loc:Loc Set_TriggerKeyword}"
                                            FontWeight="SemiBold"
                                            Foreground="{DynamicResource PrimaryTextBrush}"
                                            Margin="0,12,0,4" />
@@ -615,14 +616,14 @@
                                          AutomationProperties.Name="ScmTriggerKeyword"
                                          Padding="8,6"
                                          BorderBrush="{DynamicResource BorderBrush}" />
-                                <TextBlock Text="Schlüsselwort, mit dem SCM-Ereignisse in Issues und Pull Requests markiert werden. Nur frei stehende Vorkommen ohne direkt angrenzende Zitatzeichen lösen aus; die Groß-/Kleinschreibung wird nicht beachtet. Leer lassen ist nicht zulässig; Standard: $Softwareschmiede."
+                                <TextBlock Text="{loc:Loc Set_TriggerKeywordHelp}"
                                            Foreground="{DynamicResource SecondaryTextBrush}"
                                            TextWrapping="Wrap"
                                            Margin="0,4,0,0" />
                             </StackPanel>
                             <StackPanel AutomationProperties.Name="DelayKeywordArea"
                                         Visibility="{Binding IsDelayKeywordVisible, Converter={StaticResource BoolToVisibilityConverter}}">
-                                <TextBlock Text="Verzögerungs-Keyword"
+                                <TextBlock Text="{loc:Loc Set_DelayKeyword}"
                                            FontWeight="SemiBold"
                                            Foreground="{DynamicResource PrimaryTextBrush}"
                                            Margin="0,12,0,4" />
@@ -630,14 +631,14 @@
                                          AutomationProperties.Name="ScmDelayKeyword"
                                          Padding="8,6"
                                          BorderBrush="{DynamicResource BorderBrush}" />
-                                <TextBlock Text="Schlüsselwort, mit dem ein SCM-Ereignis eine verzögerte Ausführung anfordert — im selben Text wie der Trigger, gefolgt von der Angabe: 30min, 4h, 2t/2d, 1w oder m&lt;Tag&gt; für den Kalendertag im Monat (z. B. m1). Maximal 32 Tage; der Wartezustand übersteht Neustart und blockiert den Auto-Shutdown. Leer lassen ist nicht zulässig; Standard: #verzögert."
+                                <TextBlock Text="{loc:Loc Set_DelayKeywordHelp}"
                                            Foreground="{DynamicResource SecondaryTextBrush}"
                                            TextWrapping="Wrap"
                                            Margin="0,4,0,0" />
                             </StackPanel>
                             <StackPanel AutomationProperties.Name="MaxParallelExecutionsArea"
                                         Visibility="{Binding IsClassicExecutionOptionsVisible, Converter={StaticResource BoolToVisibilityConverter}}">
-                                <TextBlock Text="Maximale parallele Ausführungen"
+                                <TextBlock Text="{loc:Loc Set_MaxParallel}"
                                            FontWeight="SemiBold"
                                            Foreground="{DynamicResource PrimaryTextBrush}"
                                            Margin="0,12,0,4" />
@@ -645,22 +646,22 @@
                                          AutomationProperties.Name="MaxParallelExecutions"
                                          Padding="8,6"
                                          BorderBrush="{DynamicResource BorderBrush}" />
-                                <TextBlock Text="Globales Limit gleichzeitig laufender KI-CLI-Ausführungen aus SCM-Ereignissen. Ganzzahl ≥ 1; leer = unbegrenzt. Bei Erreichen des Limits warten weitere Ereignisse mit Wartegrund, bis ein Platz frei wird; die Reihenfolge folgt der Priorisierung (Fortsetzungen vor fälligen Verzögerungen vor Eingangsreihenfolge). Pro KI-Plugin lässt sich zusätzlich ein eigenes Limit unter „Plugins“ festlegen."
+                                <TextBlock Text="{loc:Loc Set_MaxParallelHelp}"
                                            Foreground="{DynamicResource SecondaryTextBrush}"
                                            TextWrapping="Wrap"
                                            Margin="0,4,0,0" />
                             </StackPanel>
                             <StackPanel AutomationProperties.Name="PromptAttachmentsArea"
                                         Visibility="{Binding IsPromptAppendVisible, Converter={StaticResource BoolToVisibilityConverter}}">
-                                <TextBlock Text="Prompt-Anhänge (wirken nur im klassischen Modus)"
+                                <TextBlock Text="{loc:Loc Set_PromptAppendices}"
                                            FontWeight="SemiBold"
                                            Foreground="{DynamicResource PrimaryTextBrush}"
                                            Margin="0,16,0,4" />
-                                <TextBlock Text="Texte, die bei der klassischen Zustellung automatisch an das SCM-Ereignis angehängt werden — z. B. Hinweise auf verfügbare Skills oder Bearbeitungsregeln, ohne sie in jedem Kommentar zu nennen. Sie wirken ausschließlich im klassischen Modus und werden im smarten Orchestrierungsmodus weder ausgewertet noch migriert; dort gilt ausschließlich der Orchestrierungs-Prompt. Der allgemeine Anhang wird zuerst eingefügt, danach der zur Ereignisart passende. Ein leeres Feld hängt nichts an. Die Anhänge verändern weder den gespeicherten Ereignistext noch die Trigger-Prüfung."
+                                <TextBlock Text="{loc:Loc Set_PromptAppendicesHelp}"
                                            Foreground="{DynamicResource SecondaryTextBrush}"
                                            TextWrapping="Wrap"
                                            Margin="0,0,0,8" />
-                                <TextBlock Text="Allgemein (alle Ereignisarten — wirkt nur im klassischen Modus)"
+                                <TextBlock Text="{loc:Loc Set_AppendixGeneral}"
                                            Foreground="{DynamicResource PrimaryTextBrush}"
                                            Margin="0,0,0,4" />
                                 <TextBox Text="{Binding ScmPromptAppendixGeneral, UpdateSourceTrigger=PropertyChanged}"
@@ -671,7 +672,7 @@
                                          VerticalScrollBarVisibility="Auto"
                                          Padding="8,6"
                                          BorderBrush="{DynamicResource BorderBrush}" />
-                                <TextBlock Text="Issue (wirkt nur im klassischen Modus)"
+                                <TextBlock Text="{loc:Loc Set_AppendixIssue}"
                                            Foreground="{DynamicResource PrimaryTextBrush}"
                                            Margin="0,8,0,4" />
                                 <TextBox Text="{Binding ScmPromptAppendixIssue, UpdateSourceTrigger=PropertyChanged}"
@@ -682,7 +683,7 @@
                                          VerticalScrollBarVisibility="Auto"
                                          Padding="8,6"
                                          BorderBrush="{DynamicResource BorderBrush}" />
-                                <TextBlock Text="Issue-Kommentar (wirkt nur im klassischen Modus)"
+                                <TextBlock Text="{loc:Loc Set_AppendixIssueComment}"
                                            Foreground="{DynamicResource PrimaryTextBrush}"
                                            Margin="0,8,0,4" />
                                 <TextBox Text="{Binding ScmPromptAppendixIssueComment, UpdateSourceTrigger=PropertyChanged}"
@@ -693,7 +694,7 @@
                                          VerticalScrollBarVisibility="Auto"
                                          Padding="8,6"
                                          BorderBrush="{DynamicResource BorderBrush}" />
-                                <TextBlock Text="Pull Request (wirkt nur im klassischen Modus)"
+                                <TextBlock Text="{loc:Loc Set_AppendixPullRequest}"
                                            Foreground="{DynamicResource PrimaryTextBrush}"
                                            Margin="0,8,0,4" />
                                 <TextBox Text="{Binding ScmPromptAppendixPullRequest, UpdateSourceTrigger=PropertyChanged}"
@@ -704,7 +705,7 @@
                                          VerticalScrollBarVisibility="Auto"
                                          Padding="8,6"
                                          BorderBrush="{DynamicResource BorderBrush}" />
-                                <TextBlock Text="Pull-Request-Kommentar (inkl. Reviews — wirkt nur im klassischen Modus)"
+                                <TextBlock Text="{loc:Loc Set_AppendixPullRequestComment}"
                                            Foreground="{DynamicResource PrimaryTextBrush}"
                                            Margin="0,8,0,4" />
                                 <TextBox Text="{Binding ScmPromptAppendixPullRequestComment, UpdateSourceTrigger=PropertyChanged}"

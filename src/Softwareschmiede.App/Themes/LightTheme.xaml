@@ -57,6 +57,29 @@
     <SolidColorBrush x:Key="DiffModifiedBrush" Color="{StaticResource DiffModifiedColor}" />
     <SolidColorBrush x:Key="DiffInlineChangedBrush" Color="{StaticResource DiffInlineChangedColor}" />
 
+    <!-- Verlaufsarten der Orchestrierungs-Timeline (Designrichtung B, semantische Akzente) -->
+    <Color x:Key="TranscriptAgentColor">#0051AE</Color>
+    <Color x:Key="TranscriptThoughtColor">#6B7280</Color>
+    <Color x:Key="TranscriptToolColor">#0E7490</Color>
+    <Color x:Key="TranscriptPlanColor">#6D28D9</Color>
+    <Color x:Key="TranscriptSystemColor">#B45309</Color>
+    <Color x:Key="TranscriptUserColor">#0969DA</Color>
+    <Color x:Key="TranscriptEventBatchColor">#7C3AED</Color>
+    <Color x:Key="TranscriptUserBackgroundColor">#EAF2FD</Color>
+    <Color x:Key="TranscriptErrorBackgroundColor">#FDECEA</Color>
+    <Color x:Key="TranscriptTimelineColor">#D0D7E2</Color>
+    <SolidColorBrush x:Key="TranscriptAgentBrush" Color="{StaticResource TranscriptAgentColor}" />
+    <SolidColorBrush x:Key="TranscriptThoughtBrush" Color="{StaticResource TranscriptThoughtColor}" />
+    <SolidColorBrush x:Key="TranscriptToolBrush" Color="{StaticResource TranscriptToolColor}" />
+    <SolidColorBrush x:Key="TranscriptPlanBrush" Color="{StaticResource TranscriptPlanColor}" />
+    <SolidColorBrush x:Key="TranscriptSystemBrush" Color="{StaticResource TranscriptSystemColor}" />
+    <SolidColorBrush x:Key="TranscriptUserBrush" Color="{StaticResource TranscriptUserColor}" />
+    <SolidColorBrush x:Key="TranscriptEventBatchBrush" Color="{StaticResource TranscriptEventBatchColor}" />
+    <SolidColorBrush x:Key="TranscriptUserBackgroundBrush" Color="{StaticResource TranscriptUserBackgroundColor}" />
+    <SolidColorBrush x:Key="TranscriptErrorBackgroundBrush" Color="{StaticResource TranscriptErrorBackgroundColor}" />
+    <SolidColorBrush x:Key="TranscriptTimelineBrush" Color="{StaticResource TranscriptTimelineColor}" />
+
+
     <!-- Buttons: Light Mode -->
     <Style TargetType="Button">
         <Setter Property="Background" Value="{StaticResource SurfaceBrush}" />

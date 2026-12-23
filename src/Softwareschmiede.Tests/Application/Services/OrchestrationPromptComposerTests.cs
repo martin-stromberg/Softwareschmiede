@@ -53,10 +53,53 @@ public sealed class OrchestrationPromptComposerTests
         var prompt = OrchestrationPromptComposer.BuildInitialPrompt(restart: true, rebuilt: false, string.Empty, string.Empty);
 
         prompt.Should().Contain("Neustart der Orchestrierungs-Session");
-        prompt.Should().Contain("vorherige Arbeit fort");
+        prompt.Should().Contain("noch nicht abgeschlossenen Vorgänge weiter ab", "die Fortsetzung der vorherigen Arbeit wird angeleitet");
         prompt.Should().Contain("list_project_events", "die Wiederherstellung des Verarbeitungsstands über die Schnittstelle wird angeleitet");
         prompt.Should().Contain("Bereits ausgeführte Aktionen dürfen nicht wiederholt werden");
         prompt.Should().NotContain("Kontrollierter Neuaufbau");
+    }
+
+    /// <summary>Der Neustart-Initialprompt verpflichtet verbindlich darauf, vor jeder mutierenden
+    /// Aktion zuerst den tatsächlichen Quellzustand zu rekonstruieren und auf Konsistenz mit dem
+    /// Regelwerk zu prüfen — und verbietet das ungeprüfte Weiterarbeiten geerbter Zustände
+    /// (Schritt 11: Zustandskonsistenz der Ereignisbehandlung).</summary>
+    [Fact]
+    public void InitialPrompt_Restart_ShouldDemandStateReconstructionAndConsistencyCheck()
+    {
+        var prompt = OrchestrationPromptComposer.BuildInitialPrompt(restart: true, rebuilt: false, string.Empty, string.Empty);
+
+        prompt.Should().Contain("Vor jeder mutierenden Aktion rekonstruiere den tatsächlichen Zustand",
+            "die Zustandsrekonstruktion geht jeder mutierenden Aktion voran");
+        prompt.Should().Contain("beobachtbaren Zustand der betroffenen Quellobjekte selbst",
+            "der Abgleich mit den Markern am Quellobjekt selbst wird gefordert");
+        prompt.Should().Contain("Konsistenz mit dem Steuerungsregelwerk",
+            "die Konsistenzprüfung gegen das Regelwerk ist verbindlich benannt");
+        prompt.Should().Contain("nächste Schritt muss zum tatsächlich beobachteten Zustand der Quelle passen",
+            "die Zustandspassung des nächsten Schritts ist die Kernforderung");
+        prompt.Should().Contain("verboten, geerbte oder vermutete Zustände",
+            "das Verbot des ungeprüften Weiterarbeitens geerbter Zustände ist ausdrücklich");
+        prompt.Should().Contain("ungeprüft weiterzuarbeiten");
+        prompt.Should().Contain("Hinweise, keine Belege",
+            "Erinnerung und Ledger werden als nicht ausreichende Belege disqualifiziert");
+        prompt.Should().Contain("rekonsiliiere zuerst",
+            "bei Inkonsistenz ist die Rekonsiliation dem Fortsetzen vorangestellt");
+        prompt.Should().Contain("Erst nach abgeschlossener Zustandsrekonstruktion und Konsistenzprüfung",
+            "die Fortsetzung der Arbeit ist an die abgeschlossene Prüfung gebunden");
+    }
+
+    /// <summary>Die Konsistenzpflicht ist eine Wiederanlauf-Mechanik des Hosts: Der Erststart
+    /// (kein geerbter Zustand vorhanden) und der Zwischenprompt-Modus (keine Ereignisbehandlung)
+    /// enthalten sie nicht.</summary>
+    [Fact]
+    public void InitialPrompt_NonRestartModes_ShouldNotCarryConsistencyDemand()
+    {
+        OrchestrationPromptComposer.BuildInitialPrompt(restart: false, rebuilt: false, string.Empty, string.Empty)
+            .Should().NotContain("rekonstruiere den tatsächlichen Zustand",
+                "beim Erststart gibt es keinen geerbten Zustand");
+        OrchestrationPromptComposer.BuildInitialPrompt(
+                restart: true, rebuilt: false, string.Empty, string.Empty, userPromptOnly: true)
+            .Should().NotContain("rekonstruiere den tatsächlichen Zustand",
+                "der Zwischenprompt-Modus setzt keine Ereignisvorgänge fort");
     }
 
     /// <summary>Der Neuaufbau-Initialprompt nach nicht ladbarer Session enthält die

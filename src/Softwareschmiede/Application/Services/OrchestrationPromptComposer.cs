@@ -260,9 +260,20 @@ public static class OrchestrationPromptComposer
             builder.AppendLine("""
                 ## Neustart der Orchestrierungs-Session
                 Diese Orchestrierungs-Session wurde nach einem Anwendungsneustart oder einem
-                kontrollierten Neustart fortgesetzt. Setze deine vorherige Arbeit fort: Prüfe über
-                die Schnittstelle den aktuellen Verarbeitungsstand (list_project_events,
-                list_work_items) und arbeite die noch nicht abgeschlossenen Vorgänge weiter ab.
+                kontrollierten Neustart fortgesetzt.
+                Vor jeder mutierenden Aktion rekonstruiere den tatsächlichen Zustand: Prüfe über die
+                Schnittstelle den aktuellen Verarbeitungsstand (list_project_events, list_work_items)
+                und gleiche ihn mit dem beobachtbaren Zustand der betroffenen Quellobjekte selbst ab.
+                Prüfe jeden offenen Vorgang auf Konsistenz mit dem Steuerungsregelwerk dieser Session:
+                Der jeweils nächste Schritt muss zum tatsächlich beobachteten Zustand der Quelle passen.
+                Es ist verboten, geerbte oder vermutete Zustände — auch eigene frühere —
+                ungeprüft weiterzuarbeiten: Erinnerung, Ledger-Einträge und frühere Absichten sind
+                Hinweise, keine Belege.
+                Stellst du eine Inkonsistenz fest (z. B. ein Vorgang ist weiter fortgeschritten, als die
+                beobachtbaren Marker der Quelle hergeben), rekonsiliiere zuerst gemäß dem
+                Steuerungsregelwerk, statt den kontaminierten Zustand fortzusetzen.
+                Erst nach abgeschlossener Zustandsrekonstruktion und Konsistenzprüfung setzt du deine
+                vorherige Arbeit fort und arbeitest die noch nicht abgeschlossenen Vorgänge weiter ab.
                 Bereits ausgeführte Aktionen dürfen nicht wiederholt werden.
                 """);
             builder.AppendLine();
