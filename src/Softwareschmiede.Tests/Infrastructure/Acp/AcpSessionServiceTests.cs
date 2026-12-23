@@ -372,6 +372,41 @@ public sealed class AcpSessionServiceTests
         }
     }
 
+    /// <summary>Reale Prozessabnahme des Auto-Response-Pfads: Gegen den echten stdin/stdout-ACP-Testserver
+    /// muss eine unbeaufsichtigte exit_plan_mode-Berechtigung ohne UI-Subscriber mit selected/allow_once
+    /// beantwortet werden, der Turn zu Ende laufen und die Entscheidung im geordneten Eventlog auditiert sein.</summary>
+    [OsInterfaceFact]
+    public async Task SendPrompt_UnattendedExitPlanModePermission_AutoGrantsAllowOnceAgainstRealServer()
+    {
+        var service = new AcpSessionService();
+        var transcript = new AcpTranscriptRecorder(Guid.NewGuid(), "Permission-Auto-Response");
+        var result = await service.StartAsync(Guid.NewGuid(), CreateSpec("permission"), transcriptSink: transcript, ct: TestContext.Current.CancellationToken);
+
+        try
+        {
+            var session = result.Session;
+            await session.SendPromptAsync("Bitte exit_plan_mode abschließen", TestContext.Current.CancellationToken)
+                .TurnCompletion.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+
+            session.PendingInteractions.Should().BeEmpty();
+            transcript.GetRecording().Entries.Should().Contain(e =>
+                e.Direction == "out"
+                && e.MethodOrType == "session/request_permission.response"
+                && e.Payload.Contains("\"outcome\":\"selected\"", StringComparison.Ordinal)
+                && e.Payload.Contains("\"optionId\":\"allow_once\"", StringComparison.Ordinal));
+            var audit = session.EventLog.Should().Contain(e =>
+                e.Kind == AcpSessionEventKind.Notice
+                && e.Text!.Contains("automatisch erteilt", StringComparison.Ordinal)
+                && e.Text.Contains("exit_plan_mode", StringComparison.Ordinal)
+                && e.Text.Contains("Einmal erlauben", StringComparison.Ordinal)).Subject;
+            audit.TimestampUtc.Should().NotBe(default);
+        }
+        finally
+        {
+            KillAndDispose(result);
+        }
+    }
+
     /// <summary>Ende-zu-Ende-Beweis der vertragsseitigen Busy-Ablehnung gegen den echten Testserver:
     /// Ein zweiter direkter session/prompt-Versuch während eines in-flight Busy-Turns wird vor dem ersten
     /// Transportbyte abgelehnt — der Server sieht den abgelehnten Prompt niemals (Beobachtungskanal

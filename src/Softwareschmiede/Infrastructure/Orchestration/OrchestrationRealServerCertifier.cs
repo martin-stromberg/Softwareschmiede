@@ -145,8 +145,8 @@ public sealed class OrchestrationRealServerCertifier
                 Add(checks, "tool-self-report", responseText.Contains("TOOL:" + cliToolName, StringComparison.Ordinal)
                     || responseText.Contains("TOOL:" + CertifiedToolName, StringComparison.Ordinal),
                     "Das Modell bestätigte den erfolgreichen Werkzeugaufruf im maschinellen Self-Report.");
-                Add(checks, "no-permission-escalation", session.PermissionRequestsCancelled == 0,
-                    $"Eingehende Berechtigungsanfragen im Zertifizierungsturn: {session.PermissionRequestsCancelled} (erwartet: 0).");
+                Add(checks, "no-permission-escalation", session.PermissionRequestCount == 0,
+                    $"Eingehende Berechtigungsanfragen im Zertifizierungsturn: {session.PermissionRequestCount} (erwartet: 0).");
 
                 // Kernnachweis: Der Werkzeugaufruf der realen CLI erreichte den realen Server
                 // autorisiert — mit dem ausschließlich aus der Prozessumgebung expandierten
@@ -273,8 +273,8 @@ public sealed class OrchestrationRealServerCertifier
                 var promptResult = await session.PromptAsync(acpSessionId, prompt, promptCts.Token).ConfigureAwait(false);
                 Add(checks, "prompt-stop", GetString(promptResult, "stopReason") == "end_turn",
                     $"Der Zertifizierungsprompt endete mit stopReason '{GetString(promptResult, "stopReason") ?? "unbekannt"}'.");
-                Add(checks, "no-permission-escalation", session.PermissionRequestsCancelled == 0,
-                    $"Nicht bedienbare Berechtigungsanfragen im Zertifizierungsturn: {session.PermissionRequestsCancelled} (erwartet: 0).");
+                Add(checks, "no-permission-escalation", session.PermissionRequestCount == 0,
+                    $"Eingehende Berechtigungsanfragen im Zertifizierungsturn: {session.PermissionRequestCount} (erwartet: 0).");
 
                 await VerifyServerSideAuditAsync(scopeFactory, projectId, sessionId, checks, ct).ConfigureAwait(false);
 

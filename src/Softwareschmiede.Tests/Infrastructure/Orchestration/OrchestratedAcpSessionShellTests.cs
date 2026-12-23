@@ -5,8 +5,8 @@ namespace Softwareschmiede.Tests.Infrastructure.Orchestration;
 
 /// <summary>Integrative Shell-Tests der pluginneutralen Orchestrierungs-ACP-Schicht gegen den
 /// deterministischen ACP-Testserver: Authentifizierungs-Metafluss und Timeout, generische
-/// session/new-MCP-Injektion, verbindliche Mode-Validierung sowie fail-closed abgebrochene
-/// Berechtigungsanfragen mit geheimnisfreier Zählung.</summary>
+/// session/new-MCP-Injektion, verbindliche Mode-Validierung sowie automatisierte
+/// Berechtigungsentscheidungen mit geheimnisfreier Zählung und Audit.</summary>
 public sealed class OrchestratedAcpSessionShellTests
 {
     /// <summary>Prüft StartAsync AuthenticateSerializesMetaApiKeyExactly.</summary>
@@ -355,9 +355,11 @@ public sealed class OrchestratedAcpSessionShellTests
             .WithMessage("*current_mode_update*accept-edits*smart*");
     }
 
-    /// <summary>Prüft PromptAsync PermissionRequestIsAlwaysCancelledAndCountedSecretFree.</summary>
+    /// <summary>Die unbeaufsichtigte Orchestrierungshülle muss eine erkennbare Allow-Option
+    /// automatisch auswählen, geheimnisfrei zählen und die Entscheidung als kuratiertes,
+    /// drainbares Audit-Update bereitstellen.</summary>
     [Fact]
-    public async Task PromptAsync_PermissionRequestIsAlwaysCancelledAndCountedSecretFree()
+    public async Task PromptAsync_PermissionRequestIsAutoGrantedCountedAndAuditedSecretFree()
     {
         using var directories = new TemporaryTestDirectories();
         var requestLog = Path.Combine(directories.Root, "frames.ndjson");
@@ -375,14 +377,25 @@ public sealed class OrchestratedAcpSessionShellTests
 
         var diagnostics = session.PermissionDiagnostics;
         diagnostics.RequestCount.Should().Be(1);
-        diagnostics.CancelledCount.Should().Be(1);
+        diagnostics.GrantedCount.Should().Be(1);
+        diagnostics.CancelledCount.Should().Be(0);
         diagnostics.LastRequestUtc.Should().NotBeNull();
         typeof(OrchestratedAcpPermissionDiagnostics).GetProperties().Select(x => x.Name)
             .Should().Equal(
-                new[] { "RequestCount", "CancelledCount", "LastRequestUtc" },
+                new[] { "RequestCount", "GrantedCount", "CancelledCount", "LastRequestUtc" },
                 "die Diagnose enthält bewusst keine Tooltitel, Parameter oder sonstige potenziell vertraulichen Inhalte");
+        var audit = session.DrainUpdates().Should().ContainSingle(x => x.Kind == "host_permission_decision").Subject;
+        audit.SessionId.Should().Be(sessionId);
+        audit.IsReplay.Should().BeFalse();
+        audit.IsHostGenerated.Should().BeTrue("nur die explizite Herkunftsmarkierung unterscheidet das hostseitige Audit von agentenkontrollierten Updates gleichen Kind-Strings");
+        audit.TimestampUtc.Should().Be(diagnostics.LastRequestUtc);
+        audit.RawUpdate.GetProperty("decision").GetString().Should().Be("granted");
+        audit.RawUpdate.GetProperty("reason").GetString().Should().Be("unattended_session");
+        audit.RawUpdate.GetProperty("optionId").GetString().Should().Be("allow_once");
+        audit.RawUpdate.GetProperty("title").GetString().Should().Be("ACP_TEST_PERMISSION");
+        audit.RawUpdate.GetRawText().Should().NotContain("reject_once", "nur die getroffene kuratierte Entscheidung wird in den Verlauf gestellt, nicht die rohe Optionsliste");
         var frames = File.ReadAllText(requestLog);
-        frames.Should().Contain("\"outcome\":{\"outcome\":\"cancelled\"}");
+        frames.Should().Contain("\"outcome\":{\"outcome\":\"selected\",\"optionId\":\"allow_once\"}");
         frames.Should().NotContain("ACP_TEST_PERMISSION", "die geheimnisfreie Diagnose und der Transport sollen keine Berechtigungsparameter als Clientdiagnose spiegeln");
     }
 

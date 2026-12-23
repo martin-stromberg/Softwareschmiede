@@ -32,9 +32,10 @@ public static class OrchestrationPromptComposer
         ## Keine Benutzerinteraktion
         Es gibt keinen menschlichen Gesprächspartner und keine interaktive Sitzung. Du erreichst
         niemanden und erhältst keine unmittelbaren Antworten: Stelle keine Rückfragen, warte nicht
-        auf Bestätigungen durch Menschen und erwarte keine Bewertung deiner Textausgaben. Jede
-        interaktive Eskalation (Permission-Requests) wird von der Anwendung grundsätzlich abgelehnt.
-        Deine einzige Wirkung entsteht über die kontrollierte Schnittstelle.
+        auf Bestätigungen durch Menschen und erwarte keine Bewertung deiner Textausgaben. Technisch
+        erforderliche Permission-Requests beantwortet die Anwendung hostseitig automatisch
+        nach ihrer Policy; sie sind keine Rückfrage an einen Menschen und keine Ermächtigung,
+        die Werkzeugbegrenzungen zu umgehen. Deine einzige Wirkung entsteht über die kontrollierte Schnittstelle.
 
         ## Verfügbare Informationen und Aktionen
         Dir stehen ausschließlich die Werkzeuge des internen MCP-Servers der Softwareschmiede zur
@@ -175,9 +176,10 @@ public static class OrchestrationPromptComposer
         ## Keine Benutzerinteraktion
         Es gibt keinen menschlichen Gesprächspartner und keine interaktive Sitzung. Du erreichst
         niemanden und erhältst keine unmittelbaren Antworten: Stelle keine Rückfragen, warte nicht
-        auf Bestätigungen durch Menschen und erwarte keine Bewertung deiner Textausgaben. Jede
-        interaktive Eskalation (Permission-Requests) wird von der Anwendung grundsätzlich abgelehnt.
-        Deine einzige Wirkung entsteht über die kontrollierte Schnittstelle.
+        auf Bestätigungen durch Menschen und erwarte keine Bewertung deiner Textausgaben. Technisch
+        erforderliche Permission-Requests beantwortet die Anwendung hostseitig automatisch
+        nach ihrer Policy; sie sind keine Rückfrage an einen Menschen und keine Ermächtigung,
+        die Werkzeugbegrenzungen zu umgehen. Deine einzige Wirkung entsteht über die kontrollierte Schnittstelle.
 
         ## Aufgabenbezug dieser Session
         Du bearbeitest ausschließlich die ausdrücklichen Aufträge der dir zugestellten

@@ -29,15 +29,17 @@ public sealed class AcpSessionTests
         session.RuntimeStatus.Should().Be(CliRuntimeStatus.WaitingForInput);
     }
 
-    /// <summary>Eine Berechtigungsanfrage muss als ausstehendes Protokoll-Objekt sichtbar und mit
-    /// korreliertem selected-Outcome beantwortbar sein.</summary>
+    /// <summary>Mit Interaction-Subscriber ist die Session beaufsichtigt: Dieselbe Berechtigungsanfrage
+    /// darf nicht automatisch beantwortet werden, sondern muss als ausstehendes Protokoll-Objekt sichtbar
+    /// bleiben und erst manuell mit korreliertem selected-Outcome abschließbar sein.</summary>
     [Fact]
-    public async Task RequestPermission_PendingThenResponded()
+    public async Task RequestPermission_AttendedSubscriber_StaysPendingUntilManualResponse()
     {
         using var agent = FakeAcpAgent.CreateConnected(out var input, out var output);
         agent.RequestPermission = true;
         using var connection = new AcpJsonRpcConnection(input, output, leaveOpen: true);
         using var session = CreateSession(connection);
+        MarkAttended(session);
 
         var promptTask = session.SendPromptAsync("Bitte ausführen", TestContext.Current.CancellationToken).TurnCompletion;
         await WaitUntilAsync(() => session.PendingInteraction is not null);
@@ -45,6 +47,7 @@ public sealed class AcpSessionTests
         var interaction = session.PendingInteraction!;
         interaction.Title.Should().Be("Fake-Berechtigung");
         interaction.Options.Select(o => o.OptionId).Should().Equal("allow_once", "reject_once");
+        agent.PermissionOutcomeJson.Should().BeNull("ein beaufsichtigter Request darf vor der manuellen Entscheidung kein Outcome erhalten");
 
         await session.RespondToInteractionAsync(interaction.RequestId, "allow_once", TestContext.Current.CancellationToken);
         await promptTask.WaitAsync(TimeSpan.FromSeconds(3), TestContext.Current.CancellationToken);
@@ -54,6 +57,116 @@ public sealed class AcpSessionTests
         agent.PermissionOutcomeJson.Should().Contain("allow_once");
         interaction.IsAnswered.Should().BeTrue();
         session.PendingInteraction.Should().BeNull();
+    }
+
+    /// <summary>Ohne Interaction-Subscriber ist die Session unbeaufsichtigt: Die hostseitige
+    /// Auto-Antwort muss jede wiederholte Berechtigungsanfrage einzeln mit der sichersten
+    /// Gewähren-Option abschließen und entscheidungsreich auditieren.</summary>
+    [Fact]
+    public async Task RequestPermission_Unattended_RepeatedRequests_AutoGrantAndAudit()
+    {
+        using var agent = FakeAcpAgent.CreateConnected(out var input, out var output);
+        agent.RequestPermission = true;
+        agent.PermissionRequestCount = 2;
+        using var connection = new AcpJsonRpcConnection(input, output, leaveOpen: true);
+        using var session = CreateSession(connection);
+
+        var promptTask = session.SendPromptAsync("Bitte wiederholt ausführen", TestContext.Current.CancellationToken).TurnCompletion;
+        await promptTask.WaitAsync(TimeSpan.FromSeconds(3), TestContext.Current.CancellationToken);
+        await WaitUntilAsync(() => agent.PermissionOutcomeJson is not null);
+
+        agent.PermissionOutcomeJson.Should().Contain("\"selected\"");
+        agent.PermissionOutcomeJson.Should().Contain("allow_once");
+        session.PendingInteractions.Should().BeEmpty();
+        var audits = session.EventLog
+            .Where(e => e.Kind == AcpSessionEventKind.Notice && e.Text?.Contains("automatisch erteilt", StringComparison.Ordinal) == true)
+            .ToArray();
+        audits.Should().HaveCount(2, "jede Berechtigungsanfrage muss einzeln und wiederholbar automatisch beantwortet werden");
+        audits.Should().OnlyContain(e => e.Text!.Contains("Einmal erlauben", StringComparison.Ordinal));
+        audits.All(IsGrantedAllowOnceAudit).Should().BeTrue("jeder automatische Gewähreintrag muss die maschinell lesbare Entscheidung tragen");
+    }
+
+    /// <summary>Die Auto-Auswahl muss allow_once auch dann vorziehen, wenn der Agent zuerst eine
+    /// breitere allow_always-Option anbietet. Entscheidend ist der maschinelle Vertragswert,
+    /// nicht der lokalisierte Anzeigename.</summary>
+    [Fact]
+    public async Task RequestPermission_Unattended_PrefersAllowOnceOverAllowAlways()
+    {
+        using var agent = FakeAcpAgent.CreateConnected(out var input, out var output);
+        agent.RequestPermission = true;
+        agent.PermissionOptions =
+        [
+            new { optionId = "allow_always", name = "Immer erlauben", kind = "allow_always" },
+            new { optionId = "scoped_once", name = "Nur diesen Aufruf erlauben", kind = "allow_once" },
+        ];
+        using var connection = new AcpJsonRpcConnection(input, output, leaveOpen: true);
+        using var session = CreateSession(connection);
+
+        await session.SendPromptAsync("Bitte priorisiert ausführen", TestContext.Current.CancellationToken).TurnCompletion
+            .WaitAsync(TimeSpan.FromSeconds(3), TestContext.Current.CancellationToken);
+        await WaitUntilAsync(() => agent.PermissionOutcomeJson is not null);
+
+        agent.PermissionOutcomeJson.Should().Contain("scoped_once");
+        agent.PermissionOutcomeJson.Should().NotContain("allow_always");
+        session.EventLog.Should().Contain(e =>
+            e.Kind == AcpSessionEventKind.Notice &&
+            e.Text!.Contains("automatisch erteilt", StringComparison.Ordinal) &&
+            e.Text.Contains("Nur diesen Aufruf erlauben", StringComparison.Ordinal));
+    }
+
+    /// <summary>Ist keine allow_once-Option verfügbar, muss eine anderweitig eindeutig erkennbare
+    /// Allow-Option in angebotener Reihenfolge verwendet werden — hier bewusst über die OptionId,
+    /// wenn das optionale Kind-Feld fehlt.</summary>
+    [Fact]
+    public async Task RequestPermission_Unattended_UsesAllowAlwaysWhenNoAllowOnceExists()
+    {
+        using var agent = FakeAcpAgent.CreateConnected(out var input, out var output);
+        agent.RequestPermission = true;
+        agent.PermissionOptions =
+        [
+            new { optionId = "reject_once", name = "Ablehnen", kind = "reject_once" },
+            new { optionId = "allow_always", name = "Immer erlauben", kind = (string?)null },
+        ];
+        using var connection = new AcpJsonRpcConnection(input, output, leaveOpen: true);
+        using var session = CreateSession(connection);
+
+        await session.SendPromptAsync("Bitte dauerhaft erlauben", TestContext.Current.CancellationToken).TurnCompletion
+            .WaitAsync(TimeSpan.FromSeconds(3), TestContext.Current.CancellationToken);
+        await WaitUntilAsync(() => agent.PermissionOutcomeJson is not null);
+
+        agent.PermissionOutcomeJson.Should().Contain("\"selected\"");
+        agent.PermissionOutcomeJson.Should().Contain("allow_always");
+    }
+
+    /// <summary>Ohne erkennbare Gewähren-Option darf der Host keine Berechtigung erfinden:
+    /// Die Anfrage wird fail-closed mit dem protokollischen cancelled-Outcome abgeschlossen
+    /// und diese negative Entscheidung auditierbar gemacht.</summary>
+    [Fact]
+    public async Task RequestPermission_Unattended_WithoutAllowOption_AutoCancelsAndAudits()
+    {
+        using var agent = FakeAcpAgent.CreateConnected(out var input, out var output);
+        agent.RequestPermission = true;
+        agent.PermissionOptions =
+        [
+            new { optionId = "reject_once", name = "Ablehnen", kind = "reject_once" },
+            new { optionId = "details", name = "Details anzeigen", kind = "other" },
+        ];
+        using var connection = new AcpJsonRpcConnection(input, output, leaveOpen: true);
+        using var session = CreateSession(connection);
+
+        await session.SendPromptAsync("Bitte unsicher ausführen", TestContext.Current.CancellationToken).TurnCompletion
+            .WaitAsync(TimeSpan.FromSeconds(3), TestContext.Current.CancellationToken);
+        await WaitUntilAsync(() => agent.PermissionOutcomeJson is not null);
+
+        agent.PermissionOutcomeJson.Should().Contain("\"cancelled\"");
+        agent.PermissionOutcomeJson.Should().NotContain("\"selected\"");
+        session.PendingInteractions.Should().BeEmpty();
+        var audit = session.EventLog.Should().ContainSingle(e =>
+            e.Kind == AcpSessionEventKind.Notice &&
+            e.Text!.Contains("automatisch abgebrochen", StringComparison.Ordinal)).Subject;
+        audit.Text.Should().Contain("keine Gewähren-Option");
+        audit.RawPayload.GetProperty("decision").GetString().Should().Be("cancelled");
+        audit.RawPayload.GetProperty("reason").GetString().Should().Be("unattended_session");
     }
 
     /// <summary>Nach einer beantworteten Permission läuft derselbe Turn weiter: Der Status muss
@@ -68,6 +181,7 @@ public sealed class AcpSessionTests
         agent.HoldPromptOpen = true;
         using var connection = new AcpJsonRpcConnection(input, output, leaveOpen: true);
         using var session = CreateSession(connection);
+        MarkAttended(session);
         var statuses = new List<CliRuntimeStatus>();
         session.RuntimeStatusChanged += (_, args) =>
         {
@@ -98,6 +212,7 @@ public sealed class AcpSessionTests
         agent.RequestPermission = true;
         using var connection = new AcpJsonRpcConnection(input, output, leaveOpen: true);
         using var session = CreateSession(connection);
+        MarkAttended(session);
 
         var promptTask = session.SendPromptAsync("Bitte ausführen", TestContext.Current.CancellationToken).TurnCompletion;
         await WaitUntilAsync(() => session.PendingInteraction is not null);
@@ -171,6 +286,7 @@ public sealed class AcpSessionTests
         using var connection = new AcpJsonRpcConnection(input, output, leaveOpen: true);
         using var process = StartLongRunningProcess();
         using var session = new AcpSession(process, connection, "fake-acp-session", "Devin CLI", "3000.11.0", 1);
+        MarkAttended(session);
 
         var promptTask = session.SendPromptAsync("Bitte ausführen", TestContext.Current.CancellationToken).TurnCompletion;
         await WaitUntilAsync(() => session.PendingInteraction is not null);
@@ -274,6 +390,7 @@ public sealed class AcpSessionTests
         agent.HoldPromptOpen = true;
         using var connection = new AcpJsonRpcConnection(input, output, leaveOpen: true);
         using var session = CreateSession(connection);
+        MarkAttended(session);
 
         var promptTask = session.SendPromptAsync("Zwei Berechtigungen", TestContext.Current.CancellationToken).TurnCompletion;
         await WaitUntilAsync(() => session.PendingInteractions.Count == 2);
@@ -292,6 +409,90 @@ public sealed class AcpSessionTests
         await session.CancelTurnAsync(TestContext.Current.CancellationToken);
         await promptTask.WaitAsync(TimeSpan.FromSeconds(3), TestContext.Current.CancellationToken);
         session.RuntimeStatus.Should().Be(CliRuntimeStatus.WaitingForInput);
+    }
+
+    /// <summary>Endet die Aufsicht (letzter Interaction-Subscriber entfernt), während eine
+    /// Berechtigungsanfrage noch pendelt, muss die Session diese mit derselben Policy nachbeantworten —
+    /// sonst verhungert der bereits eingegangene Request, obwohl die Session ab dann unbeaufsichtigt ist.
+    /// Der Audit-Eintrag muss den Grund „Aufsicht beendet ohne Antwort" erkennbar machen.</summary>
+    [Fact]
+    public async Task RequestPermission_LastSubscriberRemoved_AutoAnswersPendingAndAudits()
+    {
+        using var agent = FakeAcpAgent.CreateConnected(out var input, out var output);
+        agent.RequestPermission = true;
+        using var connection = new AcpJsonRpcConnection(input, output, leaveOpen: true);
+        using var session = CreateSession(connection);
+        void AttendedSubscriber(AcpPendingInteraction _) { }
+        session.InteractionRequested += AttendedSubscriber;
+
+        var promptTask = session.SendPromptAsync("Bitte ausführen", TestContext.Current.CancellationToken).TurnCompletion;
+        await WaitUntilAsync(() => session.PendingInteraction is not null);
+        agent.PermissionOutcomeJson.Should().BeNull("solange die Aufsicht besteht, darf nicht automatisch geantwortet werden");
+
+        session.InteractionRequested -= AttendedSubscriber;
+
+        await promptTask.WaitAsync(TimeSpan.FromSeconds(3), TestContext.Current.CancellationToken);
+        await WaitUntilAsync(() => agent.PermissionOutcomeJson is not null);
+        agent.PermissionOutcomeJson.Should().Contain("\"selected\"");
+        agent.PermissionOutcomeJson.Should().Contain("allow_once");
+        session.PendingInteractions.Should().BeEmpty();
+        session.RuntimeStatus.Should().Be(CliRuntimeStatus.WaitingForInput,
+            "der Turn läuft nach der Nachbeantwortung regulär zu Ende — die Session verhungert nicht");
+        var audit = session.EventLog.Should().ContainSingle(e =>
+                e.Kind == AcpSessionEventKind.Notice && e.Text!.Contains("automatisch erteilt", StringComparison.Ordinal))
+            .Subject;
+        audit.Text.Should().Contain("Aufsicht beendet ohne Antwort");
+        audit.RawPayload.TryGetProperty("reason", out var reason).Should().BeTrue();
+        reason.GetString().Should().Be("supervision_ended");
+    }
+
+    /// <summary>Wird der letzte Subscriber entfernt, ohne dass Interaktionen pendeln, darf die
+    /// Nachbeantwortungs-Logik weder Ereignisse erzeugen noch den Zustand verändern.</summary>
+    [Fact]
+    public async Task InteractionSubscriberRemoved_WithoutPendingInteractions_NothingHappens()
+    {
+        using var agent = FakeAcpAgent.CreateConnected(out var input, out var output);
+        using var connection = new AcpJsonRpcConnection(input, output, leaveOpen: true);
+        using var session = CreateSession(connection);
+        void AttendedSubscriber(AcpPendingInteraction _) { }
+        session.InteractionRequested += AttendedSubscriber;
+
+        await session.SendPromptAsync("Ohne Berechtigung", TestContext.Current.CancellationToken).TurnCompletion;
+        var eventCountBefore = session.EventLog.Count;
+        var statusBefore = session.RuntimeStatus;
+
+        session.InteractionRequested -= AttendedSubscriber;
+
+        session.EventLog.Count.Should().Be(eventCountBefore, "ohne pendelnde Interaktionen darf nichts nachbeantwortet oder auditiert werden");
+        session.EventLog.Should().NotContain(e => IsAutoPermissionAudit(e));
+        session.RuntimeStatus.Should().Be(statusBefore);
+    }
+
+    /// <summary>Der Doppelbeantwortungs-Schutz gilt auch für die Nachbeantwortung: Ist die pendelnde
+    /// Anfrage vor dem Entfernen des Subscribers bereits manuell beantwortet, darf das Entfernen weder
+    /// fehlschlagen noch eine zweite automatische Antwort oder einen zweiten Audit-Eintrag erzeugen.</summary>
+    [Fact]
+    public async Task RequestPermission_SubscriberRemovedAfterManualAnswer_NoDoubleAnswer()
+    {
+        using var agent = FakeAcpAgent.CreateConnected(out var input, out var output);
+        agent.RequestPermission = true;
+        using var connection = new AcpJsonRpcConnection(input, output, leaveOpen: true);
+        using var session = CreateSession(connection);
+        void AttendedSubscriber(AcpPendingInteraction _) { }
+        session.InteractionRequested += AttendedSubscriber;
+
+        var promptTask = session.SendPromptAsync("Bitte ausführen", TestContext.Current.CancellationToken).TurnCompletion;
+        await WaitUntilAsync(() => session.PendingInteraction is not null);
+        await session.RespondToInteractionAsync(session.PendingInteraction!.RequestId, "allow_once", TestContext.Current.CancellationToken);
+
+        var remove = () => session.InteractionRequested -= AttendedSubscriber;
+        remove.Should().NotThrow("die Nachbeantwortung muss bereits beantwortete Anfragen überspringen");
+        await promptTask.WaitAsync(TimeSpan.FromSeconds(3), TestContext.Current.CancellationToken);
+
+        session.EventLog.Should().NotContain(e => e.Text != null && e.Text.Contains("automatisch", StringComparison.Ordinal),
+            "eine manuell beantwortete Anfrage darf nicht nachträglich automatisch auditiert werden");
+        agent.PermissionOutcomeJson.Should().Contain("\"selected\"");
+        agent.PermissionOutcomeJson.Should().Contain("allow_once");
     }
 
     /// <summary>Ein werfender InteractionRequested-Subscriber darf weder nachfolgende Subscriber noch die
@@ -354,6 +555,22 @@ public sealed class AcpSessionTests
 
         session.ExitCode.Should().Be(7);
     }
+
+    private static bool IsAutoPermissionAudit(AcpSessionEvent sessionEvent)
+        => sessionEvent.RawPayload.ValueKind == System.Text.Json.JsonValueKind.Object
+            && sessionEvent.RawPayload.TryGetProperty("type", out var type)
+            && type.GetString() == "permission_auto_response";
+
+    private static bool IsGrantedAllowOnceAudit(AcpSessionEvent sessionEvent)
+        => sessionEvent.RawPayload.TryGetProperty("type", out var type) && type.GetString() == "permission_auto_response"
+            && sessionEvent.RawPayload.TryGetProperty("reason", out var reason) && reason.GetString() == "unattended_session"
+            && sessionEvent.RawPayload.TryGetProperty("decision", out var decision) && decision.GetString() == "granted"
+            && sessionEvent.RawPayload.TryGetProperty("optionId", out var optionId) && optionId.GetString() == "allow_once";
+
+    /// <summary>Markiert eine Testsitzung als beaufsichtigt, ohne die Interaktion fachlich zu beantworten.
+    /// Damit bleibt der etablierte manuelle Antwortpfad von der Auto-Beantwortung unbeaufsichtigter
+    /// Sessions eindeutig getrennt.</summary>
+    private static void MarkAttended(AcpSession session) => session.InteractionRequested += _ => { };
 
     private static AcpSession CreateSession(AcpJsonRpcConnection connection)
         => new(new Process(), connection, "fake-acp-session", "Devin CLI", "3000.11.0", 1);

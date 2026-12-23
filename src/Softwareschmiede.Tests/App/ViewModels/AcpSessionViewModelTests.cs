@@ -102,6 +102,34 @@ public sealed class AcpSessionViewModelTests
         viewModel.HasPendingInteraction.Should().BeFalse();
     }
 
+    /// <summary>Wird die angezeigte Berechtigungsanfrage anderweitig beantwortet (z. B. automatisch oder
+    /// über eine zweite Ansicht), ist die noch offene Karte stale: Ein Klick darf nicht in einer endlos
+    /// wiederholbaren Fehlermeldung enden, sondern muss die Karte schließen und den Vorgang im Verlauf erklären.</summary>
+    [Fact]
+    public async Task PendingInteraction_AlreadyAnsweredElsewhere_ClosesCardWithNotice()
+    {
+        using var agent = FakeAcpAgent.CreateConnected(out var input, out var output);
+        agent.RequestPermission = true;
+        using var connection = new AcpJsonRpcConnection(input, output, leaveOpen: true);
+        using var session = CreateSession(connection);
+        using var viewModel = new AcpSessionViewModel(session, action => action());
+
+        var promptTask = session.SendPromptAsync("Bitte berechtigen", TestContext.Current.CancellationToken).TurnCompletion;
+        await WaitUntilAsync(() => viewModel.PendingInteraction is not null);
+        var interaction = viewModel.PendingInteraction!;
+
+        // Die Anfrage wird hinter dem Rücken der offenen Karte anderweitig beantwortet.
+        await session.RespondToInteractionAsync(interaction.RequestId, "allow_once", TestContext.Current.CancellationToken);
+        viewModel.PendingInteraction.Should().NotBeNull("die Karte bleibt zunächst unwissend offen — genau dieser Stale-Zustand wird getestet");
+
+        await ((AsyncRelayCommand<string>)viewModel.RespondToInteractionCommand).ExecuteAsync("allow_once");
+        await promptTask.WaitAsync(TimeSpan.FromSeconds(3), TestContext.Current.CancellationToken);
+
+        viewModel.PendingInteraction.Should().BeNull("die stale Karte muss nach dem fehlgeschlagenen Klick geschlossen werden");
+        viewModel.ErrorMessage.Should().BeNull("der bereits-beantwortet-Fall ist kein wiederholbarer Fehlerzustand");
+        viewModel.Entries.Should().Contain(e => e.Kind == AcpSessionEntryKind.Notice && e.Text.Contains("bereits anderweitig beantwortet", StringComparison.Ordinal));
+    }
+
     /// <summary>Bei einer UI-Neuanbindung muss das Eventlog vollständig hydratisiert werden, ohne bei Live-Ereignissen Duplikate zu erzeugen.</summary>
     [Fact]
     public async Task Reattach_HydratesFromEventLog()

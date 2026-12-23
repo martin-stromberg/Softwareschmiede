@@ -301,6 +301,23 @@ public sealed class AcpSessionViewModel : ViewModelBase, IDisposable
             await _session.RespondToInteractionAsync(interaction.RequestId, optionId, ct).ConfigureAwait(false);
             _dispatcherInvoke(ShowNextPendingInteraction);
         }
+        catch (InvalidOperationException)
+        {
+            // Die Anfrage ist bereits anderweitig beantwortet (z. B. automatisch nach dem Ende einer
+            // parallelen Aufsicht): Die Karte ist stale und jeder weitere Klick würde denselben Fehler
+            // endlos wiederholen. Stattdessen wird die Karte geschlossen und der Verlauf erklärt den Vorgang.
+            _dispatcherInvoke(() =>
+            {
+                ShowNextPendingInteraction();
+                Entries.Add(new AcpSessionEntry
+                {
+                    Kind = AcpSessionEntryKind.Notice,
+                    TimestampUtc = _timeProvider.GetUtcNow(),
+                    Heading = "Hinweis",
+                    Text = "Die Berechtigungsanfrage wurde bereits anderweitig beantwortet.",
+                });
+            });
+        }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             // Die Berechtigungskarte bleibt geöffnet, damit die Anwenderin eine andere/erneute Option wählen kann.

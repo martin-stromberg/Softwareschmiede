@@ -1,3 +1,8 @@
+## 2026-12-23 — Hostseitige Beantwortung unbeaufsichtigter ACP-Berechtigungsanfragen
+
+- **Unbeaufsichtigte Sessions laufen weiter:** Eine ACP-Berechtigungsanfrage (`session/request_permission`) bleibt nicht mehr endlos offen, wenn aktuell keine bedienbare UI an der Session angemeldet ist. Der Host entscheidet dann je Request selbst: bevorzugt eine angebotene einmalige Erlaubnis (`allow_once`/`allowOnce`), sonst eine andere maschinell erkennbare `allow*`-Option; ohne Allow-Option wird protokollgemäß abgebrochen. Mit angemeldeter Berechtigungskarte bleibt die manuelle Beantwortung unverändert.
+- **Orchestrierung nachvollziehbar:** Die UI-lose Projekt-Orchestrierung verwendet dieselbe Policy und zählt Anfragen, Gewährungen und Abbrüche geheimnisfrei getrennt. Jede Entscheidung erscheint als hostgenerierter, kuratierter Eintrag im Orchestrierungs-Transkript; interaktive ACP-Sessions schreiben einen entsprechenden Notice-Eintrag ins geordnete Sitzungsereignislog.
+
 ## 2026-12-21 — Per-Projekt-Schalter: Endabgleich der Hilfe-Dokumentation (prompt-only-Absicherung nachgetragen)
 
 - **Dokumentations-Endabgleich:** Die Hilfe-Texte wurden gegen den finalen Implementierungsstand verifiziert. Schalter-Semantik (vollständige downstream-Wirkung, endgültige Ablehnung neuer Ereignisse ohne Nachholung mit audit-sichtbarer Handlungsanweisung, Fortsetzung vorgehaltener Arbeit ohne Neustart, zustellbare Zwischenprompts, kein harter Abbruch laufender Turns) sowie die zitierten finalen Statustexte mit Warnhinweis waren bereits konsistent; im Schalter-Kontext wird durchgehend kein „pausiert"-Vokabular verwendet.
