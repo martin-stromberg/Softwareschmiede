@@ -104,6 +104,11 @@ public sealed class FakeAcpAgent : IDisposable
     /// <see cref="RequestPermission"/> eine einzelne Anfrage.</summary>
     public int PermissionRequestCount { get; set; }
 
+    /// <summary>Optionale Optionsnutzlasten für Berechtigungsanfragen. Wenn <c>null</c>, sendet
+    /// der Testagent die bewährte allow_once/reject_once-Kombination. Die Objekte werden unverändert
+    /// als JSON-RPC-Nutzlast serialisiert, damit Tests bewusst auch Vertragsvarianten abbilden können.</summary>
+    public IReadOnlyList<object>? PermissionOptions { get; set; }
+
     /// <summary>Optionale, frei skriptbare session/update-Nutzlasten für den nächsten Prompt.
     /// Wenn <c>null</c>, werden die bewährten Standardupdates des Testagenten gesendet.</summary>
     public IReadOnlyList<object>? ScriptedPromptUpdates { get; set; }
@@ -220,7 +225,7 @@ public sealed class FakeAcpAgent : IDisposable
                                         toolCallId = $"tool-{currentPermissionIndex}",
                                         title = permissionCount == 1 ? "Fake-Berechtigung" : $"Fake-Berechtigung {currentPermissionIndex}",
                                     },
-                                    options = new object[]
+                                    options = PermissionOptions ?? new object[]
                                     {
                                         new { optionId = "allow_once", name = "Einmal erlauben", kind = "allow_once" },
                                         new { optionId = "reject_once", name = "Ablehnen", kind = "reject_once" },

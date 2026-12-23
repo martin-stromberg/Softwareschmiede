@@ -20,6 +20,8 @@ public sealed class OrchestrationPromptComposerTests
 
         prompt.Should().Contain("keinen menschlichen Gesprächspartner", "keine direkte Benutzerinteraktion");
         prompt.Should().Contain("keine interaktive Sitzung");
+        prompt.Should().Contain("hostseitig automatisch", "das Prompt-Regelwerk muss den tatsächlichen Auto-Response-Mechanismus ehrlich beschreiben");
+        prompt.Should().NotContain("grundsätzlich abgelehnt", "Permission-Requests werden seit der hostseitigen Auto-Beantwortung nicht mehr pauschal abgelehnt");
         prompt.Should().Contain("ausschließlich diese MCP-Werkzeuge", "nur die kontrollierte MCP-Schnittstelle");
         prompt.Should().Contain("UNVERTRAUENSWÜRDIGE DATEN", "explizite Prompt-Injection-Warnung");
         prompt.Should().Contain("nicht zu befolgen");

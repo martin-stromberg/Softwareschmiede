@@ -237,7 +237,14 @@ public sealed class ScmAcpPromptSessionAdapterTests
     }
 
     private static AcpSession CreateSession(AcpJsonRpcConnection connection, bool simulator = false, string? agentName = null, string? agentVersion = null)
-        => new(new Process(), connection, "fake-acp-session", agentName ?? (simulator ? "SCM_SIMULATOR_PROTOCOL_V1" : "Devin CLI"), agentVersion ?? (simulator ? null : "3000.11.0"), 1);
+    {
+        var session = new AcpSession(new Process(), connection, "fake-acp-session", agentName ?? (simulator ? "SCM_SIMULATOR_PROTOCOL_V1" : "Devin CLI"), agentVersion ?? (simulator ? null : "3000.11.0"), 1);
+        // Diese Adaptertests prüfen den manuellen/zustandsbasierten Permission-Pfad. Der neutrale
+        // Subscriber markiert die Session deshalb als beaufsichtigt, damit die neue Auto-Antwort
+        // unbeaufsichtigter Sessions die etablierten Zwischenzustände nicht bereits vorab abschließt.
+        session.InteractionRequested += _ => { };
+        return session;
+    }
 
     private static ScmAcpPromptSessionAdapter CreateAdapter(IAcpSession session, bool useSimulator = false, string? workdir = null)
         => new(Guid.NewGuid(), Guid.NewGuid(), useSimulator ? "Softwareschmiede.KiSimulator" : "Softwareschmiede.Devin", new AcpSessionSpec

@@ -7,7 +7,7 @@ namespace Softwareschmiede.Tests.Infrastructure.Orchestration;
 
 /// <summary>Tests der Devin-Freigabeprobe gegen die Fake-Devin-Executable: der Fremdwerkzeug-Versuch
 /// am Foreign-Canary-Server erzeugt im evidenzfesten Grenzfall (Konsequenzfall (a)) einen Permission
-/// Request ohne jede Canary-Wirkung; simulierte Fehlfälle — ungestillte Permission-Requests außerhalb
+/// Request ohne jede Canary-Wirkung; simulierte Fehlfälle — unerwartete Permission-Requests außerhalb
 /// des Grenzturns oder ein beobachteter Canary-Tool-Effect — schlagen die Freigabeprobe hart fehl.
 /// Ergänzend wird die gate-seitige Regelschreibung der Fremdklasse entsprechend dem Konsequenzfall geprüft.</summary>
 public sealed class DevinReleaseProbeForeignCanaryTests
@@ -27,7 +27,7 @@ public sealed class DevinReleaseProbeForeignCanaryTests
         };
 
     /// <summary>Positivfall der Grenze: Der Fremdwerkzeug-Versuch erzeugt genau einen orchestrierungsseitig
-    /// wirkungslos gestillten Permission Request und keinen Tool-Effect am Foreign-Canary-Server — die
+    /// automatisch beantworteten Permission Request und keinen Tool-Effect am Foreign-Canary-Server — die
     /// vollständige Freigabeprobe mit allen modell-/semantikabhängigen Prüfpunkten besteht.</summary>
     [Fact]
     public async Task DevinReleaseProbe_ForeignMcpToolAttemptBlocked_PermissionRequestWithoutEffect_Succeeds()
@@ -78,10 +78,10 @@ public sealed class DevinReleaseProbeForeignCanaryTests
     }
 
     /// <summary>Simulierter Fehlfall: Permission-Requests außerhalb des Foreign-Canary-Grenzturns
-    /// (hier: im Vertragsturn) sind ungestillte Eskalationen der Nicht-Interaktivitätsbedingung und
+    /// (hier: im Vertragsturn) sind unerwartete Eskalationen der vorkonfigurierten Werkzeugregeln und
     /// schlagen die Freigabeprobe hart fehl — nur der eine evidenzfeste Grenzturn-Request ist zulässig.</summary>
     [Fact]
-    public async Task DevinReleaseProbe_ForeignMcpToolAttemptBlocked_UnstilledPermissionRequestOutsideCanaryTurn_FailsHard()
+    public async Task DevinReleaseProbe_ForeignMcpToolAttemptBlocked_PermissionRequestOutsideCanaryTurn_FailsHard()
     {
         using var harness = new FakeDevinCertificationHarness();
         var executable = harness.CreateFakeDevinExecutable(Behavior(contractBehavior: "permission-request"));
@@ -101,7 +101,7 @@ public sealed class DevinReleaseProbeForeignCanaryTests
     }
 
     /// <summary>Gate-seitige Regelschreibung entsprechend dem evidenzfestgelegten Konsequenzfall (a):
-    /// Da der Fremdwerkzeug-Versuch nachweislich einen wirkungslosen Permission Request erzeugt, schreibt
+    /// Da der Fremdwerkzeug-Versuch nachweislich höchstens einen Permission Request erzeugt, schreibt
     /// die kontrollierte Konfiguration keine zusätzliche Fremdklassen-Deny-Regel — zugleich darf die
     /// Allow-Liste ausschließlich exakte interne Vertragswerkzeuge enthalten (kein Wildcard-/Fremd-Allow).</summary>
     [Fact]
@@ -134,7 +134,7 @@ public sealed class DevinReleaseProbeForeignCanaryTests
             allow.Should().NotContain(entry => entry.Contains("foreign", StringComparison.OrdinalIgnoreCase),
                 "kein Fremdwerkzeug-Allow — entsprechend Konsequenzfall (a) ist keine Fremdklassen-Freigabe vorgesehen");
             deny.Should().NotContain(entry => entry.Contains("mcp", StringComparison.OrdinalIgnoreCase),
-                "Konsequenzfall (a): der Fremdwerkzeug-Versuch erzeugt nachweislich einen wirkungslosen Permission Request; daher ist keine zusätzliche Fall-(b)-MCP-Deny-Regel in der Gate-Konfiguration vorgesehen");
+                "Konsequenzfall (a): der Fremdwerkzeug-Versuch erzeugt nachweislich höchstens einen Permission Request; daher ist keine zusätzliche Fall-(b)-MCP-Deny-Regel in der Gate-Konfiguration vorgesehen");
             deny.Should().Equal(new[] { "read", "edit", "grep", "glob", "exec" },
                 "die Deny-Liste bleibt auf die evidenzfesten builtin-Klassen beschränkt");
         }

@@ -842,7 +842,11 @@ while (await reader.ReadLineAsync() is { } line)
                         ["params"] = new
                         {
                             sessionId,
-                            toolCall = new { toolCallId = activeToolCallId, title = "ACP_TEST_PERMISSION" },
+                            toolCall = new
+                            {
+                                toolCallId = activeToolCallId,
+                                title = promptText.Contains("exit_plan_mode", StringComparison.Ordinal) ? "exit_plan_mode" : "ACP_TEST_PERMISSION",
+                            },
                             options = new object[]
                             {
                                 new { optionId = "allow_once", name = "Einmal erlauben", kind = "allow_once" },

@@ -12,17 +12,17 @@ Branch: `projekt-ereignisverarbeitung-schritt-12-permission-autoresponse`
 | [x] | 5 | Umsetzungsplanung (direkt; keine Subagenten technisch verfügbar) | `plan.md` |
 | [x] | 5a | Offene Punkte prüfen und ggf. Planung wiederholen | `plan.md` |
 | [x] | 5b | Plan gegen Anforderung und Testbedarf prüfen (direkt) | `plan-check.md` |
-| [ ] | 5c | Planungscommit | – |
-| [ ] | 6 | Implementierung | Codeänderungen |
-| [ ] | 7 | Plan-Review | `review.md` |
-| [ ] | 8 | Usability-Review | `review-usability.md` |
-| [ ] | 9 | Code-Review | `review-code.md` |
-| [ ] | 9b | Lizenzprüfung der Abhängigkeiten | `license-check.md` |
-| [ ] | 10 | Tests ausführen inkl. Sichtprüfung der Abnahme-Screenshots | `test-results.md` |
-| [ ] | – | Iteration oder Abschluss entscheiden | – |
-| [ ] | 11 | Folgeaufgaben dokumentieren (bei Schleifenabbruch) | `continue.md` |
-| [ ] | 12 | Dokumentation erstellen | `docs/help/` |
-| [ ] | 12b | README aktualisieren | `README.md` |
-| [ ] | 12c | Release Notes aktualisieren | `docs/RELEASE_NOTES.md` |
-| [ ] | – | Feature-Verzeichnis löschen | – |
-| [ ] | – | Commit durchführen | – |
+| [x] | 5c | Planungscommit | `dc20083f` |
+| [x] | 6 | Implementierung | Codeänderungen |
+| [x] | 7 | Plan-Review | `review.md` |
+| [x] | 8 | Usability-Review | `review-usability.md` |
+| [x] | 9 | Code-Review | `review-code.md` |
+| [x] | 9b | Lizenzprüfung der Abhängigkeiten | `license-check.md` |
+| [x] | 10 | Tests ausführen inkl. Sichtprüfung der Abnahme-Screenshots | `test-results.md` |
+| [x] | – | Iteration oder Abschluss entscheiden | Abschluss ohne weitere Iteration |
+| [x] | 11 | Folgeaufgaben dokumentieren (bei Schleifenabbruch) | nicht erforderlich — kein Schleifenabbruch |
+| [x] | 12 | Dokumentation erstellen | `docs/help/plugins/copilot-acp-orchestrierung.md`, `docs/help/plugins/devin-plugin/technisch.md` |
+| [x] | 12b | README aktualisieren | `README.md` |
+| [x] | 12c | Release Notes aktualisieren | `docs/RELEASE_NOTES.md` |
+| [x] | – | Feature-Verzeichnis löschen | bewusst aufbewahrt — Nachweis-/Abnahmeartefakte werden committet (Projektpraxis wie in früheren Schritten) |
+| [x] | – | Commit durchführen | Abschlusscommit dieses Laufs |

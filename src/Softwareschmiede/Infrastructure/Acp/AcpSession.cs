@@ -309,6 +309,22 @@ public sealed class AcpSession : IAcpSession
     public async Task RespondToInteractionAsync(string requestId, string optionId, CancellationToken ct = default)
     {
         ct.ThrowIfCancellationRequested();
+        var (pending, statusChanged) = CompletePendingInteraction(requestId, optionId);
+
+        RaiseRuntimeStatusChanged(statusChanged);
+        CompletePermissionOutcome(pending, optionId);
+        // Die Antwort wird erst wirksam, wenn der Antwortframe tatsächlich geschrieben ist — er läuft
+        // auf einer Threadpool-Fortsetzung der Verbindung. Ohne diesen begrenzten Flush kann ein direkt
+        // anschließendes geordnetes Session-Ende (stdin-Close im Stop-Pfad) die Antwort unter sich
+        // begraben; die ordering-Zusage „Berechtigung zuerst beantwortet" wäre sonst transportseitig hohl.
+        await _connection.WaitForIncomingResponseFlushAsync(requestId, TimeSpan.FromMilliseconds(500)).ConfigureAwait(false);
+    }
+
+    /// <summary>Schließt eine ausstehende Berechtigungsanfrage zustandsseitig ab, ohne ihre
+    /// JSON-RPC-Completion zu erfüllen. Die Methode ist die gemeinsame, atomare Kernlogik des
+    /// manuellen UI-Pfads und der hostseitigen Auto-Beantwortung unbeaufsichtigter Sessions.</summary>
+    private (PendingPermission Pending, CliRuntimeStatusChangedEventArgs? StatusChanged) CompletePendingInteraction(string requestId, string optionId)
+    {
         PendingPermission? pending;
         CliRuntimeStatusChangedEventArgs? statusChanged = null;
         lock (_sync)
@@ -337,16 +353,15 @@ public sealed class AcpSession : IAcpSession
                 statusChanged = SetRuntimeStatusLocked(CliRuntimeStatus.Running);
         }
 
-        RaiseRuntimeStatusChanged(statusChanged);
+        return (pending, statusChanged);
+    }
+
+    private static void CompletePermissionOutcome(PendingPermission pending, string optionId)
+    {
         var outcome = string.Equals(optionId, "cancelled", StringComparison.Ordinal)
             ? AcpProtocol.PermissionCancelledOutcome()
             : AcpProtocol.PermissionSelectedOutcome(optionId);
         pending.Completion.TrySetResult(outcome);
-        // Die Antwort wird erst wirksam, wenn der Antwortframe tatsächlich geschrieben ist — er läuft
-        // auf einer Threadpool-Fortsetzung der Verbindung. Ohne diesen begrenzten Flush kann ein direkt
-        // anschließendes geordnetes Session-Ende (stdin-Close im Stop-Pfad) die Antwort unter sich
-        // begraben; die ordering-Zusage „Berechtigung zuerst beantwortet" wäre sonst transportseitig hohl.
-        await _connection.WaitForIncomingResponseFlushAsync(requestId, TimeSpan.FromMilliseconds(500)).ConfigureAwait(false);
     }
 
     private Task<object?> HandleIncomingRequestAsync(string method, string requestId, JsonElement parameters, CancellationToken ct)
@@ -374,23 +389,63 @@ public sealed class AcpSession : IAcpSession
             RawPayload = parameters,
         });
         RaiseInteractionRequested(interaction);
+
+        // Eine Session gilt für diesen Request genau dann als unbeaufsichtigt, wenn kein
+        // Interaktions-Subscriber registriert ist. Der UI-Pfad erstellt seinen Subscriber beim
+        // Öffnen der Taskansicht; fehlt er, würde die Anfrage sonst bis zum Prozessende blockieren.
+        if (InteractionRequested is not null)
+            return pending.Completion.Task;
+
+        var allowOption = AcpPermissionRequestPolicy.SelectBestAllowOption(interaction.Options);
+        var optionId = allowOption?.OptionId ?? "cancelled";
+        CliRuntimeStatusChangedEventArgs? completionStatusChanged;
+        try
+        {
+            (_, completionStatusChanged) = CompletePendingInteraction(requestId, optionId);
+        }
+        catch (InvalidOperationException)
+        {
+            // Prozessende/Dispose kann die Anfrage zeitgleich bereits fail-closed abgebrochen haben.
+            // Dann ist ihre Completion entweder bereits erfüllt oder wird durch jenen Pfad erfüllt.
+            return pending.Completion.Task;
+        }
+
+        RaiseRuntimeStatusChanged(completionStatusChanged);
+        AppendEvent(CreateAutoPermissionAuditEvent(interaction, allowOption));
+        CompletePermissionOutcome(pending, optionId);
         return pending.Completion.Task;
+    }
+
+    private static AcpSessionEvent CreateAutoPermissionAuditEvent(AcpPendingInteraction interaction, AcpPermissionOption? allowOption)
+    {
+        var granted = allowOption is not null;
+        var titleSuffix = interaction.Title is null ? string.Empty : $" ({interaction.Title})";
+        return new AcpSessionEvent
+        {
+            Kind = AcpSessionEventKind.Notice,
+            ToolCallId = interaction.ToolCallId,
+            Title = interaction.Title,
+            Text = granted
+                ? $"Berechtigung automatisch erteilt{titleSuffix}: {allowOption!.Name}."
+                : $"Berechtigungsanfrage automatisch abgebrochen{titleSuffix}: keine Gewähren-Option erkennbar.",
+            RawPayload = JsonSerializer.SerializeToElement(new
+            {
+                type = "permission_auto_response",
+                reason = "unattended_session",
+                decision = granted ? "granted" : "cancelled",
+                optionId = allowOption?.OptionId,
+                optionName = allowOption?.Name,
+                optionKind = allowOption?.Kind,
+                toolCallId = interaction.ToolCallId,
+                title = interaction.Title,
+            }),
+        };
     }
 
     private static AcpPendingInteraction CreatePendingInteraction(string requestId, JsonElement parameters)
     {
-        AcpProtocol.TryDeserialize<AcpRequestPermissionRequest>(parameters, out var request);
-        var toolCallId = request?.ToolCall?.EffectiveToolCallId;
-        var title = request?.ToolCall?.EffectiveTitle;
-        var options = (request?.Options ?? [])
-            .Where(option => !string.IsNullOrWhiteSpace(option.EffectiveId))
-            .Select(option => new AcpPermissionOption(
-                option.EffectiveId!,
-                option.EffectiveName ?? option.EffectiveId!,
-                option.Kind))
-            .ToArray();
-
-        return new AcpPendingInteraction(requestId, toolCallId, title, options, AcpProtocol.Clone(parameters));
+        var details = AcpPermissionRequestPolicy.Parse(parameters);
+        return new AcpPendingInteraction(requestId, details.ToolCallId, details.Title, details.Options, AcpProtocol.Clone(parameters));
     }
 
     private void OnNotification(string method, JsonElement parameters)
