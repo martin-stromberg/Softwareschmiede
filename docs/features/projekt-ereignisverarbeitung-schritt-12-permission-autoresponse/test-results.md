@@ -118,3 +118,28 @@ Quelle: `Coverage-Daten`
 
 - Keine fehlende Testdatei oder 0-%-Abdeckung bei der neuen zentralen Policy `AcpPermissionRequestPolicy.cs` (100 % Zeilenabdeckung) oder beim Transcript-Mapping.
 - Die oben genannten niedrigen Abdeckungen betreffen vorhandene, umgebungs-/opt-in-gebundene Zertifizierungs- und Prozesspfade beziehungsweise das Testwerkzeug. Sie sind keine neu eingeführten ungetesteten Featurepfade.
+
+## Residuen-Nacharbeit der unabhängigen Abnahme
+
+Die unabhängige Abnahme endete mit „abgenommen mit Residuen". Nachbearbeitet wurde:
+
+- **Befund 1 (behoben):** `AcpSession.InteractionRequested` ist jetzt ein benachrichtigungsfähiges
+  Event mit custom add/remove-Accessoren. Wird der letzte Subscriber entfernt, während noch
+  Interaktionen pendeln, werden diese mit derselben `AcpPermissionRequestPolicy` nachbeantwortet —
+  inklusive Audit-Eintrag mit maschinellem Grund `supervision_ended` und sichtbarem Hinweis
+  „Aufsicht beendet ohne Antwort". `OrchestratedAcpSession` ist nicht betroffen: Diese Hülle hat kein
+  Subscriber-Modell und beantwortet jede Anfrage definitionsgemäß sofort zum Eingangszeitpunkt
+  (unbeaufsichtigt per Konstruktion) — ein analoges Verhungern ist dort unmöglich.
+  Neue Tests in `AcpSessionTests`: `RequestPermission_LastSubscriberRemoved_AutoAnswersPendingAndAudits`,
+  `InteractionSubscriberRemoved_WithoutPendingInteractions_NothingHappens`,
+  `RequestPermission_SubscriberRemovedAfterManualAnswer_NoDoubleAnswer` (Doppelbeantwortungs-Schutz).
+- **Befund 4 (behoben, Minimal-Fix):** Der Klick auf eine bereits anderweitig beantwortete
+  Berechtigungskarte schlägt in `AcpSessionViewModel` nicht mehr mit einer endlos wiederholbaren
+  Fehlermeldung fehl. Stattdessen wird die stale Karte geschlossen und der Verlauf erhält einen
+  kurzen Hinweis („Die Berechtigungsanfrage wurde bereits anderweitig beantwortet."). Neuer Test:
+  `AcpSessionViewModelTests.PendingInteraction_AlreadyAnsweredElsewhere_ClosesCardWithNotice`.
+- **Befunde 2, 3 und 5 (dokumentiert, bewusst akzeptierte Restrisiken):** „Beaufsichtigt ohne Mensch"
+  (UI-Subscription ≠ tatsächliche Antwortbereitschaft; Nutzerentscheidung 1), Race bei gerade
+  öffnender UI (schmales, dynamisches Auto-Grant-Fenster) und einstufiges Sicherheitsniveau
+  (Schutz allein über Profil-Exklusion plus `smart`-mode-Deny-Regeln; Nutzerentscheidung 2) sind im
+  Abschnitt „Restrisiken (bewusst akzeptiert)" der `plan.md` begründet festgehalten.

@@ -81,6 +81,31 @@ Diese Abnahme ist kein Ersatz für ein Verhaltenstest der realen Devin-CLI; eine
 7. **Regression:** bestehende manuelle Überlappungs-, Status- und Session-Ende-Tests bleiben grün.
 8. **Qualitätsnachweise:** voller Build, stabile Lane `Category!=OsInterface` synchron mit `SOFTWARESCHMIEDE_SKIP_CONPTY_TESTS=1`, relevante OS-Interface-ACP-Tests separat, `dotnet format Softwareschmiede.slnx --verify-no-changes` sauber.
 
+## Restrisiken (bewusst akzeptiert)
+
+Die unabhängige Abnahme hat die folgenden Restrisiken bestätigt; sie sind bewusste Konsequenzen der
+vom Anwender bestätigten Entscheidungen und werden nicht weiter behoben:
+
+1. **„Beaufsichtigt ohne Mensch":** Das Vorhandensein eines UI-Subscribers (`InteractionRequested`)
+   ist nicht gleichbedeutend mit tatsächlicher Antwortbereitschaft — ein minimiertes oder verdecktes
+   Fenster lässt die Anfrage weiterhin beim Menschen warten, obwohl faktisch niemand hinsieht.
+   Die Abgrenzung „beaufsichtigt = UI-Subscription" ist die bewusst gewählte Heuristik gemäß
+   Nutzerentscheidung 1 (Geltungsbereich); ein schlafender Request in einer formal beaufsichtigten
+   Session bleibt möglich und wird akzeptiert. Der umgekehrte Übergang (Aufsicht endet ohne Antwort)
+   ist seit der Residuen-Nacharbeit dagegen abgedeckt: Beim Entfernen des letzten Subscribers werden
+   pendelnde Anfragen automatisch nachbeantwortet (Audit-Grund `supervision_ended`).
+2. **Race bei gerade öffnender UI:** Zwischen dem Eingang eines Permission-Requests und dem
+   Abschluss des UI-Subscribe im ViewModel-Konstruktor liegt ein schmales Zeitfenster, in dem die
+   Session noch als unbeaufsichtigt gilt und die Auto-Entscheidung bereits gefallen sein kann —
+   die Karte erscheint dann nie, obwohl die Ansicht gleichzeitig öffnet. Das Verhalten ist bewusst
+   dynamisch (der Aufsichtsstatus wird je Request neu bewertet); der Spalt ist schmal und wird
+   akzeptiert.
+3. **Einstufiges Sicherheitsniveau:** Durch das automatische Gewähren unbeaufsichtigter Sessions
+   beruht der Schutz vor unerwünschten Werkzeugausführungen jetzt allein auf der Profil-Exklusion
+   und den Deny-Regeln des `smart`-Permission-Mode der Devin-CLI. Ein eigenes zweistufiges
+   Regelwerk in der Softwareschmiede ist ausdrücklich Nicht-Ziel (Nutzerentscheidung 2) und wird
+   nicht in diesem Schritt eingeführt.
+
 ## Offene Punkte
 
 Keine.

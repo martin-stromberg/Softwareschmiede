@@ -411,6 +411,90 @@ public sealed class AcpSessionTests
         session.RuntimeStatus.Should().Be(CliRuntimeStatus.WaitingForInput);
     }
 
+    /// <summary>Endet die Aufsicht (letzter Interaction-Subscriber entfernt), während eine
+    /// Berechtigungsanfrage noch pendelt, muss die Session diese mit derselben Policy nachbeantworten —
+    /// sonst verhungert der bereits eingegangene Request, obwohl die Session ab dann unbeaufsichtigt ist.
+    /// Der Audit-Eintrag muss den Grund „Aufsicht beendet ohne Antwort" erkennbar machen.</summary>
+    [Fact]
+    public async Task RequestPermission_LastSubscriberRemoved_AutoAnswersPendingAndAudits()
+    {
+        using var agent = FakeAcpAgent.CreateConnected(out var input, out var output);
+        agent.RequestPermission = true;
+        using var connection = new AcpJsonRpcConnection(input, output, leaveOpen: true);
+        using var session = CreateSession(connection);
+        void AttendedSubscriber(AcpPendingInteraction _) { }
+        session.InteractionRequested += AttendedSubscriber;
+
+        var promptTask = session.SendPromptAsync("Bitte ausführen", TestContext.Current.CancellationToken).TurnCompletion;
+        await WaitUntilAsync(() => session.PendingInteraction is not null);
+        agent.PermissionOutcomeJson.Should().BeNull("solange die Aufsicht besteht, darf nicht automatisch geantwortet werden");
+
+        session.InteractionRequested -= AttendedSubscriber;
+
+        await promptTask.WaitAsync(TimeSpan.FromSeconds(3), TestContext.Current.CancellationToken);
+        await WaitUntilAsync(() => agent.PermissionOutcomeJson is not null);
+        agent.PermissionOutcomeJson.Should().Contain("\"selected\"");
+        agent.PermissionOutcomeJson.Should().Contain("allow_once");
+        session.PendingInteractions.Should().BeEmpty();
+        session.RuntimeStatus.Should().Be(CliRuntimeStatus.WaitingForInput,
+            "der Turn läuft nach der Nachbeantwortung regulär zu Ende — die Session verhungert nicht");
+        var audit = session.EventLog.Should().ContainSingle(e =>
+                e.Kind == AcpSessionEventKind.Notice && e.Text!.Contains("automatisch erteilt", StringComparison.Ordinal))
+            .Subject;
+        audit.Text.Should().Contain("Aufsicht beendet ohne Antwort");
+        audit.RawPayload.TryGetProperty("reason", out var reason).Should().BeTrue();
+        reason.GetString().Should().Be("supervision_ended");
+    }
+
+    /// <summary>Wird der letzte Subscriber entfernt, ohne dass Interaktionen pendeln, darf die
+    /// Nachbeantwortungs-Logik weder Ereignisse erzeugen noch den Zustand verändern.</summary>
+    [Fact]
+    public async Task InteractionSubscriberRemoved_WithoutPendingInteractions_NothingHappens()
+    {
+        using var agent = FakeAcpAgent.CreateConnected(out var input, out var output);
+        using var connection = new AcpJsonRpcConnection(input, output, leaveOpen: true);
+        using var session = CreateSession(connection);
+        void AttendedSubscriber(AcpPendingInteraction _) { }
+        session.InteractionRequested += AttendedSubscriber;
+
+        await session.SendPromptAsync("Ohne Berechtigung", TestContext.Current.CancellationToken).TurnCompletion;
+        var eventCountBefore = session.EventLog.Count;
+        var statusBefore = session.RuntimeStatus;
+
+        session.InteractionRequested -= AttendedSubscriber;
+
+        session.EventLog.Count.Should().Be(eventCountBefore, "ohne pendelnde Interaktionen darf nichts nachbeantwortet oder auditiert werden");
+        session.EventLog.Should().NotContain(e => IsAutoPermissionAudit(e));
+        session.RuntimeStatus.Should().Be(statusBefore);
+    }
+
+    /// <summary>Der Doppelbeantwortungs-Schutz gilt auch für die Nachbeantwortung: Ist die pendelnde
+    /// Anfrage vor dem Entfernen des Subscribers bereits manuell beantwortet, darf das Entfernen weder
+    /// fehlschlagen noch eine zweite automatische Antwort oder einen zweiten Audit-Eintrag erzeugen.</summary>
+    [Fact]
+    public async Task RequestPermission_SubscriberRemovedAfterManualAnswer_NoDoubleAnswer()
+    {
+        using var agent = FakeAcpAgent.CreateConnected(out var input, out var output);
+        agent.RequestPermission = true;
+        using var connection = new AcpJsonRpcConnection(input, output, leaveOpen: true);
+        using var session = CreateSession(connection);
+        void AttendedSubscriber(AcpPendingInteraction _) { }
+        session.InteractionRequested += AttendedSubscriber;
+
+        var promptTask = session.SendPromptAsync("Bitte ausführen", TestContext.Current.CancellationToken).TurnCompletion;
+        await WaitUntilAsync(() => session.PendingInteraction is not null);
+        await session.RespondToInteractionAsync(session.PendingInteraction!.RequestId, "allow_once", TestContext.Current.CancellationToken);
+
+        var remove = () => session.InteractionRequested -= AttendedSubscriber;
+        remove.Should().NotThrow("die Nachbeantwortung muss bereits beantwortete Anfragen überspringen");
+        await promptTask.WaitAsync(TimeSpan.FromSeconds(3), TestContext.Current.CancellationToken);
+
+        session.EventLog.Should().NotContain(e => e.Text != null && e.Text.Contains("automatisch", StringComparison.Ordinal),
+            "eine manuell beantwortete Anfrage darf nicht nachträglich automatisch auditiert werden");
+        agent.PermissionOutcomeJson.Should().Contain("\"selected\"");
+        agent.PermissionOutcomeJson.Should().Contain("allow_once");
+    }
+
     /// <summary>Ein werfender InteractionRequested-Subscriber darf weder nachfolgende Subscriber noch die
     /// korrelierte JSON-RPC-Antwort an den Agenten blockieren — sonst hängt die Session unerklärlich.</summary>
     [Fact]
@@ -471,6 +555,11 @@ public sealed class AcpSessionTests
 
         session.ExitCode.Should().Be(7);
     }
+
+    private static bool IsAutoPermissionAudit(AcpSessionEvent sessionEvent)
+        => sessionEvent.RawPayload.ValueKind == System.Text.Json.JsonValueKind.Object
+            && sessionEvent.RawPayload.TryGetProperty("type", out var type)
+            && type.GetString() == "permission_auto_response";
 
     private static bool IsGrantedAllowOnceAudit(AcpSessionEvent sessionEvent)
         => sessionEvent.RawPayload.TryGetProperty("type", out var type) && type.GetString() == "permission_auto_response"

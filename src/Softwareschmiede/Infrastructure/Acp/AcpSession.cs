@@ -112,7 +112,22 @@ public sealed class AcpSession : IAcpSession
     public event Action<AcpSessionEvent>? SessionUpdate;
 
     /// <inheritdoc/>
-    public event Action<AcpPendingInteraction>? InteractionRequested;
+    /// <remarks>Der Accessor ist benachrichtigungsfähig: Entfällt der letzte Subscriber, gilt die
+    /// Session ab diesem Zeitpunkt als unbeaufsichtigt. Bereits pendelnde Interaktionen, die noch auf
+    /// eine manuelle Antwort warteten, werden dann mit derselben <see cref="AcpPermissionRequestPolicy"/>
+    /// nachbeantwortet — sonst verhungern sie, wenn die Aufsicht (z. B. durch Schließen der Ansicht)
+    /// ohne Antwort endet.</remarks>
+    public event Action<AcpPendingInteraction>? InteractionRequested
+    {
+        add => _interactionRequested += value;
+        remove
+        {
+            _interactionRequested -= value;
+            if (_interactionRequested is null)
+                AutoAnswerPendingInteractionsAfterSupervisionEnded();
+        }
+    }
+    private Action<AcpPendingInteraction>? _interactionRequested;
 
     /// <inheritdoc/>
     public IReadOnlyList<AcpSessionEvent> EventLog
@@ -393,7 +408,7 @@ public sealed class AcpSession : IAcpSession
         // Eine Session gilt für diesen Request genau dann als unbeaufsichtigt, wenn kein
         // Interaktions-Subscriber registriert ist. Der UI-Pfad erstellt seinen Subscriber beim
         // Öffnen der Taskansicht; fehlt er, würde die Anfrage sonst bis zum Prozessende blockieren.
-        if (InteractionRequested is not null)
+        if (_interactionRequested is not null)
             return pending.Completion.Task;
 
         var allowOption = AcpPermissionRequestPolicy.SelectBestAllowOption(interaction.Options);
@@ -411,27 +426,75 @@ public sealed class AcpSession : IAcpSession
         }
 
         RaiseRuntimeStatusChanged(completionStatusChanged);
-        AppendEvent(CreateAutoPermissionAuditEvent(interaction, allowOption));
+        AppendEvent(CreateAutoPermissionAuditEvent(interaction, allowOption, "unattended_session", reasonText: null));
         CompletePermissionOutcome(pending, optionId);
         return pending.Completion.Task;
     }
 
-    private static AcpSessionEvent CreateAutoPermissionAuditEvent(AcpPendingInteraction interaction, AcpPermissionOption? allowOption)
+    /// <summary>Beantwortet alle noch pendelnden Interaktionen, nachdem der letzte Aufsichts-Subscriber
+    /// entfernt wurde. Ohne diese Nachbeantwortung würde eine bereits angezeigte, aber unbeantwortet
+    /// zurückgelassene Berechtigungsanfrage bis zum Prozessende blockieren, obwohl die Session ab dem
+    /// Entfernen des Subscribers unbeaufsichtigt ist. Der Grund ist im Audit-Eintrag als
+    /// <c>supervision_ended</c> maschinell und im sichtbaren Text als „Aufsicht beendet ohne Antwort"
+    /// erkennbar.</summary>
+    private void AutoAnswerPendingInteractionsAfterSupervisionEnded()
+    {
+        string[] pendingIds;
+        lock (_sync)
+            pendingIds = _pendingPermissionOrder.ToArray();
+
+        foreach (var requestId in pendingIds)
+        {
+            AcpPendingInteraction? interaction;
+            lock (_sync)
+            {
+                if (!_pendingPermissions.TryGetValue(requestId, out var current) || current.Interaction.IsAnswered)
+                    continue;
+                interaction = current.Interaction;
+            }
+
+            var allowOption = AcpPermissionRequestPolicy.SelectBestAllowOption(interaction.Options);
+            var optionId = allowOption?.OptionId ?? "cancelled";
+            PendingPermission pending;
+            CliRuntimeStatusChangedEventArgs? statusChanged;
+            try
+            {
+                (pending, statusChanged) = CompletePendingInteraction(requestId, optionId);
+            }
+            catch (InvalidOperationException)
+            {
+                // Doppelbeantwortungs-Schutz: Ein zeitgleicher manueller Antwortpfad oder das
+                // Prozessende hat die Anfrage bereits abgeschlossen — dann ist hier nichts mehr zu tun.
+                continue;
+            }
+
+            RaiseRuntimeStatusChanged(statusChanged);
+            AppendEvent(CreateAutoPermissionAuditEvent(interaction, allowOption, "supervision_ended", "Aufsicht beendet ohne Antwort"));
+            CompletePermissionOutcome(pending, optionId);
+        }
+    }
+
+    private static AcpSessionEvent CreateAutoPermissionAuditEvent(
+        AcpPendingInteraction interaction,
+        AcpPermissionOption? allowOption,
+        string reason,
+        string? reasonText)
     {
         var granted = allowOption is not null;
         var titleSuffix = interaction.Title is null ? string.Empty : $" ({interaction.Title})";
+        var reasonSuffix = reasonText is null ? string.Empty : $" Grund: {reasonText}.";
         return new AcpSessionEvent
         {
             Kind = AcpSessionEventKind.Notice,
             ToolCallId = interaction.ToolCallId,
             Title = interaction.Title,
             Text = granted
-                ? $"Berechtigung automatisch erteilt{titleSuffix}: {allowOption!.Name}."
-                : $"Berechtigungsanfrage automatisch abgebrochen{titleSuffix}: keine Gewähren-Option erkennbar.",
+                ? $"Berechtigung automatisch erteilt{titleSuffix}: {allowOption!.Name}.{reasonSuffix}"
+                : $"Berechtigungsanfrage automatisch abgebrochen{titleSuffix}: keine Gewähren-Option erkennbar.{reasonSuffix}",
             RawPayload = JsonSerializer.SerializeToElement(new
             {
                 type = "permission_auto_response",
-                reason = "unattended_session",
+                reason,
                 decision = granted ? "granted" : "cancelled",
                 optionId = allowOption?.OptionId,
                 optionName = allowOption?.Name,
@@ -799,7 +862,7 @@ public sealed class AcpSession : IAcpSession
     // Agenten unerklärlich auf seine Berechtigungsanfrage warten lassen.
     private void RaiseInteractionRequested(AcpPendingInteraction interaction)
     {
-        var handlers = InteractionRequested;
+        var handlers = _interactionRequested;
         if (handlers is null)
             return;
         foreach (var handler in handlers.GetInvocationList().Cast<Action<AcpPendingInteraction>>())
