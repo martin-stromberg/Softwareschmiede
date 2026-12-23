@@ -143,3 +143,61 @@ Die unabhängige Abnahme endete mit „abgenommen mit Residuen". Nachbearbeitet 
   öffnender UI (schmales, dynamisches Auto-Grant-Fenster) und einstufiges Sicherheitsniveau
   (Schutz allein über Profil-Exklusion plus `smart`-mode-Deny-Regeln; Nutzerentscheidung 2) sind im
   Abschnitt „Restrisiken (bewusst akzeptiert)" der `plan.md` begründet festgehalten.
+
+## OS-Interface-Nacharbeit
+
+Anlass: PR-#599-CI (OS-Interface-Lane, Job 158530115731) schlug in drei Tests der Datei
+`src/Softwareschmiede.Tests/Application/Services/AiExecutionServiceAcpTests.cs` fehl —
+jeweils `WaitUntilAsync`-Timeout („der erwartete ACP-Zustand muss erreicht werden"), weil
+`session.PendingInteraction` nie sichtbar wurde.
+
+### Fehleranalyse je Test
+
+Gemeinsame Ursache: Alle drei Tests starten echte ACP-Prozesse **ohne** `InteractionRequested`-Subscriber.
+Das ist seit Schritt 12 definitionsgemäß eine *unbeaufsichtigte* Session: Der hostseitige Auto-Response
+(`AcpSession.HandleIncomingRequestAsync`, keine Subscriber → `AcpPermissionRequestPolicy` beantwortet synchron
+zum Eingangszeitpunkt) schließt die Berechtigungsanfrage sofort — sie pendelt niemals beobachtbar. Die alte
+Testprämisse „Permission pendelt von allein" existierte nur in der Welt vor dem Auto-Response. Das
+Produktverhalten ist in allen drei Fällen korrekt und gewollt (Issue #598); kein Produktionsfix nötig.
+
+1. **`StopCliAsync_DuringPermission_SendsSessionCancelAndStopsProcess`** — Prämisse veraltet, kein
+   Produktdefekt. Schutzintention: geordnetes Stoppen während einer *pendelnden* Permission sendet
+   `session/cancel`, schließt die Permission mit `cancelled` und beendet den Prozess. Diese Intention ist
+   nur in einer *beaufsichtigten* Session überhaupt erreichbar (unbeaufsichtigt gibt es korrekterweise nie
+   eine pendelnde Permission). Der Stop-Pfad in `AiExecutionService.StopCliAsync` arbeitet zudem gezielt an
+   `PendingInteraction` — sein Nachweis *verlangt* die beaufsichtigte Ausgangslage.
+2. **`StopCliAsync_CallerCancellation_Propagates_ButProcessIsFinallyKilled`** — Prämisse veraltet, kein
+   Produktdefekt. Gleiche Situation: Die pendelnde Permission ist das Szenario-Vehikel; der Test muss sie
+   über einen Subscriber künstlich offen halten.
+3. **`StartTerminalSession_AcpMode_StartsAcpSessionAndRecordsTranscript`** — Prämisse veraltet, kein
+   Produktdefekt. Die manuelle Beantwortung per `RespondToInteractionAsync(..., "allow_once")` ist das
+   beaufsichtigte UI-Szenario und benötigt ebenfalls einen registrierten Subscriber.
+
+### Getroffene Entscheidung und Umsetzung
+
+Kein Test war obsolet — alle drei sichern beaufsichtigte Pfade, die es in der neuen Welt weiterhin gibt und
+die nicht vom bereits vorhandenen Unbeaufsichtigt-Nachweis
+(`AcpSessionServiceTests.SendPrompt_UnattendedExitPlanModePermission_AutoGrantsAllowOnceAgainstRealServer`,
+realer Prozess gegen denselben Testserver) abgedeckt sind. Umsetzung: Die Tests registrieren nun explizit den
+nicht antwortenden Aufsichts-Subscriber `HoldPermissionOpen` — exakt das Produktionsbild der geöffneten
+Taskansicht. Dadurch pendelt die Permission real, und sämtliche ursprünglichen Assertions (session/cancel im
+Transkript, cancelled-Permission-Response, Prozessende trotz Aufrufer-Cancellation, manuelle
+allow_once-Beantwortung, strukturierte Updates) laufen unverändert weiter. Die Begründung ist jeweils im
+XML-Dokumentationskommentar des Tests festgehalten. Kein Produktionscode geändert.
+
+### Verifikationszahlen
+
+- Voller Build `dotnet build Softwareschmiede.slnx`: 0 Fehler, 0 Warnungen.
+- Gefilterte Lane `dotnet test ... --filter "FullyQualifiedName~AiExecutionServiceAcpTests"`
+  (mit `SOFTWARESCHMIEDE_SKIP_CONPTY_TESTS=1`): **11/11 bestanden**, zuvor 3 Fehler.
+- Gesamte OS-Interface-Lane `--filter "Category=OsInterface"`: **115 bestanden, 12 übersprungen, 2 Fehler**
+  (Dauer 24 min). Die zwei Fehler sind `Settings_ProcessingMode_DevinProbeWaitCancelAndGate_E2E` und
+  `ProjectDetail_OrchestrationPluginSwitchCopilotToDevin_E2E` — **nachgewiesen vorab existierend und
+  unabhängig von Schritt 12**: Beide scheitern bit-identisch (gleiche Timeout-Stelle) auch auf dem
+  Basis-Commit `e65c47a9` (pre-Feature, ohne `AcpPermissionRequestPolicy`) in dieser Sandbox. Indiz im
+  App-Log: Die Aktivierung der smarten Orchestrierung wird verweigert, weil der Probe-Abruf gegen den
+  Loopback-Status-Server-Stub mit „Arbeitsauftrag nicht gefunden"/HTTP 405 scheitert — eine
+  Umgebungs-/Stub-Thematik der fensterbasierten E2E-Tests, die in der CI ohnehin über
+  `SOFTWARESCHMIEDE_SKIP_WPF_E2E_TESTS=1` übersprungen werden und mit dem Permission-Auto-Response nichts
+  zu tun haben. Separat zu untersuchen; nicht Gegenstand dieser Nacharbeit.
+- `dotnet format Softwareschmiede.slnx --verify-no-changes`: sauber.
