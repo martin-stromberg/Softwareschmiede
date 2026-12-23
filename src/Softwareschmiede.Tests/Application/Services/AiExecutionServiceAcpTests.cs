@@ -38,7 +38,13 @@ public sealed class AiExecutionServiceAcpTests
     }
 
     /// <summary>Der gespeicherte ACP-Modus startet den Testserver über stdio, registriert Session und Transkript
-    /// und überträgt strukturierte Updates inklusive Permission-Beantwortung.</summary>
+    /// und überträgt strukturierte Updates inklusive Permission-Beantwortung. Die manuelle Beantwortung ist ein
+    /// beaufsichtigtes Szenario: Der Test registriert deshalb — wie die geöffnete Taskansicht in der Produktion —
+    /// einen InteractionRequested-Subscriber, der bewusst nicht antwortet. Ohne Aufsicht würde der hostseitige
+    /// Auto-Response (Issue #598) die Berechtigung sofort selbst beantworten und sie nie sichtbar pendeln;
+    /// jener unbeaufsichtigte Pfad ist separat in
+    /// <c>AcpSessionServiceTests.SendPrompt_UnattendedExitPlanModePermission_AutoGrantsAllowOnceAgainstRealServer</c>
+    /// gegen denselben echten Testserver nachgewiesen.</summary>
     [OsInterfaceFact]
     public async Task StartTerminalSession_AcpMode_StartsAcpSessionAndRecordsTranscript()
     {
@@ -56,6 +62,7 @@ public sealed class AiExecutionServiceAcpTests
         harness.AcpFactory.LastSpec!.FileName.Should().Be(AcpTestServerPath());
 
         var session = harness.Service.GetAcpSession(workItemId)!;
+        session.InteractionRequested += HoldPermissionOpen;
         var promptTask = session.SendPromptAsync("ACP_INTEGRATION_PROMPT", TestContext.Current.CancellationToken).TurnCompletion;
         await WaitUntilAsync(() => session.PendingInteraction is not null);
         await session.RespondToInteractionAsync(session.PendingInteraction!.RequestId, "allow_once", TestContext.Current.CancellationToken);
@@ -173,7 +180,11 @@ public sealed class AiExecutionServiceAcpTests
     }
 
     /// <summary>Das geordnete ACP-Stoppen muss auch im WaitingForInput-Zustand einer offenen
-    /// Permission den aktiven Turn per session/cancel abbrechen und den Agenten kontrolliert beenden.</summary>
+    /// Permission den aktiven Turn per session/cancel abbrechen und den Agenten kontrolliert beenden.
+    /// Die offene Permission ist ein beaufsichtigtes Szenario (geöffnete Taskansicht): Der Test registriert
+    /// einen InteractionRequested-Subscriber, der nicht antwortet — sonst würde der Auto-Response für
+    /// unbeaufsichtigte Sessions (Issue #598) die Anfrage korrekterweise sofort selbst schließen und es
+    /// gäbe beim Stop gar keine pendelnde Permission mehr.</summary>
     [OsInterfaceFact]
     public async Task StopCliAsync_DuringPermission_SendsSessionCancelAndStopsProcess()
     {
@@ -183,6 +194,7 @@ public sealed class AiExecutionServiceAcpTests
         var workItemId = Guid.NewGuid();
         var handle = await harness.Service.StartTerminalSessionAsync(workItemId, plugin, AppContext.BaseDirectory, ct: TestContext.Current.CancellationToken);
         var session = (IAcpSession)handle.Session!;
+        session.InteractionRequested += HoldPermissionOpen;
         var promptTask = session.SendPromptAsync("Stop während Permission", TestContext.Current.CancellationToken).TurnCompletion;
         await WaitUntilAsync(() => session.PendingInteraction is not null && session.RuntimeStatus == CliRuntimeStatus.WaitingForInput);
 
@@ -208,6 +220,10 @@ public sealed class AiExecutionServiceAcpTests
         var workItemId = Guid.NewGuid();
         var handle = await harness.Service.StartTerminalSessionAsync(workItemId, plugin, AppContext.BaseDirectory, ct: TestContext.Current.CancellationToken);
         var session = (IAcpSession)handle.Session!;
+        // Beaufsichtigte Ausgangslage wie beim ersten Stop-Test: Ohne diesen nicht antwortenden
+        // Subscriber wäre die Permission durch den Auto-Response unbeaufsichtigter Sessions längst
+        // geschlossen und der Test würde keine reale Stop-Situation mehr abbilden.
+        session.InteractionRequested += HoldPermissionOpen;
         _ = session.SendPromptAsync("Abbruch während Permission", TestContext.Current.CancellationToken).TurnCompletion;
         await WaitUntilAsync(() => session.PendingInteraction is not null);
         using var cancellation = new CancellationTokenSource();
@@ -248,6 +264,14 @@ public sealed class AiExecutionServiceAcpTests
         {
             return true;
         }
+    }
+
+    /// <summary>Aufsichts-Subscriber, der eine eingegangene Berechtigungsanfrage bewusst unbeantwortet
+    /// pendelnd hält. Seine bloße Registrierung macht die Session beaufsichtigt — der hostseitige
+    /// Auto-Response für unbeaufsichtigte Sessions greift dann korrekterweise nicht, und der Test kann
+    /// die manuellen Antwort- und Stop-Pfade gegen die real pendelnde Permission nachweisen.</summary>
+    private static void HoldPermissionOpen(AcpPendingInteraction interaction)
+    {
     }
 
     private static string AcpTestServerPath()
