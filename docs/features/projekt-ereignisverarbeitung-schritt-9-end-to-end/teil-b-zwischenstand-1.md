@@ -137,3 +137,9 @@ fuer die Schritt-11-Zustandskonsistenz unter echten Bedingungen. Ablauf der weit
    Uebernahme) und Rekonsiliation — verspaetete Aufbereitung, Selbstzuweisung, transparente Dokumentation
 4. Ein frisches Issue #2 kann danach zusaetzlich den sauberen Pfad von Anfang an beweisen
    (z. B. die geplante Division-durch-null-Behandlung, E3)
+
+### Nachtrag 3 — CI-Beobachtungen PR #596 und Permission-Verhungern (2026-12-22/23)
+
+1. **Kulturblinde Testsuite (behoben, `2cd95b0b`):** Die erste echte Lokalisierung (Schritt 10) enttarnte hartkodiert-deutsche Erwartungen; CI-Runner (en-US) erhielten englische Satelliten. Fix: Testassembly pinned de-DE + `SOFTWARESCHMIEDE_TEST_CULTURE`-Override. Unter erzwungenen CI-Bedingungen reproduziert (11 Fehler), gepinnt volle Lane 3943 grün.
+2. **Timing-Flake `RunningHost_ShouldPauseEventDelivery_WhenDisabled_...`:** In CI-Runde 2 rot, in Runde 1 mit identischem Produktionscode grün (zwischen den Runden änderte sich ausschließlich der Kultur-Pinning). Inhärente Zeitabhängigkeit (asynchrone Ereigniszustellung im Rennen mit der Deaktivierung). Als Flake dokumentiert; strukturelle Entschärfung ist ein eigener Vorgang, kein Blocker für #596.
+3. **Permission-Verhungern headless Sessions (Issue #598, zentraler Systembefund):** Worker `rogue-mollusk` verhungerte 21:54Z an `exit_plan_mode`-Permission (`ForceAsk`, kein Abonnent außerhalb der UI). Erklärt den Altbestand der `WartetAufEingabe`-Sessions: klassischer Betrieb funktionierte nur durch persönliches Durchklicken des Anwenders. Manuell entblockt (bypass) — Session lief sofort weiter. Fix ist Designfrage (Permission-Mode beim Worker-Start, Auto-Response-Pfad, Beobachtbarkeit).
