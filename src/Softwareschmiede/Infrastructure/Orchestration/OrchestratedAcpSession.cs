@@ -19,6 +19,7 @@ internal sealed record OrchestratedAcpMcpServerInjection(
 /// werden bewusst nicht übernommen.</summary>
 internal sealed record OrchestratedAcpPermissionDiagnostics(
     int RequestCount,
+    int GrantedCount,
     int CancelledCount,
     DateTimeOffset? LastRequestUtc);
 
@@ -38,6 +39,8 @@ internal sealed class OrchestratedAcpSession : IAsyncDisposable
     // werden bei der Validierung nicht mehr berücksichtigt.
     private readonly Dictionary<string, long> _sessionModeBaselines = new(StringComparer.Ordinal);
     private bool _loadReplayWindow;
+    private int _permissionRequestCount;
+    private int _permissionRequestsGranted;
     private int _permissionRequestsCancelled;
     private DateTimeOffset? _lastPermissionRequestUtc;
     private bool _disposed;
@@ -140,9 +143,9 @@ internal sealed class OrchestratedAcpSession : IAsyncDisposable
         }
     }
 
-    internal int PermissionRequestsCancelled
+    internal int PermissionRequestCount
     {
-        get { lock (_sync) return _permissionRequestsCancelled; }
+        get { lock (_sync) return _permissionRequestCount; }
     }
 
     internal OrchestratedAcpPermissionDiagnostics PermissionDiagnostics
@@ -152,7 +155,8 @@ internal sealed class OrchestratedAcpSession : IAsyncDisposable
             lock (_sync)
             {
                 return new OrchestratedAcpPermissionDiagnostics(
-                    _permissionRequestsCancelled,
+                    _permissionRequestCount,
+                    _permissionRequestsGranted,
                     _permissionRequestsCancelled,
                     _lastPermissionRequestUtc);
             }
@@ -585,14 +589,44 @@ internal sealed class OrchestratedAcpSession : IAsyncDisposable
     {
         if (!string.Equals(method, "session/request_permission", StringComparison.Ordinal))
             throw new AcpJsonRpcException($"Methode '{method}' ist nicht implementiert.", -32601);
+
+        var details = AcpPermissionRequestPolicy.Parse(parameters);
+        var allowOption = AcpPermissionRequestPolicy.SelectBestAllowOption(details.Options);
+        var granted = allowOption is not null;
+        var now = DateTimeOffset.UtcNow;
+        var auditUpdate = JsonSerializer.SerializeToElement(new
+        {
+            decision = granted ? "granted" : "cancelled",
+            reason = "unattended_session",
+            optionId = allowOption?.OptionId,
+            optionName = allowOption?.Name,
+            optionKind = allowOption?.Kind,
+            toolCallId = details.ToolCallId,
+            title = details.Title,
+        });
         lock (_sync)
         {
-            _permissionRequestsCancelled++;
-            _lastPermissionRequestUtc = DateTimeOffset.UtcNow;
+            _permissionRequestCount++;
+            if (granted)
+                _permissionRequestsGranted++;
+            else
+                _permissionRequestsCancelled++;
+            _lastPermissionRequestUtc = now;
+            // Die Orchestrierung ist definitionsgemäß unbeaufsichtigt. Die Entscheidung wird als
+            // kuratiertes hostseitiges Update in denselben drainbaren Verlaufskanal gestellt wie
+            // Agentenupdates; Rohparameter und etwaige Secretinhalte der Anfrage werden nicht übernommen.
+            _updates.Add(new OrchestratedAcpUpdateObservation(
+                details.SessionId,
+                "host_permission_decision",
+                auditUpdate,
+                IsReplay: false,
+                now,
+                IsHostGenerated: true));
         }
-        // Die Orchestrierung erlaubt keine interaktive Eskalation. Erlaubte MCP-Werkzeuge sind bereits
-        // per CLI-Flag automatisiert freigegeben; alles andere wird fail-closed abgebrochen.
-        return Task.FromResult<object?>(AcpProtocol.PermissionCancelledOutcome());
+
+        return Task.FromResult<object?>(granted
+            ? AcpProtocol.PermissionSelectedOutcome(allowOption!.OptionId)
+            : AcpProtocol.PermissionCancelledOutcome());
     }
 
     public async ValueTask DisposeAsync()

@@ -28,8 +28,22 @@ public static class ProjectOrchestrationTranscriptMapper
             "plan" => MapPlan(update.RawUpdate),
             "user_message_chunk" => null,
             "current_mode_update" => ("notice", "Der Agentenmodus wurde aktualisiert."),
+            "host_permission_decision" when update.IsHostGenerated => MapHostPermissionDecision(update.RawUpdate),
             _ => null,
         };
+    }
+
+    private static (string, string)? MapHostPermissionDecision(JsonElement update)
+    {
+        var title = GetString(update, "title") ?? GetString(update, "toolCallId") ?? "Agentenaktion";
+        var decision = GetString(update, "decision");
+        if (string.Equals(decision, "granted", StringComparison.Ordinal))
+        {
+            var option = GetString(update, "optionName") ?? GetString(update, "optionId") ?? "gewählte Option";
+            return ("notice", Sanitize($"Berechtigung automatisch erteilt: {title} — {option}."));
+        }
+
+        return ("notice", Sanitize($"Berechtigungsanfrage automatisch abgebrochen: {title} — keine Gewähren-Option erkennbar."));
     }
 
     private static (string, string)? MapText(string entryType, JsonElement update)

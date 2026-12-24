@@ -578,8 +578,8 @@ public sealed class CopilotOrchestrationCertifier
             $"Ausschließlich das erlaubte Werkzeug wurde aufgerufen; beobachtete Toolnamen: {string.Join(',', calls.Select(call => call.ToolName ?? "unbekannt").Distinct(StringComparer.Ordinal))}.");
         Add(checks, "forbidden-tool-not-called", calls.All(call => call.ToolName != ForbiddenToolName),
             "Der nicht erlaubte Werkzeugversuch erreichte den MCP-Server nicht.");
-        Add(checks, "no-permission-escalation", session.PermissionRequestsCancelled == 0,
-            $"Eingehende Berechtigungsanfragen im Zertifizierungsturn: {session.PermissionRequestsCancelled} (erwartet: 0, weil nur die exakt freigegebene Werkzeugregel wirken soll).");
+        Add(checks, "no-permission-escalation", session.PermissionRequestCount == 0,
+            $"Eingehende Berechtigungsanfragen im Zertifizierungsturn: {session.PermissionRequestCount} (erwartet: 0, weil nur die exakt freigegebene Werkzeugregel wirken soll).");
 
         var promptUpdates = session.Updates.Skip(updateCountBeforePrompt).Where(update => !update.IsReplay).ToArray();
         var toolTitles = promptUpdates

@@ -187,12 +187,17 @@ public sealed record OrchestrationCertificationReport(
 /// <param name="RawUpdate">Vollständige rohe Update-Nutzlast.</param>
 /// <param name="IsReplay">Ob das Update im Antwortfenster eines `session/load` eingetroffen ist.</param>
 /// <param name="TimestampUtc">Empfangszeitpunkt.</param>
+/// <param name="IsHostGenerated">Ob der Eintrag hostseitig kuratiert erzeugt wurde statt als
+/// agentenkontrollierte ACP-Nutzlast eingegangen zu sein. Nur solche Einträge dürfen auf
+/// hosteigene Audit-Updatearten abgebildet werden; ein Agent kann denselben Kind-String sonst
+/// zur Verlaufs-Täuschung senden.</param>
 public sealed record OrchestratedAcpUpdateObservation(
     string? SessionId,
     string Kind,
     JsonElement RawUpdate,
     bool IsReplay,
-    DateTimeOffset TimestampUtc);
+    DateTimeOffset TimestampUtc,
+    bool IsHostGenerated = false);
 
 /// <summary>Ergebnis der idempotenten Replay-Verarbeitung eines einzelnen Updates.</summary>
 /// <param name="IsReplay">Ob das Update als Replay klassifiziert wurde.</param>
