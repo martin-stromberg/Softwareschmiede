@@ -26,6 +26,36 @@
 - `SettingsViewModel.SaveAsync()` — Speicherung des Plugin-Namens via `AppSettingService.SetSettingAsync()` (Zeile 226)
 - `AppSettingService` — Konstanten `DefaultScmPluginKey` und `DefaultAiPluginKey`
 
+## Globaler SCM-Verarbeitungsmodus
+
+**Beschreibung:** Eingehende SCM-Ereignisse werden global entweder klassisch überwacht oder dem smarten projektverankerten Verarbeitungsweg zugeführt. Der Modus steht über den klassischen Dimensionen Beobachtungsweg und Kontomodus. Die globale smarte Aktivierung ist notwendige, aber nicht hinreichende Bedingung: Jedes Projekt benötigt zusätzlich seinen eigenen aktivierten Schalter `SmartOrchestrationEnabled`.
+
+**Bedingungen:**
+
+- Standard- und Migrationswert ist `ClassicMonitoring`; fehlende oder unbekannte Persistenzwerte sind klassisch
+- Smarte Aktivierung ist nur zulässig, wenn die GitHub-App vollständig eingerichtet ist, die Rechte-/Webhook-Migrationsdiagnose erfolgreich und ohne fehlende Voraussetzungen vorliegt, keine Repository-Mehrfachzuordnung besteht und das ausgewählte Orchestrierungs-Plugin zertifiziert nachweisbar ist
+- Der v1-Katalog enthält `github-copilot-cli` mit versionsfester nativer Copilot CLI 1.0.125 sowie `devin-acp` mit kompatibilitätsbasierter Aktivierungsprobe; unbekannte Plugins, Shims, abweichende Copilot-Versionen oder eine nicht bestandene Devin-Probe werden nicht akzeptiert
+- Der globale Orchestrierungs-Prompt ist auf höchstens 64 KiB UTF-8 begrenzt; für die Ereignisverarbeitung eines Projekts muss er oder der projektbezogene Prompt nichtleer sein
+
+**Verhalten:**
+
+- Eine verweigerte smarte Aktivierung zeigt alle erkannten Gründe und verändert den bisher wirksamen Modus nicht; es entsteht keine halb gespeicherte Modusentscheidung
+- Im smarten Modus sind klassischer Pull-/Inbox-Abruf, Kontomodus, Trigger-/Verzögerungs-Keyword und klassische Prompt-Anhänge außer Kraft und ausgeblendet; die `scm.prompt.append.*`-Anhänge werden weder ausgewertet noch migriert, ihre persistierten Werte bleiben aber erhalten
+- Auch im global aktivierten smarten Modus werden Ereignisse deaktivierter Projekte nicht verarbeitet; sie werden an der projektbezogenen Ingestion nachvollziehbar abgelehnt. Der sichere Default `false` gilt für Bestands- und Neuprojekte, die Aktivierung ist bewusster Opt-in in der Projektdetailansicht und wirkt ohne Neustart
+- Ein smarter Laufzeitfehler wird sichtbar gemeldet und führt niemals zu klassischem Pull-Fallback oder automatischem Moduswechsel
+- Beim smart→klassisch-Wechsel wird zuerst der klassische Modus samt Resume-Watermark durable gespeichert, danach der kontrollierte Orchestrierungsabschluss gestartet. Klassische `sinceUtc`-Berechnungen fallen nicht vor diesen Watermark zurück
+- Bereits laufende bzw. wegen Kommunikationsfehler/Neustart rückgestellte zugestellte Orchestrierungsereignisse werden abgeschlossen; neue, niemals zugestellte Pending-Ereignisse werden im Drain nicht mehr gestartet. Externe CLI-/Aufgabenläufe außerhalb der Orchestrierungssession werden nicht beendet
+
+**Umsetzung:**
+
+- `ScmProcessingModeService` — einzige produktive Schreibstelle, Gating, Übergangsorchestrierung und Anzeigetext
+- `AppSettingService.GetScmProcessingModeAsync()` — fail-safe klassische Auswertung und eingeschränkte Legacy-Kompatibilität des internen Schalters ohne expliziten produktiven Wert
+- `OrchestrationPluginCertificationService` — fail-closed pluginspezifische Zertifizierung (native Copilot-Versionsprobe oder Devin-Aktivierungsprobe)
+- `SmartOrchestrationIngestionService` — monotone `ProjectOrchestrationStreamWatermark`-Fortschreibung
+- `ProjectOrchestrationSessionManager.BeginControlledCompletionAsync()` / `ProjectOrchestrationSessionHost.BeginControlledCompletion()` — persistenter bzw. in-memory Drain
+- `ScmEventMonitoringService`, `ScmWorkOrderPullService`, `ScmSmartWorkOrderPullService` — harte modusbasierte Ein-/Aus-Schlüsse
+- `SettingsViewModel` / `SettingsView` — modusabhängige Sichtbarkeit, Validierung und verständliche Fehleranzeige
+
 ## Plugin-Einstellungen-Verwaltung
 
 **Beschreibung:** Jedes Plugin kann eine Liste von konfigurierbare Einstellungsgruppen definieren. Diese Einstellungen sind Plugin-spezifisch und werden vom Plugin selbst via `GetSettingGroups()` definiert.
@@ -222,3 +252,50 @@
 - „Herunterfahren erzwingen" wirkt nur unter Windows (`/f`-Flag); Linux/macOS haben kein Äquivalent und fahren regulär herunter
 
 **Umsetzung:** `AppSettingService` (`AutoShutdownForceKey`, `AutoShutdownToleranceMinutesKey`, `AutoShutdownDefaultToleranceMinutes`, `AutoShutdownMaxToleranceMinutes`), `AutoShutdownSettingsService` (Singleton → Scope), `SystemShutdownService.ResolveShutdownCommand`.
+
+## Datenbankpfad-Auflösung — Prioritäten
+
+**Beschreibung:** Der wirksame Datenbankpfad wird synchron vor dem Host-Aufbau aufgelöst. Die Konfiguration liegt bewusst nicht in der SQLite-Datenbank selbst (Henne-Ei-Problem), sondern in einer installationsbezogenen JSON-Bootstrap-Datei.
+
+**Bedingungen:**
+- Die Test-Umgebungsvariable `SOFTWARESCHMIEDE_TEST_DB_PATH` hat höchste Priorität und wird von der Konfiguration nie verdrängt
+- Der konfigurierte Modus `Custom` greift nur bei nicht-leerem `CustomPath`
+- Fehlende, kaputte oder unleserliche Bootstrap-Dateien gelten als Default-Konfiguration (`Automatic`)
+
+**Verhalten:**
+- Test-Override gesetzt: dieser Pfad, unverändert
+- Modus `Custom` mit Pfad: der konfigurierte Pfad
+- Sonst: automatische Trennung nach Release-Art — produktiver Tag: `%LocalAppData%\Softwareschmiede\softwareschmiede.db`; RC/versionslos: Datenbank im Anwendungsverzeichnis
+
+**Umsetzung:** `DatabasePathResolver.ResolvePath` (statisch, DI-frei), `DatabasePathConfigurationStore` (Ablage `%LocalAppData%\Softwareschmiede\database-path-<installationshash>.json`, atomare Schreibweise über temporäre Schwesterdatei), `UpdatePathChannelResolver.ResolveChannelForTagName` für die Release-Klassifikation.
+
+## Datenbankpfad-Wechsel — Übernahme-Entscheidung
+
+**Beschreibung:** Beim Wechsel des wirksamen Pfads entscheiden allein die Dateilagen an Quelle und Ziel, ob und welche Abfrage erfolgt. Die Übernahme ist eine reine Kopie — keine Migration, kein Verschieben, keine Zusammenführung.
+
+**Bedingungen:**
+- Ein „Wechsel" liegt nur vor, wenn sich der neu wirksame Pfad normalisiert vom bisherigen unterscheidet (Schreibweise-Gleichheit = kein Wechsel)
+- Die Zielvalidierung (Verzeichnis erzeug- und beschreibbar, Probe mit temporärer Datei) läuft vor jeder Konfigurationsänderung — bei `InvalidTarget` bleibt die Konfiguration garantiert unverändert
+
+**Verhalten:**
+- Zieldatei vorhanden: Wiederverwendung ohne Abfrage und ohne Kopie — die vorhandene Datenbank wird nie überschrieben
+- Zieldatei fehlt + Quelldatei vorhanden: Drei-Wege-Abfrage — „Übernehmen" (ausstehende Kopie beim Neustart), „Frisch starten" (leere Datenbank durch den regulären Migrationslauf), „Abbrechen" (keine Konfigurationsänderung, kein Neustart)
+- Quelldatei fehlt: nichts übernehmbar — der Wechsel läuft wie „Frisch starten" ohne Abfrage
+- Die Quelldatei wird kopiert, nie gelöscht oder verschoben — der bisherige Datenbestand bleibt am alten Pfad erhalten
+
+**Umsetzung:** `DatabasePathSwitchService.PrepareSwitchAsync`, `WpfDialogService.ShowDatabaseCopyDecisionDialog` (`DatabaseCopyDecision.CopyDatabase`/`.FreshStart`/`.Cancel`).
+
+## Datenbankpfad-Wechsel — Wirksamwerden und Kopie-Zeitpunkt
+
+**Beschreibung:** Der Wechsel wird grundsätzlich erst nach einem Neustart wirksam. Die Kopie erfolgt nicht aus der laufenden Instanz (deren SQLite-Handles die Datei offen halten), sondern als ausstehender Eintrag beim Start der neuen Instanz — vor jedem DbContext.
+
+**Bedingungen:**
+- Die Konfiguration inklusive `PendingCopy`-Eintrag wird bereits beim Speichern atomar persistiert — die Entscheidung ist damit verbindlich, unabhängig von der Neustart-Antwort
+- Beim Neustart übernimmt die neue Instanz die PID der Altinstanz (`SOFTWARESCHMIEDE_RESTART_WAIT_PID`) und wartet bounded (60 s) auf deren Prozessende
+
+**Verhalten:**
+- „Jetzt neu starten? — Nein": keine Verwerfung, sondern Wirksamwerden beim nächsten regulären Start — eine ausstehende Kopie wird dann ebenfalls abgearbeitet
+- Jeder Fehlschlag der Kopie (inkl. Timeout des Wartens oder inzwischen existierender Zieldatei) führt einheitlich zum Rollback auf die im Eintrag gespeicherte vorherige Konfiguration — die Anwendung startet sicher mit dem bisherigen Datenbestand und zeigt eine verständliche Meldung; keine Ausnahme verlässt den Processor
+- Mehrinstanz: Die Konfiguration ist installationsbezogen; bereits geöffnete andere Fenster wechseln nicht mit und arbeiten bis zu ihrem eigenen Neustart mit ihrem bisherigen Datenbestand
+
+**Umsetzung:** `PendingDatabaseCopyProcessor.ProcessPendingCopyAsync` (SQLite-Backup-API in GUID-eindeutige Schwesterdatei, `Pooling=False`, atomarer Move als Commit-Point), `WpfApplicationRestartService` (`IApplicationRestartService`), `App.StartupAsync`/`BuildDatabaseCopyFailureUserMessage`.

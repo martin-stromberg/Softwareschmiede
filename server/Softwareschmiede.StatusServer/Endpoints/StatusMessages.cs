@@ -45,6 +45,22 @@ internal static class StatusMessages
     /// <summary>„Das Token wurde nicht gefunden." (Fehlerschlüssel)</summary>
     public const string TokenNotFound = "token-not-found";
 
+    /// <summary>Die Consumer-Art eines Tokens wurde geändert.</summary>
+    public const string TokenConsumerKindChanged = "token-consumer-kind-changed";
+
+    /// <summary>Die gewählte Consumer-Art war bereits aktiv — keine Änderung.</summary>
+    public const string TokenConsumerKindUnchanged = "token-consumer-kind-unchanged";
+
+    /// <summary>„Der Auftrag wurde erneut zur Verarbeitung freigegeben."</summary>
+    public const string WorkOrderRequeued = "work-order-requeued";
+
+    /// <summary>„Der Auftrag wurde quittiert und entfernt."</summary>
+    public const string WorkOrderDismissed = "work-order-dismissed";
+
+    /// <summary>„Der Auftrag wurde nicht gefunden oder ist nicht endgültig
+    /// fehlgeschlagen." (Fehlerschlüssel)</summary>
+    public const string WorkOrderNotFailed = "work-order-not-failed";
+
     /// <summary>„Die Update-Einstellungen wurden gespeichert."</summary>
     public const string UpdateSettingsSaved = "update-settings-saved";
 
@@ -67,6 +83,15 @@ internal static class StatusMessages
     /// <summary>„Die Update-Sperre konnte nicht zurückgesetzt werden." (Fehlerschlüssel)</summary>
     public const string UpdateLockResetFailed = "update-lock-reset-failed";
 
+    /// <summary>„Die Aktualisierung wurde eingereiht und startet in Kürze."</summary>
+    public const string StatisticsRefreshQueued = "statistics-refresh-queued";
+
+    /// <summary>„Für dieses Repository läuft bereits eine Aktualisierung."</summary>
+    public const string StatisticsRefreshAlreadyActive = "statistics-refresh-already-active";
+
+    /// <summary>„Eine Aktualisierung ist vor dem frühesten Wiederanlaufzeitpunkt nicht möglich."</summary>
+    public const string StatisticsRefreshNotBefore = "statistics-refresh-not-before";
+
     private static readonly IReadOnlyDictionary<string, string> s_texts =
         new Dictionary<string, string>(StringComparer.Ordinal)
         {
@@ -82,6 +107,11 @@ internal static class StatusMessages
             [ThemeSaved] = "Die Anzeigeeinstellung wurde gespeichert.",
             [UserNotFound] = "Der Benutzer wurde nicht gefunden.",
             [TokenNotFound] = "Das Token wurde nicht gefunden.",
+            [TokenConsumerKindChanged] = "Die Consumer-Art des Tokens wurde geändert — die Stream-Zuordnung gilt sofort.",
+            [TokenConsumerKindUnchanged] = "Keine Änderung — die gewählte Consumer-Art ist für dieses Token bereits aktiv.",
+            [WorkOrderRequeued] = "Der Auftrag wurde erneut zur Verarbeitung freigegeben.",
+            [WorkOrderDismissed] = "Der Auftrag wurde quittiert und entfernt.",
+            [WorkOrderNotFailed] = "Der Auftrag wurde nicht gefunden oder ist nicht (mehr) endgültig fehlgeschlagen.",
             [UpdateSettingsSaved] = "Die Update-Einstellungen wurden gespeichert.",
             [UpdateCheckDone] = "Die Update-Prüfung wurde abgeschlossen — den aktuellen Status zeigt die Sektion „Updates“.",
             [UpdateLockReset] = "Die Update-Sperre wurde zurückgesetzt.",
@@ -89,6 +119,9 @@ internal static class StatusMessages
             [UpdateInstallFailed] = "Das Update konnte nicht gestartet werden — Details stehen in der Sektion „Updates“.",
             [UpdateInstallNotStarted] = "Die Installation wurde nicht gestartet — es liegt kein bereites Update vor oder der Vorgang wurde übersprungen bzw. abgebrochen.",
             [UpdateLockResetFailed] = "Die Update-Sperre konnte nicht zurückgesetzt werden (kein Lock vorhanden oder noch nicht verwaist).",
+            [StatisticsRefreshQueued] = "Die Aktualisierung wurde eingereiht und startet in Kürze.",
+            [StatisticsRefreshAlreadyActive] = "Für dieses Repository läuft bereits eine Aktualisierung.",
+            [StatisticsRefreshNotBefore] = "Eine Aktualisierung ist vor dem frühesten Wiederanlaufzeitpunkt nicht möglich; der Zeitpunkt steht in der Statusanzeige.",
         };
 
     /// <summary>Löst einen einzelnen <c>msg</c>-/<c>err</c>-Schlüssel auf.</summary>

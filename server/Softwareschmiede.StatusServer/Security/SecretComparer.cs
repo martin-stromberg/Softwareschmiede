@@ -22,4 +22,17 @@ public static class SecretComparer
             SHA256.HashData(Encoding.UTF8.GetBytes(left)),
             SHA256.HashData(Encoding.UTF8.GetBytes(right)));
     }
+
+    /// <summary>Vergleicht zwei binäre Digest-Werte konstantzeit. Längenunterschiede
+    /// werden vorher abgelehnt; die Länge eines Hash-Digest-Werts ist kein Geheimnis.</summary>
+    /// <param name="left">Der bereitgestellte Digest.</param>
+    /// <param name="right">Der erwartete Digest.</param>
+    /// <returns><see langword="true"/>, wenn beide Werte identisch sind.</returns>
+    public static bool FixedTimeEquals(ReadOnlySpan<byte> left, ReadOnlySpan<byte> right)
+    {
+        if (left.Length != right.Length)
+            return false;
+
+        return CryptographicOperations.FixedTimeEquals(left, right);
+    }
 }

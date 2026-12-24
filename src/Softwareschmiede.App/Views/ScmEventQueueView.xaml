@@ -1,6 +1,7 @@
 <UserControl x:Class="Softwareschmiede.App.Views.ScmEventQueueView"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:loc="clr-namespace:Softwareschmiede.App.Localization"
              AutomationProperties.AutomationId="ScmEventQueueView"
              Background="{DynamicResource BackgroundBrush}" Foreground="{DynamicResource PrimaryTextBrush}">
     <Grid Margin="20">
@@ -13,12 +14,12 @@
             <RowDefinition Height="Auto"/>
         </Grid.RowDefinitions>
         <DockPanel Margin="0,0,0,14">
-            <Button DockPanel.Dock="Right" Content="Dashboard" Command="{Binding BackCommand}" Padding="12,6" AutomationProperties.AutomationId="ScmEventBack"/>
-            <TextBlock Text="SCM-Ereignisse" FontSize="24" FontWeight="SemiBold" VerticalAlignment="Center"/>
+            <Button DockPanel.Dock="Right" Content="{loc:Loc Scm_BackToDashboard}" Command="{Binding BackCommand}" Padding="12,6" AutomationProperties.AutomationId="ScmEventBack"/>
+            <TextBlock Text="{loc:Loc Scm_Title}" FontSize="24" FontWeight="SemiBold" VerticalAlignment="Center"/>
         </DockPanel>
         <DockPanel Grid.Row="1" Margin="0,0,0,10">
-            <Button DockPanel.Dock="Right" Content="Aktualisieren" Command="{Binding RefreshCommand}" Padding="12,6" AutomationProperties.AutomationId="ScmEventRefresh"/>
-            <TextBlock Text="Anzeigen:" VerticalAlignment="Center" Margin="0,0,8,0"/>
+            <Button DockPanel.Dock="Right" Content="{loc:Loc Common_Refresh}" Command="{Binding RefreshCommand}" Padding="12,6" AutomationProperties.AutomationId="ScmEventRefresh"/>
+            <TextBlock Text="{loc:Loc Scm_FilterLabel}" VerticalAlignment="Center" Margin="0,0,8,0"/>
             <ComboBox ItemsSource="{Binding Filter}" SelectedItem="{Binding SelectedFilter}" Width="150" HorizontalAlignment="Left"
                       AutomationProperties.AutomationId="ScmEventFilter" AutomationProperties.Name="EventFilter"/>
         </DockPanel>
@@ -78,12 +79,38 @@
                 </DataGrid.ColumnHeaderStyle>
                 <DataGrid.InputBindings><KeyBinding Key="Enter" Command="{Binding OpenEventCommand}"/></DataGrid.InputBindings>
                 <DataGrid.Columns>
-                    <DataGridTextColumn Header="Aufgabe" Binding="{Binding TaskTitle}" Width="*" MinWidth="120"/>
-                    <DataGridTextColumn Header="Repository" Binding="{Binding Repository}" Width="*" MinWidth="110"/>
-                    <DataGridTextColumn Header="Ursprung" Binding="{Binding Reference}" Width="100"/>
-                    <DataGridTextColumn Header="Art" Binding="{Binding Kind}" Width="95"/>
-                    <DataGridTextColumn Header="Eingang" Binding="{Binding Received}" Width="120"/>
-                    <DataGridTextColumn Header="Status" Binding="{Binding StatusText}" Width="145"/>
+                    <DataGridTextColumn Header="{loc:Loc Scm_ColTask}" Binding="{Binding TaskTitle}" Width="*" MinWidth="120"/>
+                    <DataGridTextColumn Header="{loc:Loc Scm_ColRepository}" Binding="{Binding Repository}" Width="*" MinWidth="110"/>
+                    <DataGridTextColumn Header="{loc:Loc Scm_ColReference}" Binding="{Binding Reference}" Width="100"/>
+                    <DataGridTextColumn Header="{loc:Loc Scm_ColKind}" Binding="{Binding Kind}" Width="95"/>
+                    <DataGridTextColumn Header="{loc:Loc Scm_ColReceived}" Binding="{Binding Received}" Width="120"/>
+                    <!-- Status mit semantischer Farbtonlage: Erfolg grün, aktive Zustellung akzentfarben,
+                         klärungsbedürftige Ungewissheit warnend, Wartendes neutral -->
+                    <DataGridTemplateColumn Header="{loc:Loc Scm_ColStatus}" Width="145">
+                        <DataGridTemplateColumn.CellTemplate>
+                            <DataTemplate>
+                                <TextBlock Text="{Binding StatusText}" VerticalAlignment="Center">
+                                    <TextBlock.Style>
+                                        <Style TargetType="TextBlock">
+                                            <Setter Property="Foreground" Value="{DynamicResource SecondaryTextBrush}"/>
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding StatusTone}" Value="success">
+                                                    <Setter Property="Foreground" Value="{DynamicResource SuccessBrush}"/>
+                                                </DataTrigger>
+                                                <DataTrigger Binding="{Binding StatusTone}" Value="active">
+                                                    <Setter Property="Foreground" Value="{DynamicResource AccentBrush}"/>
+                                                </DataTrigger>
+                                                <DataTrigger Binding="{Binding StatusTone}" Value="attention">
+                                                    <Setter Property="Foreground" Value="{DynamicResource WarningBrush}"/>
+                                                    <Setter Property="FontWeight" Value="SemiBold"/>
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </TextBlock.Style>
+                                </TextBlock>
+                            </DataTemplate>
+                        </DataGridTemplateColumn.CellTemplate>
+                    </DataGridTemplateColumn>
                 </DataGrid.Columns>
             </DataGrid>
             <TextBlock Text="{Binding EmptyText}" Visibility="{Binding IsEmpty, Converter={StaticResource BoolToVisibilityConverter}}"
@@ -91,60 +118,91 @@
                        Background="{DynamicResource BackgroundBrush}" AutomationProperties.AutomationId="ScmEventEmpty"/>
         </Grid>
         <GridSplitter Grid.Row="3" Height="5" HorizontalAlignment="Stretch"/>
-        <Grid Grid.Row="4" Margin="0,12,0,0" Visibility="{Binding HasSelection, Converter={StaticResource BoolToVisibilityConverter}}">
-            <Grid.RowDefinitions>
-                <RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/>
-                <RowDefinition Height="*"/><RowDefinition Height="Auto"/>
-            </Grid.RowDefinitions>
-            <DockPanel>
-                <Button DockPanel.Dock="Right" Content="Zur Aufgabe" Command="{Binding NavigateToTaskCommand}" Padding="10,4" AutomationProperties.AutomationId="ScmEventTask"/>
-                <TextBlock Text="{Binding SelectedEvent.TaskTitle}" FontSize="18" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
-            </DockPanel>
-            <StackPanel Grid.Row="1" Margin="0,4,0,4">
-                <TextBlock Text="{Binding SelectedEvent.StatusText}" FontWeight="SemiBold" AutomationProperties.AutomationId="ScmEventStatus"/>
-                <TextBox Text="{Binding SelectedEvent.Origin, Mode=OneWay}" IsReadOnly="True" BorderThickness="0" Background="Transparent"
-                         AutomationProperties.AutomationId="ScmEventOrigin" ToolTip="Ursprung – Adresse kann kopiert werden"/>
-                <TextBlock Text="{Binding SelectedEvent.CliRunId, StringFormat=CLI-Session: {0}}" FontSize="11" Foreground="{DynamicResource SecondaryTextBrush}"
-                           AutomationProperties.AutomationId="ScmEventRun"/>
-            </StackPanel>
-            <TextBlock Grid.Row="2" Text="{Binding SelectedEvent.Reason}" TextWrapping="Wrap" Margin="0,4,0,8"
-                       AutomationProperties.AutomationId="ScmEventReason"/>
-            <TextBox Grid.Row="3" Text="{Binding SelectedEvent.Body, Mode=OneWay}" IsReadOnly="True" TextWrapping="Wrap" AcceptsReturn="True"
-                     VerticalScrollBarVisibility="Auto" AutomationProperties.AutomationId="ScmEventBody"/>
-            <WrapPanel Grid.Row="4" Margin="0,10,0,0">
-                <Button Content="Öffnen / CLI auswählen" Command="{Binding OpenEventCommand}" Padding="10,6" Margin="0,0,6,6" AutomationProperties.AutomationId="ScmEventOpen"/>
-                <Button Content="Erneut prüfen" Command="{Binding RetryCommand}" Padding="10,6" Margin="0,0,6,6" AutomationProperties.AutomationId="ScmEventRetry"/>
-                <Button Content="Jetzt verarbeiten…" Command="{Binding ForceCommand}" Padding="10,6" Margin="0,0,6,6"
-                        Visibility="{Binding SelectedEvent.CanForce, Converter={StaticResource BoolToVisibilityConverter}}"
-                        ToolTip="Überstimmt für dieses eine Ereignis einmalig Reihenfolge, Zeitfristen, Aufgabenpause und Ausführungslimits — Validierung und Schutzprüfungen bleiben wirksam. „Erneut prüfen“ belässt alle Bedingungen, „Neu senden“ wiederholt einen ungewissen Versand."
-                        AutomationProperties.AutomationId="ScmEventForce"/>
-                <Button Content="Eingabebereitschaft bestätigen" Command="{Binding ConfirmReadyCommand}" Padding="10,6" Margin="0,0,6,6"
-                        Visibility="{Binding SelectedEvent.CanConfirmReady, Converter={StaticResource BoolToVisibilityConverter}}" AutomationProperties.AutomationId="ScmEventConfirmReady"/>
-                <Button Content="Status erneut prüfen" Command="{Binding CheckStatusCommand}" Padding="10,6" Margin="0,0,6,6"
-                        Visibility="{Binding SelectedEvent.CanResend, Converter={StaticResource BoolToVisibilityConverter}}" AutomationProperties.AutomationId="ScmEventCheckStatus"/>
-                <Button Content="Neu senden…" Command="{Binding ResendCommand}" Padding="10,6" Margin="0,0,6,6"
-                        Visibility="{Binding SelectedEvent.CanResend, Converter={StaticResource BoolToVisibilityConverter}}" AutomationProperties.AutomationId="ScmEventResend"/>
-                <Button Content="Abbrechen…" Command="{Binding CancelCommand}" Padding="10,6" Margin="0,0,6,6"
-                        Visibility="{Binding SelectedEvent.CanCancel, Converter={StaticResource BoolToVisibilityConverter}}" AutomationProperties.AutomationId="ScmEventCancel"/>
-            </WrapPanel>
-        </Grid>
+        <!-- Detailkarte des gewählten Ereignisses: komponierte Kopfzeile mit Aufgabe und farbig
+             gekennzeichnetem Status, kopierbarer Ursprung, CLI-Bezug in Monospace und Grund -->
+        <Border Grid.Row="4" Margin="0,12,0,0"
+                Background="{DynamicResource SurfaceBrush}"
+                BorderBrush="{DynamicResource BorderBrush}"
+                BorderThickness="1"
+                CornerRadius="8"
+                Padding="14"
+                Visibility="{Binding HasSelection, Converter={StaticResource BoolToVisibilityConverter}}">
+            <Grid>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/>
+                    <RowDefinition Height="*"/><RowDefinition Height="Auto"/>
+                </Grid.RowDefinitions>
+                <DockPanel>
+                    <Button DockPanel.Dock="Right" Content="{loc:Loc Scm_NavigateToTask}" Command="{Binding NavigateToTaskCommand}" Padding="10,4" AutomationProperties.AutomationId="ScmEventTask"/>
+                    <TextBlock Text="{Binding SelectedEvent.TaskTitle}" FontSize="18" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+                </DockPanel>
+                <StackPanel Grid.Row="1" Margin="0,4,0,4">
+                    <TextBlock Text="{Binding SelectedEvent.StatusText}" FontWeight="SemiBold" AutomationProperties.AutomationId="ScmEventStatus">
+                        <TextBlock.Style>
+                            <Style TargetType="TextBlock">
+                                <Setter Property="Foreground" Value="{DynamicResource SecondaryTextBrush}"/>
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding SelectedEvent.StatusTone}" Value="success">
+                                        <Setter Property="Foreground" Value="{DynamicResource SuccessBrush}"/>
+                                    </DataTrigger>
+                                    <DataTrigger Binding="{Binding SelectedEvent.StatusTone}" Value="active">
+                                        <Setter Property="Foreground" Value="{DynamicResource AccentBrush}"/>
+                                    </DataTrigger>
+                                    <DataTrigger Binding="{Binding SelectedEvent.StatusTone}" Value="attention">
+                                        <Setter Property="Foreground" Value="{DynamicResource WarningBrush}"/>
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </TextBlock.Style>
+                    </TextBlock>
+                    <TextBox Text="{Binding SelectedEvent.Origin, Mode=OneWay}" IsReadOnly="True" BorderThickness="0" Background="Transparent"
+                             FontFamily="Consolas" FontSize="11" Foreground="{DynamicResource SecondaryTextBrush}"
+                             AutomationProperties.AutomationId="ScmEventOrigin" ToolTip="{loc:Loc Scm_OriginTooltip}"/>
+                    <TextBlock FontSize="11" FontFamily="Consolas" Foreground="{DynamicResource SecondaryTextBrush}"
+                               AutomationProperties.AutomationId="ScmEventRun">
+                        <Run Text="{loc:Loc Scm_CliSessionPrefix}"/><Run Text="{Binding SelectedEvent.CliRunId, Mode=OneWay}"/>
+                    </TextBlock>
+                </StackPanel>
+                <TextBlock Grid.Row="2" Text="{Binding SelectedEvent.Reason}" TextWrapping="Wrap" Margin="0,4,0,8"
+                           AutomationProperties.AutomationId="ScmEventReason"/>
+                <TextBox Grid.Row="3" Text="{Binding SelectedEvent.Body, Mode=OneWay}" IsReadOnly="True" TextWrapping="Wrap" AcceptsReturn="True"
+                         VerticalScrollBarVisibility="Auto" FontFamily="Consolas"
+                         AutomationProperties.AutomationId="ScmEventBody"/>
+                <WrapPanel Grid.Row="4" Margin="0,10,0,0">
+                    <Button Content="{loc:Loc Scm_Open}" Command="{Binding OpenEventCommand}" Padding="10,6" Margin="0,0,6,6" AutomationProperties.AutomationId="ScmEventOpen"/>
+                    <Button Content="{loc:Loc Scm_Retry}" Command="{Binding RetryCommand}" Padding="10,6" Margin="0,0,6,6" AutomationProperties.AutomationId="ScmEventRetry"/>
+                    <Button Content="{loc:Loc Scm_Force}" Command="{Binding ForceCommand}" Padding="10,6" Margin="0,0,6,6"
+                            Visibility="{Binding SelectedEvent.CanForce, Converter={StaticResource BoolToVisibilityConverter}}"
+                            ToolTip="{loc:Loc Scm_ForceTooltip}"
+                            AutomationProperties.AutomationId="ScmEventForce"/>
+                    <Button Content="{loc:Loc Scm_ConfirmReady}" Command="{Binding ConfirmReadyCommand}" Padding="10,6" Margin="0,0,6,6"
+                            Visibility="{Binding SelectedEvent.CanConfirmReady, Converter={StaticResource BoolToVisibilityConverter}}" AutomationProperties.AutomationId="ScmEventConfirmReady"/>
+                    <Button Content="{loc:Loc Scm_CheckStatus}" Command="{Binding CheckStatusCommand}" Padding="10,6" Margin="0,0,6,6"
+                            Visibility="{Binding SelectedEvent.CanResend, Converter={StaticResource BoolToVisibilityConverter}}" AutomationProperties.AutomationId="ScmEventCheckStatus"/>
+                    <Button Content="{loc:Loc Scm_Resend}" Command="{Binding ResendCommand}" Padding="10,6" Margin="0,0,6,6"
+                            Visibility="{Binding SelectedEvent.CanResend, Converter={StaticResource BoolToVisibilityConverter}}" AutomationProperties.AutomationId="ScmEventResend"/>
+                    <Button Content="{loc:Loc Scm_Cancel}" Command="{Binding CancelCommand}" Padding="10,6" Margin="0,0,6,6"
+                            Visibility="{Binding SelectedEvent.CanCancel, Converter={StaticResource BoolToVisibilityConverter}}" AutomationProperties.AutomationId="ScmEventCancel"/>
+                </WrapPanel>
+            </Grid>
+        </Border>
         <StackPanel Grid.Row="5" Margin="0,8,0,0">
-            <TextBlock Text="SCM-Ereignisse werden geladen…" Visibility="{Binding IsLoading, Converter={StaticResource BoolToVisibilityConverter}}" AutomationProperties.AutomationId="ScmEventLoading"/>
-            <TextBlock Text="Aktion wird ausgeführt…" Visibility="{Binding IsBusy, Converter={StaticResource BoolToVisibilityConverter}}" AutomationProperties.AutomationId="ScmEventBusy"/>
+            <TextBlock Text="{loc:Loc Scm_Loading}" Visibility="{Binding IsLoading, Converter={StaticResource BoolToVisibilityConverter}}" AutomationProperties.AutomationId="ScmEventLoading"/>
+            <TextBlock Text="{loc:Loc Scm_Busy}" Visibility="{Binding IsBusy, Converter={StaticResource BoolToVisibilityConverter}}" AutomationProperties.AutomationId="ScmEventBusy"/>
             <StackPanel Visibility="{Binding LoadError, Converter={StaticResource NullOrEmptyToVisibilityConverter}}">
                 <TextBlock Text="{Binding LoadError}" TextWrapping="Wrap" AutomationProperties.AutomationId="ScmEventLoadError"/>
-                <Button Content="Erneut laden" Command="{Binding RefreshCommand}" HorizontalAlignment="Left" Padding="10,4" AutomationProperties.AutomationId="ScmEventReload"/>
+                <Button Content="{loc:Loc Scm_Reload}" Command="{Binding RefreshCommand}" HorizontalAlignment="Left" Padding="10,4" AutomationProperties.AutomationId="ScmEventReload"/>
             </StackPanel>
             <TextBlock Text="{Binding Message}" TextWrapping="Wrap" AutomationProperties.AutomationId="ScmEventMessage"/>
             <TextBlock Text="{Binding MonitoringNotice}" Visibility="{Binding MonitoringNotice, Converter={StaticResource NullOrEmptyToVisibilityConverter}}" TextWrapping="Wrap" AutomationProperties.AutomationId="ScmEventMonitoringNotice"/>
-            <Button Content="Quellen erneut prüfen" Command="{Binding RetrySourcesCommand}" HorizontalAlignment="Left" Padding="10,4"
+            <Button Content="{loc:Loc Scm_RetrySources}" Command="{Binding RetrySourcesCommand}" HorizontalAlignment="Left" Padding="10,4"
                     Visibility="{Binding Diagnostics, Converter={StaticResource NullOrEmptyToVisibilityConverter}}" AutomationProperties.AutomationId="ScmEventRetrySources"/>
-            <Expander Header="Integrationshinweise" Visibility="{Binding Diagnostics, Converter={StaticResource NullOrEmptyToVisibilityConverter}}" Margin="0,4,0,0">
+            <Expander Header="{loc:Loc Scm_IntegrationNotes}" Visibility="{Binding Diagnostics, Converter={StaticResource NullOrEmptyToVisibilityConverter}}" Margin="0,4,0,0">
                 <StackPanel>
                     <ScrollViewer MaxHeight="120" VerticalScrollBarVisibility="Auto"><TextBlock Text="{Binding Diagnostics}" TextWrapping="Wrap" AutomationProperties.AutomationId="ScmEventDiagnostics"/></ScrollViewer>
                 </StackPanel>
             </Expander>
-            <Button Content="CLI-Einstellungen" Command="{Binding NavigateToSettingsCommand}" HorizontalAlignment="Left" Padding="10,4" Margin="0,6,0,0" AutomationProperties.AutomationId="ScmEventSettings"/>
+            <Button Content="{loc:Loc Scm_CliSettings}" Command="{Binding NavigateToSettingsCommand}" HorizontalAlignment="Left" Padding="10,4" Margin="0,6,0,0" AutomationProperties.AutomationId="ScmEventSettings"/>
         </StackPanel>
     </Grid>
 </UserControl>

@@ -1,0 +1,31 @@
+=== #588 [CLOSED] Smarte Orchestrierung: konfigurierte SCM-Prompt-Anhänge (general/issue/issuecomment/pr/prcomment) verlieren vollständig ihre Wirkung ===
+## Symptom
+
+Die in den Einstellungen konfigurierbaren fünf SCM-Prompt-Anhänge (`scm.prompt.append.general`, `.issue`, `.issuecomment`, `.pr`, `.prcomment`) werden im smarten Orchestrierungsmodus **an keiner Stelle** mehr ausgewertet. Anwenderseitig hinterlegte operative Leitplanken — im beobachteten Produktivfall u. a. „Qualität vor Schnelligkeit, zuerst den passenden Skill aufrufen", die Kommentar-vs.-Beschreibung-Semantik und die Admin-Merge-Freigabe für staging-PRs — erreichen weder den Orchestrierer noch die ausführenden Worker. Der Verlust ist still: Die Einstellungen bleiben in der UI editierbar und suggerieren Wirkung.
+
+## Nachweis
+
+1. `ScmPromptAppendix` wird ausschließlich im klassischen Pfad konsumiert (`ScmEventOrchestrator`, `ScmEventExchangeProtocol` — dort als `PromptSuffix` beim eigentlichen CLI-Versand). Keine Referenz in `OrchestrationPromptComposer`, `OrchestrationMcpToolService` oder dem Orchestrierungs-Host.
+2. Das Vertragswerkzeug `send_prompt` übergibt den vom Orchestrierungs-Agenten formulierten Text unverändert an die Worker-CLI (`OrchestrationMcpToolService.SendPromptAsync`) — ohne Anhang-Ergänzung.
+3. Der Orchestrierungs-Systemprompt setzt sich aus anwendungsverwaltetem Teil, globalem Orchestrierungs-Prompt und Projekt-Orchestrierungs-Prompt zusammen (`OrchestrationPromptComposer.BuildInitialPrompt`) — die SCM-Anhänge sind darin nicht enthalten; der Orchestrierer erfährt nicht einmal von ihrer Existenz.
+4. Der initiale Ausführungspfad orchestrierter Aufgaben (`start_issue_task` → `StartOrRestartAsync`) wertet die Anhänge ebenfalls nicht aus — sie sind ereignisart-spezifisch und konzeptionell an den klassischen Ereignisfluss gebunden.
+
+## Fachliche Einordnung: zwei verschiedene Adressaten
+
+Die Anhänge enthalten zwei Regelklassen, deren Adressaten im Orchestrierungsmodell auseinanderfallen:
+
+1. **Ausführungsregeln für Worker** (z. B. „zuerst den passenden Skill aufrufen", Qualitäts-/Gründlichkeitsvorgaben): Diese müssen den Worker erreichen, unabhängig davon, wer den Prompt formuliert. Im Orchestrierungsmodell müsste der Host sie an geeigneter Stelle ergänzen (z. B. als systematischer Suffix bei `send_prompt` oder im initialen Aufgabenprompt).
+2. **Ereignissemantik und Freigaben** (Kommentar = Anweisung, Beschreibung = Kontext; Admin-Merge-Regeln): Diese interpretiert im neuen Modell der **Orchestrierer** — er entscheidet, was ein Ereignis bedeutet und welche Aufträge daraus folgen. Diese Regeln gehören in seinen Kontext (Systemprompt/Ereignisdarstellung), nicht zwingend wörtlich in jeden Worker-Prompt.
+
+Die heutige flache „alles an den einen Prompt anhängen"-Lösung des klassischen Pfads bildet diese Trennung nicht ab; im Orchestrierungspfad fehlt beides vollständig.
+
+## Erwartetes Verhalten
+
+- Mindestens: Die Einstellungen verlieren ihre Wirkung nicht still. Wenn sie im Orchestrierungsmodus (noch) nicht greifen, muss die UI das an der Einstellung kenntlich machen.
+- Richtig: Der Orchestrierer erhält die konfigurierten Ereignissemantik-/Freigaberegeln als Teil seines Kontexts, und worker-gebundene Ausführungsregeln werden hostseitig an die Ausführungsprompts ergänzt — sodass die Anwenderkonfiguration in beiden Verarbeitungsmodi semantisch äquivalent wirkt.
+- Die Migration Bestand → Orchestrierung muss diese Vorgaben explizit überführen statt sie verfallen zu lassen (Designvorgabe auch für #583).
+
+## Einordnung
+
+Dritter dokumentierter Realbefund der Erprobung #584 innerhalb eines Tages — nach #586 (Pull-Kanal) und #587 (Plugin-Auflösung). Gemeinsames Muster aller drei: Operative Anwender- bzw. Integritätsvorgaben des klassischen Modells werden im Orchestrierungspfad nicht durchgesetzt, und zwar jeweils ohne Fehlermeldung. Dieses Muster ist selbst eine Erkenntnis: Die Orchestrierung wurde auf der Ausführungsinfrastruktur des klassischen Modells aufgesetzt, ohne deren Konfigurationsvertrag mitzunehmen.
+

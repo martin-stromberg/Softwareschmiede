@@ -83,6 +83,9 @@ public abstract class MainWindowViewModelUpdateTestBase : IDisposable
         services.AddSingleton<ICredentialStore>(new InMemoryCredentialStoreForSettings());
         services.AddSingleton(new RemoteStatusConnectionInfo());
         services.AddSingleton(TimeProvider.System);
+        services.AddSingleton(DatabasePathSettingsTestMocks.CreateConfigurationService());
+        services.AddSingleton(DatabasePathSettingsTestMocks.CreateSwitchService());
+        services.AddSingleton(Mock.Of<IApplicationRestartService>());
         _provider = services.BuildServiceProvider();
 
         using var scope = _provider.CreateScope();

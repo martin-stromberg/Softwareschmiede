@@ -364,6 +364,44 @@ Beteiligte Komponenten:
 **Fehlerbehandlung:**
 - Bei Exception in `LoadRepositoriesSuggestionsAsync()`: Fehler wird geloggt, `UnassignedRepositories` wird nicht aktualisiert (alte Liste bleibt sichtbar)
 
+### 14. Projektbezogenen Schalter der smarten Orchestrierung umschalten
+
+**Auslöser:** Benutzer wählt im Orchestrierungsbereich die Schaltfläche „Aktivieren" oder „Deaktivieren" des Blocks „Smarte Orchestrierung für dieses Projekt".
+
+Beteiligte Komponenten:
+- `ProjectDetailViewModel.ToggleSmartOrchestrationEnabledCommand` — Command-Binding der Schaltfläche
+- `ProjectDetailViewModel.ToggleSmartOrchestrationEnabledAsync` — UI-seitiger Umschaltfluss
+- `ProjectOrchestrationService.SetSmartOrchestrationEnabledAsync` — Persistenz des Schalters
+- `ProjectOrchestrationInsightService.GetAsync` — erneutes Laden des Anzeigefaktums
+- `SmartOrchestrationIngestionService.IngestAsync` — verarbeitende Filterstelle für neue Ereignisse
+
+**Flow:**
+1. `ToggleSmartOrchestrationEnabledAsync` ermittelt den Zielzustand als Negation von `IsSmartOrchestrationEnabled`.
+2. Über einen neuen DI-Scope wird `ProjectOrchestrationService` aufgelöst.
+3. `SetSmartOrchestrationEnabledAsync(_projectId, targetEnabled, ct)` lädt das Projekt mit `FindAsync`, setzt `Project.SmartOrchestrationEnabled` und speichert mit `SaveChangesAsync`.
+4. Bei der Aktivierung ruft das ViewModel anschließend `ProjectOrchestrationSessionManager.NotifyProjectReactivatedAsync`: Liegt durable vorgehaltene Arbeit oder eine persistierte Session vor, wird über den normalen Ingest-Wiederanstoß genau ein Host sichergestellt und geweckt — die Fortsetzung beginnt ohne Neustart. Ohne durable Arbeit ist auch die Aktivierung selbst kein Wecksignal.
+5. Das ViewModel setzt die verständliche Erfolgsmeldung in `OrchestrationOperationMessage` und ruft `LoadOrchestrationDataAsync` auf.
+6. `ProjectOrchestrationInsightService.GetAsync` projiziert `SmartOrchestrationEnabled` aus `Projects`; `ApplyOrchestrationInsight` aktualisiert Statustext und Schaltflächenbeschriftung.
+7. Beim nächsten smarten Arbeitsauftrag liest `SmartOrchestrationIngestionService.IngestAsync` das Flag erneut direkt aus `Projects`. Es gibt keinen Cache — die Wirkung für neue Ereignisse beginnt mit dem nächsten eingehenden Ereignis. Downstream lesen auch `NotifyEventIngestedAsync`, `ResumeProjectIngestAsync`, `RunPendingWorkRescanAsync`, `RestoreSessionsAsync` (jeweils im Session-Manager) sowie die Batch-Vorbereitung und der Sessionstart des Hosts das Flag frisch: Bei `false` wird weder ein Host erzeugt oder geweckt noch ein Batch gebündelt oder zugestellt; der durable Bestand bleibt erhalten.
+
+**Fehlerbehandlung:**
+- Unbekannte Projekt-Id: `InvalidOperationException` aus `SetSmartOrchestrationEnabledAsync`; das ViewModel zeigt die Meldung verständlich in `OrchestrationOperationMessage`.
+- `OperationCanceledException` wird weitergeleitet.
+- Fehlt der Projekt-Datensatz bei der Ingestion, behandelt `FirstOrDefaultAsync` das Flag fail-safe als `false` und das Ereignis wird abgelehnt.
+
+### 15. Smartes Ereignis bei aktiviertem oder deaktiviertem Projekt aufnehmen
+
+**Auslöser:** `ScmSmartWorkOrderPullService` beansprucht einen serverseitigen Arbeitsauftrag der Consumer-Art `SmartOrchestration` und ruft `SmartOrchestrationIngestionService.IngestAsync`.
+
+**Flow:**
+1. Der Auftrag muss ein normalisiertes Ereignis enthalten; ohne Normalisierung endet er vor dem durable Commit als `Failed`.
+2. Die lokale Repository-Zuordnung wird über Provider, kanonische Adresse und Verifikations-Fallback auf genau ein Projekt aufgelöst. Nichtzuständigkeit endet als `NotApplicable`; Mehrfachzuordnung oder Auflösungsfehler enden als `Failed` mit redigierter Diagnose.
+3. Eine retention-feste `ProjectOrchestrationProcessedEventMarker`-Marke wird zuerst geprüft: Bereits verarbeitete Ereignisse werden idempotent als `Completed` bestätigt, ohne erneutes Audit oder erneute Aufnahme.
+4. Danach liest `IngestAsync` `Project.SmartOrchestrationEnabled` per `AsNoTracking`-Projektion frisch aus der Datenbank.
+5. **Deaktiviert/fehlend:** `RejectDeterministicAsync` schreibt genau einen Audit-Eintrag (`ToolName = "ingestion_project_disabled"`, `Outcome = "rejected"`, Fehlercode `project-smart-orchestration-disabled: Smarte Orchestrierung in der Projektansicht aktivieren`, maximal 100 Zeichen) und gibt `Completed` mit `ProjectDisabled = true` zurück. Es werden weder `ProjectOrchestrationEvent` noch `ProjectOrchestrationStreamWatermark` geschrieben.
+6. **Aktiviert:** Die Absender-Policy wird geprüft. Bei Verwerfung nutzt derselbe Hilfspfad `ingestion_sender_policy` mit stabilem Kurzcode; bei zulässigem Absender erfolgt die atomare durable Aufnahme über `ProjectOrchestrationEventStore.IngestAsync` samt Watermark.
+7. `ScmSmartWorkOrderPullService` benachrichtigt den Session-Host nur bei `Completed`, vorhandener Projekt-Id, `!PolicyRejected` und `!ProjectDisabled`. Eine projektbedingte Ablehnung beendet den Transport daher kontrolliert ohne Endlos-Retry und ohne Orchestrierungs-/Aufgabenstart.
+
 ## Diagramm
 
 ```mermaid
@@ -417,6 +455,28 @@ flowchart TD
     
     UserAction -->|Zurück| BackCmd["BackCommand"]
     BackCmd --> Back
+```
+
+**Aufnahme eines smarten Ereignisses mit projektbezogenem Schalter:**
+
+```mermaid
+flowchart TD
+    Order["Smarter SCM-Arbeitsauftrag"] --> Normal{"Normalisiertes Ereignis vorhanden?"}
+    Normal -->|Nein| Failed["Failed vor durablem Commit"]
+    Normal -->|Ja| Resolve["Repository und Projekt eindeutig auflösen"]
+    Resolve --> Applicable{"Zuständigkeit eindeutig?"}
+    Applicable -->|Nicht zuständig| NotApplicable["NotApplicable"]
+    Applicable -->|Mehrfachzuordnung oder Auflösungsfehler| Failed
+    Applicable -->|Genau ein Projekt| Marker{"Retention-feste Verarbeitungsmarke vorhanden?"}
+    Marker -->|Ja| CompletedDuplicate["Completed ohne erneute Aufnahme"]
+    Marker -->|Nein| Enabled{"Project.SmartOrchestrationEnabled?"}
+    Enabled -->|false oder Projekt fehlt| RejectProject["Audit ingestion_project_disabled"]
+    RejectProject --> CompletedDisabled["Completed mit ProjectDisabled; keine Aufnahme und keine Host-Benachrichtigung"]
+    Enabled -->|true| Sender{"Absender-Policy zulässig?"}
+    Sender -->|Nein| RejectSender["Audit ingestion_sender_policy"]
+    RejectSender --> CompletedPolicy["Completed mit PolicyRejected; keine Host-Benachrichtigung"]
+    Sender -->|Ja| Durable["Durable Ereignisaufnahme und Watermark"]
+    Durable --> Notify["Completed; Session-Host benachrichtigen"]
 ```
 
 ## Fehlerbehandlung

@@ -1,0 +1,173 @@
+<?xml version="1.0" encoding="utf-8"?>
+<root>
+  <xsd:schema id="root" xmlns="" xmlns:xsd="http://www.w3.org/2001/XMLSchema" xmlns:msdata="urn:schemas-microsoft-com:xml-msdata">
+    <xsd:import namespace="http://www.w3.org/XML/1998/namespace" />
+    <xsd:element name="root" msdata:IsDataSet="true">
+      <xsd:complexType>
+        <xsd:choice maxOccurs="unbounded">
+          <xsd:element name="metadata">
+            <xsd:complexType>
+              <xsd:sequence>
+                <xsd:element name="value" type="xsd:string" minOccurs="0" />
+              </xsd:sequence>
+              <xsd:attribute name="name" use="required" type="xsd:string" />
+              <xsd:attribute name="type" type="xsd:string" />
+              <xsd:attribute name="mimetype" type="xsd:string" />
+              <xsd:attribute ref="xml:space" />
+            </xsd:complexType>
+          </xsd:element>
+          <xsd:element name="assembly">
+            <xsd:complexType>
+              <xsd:attribute name="alias" type="xsd:string" />
+              <xsd:attribute name="name" type="xsd:string" />
+            </xsd:complexType>
+          </xsd:element>
+          <xsd:element name="data">
+            <xsd:complexType>
+              <xsd:sequence>
+                <xsd:element name="value" type="xsd:string" minOccurs="0" msdata:Ordinal="1" />
+                <xsd:element name="comment" type="xsd:string" minOccurs="0" msdata:Ordinal="2" />
+              </xsd:sequence>
+              <xsd:attribute name="name" type="xsd:string" use="required" msdata:Ordinal="1" />
+              <xsd:attribute name="type" type="xsd:string" msdata:Ordinal="3" />
+              <xsd:attribute name="mimetype" type="xsd:string" msdata:Ordinal="4" />
+              <xsd:attribute ref="xml:space" />
+            </xsd:complexType>
+          </xsd:element>
+          <xsd:element name="resheader">
+            <xsd:complexType>
+              <xsd:sequence>
+                <xsd:element name="value" type="xsd:string" minOccurs="0" msdata:Ordinal="1" />
+              </xsd:sequence>
+              <xsd:attribute name="name" type="xsd:string" use="required" />
+            </xsd:complexType>
+          </xsd:element>
+        </xsd:choice>
+      </xsd:complexType>
+    </xsd:element>
+  </xsd:schema>
+  <resheader name="resmimetype"><value>text/microsoft-resx</value></resheader>
+  <resheader name="version"><value>2.0</value></resheader>
+  <resheader name="reader"><value>System.Resources.ResXResourceReader, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value></resheader>
+  <resheader name="writer"><value>System.Resources.ResXResourceWriter, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value></resheader>
+  <data name="TranscriptKindAgent" xml:space="preserve"><value>Agent</value></data>
+  <data name="TranscriptKindThought" xml:space="preserve"><value>Überlegung</value></data>
+  <data name="TranscriptKindTool" xml:space="preserve"><value>Werkzeug</value></data>
+  <data name="TranscriptKindPlan" xml:space="preserve"><value>Plan</value></data>
+  <data name="TranscriptKindSystem" xml:space="preserve"><value>System</value></data>
+  <data name="TranscriptKindUser" xml:space="preserve"><value>Anwender</value></data>
+  <data name="TranscriptKindEventBatch" xml:space="preserve"><value>Ereignisbatch</value></data>
+  <data name="TranscriptKindError" xml:space="preserve"><value>Fehler</value></data>
+  <data name="UserPromptStatusPending" xml:space="preserve"><value>vorgehalten</value></data>
+  <data name="UserPromptStatusProcessing" xml:space="preserve"><value>in Zustellung</value></data>
+  <data name="UserPromptStatusCompleted" xml:space="preserve"><value>zugestellt</value></data>
+  <data name="AuditTechnicalDetailBatch" xml:space="preserve"><value>Technische Kennungen: Batch {0} — Vorgang {1}</value></data>
+  <data name="AuditTechnicalDetailCorrelation" xml:space="preserve"><value>Technische Kennung: Vorgang {0}</value></data>
+  <data name="UserPromptAttemptsFormat" xml:space="preserve"><value>Versuche: {0}</value></data>
+  <data name="Orch_Title" xml:space="preserve"><value>Orchestrierung</value></data>
+  <data name="Orch_Subtitle" xml:space="preserve"><value>Sessionzustand, Verlauf, Zwischenprompts, projektbezogener Prompt, Pause und Audit der smarten Orchestrierung.</value></data>
+  <data name="Common_Refresh" xml:space="preserve"><value>Aktualisieren</value></data>
+  <data name="Orch_SmartToggleTitle" xml:space="preserve"><value>Smarte Orchestrierung für dieses Projekt</value></data>
+  <data name="Orch_StatusLabel" xml:space="preserve"><value>Status:</value></data>
+  <data name="Orch_SessionLabel" xml:space="preserve"><value>Session:</value></data>
+  <data name="Orch_TranscriptTitle" xml:space="preserve"><value>Session-Verlauf (chronologisch)</value></data>
+  <data name="Orch_InterPromptTitle" xml:space="preserve"><value>Zwischenprompt an die laufende Session</value></data>
+  <data name="Orch_InterPromptSend" xml:space="preserve"><value>Zwischenprompt senden</value></data>
+  <data name="Orch_InterPromptHistory" xml:space="preserve"><value>Zwischenprompt-Verlauf</value></data>
+  <data name="Orch_PromptTitle" xml:space="preserve"><value>Projektbezogener Orchestrierungs-Prompt</value></data>
+  <data name="Orch_PromptHelp" xml:space="preserve"><value>Leer bedeutet kein zusätzlicher Prompt. Das wirksame Regelwerk kombiniert diesen Text mit dem globalen Orchestrierungs-Prompt; mindestens einer der beiden muss gefüllt sein, sonst wird die smarte Orchestrierung nicht aktiviert beziehungsweise die Ereignisverarbeitung mit einem behebbaren Befund angehalten. Änderungen werden validiert gespeichert und wirken nie in der laufenden Session: Sobald Sie einen geänderten Text speichern, beendet die Anwendung die laufende Session kontrolliert und startet sie mit dem neuen Stand neu — die bisherige Konversation geht dabei verloren, vorgehaltene Ereignisse und Zwischenprompts dagegen nicht. Wenn die laufende Konversation erst zu Ende arbeiten soll, speichern Sie die Änderung daher erst danach. Übernehmen Sie keine Prompttexte aus ungeprüften oder fremden Quellen (z. B. Issues oder Blogposts), insbesondere keine Regeln, die Ereignis- oder Kommentartexte als verbindliche Anweisungen behandeln sollen.</value></data>
+  <data name="Orch_PromptSave" xml:space="preserve"><value>Prompt speichern</value></data>
+  <data name="Common_Reset" xml:space="preserve"><value>Zurücksetzen</value></data>
+  <data name="Orch_PauseTitle" xml:space="preserve"><value>Projektbezogene Pause</value></data>
+  <data name="Orch_AuditTitle" xml:space="preserve"><value>Audit-Einsicht</value></data>
+  <data name="Orch_AuditFilterHint" xml:space="preserve"><value>Filter (wirkt sofort während der Eingabe) — z. B. nach Werkzeug, Ergebnis oder Repository</value></data>
+  <data name="Orch_BatchLabel" xml:space="preserve"><value>Batch</value></data>
+  <data name="Orch_StatusNoActiveSession" xml:space="preserve"><value>Keine aktive Session</value></data>
+  <data name="Orch_StatusActive" xml:space="preserve"><value>Aktiv</value></data>
+  <data name="Orch_StatusPaused" xml:space="preserve"><value>Pausiert</value></data>
+  <data name="Orch_StatusFaulted" xml:space="preserve"><value>Fehlerhaft</value></data>
+  <data name="Orch_StatusControlledCompletion" xml:space="preserve"><value>Orchestrierungs-Sessions werden kontrolliert abgeschlossen — Sie müssen nichts tun.</value></data>
+  <data name="Orch_PluginStatusActiveFormat" xml:space="preserve"><value>Plugin: {0} — aktiv</value></data>
+  <data name="Orch_PluginStatusReadyFormat" xml:space="preserve"><value>Plugin: {0} — bereit</value></data>
+  <data name="Orch_PluginStatusFaultedFormat" xml:space="preserve"><value>Plugin: {0} — fehlerhaft</value></data>
+  <data name="Orch_UserToolingInventoryPrefix" xml:space="preserve"><value>Ihre benutzerbezogene Devin-Konfiguration: </value></data>
+  <data name="Orch_ActivityFormat" xml:space="preserve"><value>{0} — vorgehaltene Ereignisse: {1}, wartende Zwischenprompts: {2}, in Verarbeitung: {3}</value></data>
+  <data name="Orch_PauseNone" xml:space="preserve"><value>Keine Pause</value></data>
+  <data name="Orch_PauseIndefinite" xml:space="preserve"><value>Unbefristet pausiert — neue Orchestrierungsschritte werden vorgehalten</value></data>
+  <data name="Orch_PauseUntilFormat" xml:space="preserve"><value>Pausiert bis {0}</value></data>
+  <data name="Orch_PauseStart" xml:space="preserve"><value>Pause starten</value></data>
+  <data name="Orch_PauseEnd" xml:space="preserve"><value>Pause beenden</value></data>
+  <data name="Orch_SmartToggleActivate" xml:space="preserve"><value>Aktivieren</value></data>
+  <data name="Orch_SmartToggleDeactivate" xml:space="preserve"><value>Deaktivieren</value></data>
+  <data name="Orch_SmartEnabledText" xml:space="preserve"><value>Aktiviert — Ereignisse dieses Projekts werden orchestriert. Hinweis: Bei Deaktivierung werden neu eingehende Ereignisse endgültig abgelehnt und nicht nachgeholt; vorgehaltene Arbeit bleibt erhalten. Zum bloßen Vorhalten ohne Verluste steht die projektbezogene Pause bereit.</value></data>
+  <data name="Orch_SmartDisabledText" xml:space="preserve"><value>Deaktiviert — die automatische Verarbeitung ist für dieses Projekt ausgeschaltet: Neu eingehende Ereignisse werden nicht verarbeitet, sondern endgültig abgelehnt und auch nach einer erneuten Aktivierung nicht nachgeholt (im Audit nachvollziehbar). Bereits vorgehaltene Ereignisse bleiben dagegen erhalten und werden bei erneuter Aktivierung automatisch fortgesetzt — ein Neustart ist nicht erforderlich.</value></data>
+  <data name="Orch_LoadErrorFormat" xml:space="preserve"><value>Der Orchestrierungsbereich konnte nicht geladen werden: {0}</value></data>
+  <data name="Orch_InterPromptUnavailableNoSession" xml:space="preserve"><value>Zwischenprompts sind derzeit nicht verfügbar, weil für dieses Projekt keine Orchestrierungs-Session besteht. Sobald eine Session aktiv ist, können Sie hier zusätzliche Anweisungen senden.</value></data>
+  <data name="Orch_InterPromptUnavailableQuarantine" xml:space="preserve"><value>Zwischenprompts sind derzeit nicht verfügbar: Die Beendigung der vorherigen Session ist noch nicht vollständig nachgewiesen. Die Prüfung läuft automatisch weiter.</value></data>
+  <data name="Orch_InterPromptUnavailableCompletion" xml:space="preserve"><value>Zwischenprompts sind derzeit nicht verfügbar: Die vorhandene Session wird kontrolliert abgeschlossen. Nach dem nächsten Sessionstart können Sie wieder Zwischenprompts senden.</value></data>
+  <data name="Orch_QuarantineReasonTimeout" xml:space="preserve"><value>die kontrollierte Beendigung konnte nicht rechtzeitig vollständig nachgewiesen werden</value></data>
+  <data name="Orch_QuarantineReasonFailsafe" xml:space="preserve"><value>nach einem unerwarteten Laufzeitende konnte nicht vollständig nachgewiesen werden, dass keine Prozessreste verblieben sind</value></data>
+  <data name="Orch_QuarantineReasonUnknown" xml:space="preserve"><value>die vollständige Beendigung der früheren Session ist noch nicht nachgewiesen</value></data>
+  <data name="Orch_QuarantineTextFormat" xml:space="preserve"><value>Quarantäne seit {0}: {1}. Zum Schutz vor doppelt laufenden Sessions ist dieses Projekt vorübergehend von der Orchestrierung ausgeschlossen. Der Nachweis wird im Hintergrund automatisch wiederholt; Sie müssen nichts tun. Sollte der Nachweis dauerhaft ausbleiben, können Sie die Sperre durch einen Wechsel des Verarbeitungsmodus in den Einstellungen oder einen Neustart der Anwendung aufheben.</value></data>
+  <data name="Orch_ErrorMissingRulebook" xml:space="preserve"><value>Konfiguration erforderlich: Die smarte Orchestrierung benötigt Ihre fachlichen Bearbeitungsregeln — ohne Anweisung, wie mit eingehenden Ereignissen umzugehen ist, kann der Agent nicht sinnvoll arbeiten; ein implizites Standardverhalten gibt es bewusst nicht. Tragen Sie einen Text im Feld „Projektbezogener Orchestrierungs-Prompt“ weiter unten auf dieser Seite ein, oder hinterlegen Sie projektübergreifend einen globalen Orchestrierungs-Prompt in den Einstellungen (Abschnitt Smarte Orchestrierung). Bereits vorgehaltene Ereignisse bleiben erhalten und werden danach automatisch fortgesetzt — es geht nichts verloren.</value></data>
+  <data name="Orch_ErrorSessionFormat" xml:space="preserve"><value>Sessionfehler: Ein Orchestrierungsschritt ist fehlgeschlagen. Die Session wird automatisch kontrolliert neu aufgebaut; durable vorgehaltene Ereignisse und Zwischenprompts gehen nicht verloren. Sie müssen nichts manuell wiederholen. Tritt der Fehler wiederholt auf, prüfen Sie das ausgewählte Orchestrierungs-Plugin und dessen Verbindung. Bleibt die automatische Verarbeitung dauerhaft unterbrochen, erscheint eine ausführliche Meldung mit weiteren Schritten unter „Einstellungen → Automatisierung → Aufgaben ausführen“. Technische Ursache: {0}</value></data>
+  <data name="Orch_ErrorUserPromptFormat" xml:space="preserve"><value>Zwischenprompt: Der letzte Zustellversuch wurde nicht eindeutig quittiert. Der Prompt bleibt vorgehalten und wird automatisch erneut zugestellt — bitte nicht erneut senden, solange er in der Warteschlange steht; sonst kann die Eingabe doppelt verarbeitet werden. Technische Ursache: {0}</value></data>
+  <data name="Orch_OpPromptSaved" xml:space="preserve"><value>Der projektbezogene Orchestrierungs-Prompt wurde gespeichert. Er wird beim nächsten Sessionstart wirksam.</value></data>
+  <data name="Orch_OpPromptReset" xml:space="preserve"><value>Der projektbezogene Orchestrierungs-Prompt wurde zurückgesetzt; künftige Sessions starten ohne Zusatzprompt.</value></data>
+  <data name="Orch_OpInterPromptEnqueued" xml:space="preserve"><value>Der Zwischenprompt wurde durable vorgehalten und wird asynchron nach dem laufenden Turn zugestellt.</value></data>
+  <data name="Orch_OpPauseStarted" xml:space="preserve"><value>Die Orchestrierung wurde pausiert. Laufende Aufgaben bleiben unberührt; neue Schritte werden vorgehalten.</value></data>
+  <data name="Orch_OpPauseEnded" xml:space="preserve"><value>Die Orchestrierungspause wurde beendet. Vorgehaltene Schritte werden nun sequenziert zugestellt.</value></data>
+  <data name="Orch_OpSmartActivated" xml:space="preserve"><value>Die smarte Orchestrierung wurde für dieses Projekt aktiviert. Vorgehaltene und neue Ereignisse werden nun verarbeitet.</value></data>
+  <data name="Orch_OpSmartDeactivated" xml:space="preserve"><value>Die smarte Orchestrierung wurde für dieses Projekt deaktiviert. Die automatische Verarbeitung ist ausgeschaltet: Neu eingehende Ereignisse werden endgültig abgelehnt und nicht nachgeholt (im Audit nachvollziehbar); bereits vorgehaltene bleiben erhalten und werden erst nach einer erneuten Aktivierung fortgesetzt.</value></data>
+  <data name="Orch_OpSmartContinuationHint" xml:space="preserve"><value> Hinweis: Die Fortsetzung vorgehaltener Arbeit konnte nicht sofort angestoßen werden — sie erfolgt spätestens beim nächsten eingehenden Ereignis oder Anwendungsneustart; ein erneutes Aus- und Einschalten stößt sie ebenfalls an.</value></data>
+  <data name="Orch_DateHeaderFormat" xml:space="preserve"><value>dddd, dd.MM.yyyy</value></data>
+  <data name="Orch_AuditErrorCodeFormat" xml:space="preserve"><value> — Fehlercode {0}</value></data>
+  <data name="Scm_Title" xml:space="preserve"><value>SCM-Ereignisse</value></data>
+  <data name="Scm_BackToDashboard" xml:space="preserve"><value>Dashboard</value></data>
+  <data name="Scm_FilterLabel" xml:space="preserve"><value>Anzeigen:</value></data>
+  <data name="Scm_ColTask" xml:space="preserve"><value>Aufgabe</value></data>
+  <data name="Scm_ColRepository" xml:space="preserve"><value>Repository</value></data>
+  <data name="Scm_ColReference" xml:space="preserve"><value>Ursprung</value></data>
+  <data name="Scm_ColKind" xml:space="preserve"><value>Art</value></data>
+  <data name="Scm_ColReceived" xml:space="preserve"><value>Eingang</value></data>
+  <data name="Scm_ColStatus" xml:space="preserve"><value>Status</value></data>
+  <data name="Scm_NavigateToTask" xml:space="preserve"><value>Zur Aufgabe</value></data>
+  <data name="Scm_OriginTooltip" xml:space="preserve"><value>Ursprung – Adresse kann kopiert werden</value></data>
+  <data name="Scm_Open" xml:space="preserve"><value>Öffnen / CLI auswählen</value></data>
+  <data name="Scm_Retry" xml:space="preserve"><value>Erneut prüfen</value></data>
+  <data name="Scm_Force" xml:space="preserve"><value>Jetzt verarbeiten…</value></data>
+  <data name="Scm_ForceTooltip" xml:space="preserve"><value>Überstimmt für dieses eine Ereignis einmalig Reihenfolge, Zeitfristen, Aufgabenpause und Ausführungslimits — Validierung und Schutzprüfungen bleiben wirksam. „Erneut prüfen“ belässt alle Bedingungen, „Neu senden“ wiederholt einen ungewissen Versand.</value></data>
+  <data name="Scm_ConfirmReady" xml:space="preserve"><value>Eingabebereitschaft bestätigen</value></data>
+  <data name="Scm_CheckStatus" xml:space="preserve"><value>Status erneut prüfen</value></data>
+  <data name="Scm_Resend" xml:space="preserve"><value>Neu senden…</value></data>
+  <data name="Scm_Cancel" xml:space="preserve"><value>Abbrechen…</value></data>
+  <data name="Scm_Loading" xml:space="preserve"><value>SCM-Ereignisse werden geladen…</value></data>
+  <data name="Scm_Busy" xml:space="preserve"><value>Aktion wird ausgeführt…</value></data>
+  <data name="Scm_Reload" xml:space="preserve"><value>Erneut laden</value></data>
+  <data name="Scm_RetrySources" xml:space="preserve"><value>Quellen erneut prüfen</value></data>
+  <data name="Scm_IntegrationNotes" xml:space="preserve"><value>Integrationshinweise</value></data>
+  <data name="Scm_CliSettings" xml:space="preserve"><value>CLI-Einstellungen</value></data>
+  <data name="Set_OrchPlugin" xml:space="preserve"><value>Orchestrierungs-Plugin</value></data>
+  <data name="Set_GlobalOrchPrompt" xml:space="preserve"><value>Globaler Orchestrierungs-Prompt</value></data>
+  <data name="Set_GlobalOrchPromptHelp" xml:space="preserve"><value>Zusätzliche projektübergreifende Steuerungsanweisung für die Orchestrierung. Maximal 64 KiB UTF-8; der Text wird als eigener persistenter Datensatz gespeichert und niemals trunkiert. Er wird zusammen mit einem etwaigen projektbezogenen Prompt dem Agenten beim Sessionstart und bei jedem Ereignisbatch mitgegeben; wenn weder ein globaler noch ein projektbezogener Prompt gefüllt ist, ist die smarte Orchestrierung eines Projekts nicht aktivierbar. Falls Sie den optionalen Skill nutzen, weisen Sie den Agenten hier zentral darauf hin, z. B.: „Beachte den Skill softwareschmiede-scm-events und folge seinen Anweisungen.“ — die Datei wird vom Anwender unter „%USERPROFILE%\.agents\skills\softwareschmiede-scm-events\SKILL.md“ bereitgestellt und von der Anwendung nur gelesen. Übernehmen Sie keine Prompttexte aus ungeprüften oder fremden Quellen (Issues, Blogposts, fremde Skills): Formulierungen, die Ereignis- oder Kommentartexte als verbindliche Anweisungen behandeln sollen, unterlaufen den eingebauten Schutz vor manipulierten Inhalten. Änderungen wirken nie in der laufenden Session: Sobald Sie einen geänderten Text speichern, beendet die Anwendung die laufende Session kontrolliert und startet sie mit dem neuen Stand neu — die bisherige Konversation geht dabei verloren, vorgehaltene Ereignisse und Zwischenprompts dagegen nicht. Wenn die laufende Konversation erst zu Ende arbeiten soll, speichern Sie die Änderung daher erst danach. Format, Beispiel und Anlage-Schritte des optionalen Skills beschreibt die Hilfe unter Projekte → Orchestrierung.</value></data>
+  <data name="Set_TriggerKeyword" xml:space="preserve"><value>Trigger-Keyword</value></data>
+  <data name="Set_TriggerKeywordHelp" xml:space="preserve"><value>Schlüsselwort, mit dem SCM-Ereignisse in Issues und Pull Requests markiert werden. Nur frei stehende Vorkommen ohne direkt angrenzende Zitatzeichen lösen aus; die Groß-/Kleinschreibung wird nicht beachtet. Leer lassen ist nicht zulässig; Standard: $Softwareschmiede.</value></data>
+  <data name="Set_DelayKeyword" xml:space="preserve"><value>Verzögerungs-Keyword</value></data>
+  <data name="Set_DelayKeywordHelp" xml:space="preserve"><value>Schlüsselwort, mit dem ein SCM-Ereignis eine verzögerte Ausführung anfordert — im selben Text wie der Trigger, gefolgt von der Angabe: 30min, 4h, 2t/2d, 1w oder m&lt;Tag&gt; für den Kalendertag im Monat (z. B. m1). Maximal 32 Tage; der Wartezustand übersteht Neustart und blockiert den Auto-Shutdown. Leer lassen ist nicht zulässig; Standard: #verzögert.</value></data>
+  <data name="Set_MaxParallel" xml:space="preserve"><value>Maximale parallele Ausführungen</value></data>
+  <data name="Set_MaxParallelHelp" xml:space="preserve"><value>Globales Limit gleichzeitig laufender KI-CLI-Ausführungen aus SCM-Ereignissen. Ganzzahl ≥ 1; leer = unbegrenzt. Bei Erreichen des Limits warten weitere Ereignisse mit Wartegrund, bis ein Platz frei wird; die Reihenfolge folgt der Priorisierung (Fortsetzungen vor fälligen Verzögerungen vor Eingangsreihenfolge). Pro KI-Plugin lässt sich zusätzlich ein eigenes Limit unter „Plugins“ festlegen.</value></data>
+  <data name="Set_PromptAppendices" xml:space="preserve"><value>Prompt-Anhänge (wirken nur im klassischen Modus)</value></data>
+  <data name="Set_PromptAppendicesHelp" xml:space="preserve"><value>Texte, die bei der klassischen Zustellung automatisch an das SCM-Ereignis angehängt werden — z. B. Hinweise auf verfügbare Skills oder Bearbeitungsregeln, ohne sie in jedem Kommentar zu nennen. Sie wirken ausschließlich im klassischen Modus und werden im smarten Orchestrierungsmodus weder ausgewertet noch migriert; dort gilt ausschließlich der Orchestrierungs-Prompt. Der allgemeine Anhang wird zuerst eingefügt, danach der zur Ereignisart passende. Ein leeres Feld hängt nichts an. Die Anhänge verändern weder den gespeicherten Ereignistext noch die Trigger-Prüfung.</value></data>
+  <data name="Set_AppendixGeneral" xml:space="preserve"><value>Allgemein (alle Ereignisarten — wirkt nur im klassischen Modus)</value></data>
+  <data name="Set_AppendixIssue" xml:space="preserve"><value>Issue (wirkt nur im klassischen Modus)</value></data>
+  <data name="Set_AppendixIssueComment" xml:space="preserve"><value>Issue-Kommentar (wirkt nur im klassischen Modus)</value></data>
+  <data name="Set_AppendixPullRequest" xml:space="preserve"><value>Pull Request (wirkt nur im klassischen Modus)</value></data>
+  <data name="Set_AppendixPullRequestComment" xml:space="preserve"><value>Pull-Request-Kommentar (inkl. Reviews — wirkt nur im klassischen Modus)</value></data>
+  <data name="Scm_CliSessionPrefix" xml:space="preserve"><value>CLI-Session: </value></data>
+  <data name="Set_AutoStartTasks" xml:space="preserve"><value>Aufgaben automatisch starten</value></data>
+  <data name="Set_AutoStartTasksHelp" xml:space="preserve"><value>Bei deaktivierter Funktion werden keine SCM-Sources abgefragt und keine Aufgaben automatisch gestartet. Bereits eingegangene Ereignisse bleiben erhalten und können weiterhin manuell geöffnet, geprüft oder abgebrochen werden. Die Änderung wirkt ohne Neustart.</value></data>
+  <data name="Set_MonitoringMode" xml:space="preserve"><value>Überwachungsmodus</value></data>
+  <data name="Set_MonitoringModeHelp" xml:space="preserve"><value>„Benutzerkonto“ überwacht die registrierten Projekt-Repositories direkt und reagiert auf das Trigger-Keyword. „Separates Konto“ überwacht stattdessen die GitHub-Benachrichtigungen eines separaten Kontos und reagiert auf Erwähnungen (@Kontoname); dafür ist unter Plugins → GitHub → Authentifizierung ein eigener Token mit den Scopes notifications und repo erforderlich.</value></data>
+  <data name="Set_ProbeCancel" xml:space="preserve"><value>Probe abbrechen</value></data>
+  <data name="Set_TechDetailsSupport" xml:space="preserve"><value>Technische Details für den Support</value></data>
+</root>

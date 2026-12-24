@@ -23,7 +23,8 @@
 | `ActiveRunId` | `string?` | Run-ID eines laufenden KI-Prozesses |
 | `LastHeartbeatUtc` | `DateTimeOffset?` | Letzter Heartbeat-Zeitstempel |
 | `RunStatus` | `WorkItemRunStatus?` | Persistierter Laufzeit-Substatus des aktiven Laufs (`Running`/`WaitingForInput`); wird über `EnsureActiveRunAsync` gepflegt und beim Beenden zurückgesetzt |
-| `LastCliStartUtc` | `DateTimeOffset?` | Zeitpunkt des letzten echten CLI-Prozessstarts; dient als stabile Sortiergrundlage fuer aktive Aufgabenlisten |
+| `LastCliStartUtc` | `DateTimeOffset?` | Zeitpunkt des letzten echten CLI-Prozessstarts; technischer Diagnosewert und aktuell noch Sortiergrundlage fuer aktive Aufgabenlisten |
+| `LastActivityUtc` | `DateTimeOffset?` | Persistenter historischer UTC-Zeitpunkt der letzten bestätigten Übergabe eines fachlichen Prompts an die Agentensitzung; nullable Unix-Millisekunden-Wert über `NullableUnixMillisConverter` (Migration `20261214212122_AddWorkItemLastActivityUtc`), läuft pro Aufgabe niemals rückwärts und wird beim Laufende nicht zurückgesetzt |
 | `PausedUntilUtc` | `DateTimeOffset?` | Endzeitpunkt einer aktiven Pause; `null` = keine Pause |
 | `RecoveryVersion` | `int` | Concurrency-Token für Recovery |
 | `SuggestedPrompt` | `string?` | Gespeicherter Rate-Limit-Prompt-Vorschlag |

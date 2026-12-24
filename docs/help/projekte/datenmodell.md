@@ -11,6 +11,10 @@
 | `Description` | `string?` | Optionale Beschreibung |
 | `CreatedAt` | `DateTimeOffset` | Anlagezeitpunkt |
 | `Status` | `ProjectStatus` | `Active` oder `Archived` |
+| `OrchestrationSessionId` | `string?` | Kennung der Orchestrierungssession (max. 128 Zeichen) |
+| `OrchestrationPrompt` | `string?` | Projektbezogener Orchestrierungs-Prompt (max. 64 KiB UTF-8; `null` = kein zusätzlicher Prompt) |
+| `OrchestrationPaused` | `bool` | Projektbezogener Pausenschalter der Orchestrierung |
+| `SmartOrchestrationEnabled` | `bool` | Projektbezogener Opt-in-Schalter der smarten Orchestrierung; sicherer Default `false` für Bestands- und Neuprojekte. Bei `false` ist die automatische Verarbeitung des Projekts ausgeschaltet: keine Neuaufnahme (endgültige Ablehnung ohne Nachholung), keine Batch-Zustellung vorgehaltener Ereignisse, kein ereignisgetriebener Host-/Sessionstart, keine Neustart-Wiederherstellung ereignisgetriebener Arbeit — der durable Bestand bleibt erhalten und wird bei Aktivierung fortgesetzt; Benutzer-Zwischenprompts bleiben als Anwenderaktionen zustellbar. |
 | `Repositories` | `List<GitRepository>` | Zugeordnete Repositories |
 | `WorkItems` | `List<WorkItem>` | Zugeordnete Aufgaben |
 
@@ -24,6 +28,8 @@
 | `RepositoryUrl` | `string` | Klonbare URL |
 | `RepositoryName` | `string` | Anzeigename |
 | `Active` | `bool` | Ob das Repository aktiv verwendet wird |
+| `CanonicalAddress` | `string?` | Kanonischer Eindeutigkeitsschlüssel (`{pluginFamilie}|{host/pfad}`, kleingeschrieben); gefilterter eindeutiger Index, siehe [Repository-Eindeutigkeit](repository-eindeutigkeit.md) |
+| `UniquenessConflict` | `bool` | Kennzeichnet eine historische Mehrfachzuordnung aus Altbeständen (sichtbar/auflösbar, vom Eindeutigkeitsindex ausgenommen) |
 | `StartKonfiguration` | `RepositoryStartKonfiguration?` | Optionales Startskript |
 
 ### `RepositoryStartKonfiguration`
@@ -36,6 +42,28 @@
 | `WorkingDirectoryRelativePath` | `string?` | Optionaler relativer Pfad zum Arbeitsverzeichnis innerhalb des Repositories; `null` = Repository-Root |
 | `Active` | `bool` | Ob die Startkonfiguration aktiv verwendet wird |
 
+### `OrchestrationPrompt` (global)
+
+| Eigenschaft | Typ | Beschreibung |
+|-------------|-----|--------------|
+| `Id` | `Guid` | Primärschlüssel |
+| `Key` | `string` | Eindeutiger Schlüssel (Singleton) |
+| `PromptText` | `string` | Globaler Orchestrierungs-Prompt (max. 64 KiB UTF-8) — eigene Entität, niemals `AppSetting.Value` |
+| `TextSha256` | `string?` | SHA-256 des Textinhalts |
+| `UpdatedUtc` | `DateTimeOffset` | Änderungszeitpunkt |
+
+### `ProjectOrchestrationEvent`
+
+Durabler projektbezogener Ereignisspeicher: `EventKey` (deduplizierend je Projekt), `LocalSequence` (je Projekt strikt monoton/lückenlos, zusammengesetzter Eindeutigkeitsindex), `ServerSequence` (Herkunfts-/Korrelationsfeld), `NormalizedPayload`/`RawPayload` mit `RawPayloadTruncated` und `RawPayloadSha256` (Hash der vollständigen Originalpayload vor der 256-KiB-Trunkierung), `Status` (Batch-Lifecycle) mit `BatchId` und Zeitstempeln. Details: [Repository-Eindeutigkeit](repository-eindeutigkeit.md).
+
+### `ProjectOrchestrationAuditEntry`
+
+Projektbezogener Audit-Eintrag orchestrierter Werkzeugaufrufe und deterministischer Eingangsablehnungen der smarten Ingestion. Pflichtfelder sind `ProjectId`, `CanonicalRepositoryAddress` (indiziert), `ToolName`, `Outcome`, `CorrelationId` und `TimestampUtc`; optional sind unter anderem `RepositoryNodeId`, `SessionId`, `CliRunId`, `BatchId`, `EventId`, `RequestId` (Kennungen max. 128 Zeichen), `ErrorCode` (max. 100 Zeichen) und redigierte Parameter. Eingangsablehnungen besitzen bewusst keinen Session- oder Batch-Bezug. Audit-Einträge werden 90 Tage aufbewahrt.
+
+### `ProjectOrchestrationProcessedEventMarker`
+
+Inhaltsfreier Wiederholungsschutz nach Ablauf der 30-tägigen Aufbewahrung abgeschlossener Orchestrierungsereignisse. Der Marker enthält ausschließlich `ProjectId`, `EventKey`, `DeliveryId`, `ServerSequence` und `IngestedUtc`; Normalized-/Rohpayload und Sessioninhalte werden physisch gelöscht. Weitere Betriebsgrenzen: [Orchestrierung — Betrieb und Aufbewahrung](orchestrierung-betrieb.md).
+
 ## Beziehungen
 
 ```mermaid
@@ -46,6 +74,8 @@ erDiagram
         string Description
         DateTimeOffset CreatedAt
         ProjektStatus Status
+        bool OrchestrationPaused
+        bool SmartOrchestrationEnabled
     }
     GitRepository {
         Guid Id

@@ -128,3 +128,34 @@
 - Benutzer kann sofort mit der Eingabe beginnen, ohne zuerst ein Textfeld anklicken zu müssen
 
 **Umsetzung:** `ProjectDetailView.xaml.cs` im `Loaded` Event-Handler wird `ProjectNameTextBox.Focus()` aufgerufen
+
+## Projektbezogener Schalter der smarten Orchestrierung
+
+**Beschreibung:** Die smarte Orchestrierung ist je Projekt einzeln freizugeben. Der Schalter ist bewusster Opt-in und verhindert, dass allein der globale Smart-Modus sämtliche Projekte automatisch verarbeitet.
+
+**Bedingungen:**
+- `Project.SmartOrchestrationEnabled` ist ein persistiertes Pflichtfeld mit sicherem Default `false`.
+- Bestandsprojekte erhalten `false` durch die Migration `20261220190810_AddProjectSmartOrchestrationEnabled`; neu angelegte Projekte nutzen ebenfalls den CLR-/Datenbank-Default `false`.
+- Der Schalter ist in der Oberfläche nur im Orchestrierungsbereich sichtbar, der ausschließlich im globalen Verarbeitungsmodus `SmartOrchestration` existiert.
+
+**Verhalten:**
+- Bei `false` lehnt `SmartOrchestrationIngestionService.IngestAsync` ein neu eingehendes Ereignis nach eindeutiger Projektzuordnung und nach der retention-festen Idempotenzmarke, aber vor der Absender-Policy und durable Aufnahme ab: Es entstehen kein `ProjectOrchestrationEvent`, kein Stream-Watermark, keine Session-Benachrichtigung und kein Aufgabenstart.
+- Die Ablehnung wird als Audit-Eintrag `ingestion_project_disabled` mit `Outcome = "rejected"` und handlungsanweisendem Fehlercode sichtbar; das Ingestion-Ergebnis ist transportseitig `Completed` mit `ProjectDisabled = true` und vermeidet dadurch eine Endlos-Wiederholung.
+- Bei `true` bleibt die Aufnahme unverändert und durchläuft Absender-Policy, durable Speicherung und Host-Benachrichtigung.
+- Der Schalter wirkt ohne Neustart, weil Ingestion, Batch-Zustellung und die Wiederanstoß-/Wiederherstellungspfade ihn jeweils frisch aus der Datenbank lesen. Bei `false` ist die automatische Verarbeitung des Projekts ausgeschaltet: Bereits vorgehaltene Ereignisse werden weder gebündelt noch zugestellt, und es wird für ereignisgetriebene Arbeit weder ein Host noch eine Session erzeugt oder über Rescan/Anwendungsneustart wiederhergestellt — aber auch nichts verworfen. Bei erneuter Aktivierung wird der Bestand ohne Neustart fortgesetzt; laufende Turns werden niemals hart abgebrochen, und Benutzer-Zwischenprompts bleiben als ausdrückliche Anwenderaktionen zustellbar — konsistent auch über Rescan, Pluginwechsel-Merkliste und Anwendungsneustart hinweg. Die projektbezogene Pause (`OrchestrationPaused`) bleibt davon getrennt die vorübergehende, feinere Steuerung bei grundsätzlich aktiviertem Projekt.
+- Die Zwischenprompt-Ausnahme ist deterministisch auf Zwischenprompt-Arbeit begrenzt: Sessions, die bei deaktiviertem Projekt nur wegen Zwischenprompt-Arbeit starten, erhalten die eingeschränkte Initialprompt-Variante ohne Ereignisbewertungs- und Ereignisrekonstruktions-Anweisungen, und das Vertragswerkzeug `list_project_events` — der einzige Kanal, über den der Agent Ereignisse außerhalb zugestellter Batches entdecken könnte — verweigert bei deaktiviertem Projekt mit `ORCHESTRATION_DISABLED` ohne jede Ereignisdaten-Exposition (je Aufruf frisch geprüft; bei Reaktivierung sofort wieder offen). Die mutierenden Werkzeuge werden bewusst nicht gefiltert, damit vom Anwender beauftragte Zwischenprompt-Arbeit möglich bleibt.
+- Ein fehlender Projekt-Datensatz wird fail-safe wie `false` behandelt; `ProjectOrchestrationService.SetSmartOrchestrationEnabledAsync` wirft bei unbekannter Projekt-Id eine `InvalidOperationException`.
+
+**Umsetzung:** `ProjectOrchestrationService.SetSmartOrchestrationEnabledAsync` persistiert den Schalter; `ProjectOrchestrationInsightService` projiziert ihn für die Anzeige. Verarbeitende Prüfstellen sind `SmartOrchestrationIngestionService.IngestAsync` (Neuaufnahme), `ProjectOrchestrationSessionManager` (`NotifyEventIngestedAsync`, `ResumeProjectIngestAsync`, `RunPendingWorkRescanAsync`, `RestoreSessionsAsync` — kein Hoststart/-wecken) sowie `ProjectOrchestrationSessionHost` (`PrepareNextDeliveryAsync` — keine Batchbildung/Zustellung; `DeliverPendingEventsAsync` — kein Sessionstart nur wegen durablem Bestand). `ProjectOrchestrationSessionManager.NotifyProjectReactivatedAsync` setzt den Bestand nach der Aktivierung gezielt fort. Der gemeinsame Ablehnungspfad der Ingestion liegt in `SmartOrchestrationIngestionService.RejectDeterministicAsync`; `ScmSmartWorkOrderPullService` unterdrückt die Host-Benachrichtigung über `result.ProjectDisabled`. Die prompt-only-Absicherung der Zwischenprompt-Ausnahme liegt in `OrchestrationPromptComposer.BuildInitialPrompt` (`userPromptOnly`-Variante samt `BuildUserPromptOnlyReinforcement`) und in `OrchestrationMcpToolService.ListProjectEventsAsync` (frischer Schalterlesezugriff je Aufruf, `ORCHESTRATION_DISABLED` fail-closed).
+
+## Repository-Eindeutigkeit
+
+**Beschreibung:** Ein Repository kann nur einem einzigen Projekt zugeordnet sein — geprüft über die kanonisierte Adresse, nicht die rohe Eingabe.
+
+**Verhalten:**
+- Schreibweisen wie `https://github.com/owner/repo.git`, `git@github.com:owner/repo.git` und `owner/repo` sind dieselbe Adresse; Groß-/Kleinschreibung ist unerheblich.
+- Doppelte Zuordnungen werden bei Anlage, Suggestion und Import mit verständlicher Meldung abgelehnt — auch wenn die bestehende Zuordnung zu einem archivierten Projekt gehört.
+- Historische Mehrfachzuordnungen aus Altbeständen werden beim Anwendungsstart kanonisiert und als sichtbarer Konflikt in der Projektdetailansicht erklärt; sie nehmen bis zur Auflösung nicht an der SCM-Ereignisverarbeitung teil.
+- Auflösung über „Zuordnung entfernen": Sobald nur noch eine Zuordnung besteht, gilt sie automatisch wieder als eindeutig.
+
+Details: [Repository-Eindeutigkeit und Orchestrierungs-Datenhaltung](repository-eindeutigkeit.md)

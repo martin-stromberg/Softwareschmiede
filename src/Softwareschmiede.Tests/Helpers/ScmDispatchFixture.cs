@@ -20,6 +20,12 @@ namespace Softwareschmiede.TestSupport;
 internal sealed record ScmAiProfile(string Prefix, string Arguments, string Banner, string Prompt,
     IReadOnlyDictionary<string, string?> EnvironmentVariables, Func<string, Task>? OnWritePrompt = null, bool IsAcp = false)
 {
+    /// <summary>Verwendet statt einer gemockten Schnittstelle eine echte AcpSession mit FakeAcpAgent.</summary>
+    internal bool UseRealAcpSession { get; init; }
+
+    /// <summary>Promptabhängige Hold-Entscheidung des realen ACP-Testagenten.</summary>
+    internal Func<string, bool>? HoldAcpPromptOpen { get; init; }
+
     /// <summary>Bisheriges Verhalten: deterministischer JSON-Simulator im SCM-Modus.</summary>
     internal static ScmAiProfile Simulator => CreateSimulator();
 
@@ -39,6 +45,10 @@ internal sealed record ScmAiProfile(string Prefix, string Arguments, string Bann
     internal static ScmAiProfile AcpDevin(Func<string, Task>? onWritePrompt = null) => new("Softwareschmiede.Devin",
         "acp --permission-mode accept-edits --respect-workspace-trust false",
         "Devin CLI\nv3000.11.92", "❭", new Dictionary<string, string?>(), onWritePrompt, IsAcp: true);
+
+    /// <summary>Devin-ACP-Profil mit echtem JSON-RPC-/AcpSession-Stack statt Schnittstellenmock.</summary>
+    internal static ScmAiProfile RealAcpDevin(Func<string, Task>? onWritePrompt = null)
+        => AcpDevin(onWritePrompt) with { UseRealAcpSession = true };
 }
 
 /// <summary>Echtes SQLite und echte Services mit isoliertem SCM-Transport und deterministischer Terminal-Grenze.</summary>
@@ -57,6 +67,9 @@ internal sealed class ScmDispatchFixture : IAsyncDisposable
     internal readonly List<string> Prompts = [];
     internal readonly List<ScmResponseRequest> Responses = [];
     internal readonly List<ScmNotification> Notifications = [];
+    /// <summary>Optionaler beobachtbarer Aktivitätsrecorder; ohne explizite Vorgabe nutzt die
+    /// Fixture den produktiven persistierenden Recorder aus <c>AddScmTestServices</c>.</summary>
+    internal IWorkItemActivityRecorder? ActivityRecorder { get; }
     internal readonly ScmEventRepository Repository = new("test-scm", "github.com", "R_1", "owner", "repo", "U_1", "U_1", "owner", true);
     /// <summary>Repository-Darstellung des dedizierten Bot-Kontos, wie die Quelle sie im Modus
     /// <see cref="ScmAccountMode.SeparateAccount"/> nach der Auflösung liefert.</summary>
@@ -70,12 +83,14 @@ internal sealed class ScmDispatchFixture : IAsyncDisposable
     internal Func<Task>? CloneGate { get; set; }
     internal string Prompt { get; set; }
     private readonly List<Process> _processes = [];
+    private readonly List<FakeAcpAgent> _acpAgents = [];
     private readonly bool _ownsRoot;
     private readonly bool _hasAssignmentSource;
 
     internal ScmDispatchFixture(string? root = null, TimeProvider? time = null, ScmAiProfile? ai = null, ScmAiProfile? ki2 = null,
-        bool assignmentSource = false)
+        bool assignmentSource = false, IWorkItemActivityRecorder? activityRecorder = null)
     {
+        ActivityRecorder = activityRecorder;
         AiProfile = ai ?? ScmAiProfile.Simulator;
         Ki2Profile = ki2;
         Prompt = AiProfile.Prompt;
@@ -165,10 +180,18 @@ internal sealed class ScmDispatchFixture : IAsyncDisposable
                 session.SetupGet(x => x.Process).Returns(process);
                 session.SetupGet(x => x.Buffer).Returns(Screen(AiProfile.Banner, Prompt));
                 session.Setup(x => x.WritePromptAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
-                    .Returns(async (string prompt, CancellationToken _) =>
+                    .Returns((string prompt, CancellationToken _) =>
                     {
-                        if (AiProfile.OnWritePrompt is { } handler) await handler(prompt);
-                        else Prompts.Add(prompt);
+                        // Im Konsolen-Modus fallen Übergabe und Turn-Abschluss zusammen: Die Aufzeichnung
+                        // ist zugleich beide Phasen des Versandergebnisses.
+                        var recording = RecordConsolePromptAsync(prompt);
+                        return new Softwareschmiede.Infrastructure.CliPromptSubmission(recording, recording);
+
+                        async Task RecordConsolePromptAsync(string text)
+                        {
+                            if (AiProfile.OnWritePrompt is { } handler) await handler(text);
+                            else Prompts.Add(text);
+                        }
                     });
                 Sessions.Add(taskId, session);
                 return Task.FromResult(new TerminalSessionStartResult(process, session.Object, false));
@@ -195,6 +218,21 @@ internal sealed class ScmDispatchFixture : IAsyncDisposable
                 {
                     var process = Process.Start(new ProcessStartInfo("cmd.exe", "/c ping -n 300 127.0.0.1 > nul") { UseShellExecute = false, CreateNoWindow = true })!;
                     _processes.Add(process);
+                    if (AiProfile.UseRealAcpSession)
+                    {
+                        var agent = FakeAcpAgent.CreateConnected(out var input, out var output);
+                        agent.ShouldHoldPromptOpen = AiProfile.HoldAcpPromptOpen;
+                        agent.PromptReceivedAsync = async prompt =>
+                        {
+                            if (AiProfile.OnWritePrompt is { } handler) await handler(prompt);
+                            else Prompts.Add(prompt);
+                        };
+                        _acpAgents.Add(agent);
+                        var connection = new AcpJsonRpcConnection(input, output, leaveOpen: true);
+                        var realSession = new AcpSession(process, connection, "fixture-acp-" + taskId.ToString("N"),
+                            "Devin CLI", "3000.11.92", 1);
+                        return Task.FromResult(new AcpSessionStartResult(process, realSession));
+                    }
                     var session = new Mock<IAcpSession>();
                     session.SetupGet(x => x.Process).Returns(process);
                     session.SetupGet(x => x.SessionId).Returns("fixture-acp-" + taskId.ToString("N"));
@@ -215,12 +253,25 @@ internal sealed class ScmDispatchFixture : IAsyncDisposable
                             new CliRuntimeStatusChangedEventArgs(CliRuntimeStatus.WaitingForInput));
                     }
                     session.Setup(x => x.SendPromptAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
-                        .Returns(async (string prompt, CancellationToken _) => await RecordPromptAsync(prompt));
+                        .Returns((string prompt, CancellationToken _) => CreateSubmission(prompt));
                     session.Setup(x => x.WritePromptAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
-                        .Returns(async (string prompt, CancellationToken _) => await RecordPromptAsync(prompt));
+                        .Returns((string prompt, CancellationToken _) => CreateSubmission(prompt));
+                    Softwareschmiede.Infrastructure.CliPromptSubmission CreateSubmission(string prompt)
+                    {
+                        // Die Aufzeichnung inklusive Status-Rückmeldung bildet hier beide Phasen ab:
+                        // Die Fixture hat keinen echten Transport, daher enden Übergabe und Turn gemeinsam.
+                        var recording = RecordPromptAsync(prompt);
+                        return new Softwareschmiede.Infrastructure.CliPromptSubmission(recording, recording);
+                    }
                     return Task.FromResult(new AcpSessionStartResult(process, session.Object));
                 });
             services.AddSingleton<IAcpSessionFactory>(acpFactory.Object);
+        }
+        if (activityRecorder is not null)
+        {
+            // Die späteste Singleton-Registrierung gewinnt bei GetRequiredService — so bleibt der
+            // produktive Recorder Standard, während einzelne Tests die Übergabeaufrufe exakt zählen.
+            services.AddSingleton(activityRecorder);
         }
         Services = services.BuildServiceProvider();
     }
@@ -378,6 +429,9 @@ internal sealed class ScmDispatchFixture : IAsyncDisposable
                 "main", "sha1", "owner/repo", "https://github.com/owner/repo.git", "refs/heads/feature/branch",
                 body));
 
+    /// <summary>Reale ACP-Testagenten dieser Fixture, falls das Profil sie verwendet.</summary>
+    internal IReadOnlyList<FakeAcpAgent> AcpAgents => _acpAgents;
+
     /// <summary>Der Monitoring-Dienst aus dem Service-Provider der Fixture.</summary>
     internal ScmEventMonitoringService Monitor => Services.GetRequiredService<ScmEventMonitoringService>();
 
@@ -459,6 +513,25 @@ internal sealed class ScmDispatchFixture : IAsyncDisposable
         return await scope.ServiceProvider.GetRequiredService<SoftwareschmiedeDbContext>().ScmIncomingEvents.AsNoTracking().SingleAsync(x => x.Id == id);
     }
 
+
+    /// <summary>Wartet auf den best-effort persistierten Aktivitätszeitstempel dieser Aufgabe und
+    /// gibt ihn zurück. Das Warten entkoppelt den Test von der zeitlichen Race zwischen SCM-Status-
+    /// Nachführung und der eigenständigen Scope-/Datenbankarbeit des Recorders.</summary>
+    internal async Task<DateTimeOffset> WaitForLastActivityAsync(Guid taskId)
+    {
+        DateTimeOffset? value = null;
+        await WaitForAsync(async () =>
+        {
+            using var scope = Services.CreateScope();
+            var db = scope.ServiceProvider.GetRequiredService<SoftwareschmiedeDbContext>();
+            value = await db.WorkItems.Where(x => x.Id == taskId)
+                .Select(x => x.LastActivityUtc)
+                .SingleAsync(TestContext.Current.CancellationToken);
+            return value.HasValue;
+        }, "die bestätigte Prompt-Übergabe muss den persistenten Aktivitätszeitstempel best-effort nachführen");
+        return value!.Value;
+    }
+
     /// <summary>Setzt den persistierten Status eines Ereignisses direkt — Szenario-Vorgabe für
     /// Freigabe- und Reihenfolgeprüfungen, ohne den Zustellpfad zu durchlaufen.</summary>
     internal async Task SetEventStatusAsync(Guid eventId, string status)
@@ -528,6 +601,7 @@ internal sealed class ScmDispatchFixture : IAsyncDisposable
             catch (InvalidOperationException) { }
         }
         await Services.DisposeAsync();
+        foreach (var agent in _acpAgents) agent.Dispose();
         foreach (var process in _processes) process.Dispose();
         if (_ownsRoot) TempDirectoryCleanup.DeleteBestEffort(Root);
     }

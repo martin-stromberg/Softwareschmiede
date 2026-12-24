@@ -44,7 +44,7 @@ public sealed class ScmBackmergeMonitoringService(
 
         var db = scope.ServiceProvider.GetRequiredService<SoftwareschmiedeDbContext>();
         var repositories = await db.GitRepositories.AsNoTracking().Where(x => x.Active).ToListAsync(ct);
-        var plugins = scope.ServiceProvider.GetRequiredService<IPluginManager>().GetSourceCodeManagementPlugins();
+        var plugins = await scope.ServiceProvider.GetRequiredService<PluginActivationService>().GetEnabledSourceCodeManagementPluginsAsync(ct);
         foreach (var plugin in plugins)
         {
             if (plugin is not IScmEventSource source)
@@ -110,7 +110,7 @@ public sealed class ScmBackmergeMonitoringService(
                 var lokale = localRepositories.TryGetValue(repository, out var candidates) ? candidates : new List<GitRepository>();
                 await ScmCheckpointSupport.EnumerateRepositoryAsync(
                     scopes, _time, options.Value.PollInterval, source, repository,
-                    "backmerge-enumeration", enumerated,
+                    "backmerge-enumeration", enumerated, null,
                     async (discovered, token) =>
                     {
                         // Die Backmerge-Bewertung ist unabhängig vom Enumerations-Checkpoint: Ein Fehler

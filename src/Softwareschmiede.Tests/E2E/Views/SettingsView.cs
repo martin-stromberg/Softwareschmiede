@@ -70,12 +70,12 @@ public sealed class SettingsView : BaseWindowView
         return new Dialogs.ConsoleTestDialogView(Window).ForceShow();
     }
 
-    /// <summary>Klickt den "Speichern"-Button und wartet auf die Bestätigung "Settings gespeichert.".</summary>
+    /// <summary>Klickt den "Speichern"-Button und wartet auf die Bestätigung "Einstellungen gespeichert.".</summary>
     /// <returns>Diese Instanz.</returns>
     public SettingsView SaveSettings()
     {
         WaitForElement(Window, cf => cf.ByName("Save"), Short).AsButton().ClickInForeground();
-        WaitForElement(Window, cf => cf.ByName("Settings gespeichert."), Short);
+        WaitForElement(Window, cf => cf.ByName("Einstellungen gespeichert."), Short);
 
         return this;
     }
@@ -323,6 +323,42 @@ public sealed class SettingsView : BaseWindowView
         return this;
     }
 
+    /// <summary>Liest den in der Gruppe „Datenbank" angezeigten wirksamen Datenbankpfad
+    /// (HelpText des DatabaseEffectivePath-Elements — sein Name ist der AutomationName).</summary>
+    /// <returns>Der angezeigte wirksame Pfad.</returns>
+    public string GetEffectiveDatabasePath()
+        => GetHelpTextOrName(WaitForElement(Window, cf => cf.ByName("DatabaseEffectivePath"), Short));
+
+    /// <summary>Wählt einen Modus in der „DatabasePathMode"-ComboBox der Gruppe „Datenbank" aus.</summary>
+    /// <param name="label">Das sichtbare Label der Option (z. B. „Eigener Speicherort").</param>
+    /// <returns>Diese Instanz.</returns>
+    public SettingsView SetDatabasePathMode(string label)
+    {
+        var box = WaitForElement(Window, cf => cf.ByName("DatabasePathMode"), Short);
+        SelectComboBoxItemByClick(box, label, Short);
+        ElementWaitHelper.WaitForSelectedComboBoxItem(box, label, Short);
+        return this;
+    }
+
+    /// <summary>Setzt den Text der „DatabaseCustomPath"-TextBox der Gruppe „Datenbank".</summary>
+    /// <param name="value">Der zu setzende Pfad.</param>
+    /// <returns>Diese Instanz.</returns>
+    public SettingsView SetCustomDatabasePath(string value)
+    {
+        WaitForElement(Window, cf => cf.ByName("DatabaseCustomPath"), Short).AsTextBox().Text = value;
+        return this;
+    }
+
+    /// <summary>Klickt den „Speichern"-Button ohne auf eine Erfolgsmeldung zu warten —
+    /// für Speicherflüsse, in denen zunächst ein Dialog (Datenbankübernahme, Neustart-Hinweis)
+    /// oder eine Fehlermeldung erscheint.</summary>
+    /// <returns>Diese Instanz.</returns>
+    public SettingsView ClickSaveWithoutWaiting()
+    {
+        WaitForElement(Window, cf => cf.ByName("Save"), Short).AsButton().ClickInForeground();
+        return this;
+    }
+
     /// <summary>Setzt den Text des ersten TextBox-Feldes auf der Einstellungsseite (z. B. das Arbeitsverzeichnis-Feld auf der Standard-Ansicht).</summary>
     /// <param name="value">Der zu setzende Text.</param>
     /// <returns>Diese Instanz.</returns>
@@ -486,6 +522,15 @@ public sealed class SettingsView : BaseWindowView
     /// PasswordBox sichtbar ist.</returns>
     public bool IsRemoteStatusTokenStoredHintVisible() => IsAreaVisible("RemoteStatusTokenStoredHint");
 
+    /// <returns><c>true</c>, wenn die PasswordBox des Tokens für die smarte Orchestrierung
+    /// bedienbar ist (aktivierte Remote-Übersicht).</returns>
+    public bool IsRemoteStatusSmartTokenEnabled()
+        => WaitForElement(Window, cf => cf.ByName("RemoteStatusSmartToken"), Short).IsEnabled;
+
+    /// <returns><c>true</c>, wenn der „Token bereits hinterlegt"-Indikator neben der
+    /// Smart-Orchestrierungs-PasswordBox sichtbar ist.</returns>
+    public bool IsRemoteStatusSmartTokenStoredHintVisible() => IsAreaVisible("RemoteStatusSmartTokenStoredHint");
+
     /// <returns>Der aktuelle Wert des Server-URL-Felds.</returns>
     public string GetRemoteStatusUrl()
         => WaitForElement(Window, cf => cf.ByName("RemoteStatusUrl"), Short).AsTextBox().Text;
@@ -519,6 +564,159 @@ public sealed class SettingsView : BaseWindowView
     /// <returns>Der angezeigte Verbindungsstatus-Text.</returns>
     public string GetRemoteStatusConnectionText()
         => WaitForElement(Window, cf => cf.ByName("RemoteStatusConnectionText"), Short).HelpText;
+
+    /// <returns><c>true</c>, wenn das Ausrufezeichen der unvollständigen GitHub-App-Einrichtung sichtbar ist.</returns>
+    public bool IsGitHubAppSetupWarningVisible() => IsAreaVisible("GitHubAppSetupWarningIcon");
+
+    /// <returns>Die Zusammenfassung der GitHub-App-Ereignismigration.</returns>
+    public string GetGitHubAppMigrationSummary()
+        => WaitForElement(Window, cf => cf.ByName("GitHubAppMigrationSummary"), Short).HelpText;
+
+    /// <returns>Die nummerierte manuelle Migrationsanleitung oder ein leerer Text.</returns>
+    public string GetGitHubAppMigrationManualSteps()
+        => WaitForElement(Window, cf => cf.ByName("GitHubAppMigrationManualSteps"), Short).HelpText;
+
+    /// <returns><c>true</c>, wenn die manuelle Migrationsanleitung sichtbar ist.</returns>
+    public bool IsGitHubAppMigrationManualVisible() => IsAreaVisible("GitHubAppMigrationManualSteps");
+
+    /// <summary>Liest alle sichtbaren Texte der einzelnen Ereignisdiagnose-Einträge verkettet.</summary>
+    /// <returns>Die verketteten Detailtexte der Migrationsdiagnose.</returns>
+    public string GetGitHubAppMigrationEventDetails()
+    {
+        var list = WaitForElement(Window, cf => cf.ByName("GitHubAppMigrationEventList"), Short);
+        return string.Join('\n', list.FindAllDescendants(cf => cf.ByControlType(ControlType.Text)).Select(element => element.Name));
+    }
+
+    /// <summary>Rollt den Automatisierungstab an das untere Ende, damit die Migration im
+    /// evidenzsichernden Screenshot sichtbar wird.</summary>
+    /// <returns>Diese Instanz.</returns>
+    public SettingsView ScrollAutomationToBottom()
+    {
+        var scrollViewer = WaitForElement(Window, cf => cf.ByName("SettingsAutomationScrollViewer"), Short);
+        if (scrollViewer.Patterns.Scroll.IsSupported)
+            scrollViewer.Patterns.Scroll.Pattern.SetScrollPercent(-1, 100);
+        return this;
+    }
+
+    /// <returns>Der aktuell in der Verarbeitungsmodus-ComboBox ausgewählte Eintrag.</returns>
+    public string GetProcessingMode()
+        => WaitForElement(Window, cf => cf.ByName("Verarbeitungsmodus").And(cf.ByControlType(ControlType.ComboBox)), Short).AsComboBox().SelectedItem?.Name ?? string.Empty;
+
+    /// <summary>Wählt einen Verarbeitungsmodus über die sichtbare ComboBox aus.</summary>
+    /// <param name="label">Der sichtbare Anzeigetext der Option.</param>
+    /// <returns>Diese Instanz.</returns>
+    public SettingsView SelectProcessingMode(string label)
+    {
+        var box = WaitForElement(Window, cf => cf.ByName("Verarbeitungsmodus").And(cf.ByControlType(ControlType.ComboBox)), Short);
+        SelectComboBoxItemByClick(box, label, Short);
+        ElementWaitHelper.WaitForSelectedComboBoxItem(box, label, Short);
+        return this;
+    }
+
+    /// <returns>Der erklärende Hinweistext unter der Verarbeitungsmodus-Auswahl.</returns>
+    public string GetProcessingModeHint()
+        => WaitForElement(Window, cf => cf.ByName("ScmProcessingModeHint"), Short).HelpText;
+
+    /// <returns>Der Ablehnungs-/Voraussetzungstext der smarten Orchestrierung.</returns>
+    public string GetSmartOrchestrationGateText()
+        => Window.FindFirstDescendant(cf => cf.ByName("SmartOrchestrationGateText"))?.HelpText ?? string.Empty;
+
+    /// <returns><c>true</c>, wenn die smarten Orchestrierungsoptionen sichtbar sind.</returns>
+    public bool IsSmartOrchestrationAreaVisible() => IsAreaVisible("OrchestrationPluginCombo");
+
+    /// <returns><c>true</c>, wenn der klassische Kontomodus sichtbar ist.</returns>
+    public bool IsClassicMonitoringModeVisible() => IsAreaVisible("MonitoringMode");
+
+    /// <returns><c>true</c>, wenn der klassische Überwachungsschalter sichtbar ist.</returns>
+    public bool IsClassicMonitoringToggleVisible() => IsAreaVisible("IsScmMonitoringEnabled");
+
+    /// <returns><c>true</c>, wenn die klassische Option paralleler Ausführungen sichtbar ist.</returns>
+    public bool IsMaxParallelExecutionsVisible() => IsAreaVisible("MaxParallelExecutions");
+
+    /// <returns>Das aktuell ausgewählte Orchestrierungs-Plugin.</returns>
+    public string GetOrchestrationPlugin()
+        => WaitForElement(Window, cf => cf.ByName("OrchestrationPluginCombo"), Short).AsComboBox().SelectedItem?.Name ?? string.Empty;
+
+    /// <summary>Wählt ein Orchestrierungs-Plugin über die sichtbare ComboBox aus.</summary>
+    /// <param name="label">Der sichtbare Anzeigetext der Option (z. B. „Devin ACP“).</param>
+    /// <returns>Diese Instanz.</returns>
+    public SettingsView SelectOrchestrationPlugin(string label)
+    {
+        var box = WaitForElement(Window, cf => cf.ByName("OrchestrationPluginCombo"), Short);
+        SelectComboBoxItemByClick(box, label, Short);
+        ElementWaitHelper.WaitForSelectedComboBoxItem(box, label, Short);
+        return this;
+    }
+
+    /// <returns>Die sichtbaren Anzeigetexte aller Orchestrierungs-Plugin-Optionen.</returns>
+    public string[] GetOrchestrationPluginOptions()
+    {
+        var box = WaitForElement(Window, cf => cf.ByName("OrchestrationPluginCombo"), Short).AsComboBox();
+        box.Expand();
+        try
+        {
+            return box.Items.Select(item => item.Name).ToArray();
+        }
+        finally
+        {
+            box.Collapse();
+        }
+    }
+
+    /// <returns>Der pluginabhängige Erklärtext unter der Orchestrierungs-Plugin-Auswahl.</returns>
+    public string GetOrchestrationPluginExplanation()
+        => Window.FindFirstDescendant(cf => cf.ByName("OrchestrationPluginExplanation"))?.HelpText ?? string.Empty;
+
+    /// <returns>Der sichtbare Wartezustandstext der laufenden Zertifizierungsprobe (leer, wenn keine Probe läuft).</returns>
+    public string GetCertificationProbeWaitText()
+        => Window.FindFirstDescendant(cf => cf.ByName("CertificationProbeWaitText"))?.HelpText ?? string.Empty;
+
+    /// <returns><c>true</c>, wenn die Schaltfläche „Probe abbrechen“ sichtbar ist.</returns>
+    public bool IsCancelCertificationProbeVisible()
+        => Window.FindFirstDescendant(cf => cf.ByName("CancelCertificationProbeButton")) is not null;
+
+    /// <returns><c>true</c>, wenn die Orchestrierungs-Plugin-Auswahl aktuell aktiviert ist.</returns>
+    public bool IsOrchestrationPluginComboEnabled()
+        => WaitForElement(Window, cf => cf.ByName("OrchestrationPluginCombo"), Short).IsEnabled;
+
+    /// <summary>Klickt die Schaltfläche „Probe abbrechen“ real über die sichtbare UI.</summary>
+    /// <returns>Diese Instanz.</returns>
+    public SettingsView ClickCancelCertificationProbe()
+    {
+        WaitForElement(Window, cf => cf.ByName("CancelCertificationProbeButton"), Short).AsButton().ClickInForeground();
+        return this;
+    }
+
+    /// <returns>Der sichtbare UTF-8-Zähler des globalen Orchestrierungs-Prompts.</returns>
+    public string GetOrchestrationPromptByteCount()
+        => WaitForElement(Window, cf => cf.ByName("OrchestrationPromptByteCount"), Short).HelpText;
+
+    /// <returns>Der aktuell in der Beobachtungsmodus-ComboBox ausgewählte Eintrag (sichtbarer Text).</returns>
+    public string GetScmObservationMode()
+        => WaitForElement(Window, cf => cf.ByName("ScmObservationMode"), Short).AsComboBox().SelectedItem?.Name ?? string.Empty;
+
+    /// <summary>Wählt einen Beobachtungsmodus über die sichtbare ComboBox aus.</summary>
+    /// <param name="label">Der sichtbare Anzeigetext der Option.</param>
+    /// <returns>Diese Instanz.</returns>
+    public SettingsView SelectScmObservationMode(string label)
+    {
+        var box = WaitForElement(Window, cf => cf.ByName("ScmObservationMode"), Short);
+        SelectComboBoxItemByClick(box, label, Short);
+        ElementWaitHelper.WaitForSelectedComboBoxItem(box, label, Short);
+        return this;
+    }
+
+    /// <returns>Der erklärende Hinweistext unter der Beobachtungsmodus-Auswahl.</returns>
+    public string GetScmObservationModeHint()
+        => WaitForElement(Window, cf => cf.ByName("ScmObservationModeHint"), Short).HelpText;
+
+    /// <summary>Öffnet den Wizard zur GitHub-App-Einrichtung aus dem Remote-Übersichts-Expander.</summary>
+    /// <returns>Die Dialog-View des geöffneten Wizards.</returns>
+    public GitHubAppSetupWizardDialogView OpenGitHubAppSetupWizard()
+    {
+        WaitForElement(Window, cf => cf.ByName("OpenGitHubAppSetupWizard"), Short).AsButton().ClickInForeground();
+        return (GitHubAppSetupWizardDialogView)new GitHubAppSetupWizardDialogView(Window).ForceShow();
+    }
 
     /// <summary>Klappt den benannten Expander im "Automatisierung"-Tab auf (no-op, wenn er
     /// bereits geöffnet ist) und wartet kurz auf den Aufbau des Inhalts.</summary>
@@ -945,12 +1143,12 @@ public sealed class SettingsView : BaseWindowView
     public string GetDerivedUpdateChannel()
         => WaitForElement(Window, cf => cf.ByAutomationId("UpdateChannel"), Short).Name;
 
-    /// <summary>Wartet auf die Speicher-Bestätigung "Settings gespeichert.".</summary>
+    /// <summary>Wartet auf die Speicher-Bestätigung "Einstellungen gespeichert.".</summary>
     /// <returns>Diese Instanz.</returns>
     /// <exception cref="TimeoutException">Die Bestätigung erschien nicht rechtzeitig.</exception>
     public SettingsView WaitForSettingsSaved()
     {
-        WaitForElement(Window, cf => cf.ByName("Settings gespeichert."), Medium);
+        WaitForElement(Window, cf => cf.ByName("Einstellungen gespeichert."), Medium);
         return this;
     }
 }

@@ -1,15 +1,18 @@
 using System.Diagnostics;
 using FluentAssertions;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Softwareschmiede.Application.Services;
 using Softwareschmiede.Domain.Abstractions;
+using Softwareschmiede.Domain.Entities;
 using Softwareschmiede.Domain.Enums;
 using Softwareschmiede.Domain.Interfaces;
 using Softwareschmiede.Domain.ValueObjects;
 using Softwareschmiede.Infrastructure.Acp;
+using Softwareschmiede.Infrastructure.Data;
 using Softwareschmiede.Infrastructure.Terminal;
 using Softwareschmiede.Tests.Helpers;
 
@@ -35,7 +38,13 @@ public sealed class AiExecutionServiceAcpTests
     }
 
     /// <summary>Der gespeicherte ACP-Modus startet den Testserver über stdio, registriert Session und Transkript
-    /// und überträgt strukturierte Updates inklusive Permission-Beantwortung.</summary>
+    /// und überträgt strukturierte Updates inklusive Permission-Beantwortung. Die manuelle Beantwortung ist ein
+    /// beaufsichtigtes Szenario: Der Test registriert deshalb — wie die geöffnete Taskansicht in der Produktion —
+    /// einen InteractionRequested-Subscriber, der bewusst nicht antwortet. Ohne Aufsicht würde der hostseitige
+    /// Auto-Response (Issue #598) die Berechtigung sofort selbst beantworten und sie nie sichtbar pendeln;
+    /// jener unbeaufsichtigte Pfad ist separat in
+    /// <c>AcpSessionServiceTests.SendPrompt_UnattendedExitPlanModePermission_AutoGrantsAllowOnceAgainstRealServer</c>
+    /// gegen denselben echten Testserver nachgewiesen.</summary>
     [OsInterfaceFact]
     public async Task StartTerminalSession_AcpMode_StartsAcpSessionAndRecordsTranscript()
     {
@@ -53,7 +62,8 @@ public sealed class AiExecutionServiceAcpTests
         harness.AcpFactory.LastSpec!.FileName.Should().Be(AcpTestServerPath());
 
         var session = harness.Service.GetAcpSession(workItemId)!;
-        var promptTask = session.SendPromptAsync("ACP_INTEGRATION_PROMPT", TestContext.Current.CancellationToken);
+        session.InteractionRequested += HoldPermissionOpen;
+        var promptTask = session.SendPromptAsync("ACP_INTEGRATION_PROMPT", TestContext.Current.CancellationToken).TurnCompletion;
         await WaitUntilAsync(() => session.PendingInteraction is not null);
         await session.RespondToInteractionAsync(session.PendingInteraction!.RequestId, "allow_once", TestContext.Current.CancellationToken);
         await promptTask.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
@@ -62,6 +72,36 @@ public sealed class AiExecutionServiceAcpTests
         session.EventLog.Should().Contain(e => e.Kind == AcpSessionEventKind.ToolCall && e.ToolCallId == "tool-1" && e.Status == "completed");
         harness.Service.GetAcpTranscript(workItemId).Should().NotBeNull("der Service muss den Protokollmitschnitt registrieren");
         harness.Service.GetAcpTranscript(workItemId)!.Entries.Should().Contain(e => e.MethodOrType == "session/prompt");
+    }
+
+    /// <summary>Die vergebene ACP-Session-ID wird an der Aufgabe persistiert, damit die Sitzung
+    /// auch nach einem Neustart dieser Anwendung per session/load fortgesetzt werden kann.</summary>
+    [OsInterfaceFact]
+    public async Task StartTerminalSession_AcpMode_PersistsSessionIdOnWorkItem()
+    {
+        using var harness = new Harness();
+        var plugin = new AcpCapableTestPlugin();
+        harness.SetSessionMode(plugin, "ACP");
+        var workItemId = await harness.SeedWorkItemAsync();
+
+        await harness.Service.StartTerminalSessionAsync(workItemId, plugin, AppContext.BaseDirectory, ct: TestContext.Current.CancellationToken);
+
+        await WaitUntilAsync(() => harness.ReadAcpSessionId(workItemId) == "acp-test-session-1");
+    }
+
+    /// <summary>Bei leerem In-Memory-Zwischenspeicher (Anwendungsneustart) wird die an der Aufgabe
+    /// persistierte Session-ID als Fortsetzungs-ID an den Session-Start übergeben.</summary>
+    [OsInterfaceFact]
+    public async Task StartTerminalSession_AcpMode_UsesPersistedSessionIdForResume()
+    {
+        using var harness = new Harness();
+        var plugin = new AcpCapableTestPlugin();
+        harness.SetSessionMode(plugin, "ACP");
+        var workItemId = await harness.SeedWorkItemAsync("persistierte-session");
+
+        await harness.Service.StartTerminalSessionAsync(workItemId, plugin, AppContext.BaseDirectory, ct: TestContext.Current.CancellationToken);
+
+        harness.AcpFactory.LastPreviousSessionId.Should().Be("persistierte-session");
     }
 
     /// <summary>Ein gewählter ACP-Modus ohne SupportsAcp-Capability muss konservativ auf den Konsolenpfad zurückfallen.</summary>
@@ -140,7 +180,11 @@ public sealed class AiExecutionServiceAcpTests
     }
 
     /// <summary>Das geordnete ACP-Stoppen muss auch im WaitingForInput-Zustand einer offenen
-    /// Permission den aktiven Turn per session/cancel abbrechen und den Agenten kontrolliert beenden.</summary>
+    /// Permission den aktiven Turn per session/cancel abbrechen und den Agenten kontrolliert beenden.
+    /// Die offene Permission ist ein beaufsichtigtes Szenario (geöffnete Taskansicht): Der Test registriert
+    /// einen InteractionRequested-Subscriber, der nicht antwortet — sonst würde der Auto-Response für
+    /// unbeaufsichtigte Sessions (Issue #598) die Anfrage korrekterweise sofort selbst schließen und es
+    /// gäbe beim Stop gar keine pendelnde Permission mehr.</summary>
     [OsInterfaceFact]
     public async Task StopCliAsync_DuringPermission_SendsSessionCancelAndStopsProcess()
     {
@@ -150,7 +194,8 @@ public sealed class AiExecutionServiceAcpTests
         var workItemId = Guid.NewGuid();
         var handle = await harness.Service.StartTerminalSessionAsync(workItemId, plugin, AppContext.BaseDirectory, ct: TestContext.Current.CancellationToken);
         var session = (IAcpSession)handle.Session!;
-        var promptTask = session.SendPromptAsync("Stop während Permission", TestContext.Current.CancellationToken);
+        session.InteractionRequested += HoldPermissionOpen;
+        var promptTask = session.SendPromptAsync("Stop während Permission", TestContext.Current.CancellationToken).TurnCompletion;
         await WaitUntilAsync(() => session.PendingInteraction is not null && session.RuntimeStatus == CliRuntimeStatus.WaitingForInput);
 
         await harness.Service.StopCliAsync(workItemId, TestContext.Current.CancellationToken);
@@ -175,7 +220,11 @@ public sealed class AiExecutionServiceAcpTests
         var workItemId = Guid.NewGuid();
         var handle = await harness.Service.StartTerminalSessionAsync(workItemId, plugin, AppContext.BaseDirectory, ct: TestContext.Current.CancellationToken);
         var session = (IAcpSession)handle.Session!;
-        _ = session.SendPromptAsync("Abbruch während Permission", TestContext.Current.CancellationToken);
+        // Beaufsichtigte Ausgangslage wie beim ersten Stop-Test: Ohne diesen nicht antwortenden
+        // Subscriber wäre die Permission durch den Auto-Response unbeaufsichtigter Sessions längst
+        // geschlossen und der Test würde keine reale Stop-Situation mehr abbilden.
+        session.InteractionRequested += HoldPermissionOpen;
+        _ = session.SendPromptAsync("Abbruch während Permission", TestContext.Current.CancellationToken).TurnCompletion;
         await WaitUntilAsync(() => session.PendingInteraction is not null);
         using var cancellation = new CancellationTokenSource();
         cancellation.Cancel();
@@ -217,6 +266,14 @@ public sealed class AiExecutionServiceAcpTests
         }
     }
 
+    /// <summary>Aufsichts-Subscriber, der eine eingegangene Berechtigungsanfrage bewusst unbeantwortet
+    /// pendelnd hält. Seine bloße Registrierung macht die Session beaufsichtigt — der hostseitige
+    /// Auto-Response für unbeaufsichtigte Sessions greift dann korrekterweise nicht, und der Test kann
+    /// die manuellen Antwort- und Stop-Pfade gegen die real pendelnde Permission nachweisen.</summary>
+    private static void HoldPermissionOpen(AcpPendingInteraction interaction)
+    {
+    }
+
     private static string AcpTestServerPath()
         => Path.Combine(AppContext.BaseDirectory, "Softwareschmiede.AcpTestServer.exe");
 
@@ -231,6 +288,7 @@ public sealed class AiExecutionServiceAcpTests
     private sealed class Harness : IDisposable
     {
         private readonly ServiceProvider _provider;
+        private readonly string _dbPath;
         private readonly InMemoryCredentialStore _credentials = new();
         public ThrowingOrDelegatingAcpFactory AcpFactory { get; } = new();
         public AiExecutionService Service { get; }
@@ -241,7 +299,14 @@ public sealed class AiExecutionServiceAcpTests
             services.AddSingleton<ICredentialStore>(_credentials);
             services.AddSingleton<ILogger<PluginSettingsService>>(NullLogger<PluginSettingsService>.Instance);
             services.AddSingleton<PluginSettingsService>();
+            _dbPath = Path.Combine(Path.GetTempPath(), "acp-tests-" + Guid.NewGuid().ToString("N") + ".db");
+            services.AddDbContext<SoftwareschmiedeDbContext>(options =>
+                options.UseSqlite($"Data Source={_dbPath}"));
             _provider = services.BuildServiceProvider();
+            using (var scope = _provider.CreateScope())
+            {
+                scope.ServiceProvider.GetRequiredService<SoftwareschmiedeDbContext>().Database.EnsureCreated();
+            }
             Service = new AiExecutionService(
                 NullLogger<AiExecutionService>.Instance,
                 NullLoggerFactory.Instance,
@@ -258,10 +323,45 @@ public sealed class AiExecutionServiceAcpTests
             _provider.GetRequiredService<PluginSettingsService>().SetValue(plugin, field, value);
         }
 
+        public async Task<Guid> SeedWorkItemAsync(string? acpSessionId = null)
+        {
+            var workItemId = Guid.NewGuid();
+            using var scope = _provider.CreateScope();
+            var db = scope.ServiceProvider.GetRequiredService<SoftwareschmiedeDbContext>();
+            var projectId = Guid.NewGuid();
+            db.Projects.Add(new Project
+            {
+                Id = projectId,
+                Name = "ACP-Testprojekt",
+                Status = ProjectStatus.Active,
+                CreatedAt = DateTimeOffset.UtcNow
+            });
+            db.WorkItems.Add(new WorkItem
+            {
+                Id = workItemId,
+                ProjectId = projectId,
+                Title = "ACP-Testaufgabe",
+                Status = WorkItemStatus.Started,
+                AcpSessionId = acpSessionId
+            });
+            await db.SaveChangesAsync();
+            return workItemId;
+        }
+
+        public string? ReadAcpSessionId(Guid workItemId)
+        {
+            using var scope = _provider.CreateScope();
+            var db = scope.ServiceProvider.GetRequiredService<SoftwareschmiedeDbContext>();
+            return db.WorkItems.Where(x => x.Id == workItemId).Select(x => x.AcpSessionId).FirstOrDefault();
+        }
+
         public void Dispose()
         {
             Service.Dispose();
             _provider.Dispose();
+            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+            if (File.Exists(_dbPath))
+                File.Delete(_dbPath);
         }
     }
 
@@ -270,6 +370,7 @@ public sealed class AiExecutionServiceAcpTests
         private readonly AcpSessionService _inner = new();
         public int StartCallCount { get; private set; }
         public AcpSessionSpec? LastSpec { get; private set; }
+        public string? LastPreviousSessionId { get; private set; }
 
         public Task<AcpSessionStartResult> StartAsync(Guid workItemId, AcpSessionSpec spec,
             AcpTranscriptRecorder? transcriptSink = null, Func<CancellationToken, Task<bool>>? healthCheck = null,
@@ -282,6 +383,7 @@ public sealed class AiExecutionServiceAcpTests
         {
             StartCallCount++;
             LastSpec = spec;
+            LastPreviousSessionId = previousSessionId;
             return _inner.StartAsync(workItemId, spec, previousSessionId, transcriptSink, healthCheck, ct);
         }
     }

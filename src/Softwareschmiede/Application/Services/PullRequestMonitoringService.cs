@@ -13,21 +13,34 @@ public sealed class PullRequestMonitoringService : PeriodicBackgroundService
     private static readonly TimeSpan PollingInterval = TimeSpan.FromMinutes(2);
     private readonly IServiceScopeFactory _scopeFactory;
     private readonly TimeProvider _timeProvider;
+    private readonly ScmEventStartupGate? _startupGate;
 
     /// <summary>Erstellt eine neue Instanz des <see cref="PullRequestMonitoringService"/>.</summary>
     public PullRequestMonitoringService(
         IServiceScopeFactory scopeFactory,
         TimeProvider timeProvider,
-        ILogger<PullRequestMonitoringService> logger)
+        ILogger<PullRequestMonitoringService> logger,
+        ScmEventStartupGate? startupGate = null)
         : base(PollingInterval, timeProvider, logger, "Pull-Request-Monitoring ist fehlgeschlagen.")
     {
         _scopeFactory = scopeFactory;
         _timeProvider = timeProvider;
+        _startupGate = startupGate;
     }
 
     /// <summary>Fuehrt einen einzelnen Monitoring-Durchlauf aus.</summary>
     public override async Task RunOnceAsync(CancellationToken ct = default)
     {
+        // Wie die SCM-Hintergrunddienste erst nach der Datenbankmigration starten: Der Dienst
+        // wird als Hosted Service mit dem Host gestartet, die Migration läuft erst unmittelbar
+        // danach — ohne dieses Gate pollt er auf einer frischen oder noch nicht migrierten
+        // Datenbank wiederholt in „no such table: PullRequestReferenzen". In Produktion ist das
+        // Gate gesetzt; die optionale Abhängigkeit hält direkte Testkonstruktionen unverändert.
+        if (_startupGate is not null)
+        {
+            await _startupGate.WaitAsync(ct);
+        }
+
         using var scope = _scopeFactory.CreateScope();
         var references = scope.ServiceProvider.GetRequiredService<PullRequestReferenceService>();
         var due = await references.GetDueForMonitoringAsync(_timeProvider.GetUtcNow(), 20, ct);
@@ -68,7 +81,7 @@ public sealed class PullRequestMonitoringService : PeriodicBackgroundService
             return;
         }
 
-        var plugin = ResolveProviderPlugin(services, pullRequest.Provider);
+        var plugin = await ResolveProviderPluginAsync(services, pullRequest.Provider, ct);
         var log = services.GetRequiredService<LogService>();
 
         try
@@ -244,13 +257,15 @@ public sealed class PullRequestMonitoringService : PeriodicBackgroundService
            && currentPhase == PullRequestMonitoringPhase.PreMergeSucceeded
            && status.Status == PullRequestStatus.Open;
 
-    private static IGitPlugin ResolveProviderPlugin(IServiceProvider services, PullRequestProvider provider)
+    private static async Task<IGitPlugin> ResolveProviderPluginAsync(IServiceProvider services, PullRequestProvider provider, CancellationToken ct)
     {
-        var pluginManager = services.GetRequiredService<IPluginManager>();
+        // Aktivierungsbewusst wie in allen uebingen SCM-Pfaden: Ein deaktiviertes Plugin
+        // gilt fuer die Ueberwachung als nicht verfuegbar.
+        var activation = services.GetRequiredService<PluginActivationService>();
         var expectedPrefix = PullRequestProviderDescriptor.GetPluginPrefix(provider);
-        return pluginManager.GetSourceCodeManagementPlugins()
+        return (await activation.GetEnabledSourceCodeManagementPluginsAsync(ct))
                    .FirstOrDefault(p => string.Equals(p.PluginPrefix, expectedPrefix, StringComparison.OrdinalIgnoreCase))
-               ?? throw new InvalidOperationException($"Kein SCM-Plugin fuer Pull-Request-Provider '{provider}' registriert.");
+               ?? throw new InvalidOperationException($"Kein aktiviertes SCM-Plugin fuer Pull-Request-Provider '{provider}' registriert.");
     }
 
     private static bool IsAutoCompleteEnabled(IServiceProvider services, IGitPlugin plugin)

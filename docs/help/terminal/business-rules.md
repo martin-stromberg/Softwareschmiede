@@ -136,6 +136,24 @@
 
 **Umsetzung:** `AcpSessionService.StartAsync` (Diagnose-Marker, Prozessbereinigung), `TaskDetailViewModel.IsAcpStartError`/`FormatAcpStartErrorUserMessage` (laienverständliche Aufbereitung).
 
+## ACP-Zeitmarken: ereignisbasiert, sparsam und hydratisierungsstabil
+
+**Beschreibung:** Der strukturierte ACP-Verlauf erhält zur zeitlichen Orientierung höchstens eine dezente Zeitmarken-Zeile pro lokaler Minute. Zeitmarken sind eigenständige Verlaufseinträge/Trenner und erscheinen nicht als zusätzlicher Zeitstempel an jeder Ausgabe.
+
+**Bedingungen:**
+- Eine Minute gilt aus Sicht der lokalen Benutzerzeit; Grundlage ist ausschließlich `AcpSessionEvent.TimestampUtc`, nicht der Render- oder Öffnungszeitpunkt.
+- Als sichtbare Ausgaben zählen Benutzer-Prompts/lokale Prompt-Ausgaben, Agentenantworten, Denkspuren, Tool-Aufrufe und ihre Statusaktualisierungen, Pläne, Hinweise und Fehler.
+
+**Verhalten:**
+- Vor der ersten sichtbaren Ausgabe einer neuen Minute wird genau eine Zeitmarke eingefügt; weitere Ausgaben derselben Minute erzeugen keine weitere.
+- Die erste Marke eines Verlaufs und die erste Marke nach einem Datumswechsel zeigen Datum und Uhrzeit (`dd.MM.yyyy HH:mm`); spätere Minuten desselben Tages bleiben sparsam bei `HH:mm`.
+- Streaming-Texte derselben Sprecherart werden weiterhin zusammengeführt, aber nicht über eine Minutengrenze hinweg — so steht die neue Zeitmarke chronologisch korrekt zwischen den Textteilen.
+- Eine Tool-Statusaktualisierung ergänzt die bereits vorhandene einmalige Tool-Zeile derselben `ToolCallId` und positioniert sie ans aktuelle Verlaufsende; sie erzeugt keine zweite Karte. Ist die Minute des Updates noch nicht zeitmarkiert, steht genau eine neue Zeitmarke vor der verschobenen Zeile.
+- Einmal eingefügte Zeitmarken werden niemals verändert oder entfernt. Bei Hydratisierung/Reattach werden sie aus demselben geordneten Ereignisstrom an denselben Positionen rekonstruiert.
+- Zeitmarken sind reine Anzeigeinformationen: Sie verändern weder `LastActivityUtc` noch die Aufgabenlistensortierung. Das aus dem Bestand geerbte 4096-Ereignis-Budget kann sehr frühe Minuten extrem langer Sitzungen abschneiden.
+
+**Umsetzung:** `AcpSessionViewModel.EnsureTimeMarker`/`GetLocalMinute`, `AcpSessionEntryKind.TimeMarker`, `AcpSessionControl` (`TimeMarkerEntryTemplate`, `AcpTimeMarker`).
+
 ## ACP-Transkript: bewusst flüchtig
 
 **Beschreibung:** Der ACP-Mitschnitt wird ausschließlich im Arbeitsspeicher gehalten und nicht wie die Konsolen-Artefakte persistiert — das Transkript enthält den vollständigen Protokollverkehr inklusive aller Prompts und Antwortinhalte und soll keine dauerhaften Kopien hinterlassen, die der Anwender nicht bewusst angelegt hat.

@@ -6,11 +6,13 @@ using Softwareschmiede.Domain.Enums;
 
 namespace Softwareschmiede.Domain.ValueObjects;
 
-/// <summary>Art der verknüpften SCM-Referenz.</summary>
-public enum ScmReferenceKind { Issue, PullRequest }
+/// <summary>Art der verknüpften SCM-Referenz. Neue Werte werden aus Kompatibilitätsgründen
+/// ausschließlich am Ende angehängt, weil die Werte numerisch in JSON persistiert werden.</summary>
+public enum ScmReferenceKind { Issue, PullRequest, SecurityAlert, WorkflowRun }
 
-/// <summary>Getrennte ID-Namensräume der beobachteten Texte.</summary>
-public enum ScmContentKind { Description, IssueComment, ReviewComment, PullRequestReview }
+/// <summary>Getrennte ID-Namensräume der beobachteten Texte bzw. inhaltsloser Zustandsereignisse.
+/// Neue Werte werden aus Kompatibilitätsgründen ausschließlich am Ende angehängt.</summary>
+public enum ScmContentKind { Description, IssueComment, ReviewComment, PullRequestReview, State }
 
 /// <summary>Einordnung der beobachteten Textarten.</summary>
 public static class ScmContentKindExtensions
@@ -44,12 +46,122 @@ public sealed record ScmEventBatch(ScmEventReadRequest Request, IReadOnlyList<Sc
 public sealed record ScmEventTrigger(string Reason, string? ActorId, string? ActorLogin,
     string? EventNodeId, DateTimeOffset? OccurredAt);
 
-/// <summary>Text und Identität einer gemeinsamen Remoteversion.</summary>
+/// <summary>Versionskonstante des additiven, normalisierten SCM-Ereignisdatenvertrags.
+/// Version 1 ist der ursprüngliche reine Textbeobachtungsvertrag ohne eingebettetes
+/// normalisiertes Ereignis; Version 2 beschreibt das erweiterte serverseitige Modell.</summary>
+public static class ScmNormalizedEventContractVersion
+{
+    /// <summary>Die aktuell vom Server erzeugte Vertragsversion.</summary>
+    public const int Current = 2;
+}
+
+/// <summary>Stabile Kennungen der normalisierten logischen Ereignisarten.</summary>
+public static class ScmNormalizedEventKinds
+{
+    /// <summary>Ein Issue wurde erstellt.</summary>
+    public const string IssueOpened = "issueOpened";
+    /// <summary>Ein Issue-Kommentar wurde hinzugefügt.</summary>
+    public const string IssueCommentAdded = "issueCommentAdded";
+    /// <summary>Ein Pull Request wurde erstellt.</summary>
+    public const string PullRequestOpened = "pullRequestOpened";
+    /// <summary>Ein Pull-Request-Kommentar wurde hinzugefügt.</summary>
+    public const string PullRequestCommentAdded = "pullRequestCommentAdded";
+    /// <summary>Ein Issue wurde zugewiesen.</summary>
+    public const string IssueAssigned = "issueAssigned";
+    /// <summary>Ein Pull Request wurde zugewiesen.</summary>
+    public const string PullRequestAssigned = "pullRequestAssigned";
+    /// <summary>Ein Pull-Request-Review wurde angefordert.</summary>
+    public const string PullRequestReviewRequested = "pullRequestReviewRequested";
+    /// <summary>Ein Issue wurde geschlossen.</summary>
+    public const string IssueClosed = "issueClosed";
+    /// <summary>Ein Pull Request wurde geschlossen.</summary>
+    public const string PullRequestClosed = "pullRequestClosed";
+    /// <summary>Ein Issue wurde wiedereröffnet.</summary>
+    public const string IssueReopened = "issueReopened";
+    /// <summary>Eine Security-Vulnerability wurde erstellt oder wiedereröffnet.</summary>
+    public const string SecurityVulnerabilityOpened = "securityVulnerabilityOpened";
+    /// <summary>Eine Security-Vulnerability wurde geschlossen.</summary>
+    public const string SecurityVulnerabilityClosed = "securityVulnerabilityClosed";
+    /// <summary>Ein Workflow-Lauf ist fehlgeschlagen oder handlungsbedürftig.</summary>
+    public const string WorkflowRunFailed = "workflowRunFailed";
+}
+
+/// <summary>Ein verifizierbarer technischer Akteur im normalisierten Ereignis.</summary>
+public sealed record ScmEventActor(string? NodeId, string? NumericId, string? Login, string? Type);
+
+/// <summary>Repository-Stammdaten im normalisierten Ereignis.</summary>
+public sealed record ScmNormalizedRepository(string NodeId, string NumericId, string FullName,
+    string? DefaultBranch, ScmEventActor Owner);
+
+/// <summary>Fachliche Ursprungsreferenz im normalisierten Ereignis.</summary>
+public sealed record ScmNormalizedReference(string Kind, int Number, string NodeId,
+    string HtmlUrl, string? TitleOrName);
+
+/// <summary>Pull-Request-Kontext für Backlog-, Staging- und Pre-Release-Bewertungen.</summary>
+public sealed record ScmPullRequestEventContext(string? HeadRef, string? HeadSha,
+    string? BaseRef, string? BaseSha, bool? Draft, bool? Merged, DateTimeOffset? MergedAt,
+    string? MergeCommitSha);
+
+/// <summary>Dependabot-/Security-Alert-Kontext eines normalisierten Ereignisses.</summary>
+public sealed record ScmSecurityAlertEventContext(string? State, string? PackageEcosystem,
+    string? PackageName, string? ManifestPath, string? GhsaId, string? CveId, string? Severity,
+    string? Summary, string? VulnerableVersionRange, string? FirstPatchedVersion,
+    DateTimeOffset? FixedAt, DateTimeOffset? DismissedAt, DateTimeOffset? AutoDismissedAt,
+    string? DismissedReason, string? DismissedComment);
+
+/// <summary>Verknüpfung eines Workflow-Laufs zu einem Pull Request.</summary>
+public sealed record ScmWorkflowRunPullRequest(int? Number, string? Url, string? HeadRef,
+    string? HeadSha, string? BaseRef, string? BaseSha);
+
+/// <summary>Workflow-Run-Kontext eines normalisierten Ereignisses.</summary>
+public sealed record ScmWorkflowRunEventContext(long RunId, string? Name, int? RunNumber,
+    int? RunAttempt, string? HtmlUrl, string? Conclusion, string? TriggerEvent, string? HeadBranch,
+    string? HeadSha, DateTimeOffset? CreatedAt, DateTimeOffset? UpdatedAt, string? PreviousAttemptUrl,
+    IReadOnlyList<ScmWorkflowRunPullRequest>? PullRequests);
+
+/// <summary>Vollständiger, additiv versionierter Mindestdatenvertrag eines serverseitig
+/// normalisierten SCM-Ereignisses. Textuelle Diskriminatoren bleiben bewusst Strings, damit
+/// unbekannte zukünftige Ausprägungen für ältere Clients deserialisierbar bleiben.</summary>
+public sealed record ScmNormalizedEvent(
+    int EventContractVersion,
+    string EventKey,
+    long? ServerSequence,
+    string DeliveryId,
+    string EventType,
+    string Kind,
+    string? CommentForm,
+    bool? Merged,
+    string? CloseReason,
+    string? AlertClass,
+    string? Conclusion,
+    ScmNormalizedRepository Repository,
+    string InstallationId,
+    ScmEventActor Sender,
+    ScmNormalizedReference Reference,
+    DateTimeOffset OccurredAt,
+    ScmEventActor? Assignee,
+    ScmEventActor? RequestedReviewer,
+    ScmEventActor? RequestedTeam,
+    ScmEventActor? DismissedBy,
+    ScmEventActor? Actor,
+    string? Body,
+    string RawPayload,
+    bool RawPayloadTruncated,
+    string RawPayloadSha256,
+    ScmPullRequestEventContext? PullRequest,
+    ScmSecurityAlertEventContext? SecurityAlert,
+    ScmWorkflowRunEventContext? WorkflowRun,
+    string? ContentNodeId = null,
+    long? ContentDatabaseId = null);
+
+/// <summary>Text und Identität einer gemeinsamen Remoteversion. Bei serverseitig normalisierten
+/// Zustandsereignissen kann <see cref="Body"/> leer sein; die fachlichen Zusatzdaten liegen dann
+/// in <see cref="NormalizedEvent"/>.</summary>
 public sealed record ScmEventObservation(ScmEventReference Reference, ScmContentKind ContentKind,
     string RemoteNodeId, string? RemoteCommentId, DateTimeOffset CreatedAt, DateTimeOffset UpdatedAt,
     DateTimeOffset? LastEditedAt, string? AuthorId, string? AuthorLogin, string? EditorId, string? EditorLogin,
     string Body, string Url, DateTimeOffset ObservedAt, IReadOnlyList<string>? ViewerReactions = null,
-    ScmEventTrigger? Trigger = null)
+    ScmEventTrigger? Trigger = null, ScmNormalizedEvent? NormalizedEvent = null)
 {
     /// <summary>SHA-256 über den exakten UTF-8-Text.</summary>
     public string BodyHash => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(Body)));
@@ -66,8 +178,12 @@ public sealed record ScmEventObservation(ScmEventReference Reference, ScmContent
         Reference.Kind.ToString(), Reference.Number.ToString(CultureInfo.InvariantCulture),
         ContentKind.ToString(), RemoteNodeId }.Select(Uri.EscapeDataString));
 
-    /// <summary>Stabiler Deduplizierungsschlüssel einer beobachteten Version.</summary>
-    public string EventKey => $"{ContentKey}/{Revision.ToUniversalTime():O}/{BodyHash}";
+    /// <summary>Stabiler Deduplizierungsschlüssel einer beobachteten Version. Für die drei
+    /// ursprünglichen Textkombinationen ist dies weiterhin exakt der Pull-kompatible Schlüssel
+    /// aus ContentKey, Revision und Body-Hash. Serverseitig normalisierte Zustandsereignisse
+    /// ohne Text verwenden den im eingebetteten Vertrag transportierten fachlichen Schlüssel.</summary>
+    public string EventKey => NormalizedEvent?.EventKey
+        ?? $"{ContentKey}/{Revision.ToUniversalTime():O}/{BodyHash}";
 }
 
 /// <summary>Vom Antwortkanal erlaubte Remoteaktion. <see cref="IssueBodyUpdate"/> ersetzt

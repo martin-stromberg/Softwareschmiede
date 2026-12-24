@@ -52,6 +52,9 @@ public sealed class RemoteStatusRelayIntegrationTests
         {
             builder.UseEnvironment(Environments.Production);
             builder.UseSetting("Data:DatabasePath", Path.Combine(_ownedDirectory, "statusserver.db"));
+            // Der Server läuft hier bewusst in Production; dort ist der master.key-Entwicklungsfallback
+            // nicht erlaubt. Fester Testschlüssel (Base64, 32 Byte), keine produktive Verwendung.
+            builder.UseSetting("SecretStorage:MasterKey", "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=");
         }
 
         /// <inheritdoc/>

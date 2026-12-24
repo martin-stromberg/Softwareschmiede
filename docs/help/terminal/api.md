@@ -129,7 +129,9 @@ Schreibt einen Prompt als Texteingabe inkl. abschließendem Submit (`\r`) in den
 
 **Parameter:**
 - `prompt`: Der zu sendende Prompt-Text
-- `ct`: Abbruch-Token
+- `ct`: Abbruch-Token (gilt nur für die Übergabephase)
+
+**Rückgabe:** `CliPromptSubmission` — aufrufbezogenes Versandergebnis mit zwei getrennt beobachtbaren Phasen: `Handover` (die Übergabe; erfolgreich = Transport-Schreibvorgang vollständig abgeschlossen) und `TurnCompletion` (der Turn-Abschluss; im Konsolen-Modus identisch mit der Übergabe, weil es dort keinen protokollierbaren Turn-Zustand gibt). Ausnahmen vor dem ersten Transportbyte (Validierung, verworfene Session, im ACP-Modus die Turn-Zulassungsablehnung bei in-flight Turn) werden bereits synchron geworfen; beide Fehlerkanäle bedeuten fachlich dasselbe: keine bestätigte Übergabe. Nach bestätigter Übergabe bleibt der Request beim Agenten wirksam — ein Abbruch des Aufrufer-Tokens beendet den Turn nicht.
 
 #### `DrainOutputAsync(TimeSpan timeout, CancellationToken ct = default)`
 
@@ -949,21 +951,23 @@ Session-Vertrag einer als ACP-Server gehosteten KI-CLI; erbt von der modusunabh�
 || `ProtocolVersion` | Ausgehandelte ACP-Protokollversion |
 || `EventLog` | Geordnetes, budgetiertes Ereignisprotokoll für die UI-Neuanbindung |
 || `PendingInteractions` / `PendingInteraction` | Ausstehende Berechtigungs-/Interaktionsanfragen in Eingangsreihenfolge |
-|| `SendPromptAsync(prompt, ct)` | Sendet einen Benutzerprompt als `session/prompt`-Request |
+|| `IsTurnInFlight` | `true` von der Turn-Zulassung bis zum korrelierten Turn-Abschluss bzw. terminalen Verbindungsende — unabhängig davon, ob ein Aufrufer wartet; auch während einer ausstehenden Berechtigungsanfrage `true` |
+|| `SendPromptAsync(prompt, ct)` | Sendet einen Benutzerprompt als `session/prompt`-Request; Rückgabe `CliPromptSubmission` (Übergabe bei abgeschlossenem Frame-Schreiben bestätigt, Turn endet erst mit der korrelierten Response). Bei einem in-flight Turn wird jeder weitere Aufruf atomar vor dem ersten Transportbyte synchron mit `InvalidOperationException` abgelehnt — Beobachtbarkeit über `IsTurnInFlight` |
+|| `WritePromptAsync(prompt, ct)` (geerbt) | Derselbe zweiphasige `CliPromptSubmission`-Vertrag; Aufrufer wählen je nach Bedarf `Handover` (nur bestätigte technische Übertragung, z. B. SCM-Zustellung) oder `TurnCompletion` (Turn-Ende samt `stopReason`) |
 || `CancelTurnAsync(ct)` | Bricht den aktiven Turn per `session/cancel`-Notification ab |
 || `RespondToInteractionAsync(requestId, optionId, ct)` | Beantwortet eine ausstehende Interaktion mit einer angebotenen Option |
 || `SessionUpdate` (Event) | Feuert pro neu normalisiertem `AcpSessionEvent` |
 || `InteractionRequested` (Event) | Feuert bei neu eingegangener Interaktionsanfrage |
 
-`AcpSessionEvent` trägt `Sequence`, `Kind` (`AgentMessage`, `Thought`, `UserMessage`, `ToolCall`, `Plan`, `Notice`, `Error`), `Text`, `Title`, `Status`, `ToolCallId` und `PlanEntries`.
+`AcpSessionEvent` trägt `Sequence`, `Kind` (`AgentMessage`, `Thought`, `UserMessage`, `ToolCall`, `Plan`, `Notice`, `Error`), `TimestampUtc`, `Text`, `Title`, `Status`, `ToolCallId` und `PlanEntries`. `TimestampUtc` ist der fachliche UTC-Ereigniszeitpunkt und dient der UI u. a. zur lokalen, hydratisierungsstabilen Ableitung sparsamer Zeitmarken.
 
 ### `IAcpSessionFactory` / `AcpSessionService`
 
-`StartAsync(workItemId, spec, previousSessionId?, transcriptSink?, healthCheck?, ct)` startet den Agenten aus einer `AcpSessionSpec` (Executable-Auflösung über `TerminalExecutableResolver`, stdio-Umleitung), führt `initialize` → bedingtes `authenticate` → `session/new`/`session/load` mit 15-s-Handshake-Timeout aus und liefert `AcpSessionStartResult(Process, Session)`. Fehler werden als `InvalidOperationException` mit `[Acp-Diagnose]`-Marker inkl. stderr-Anhang gemeldet.
+`StartAsync(workItemId, spec, previousSessionId?, transcriptSink?, healthCheck?, ct)` startet den Agenten aus einer `AcpSessionSpec` (Executable-Auflösung über `TerminalExecutableResolver`, stdio-Umleitung), führt `initialize` → `session/new`/`session/load` mit je 15-s-Timeout aus (bei einem `session/load`-Fehler erfolgt automatisch ein Fallback auf `session/new`) und ruft `authenticate` erst nach einem `auth_required`-Fehler auf. Für die dann mögliche interaktive Browser-/Code-Anmeldung gilt ein eigenes 5-min-Timeout; danach wird die Session-Erzeugung einmal wiederholt. Ein gesetzter `AcpSessionSpec.RequestedSessionModeId` wird anschließend per `session/set_mode` aktiviert und gegen eine vom Agenten gemeldete Modusliste geprüft. Ergebnis ist `AcpSessionStartResult(Process, Session)`. Fehler werden als `InvalidOperationException` mit `[Acp-Diagnose]`-Marker inkl. stderr-Anhang gemeldet.
 
 ### `IAiPlugin.GetAcpSessionSpecAsync` (Plugin-Vertrag)
 
-Liefert die `AcpSessionSpec` des Plugins (`FileName`, `Arguments`, `WorkingDirectory`, `EnvironmentVariables`, `PluginName`); `null` bedeutet: kein ACP-Angebot, Konsolenpfad wird verwendet. Die Capability `TerminalProviderCapabilities.SupportsAcp` deklariert die ACP-Fähigkeit.
+Liefert die `AcpSessionSpec` des Plugins (`FileName`, `Arguments`, `WorkingDirectory`, `EnvironmentVariables`, `PluginName`, optional `RequestedSessionModeId`); `null` bedeutet: kein ACP-Angebot, Konsolenpfad wird verwendet. Die Capability `TerminalProviderCapabilities.SupportsAcp` deklariert die ACP-Fähigkeit.
 
 ### `ICliAcpTranscriptExportService` (`Softwareschmiede.App.Services`)
 
@@ -976,4 +980,4 @@ Die Quelle ist `AiExecutionService.GetAcpTranscript(workItemId)` — der `AcpTra
 
 ### `ScmAcpPromptSessionAdapter`
 
-`IScmPromptSessionAdapter`-Implementierung für den ACP-Modus: Prompt-Zustellung über `session/prompt`, Bereitschaft aus dem Protokollzustand, CLI-Erkennung über `AgentName`/`AgentVersion`; dateibasierter Antwortkanal unverändert.
+`IScmPromptSessionAdapter`-Implementierung für den ACP-Modus: Prompt-Zustellung über `session/prompt` mit technischer Submit-Semantik (kein synchrones Warten auf das Turn-Ende), Bereitschaft aus dem Protokollzustand, CLI-Erkennung über `AgentName`/`AgentVersion`; dateibasierter Antwortkanal unverändert. Die Zugriffsauswertung erfolgt über `ScmCliAccessEvaluator.EvaluateAcp`, sodass `RequestedSessionModeId` als bereits protokollseitig verifizierter Bestandteil des effektiven Startvertrags gilt.

@@ -21,6 +21,7 @@ internal static class ProcessWindowEnumeration
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetWindowText(IntPtr hwnd, StringBuilder sb, int max);
     [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint processId);
     [DllImport("user32.dll")] private static extern bool IsWindow(IntPtr hwnd);
+    [DllImport("user32.dll", SetLastError = true)] private static extern bool SetWindowPos(IntPtr hwnd, IntPtr hwndInsertAfter, int x, int y, int cx, int cy, uint flags);
 
     /// <summary>Alle Top-Level-Window-Handles des angegebenen Prozesses (inkl. unsichtbarer).</summary>
     internal static IReadOnlyList<IntPtr> TopLevelWindowsOfProcess(int processId)
@@ -65,6 +66,22 @@ internal static class ProcessWindowEnumeration
     }
 
     internal static bool IsAliveWindow(IntPtr hwnd) => hwnd != IntPtr.Zero && IsWindow(hwnd);
+
+    /// <summary>
+    /// Hebt ein Fenster in die Topmost-Band. E2E-Testfenster müssen zuverlässig oberhalb
+    /// aller Fenster des Benutzer-Desktops liegen (z. B. maximierte Entwicklungsfenster),
+    /// weil FlaUI-Mausklicks sonst wirkungslos auf dem verdeckenden Fremdfenster landen:
+    /// <c>SetForegroundWindow</c> unterliegt der Foreground-Sperre des Systems und ist auf
+    /// einem belegten Desktop nicht verlässlich. Die Testanwendung wird am Ende jedes Tests
+    /// geschlossen, sodass der Topmost-Zustand nicht bestehen bleibt.
+    /// </summary>
+    internal static void MakeTopmost(IntPtr hwnd)
+    {
+        if (hwnd == IntPtr.Zero)
+            return;
+        // HWND_TOPMOST = -1, SWP_NOMOVE | SWP_NOSIZE = 0x2 | 0x1
+        SetWindowPos(hwnd, new IntPtr(-1), 0, 0, 0, 0, 0x0001 | 0x0002);
+    }
 
     private static string WindowText(IntPtr hwnd)
     {

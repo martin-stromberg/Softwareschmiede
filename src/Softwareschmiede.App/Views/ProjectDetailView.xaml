@@ -3,6 +3,8 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:views="clr-namespace:Softwareschmiede.App.Views"
              xmlns:controls="clr-namespace:Softwareschmiede.App.Controls"
+             xmlns:vm="clr-namespace:Softwareschmiede.App.ViewModels"
+             xmlns:loc="clr-namespace:Softwareschmiede.App.Localization"
              Background="{DynamicResource BackgroundBrush}">
     <Grid>
         <Grid.RowDefinitions>
@@ -79,6 +81,10 @@
                                                         ButtonText="Arbeitsverzeichnis"
                                                         AutomationName="EditWorkingDirectory"
                                                         ButtonCommand="{Binding WorkingDirectoryEditCommand}" />
+                            <controls:RibbonSmallButton ButtonIcon="✂"
+                                                        ButtonText="Zuordnung entfernen"
+                                                        AutomationName="RemoveRepositoryAssignment"
+                                                        ButtonCommand="{Binding RemoveRepositoryAssignmentCommand}" />
                         </StackPanel>
                     </controls:RibbonGroup.ItemsContent>
                 </controls:RibbonGroup>
@@ -171,6 +177,598 @@
                                  TextWrapping="Wrap"
                                  AcceptsReturn="True" />
                     </Grid>
+                </Border>
+
+                <!-- Orchestrierungsbereich (ausschließlich im smarten Verarbeitungsmodus) -->
+                <Border Background="{DynamicResource SurfaceBrush}"
+                        BorderBrush="{DynamicResource BorderBrush}"
+                        BorderThickness="1"
+                        CornerRadius="12"
+                        Padding="20"
+                        Margin="0 10"
+                        AutomationProperties.Name="OrchestrationSection"
+                        Visibility="{Binding IsOrchestrationSectionVisible, Converter={StaticResource BoolToVisibilityConverter}}">
+                    <StackPanel>
+                        <Grid Margin="0,0,0,12">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Grid.Column="0">
+                                <TextBlock Text="{loc:Loc Orch_Title}"
+                                           AutomationProperties.Name="OrchestrationSection"
+                                           FontSize="18"
+                                           FontWeight="SemiBold"
+                                           Foreground="{DynamicResource PrimaryTextBrush}" />
+                                <TextBlock Text="{loc:Loc Orch_Subtitle}"
+                                           Foreground="{DynamicResource SecondaryTextBrush}"
+                                           TextWrapping="Wrap"
+                                           Margin="0,4,0,0" />
+                            </StackPanel>
+                            <Button Grid.Column="1"
+                                    Content="{loc:Loc Common_Refresh}"
+                                    AutomationProperties.Name="RefreshOrchestration"
+                                    Command="{Binding RefreshOrchestrationCommand}"
+                                    Padding="10,4"
+                                    VerticalAlignment="Top" />
+                        </Grid>
+
+                        <!-- Schalter: Smarte Orchestrierung für dieses Projekt -->
+                        <Border Background="{DynamicResource BackgroundBrush}"
+                                BorderBrush="{DynamicResource BorderBrush}"
+                                BorderThickness="1"
+                                CornerRadius="8"
+                                Padding="12"
+                                Margin="0,0,0,12">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Grid.Column="0">
+                                    <TextBlock Text="{loc:Loc Orch_SmartToggleTitle}"
+                                               AutomationProperties.Name="SmartOrchestrationEnabledSection"
+                                               FontWeight="SemiBold"
+                                               Foreground="{DynamicResource PrimaryTextBrush}" />
+                                    <TextBlock Text="{Binding SmartOrchestrationEnabledText}"
+                                               AutomationProperties.AutomationId="SmartOrchestrationEnabledStatus"
+                                               Foreground="{DynamicResource SecondaryTextBrush}"
+                                               TextWrapping="Wrap"
+                                               Margin="0,4,0,0" />
+                                </StackPanel>
+                                <Button Grid.Column="1"
+                                        Content="{Binding SmartOrchestrationToggleButtonText}"
+                                        AutomationProperties.Name="ToggleSmartOrchestrationEnabled"
+                                        Command="{Binding ToggleSmartOrchestrationEnabledCommand}"
+                                        Padding="10,4"
+                                        VerticalAlignment="Center" />
+                            </Grid>
+                        </Border>
+
+                        <!-- Sessionstatus -->
+                        <Border Background="{DynamicResource BackgroundBrush}"
+                                BorderBrush="{DynamicResource BorderBrush}"
+                                BorderThickness="1"
+                                CornerRadius="8"
+                                Padding="12"
+                                Margin="0,0,0,12">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Grid.Column="0" Text="{loc:Loc Orch_StatusLabel}" Foreground="{DynamicResource SecondaryTextBrush}" Margin="0,0,8,0" />
+                                <TextBlock Grid.Column="1"
+                                           Text="{Binding OrchestrationStatusText}"
+                                           AutomationProperties.AutomationId="OrchestrationStatus"
+                                           FontWeight="SemiBold"
+                                           Foreground="{DynamicResource PrimaryTextBrush}"
+                                           Margin="0,0,16,0" />
+                                <TextBlock Grid.Column="2" Text="{loc:Loc Orch_SessionLabel}" Foreground="{DynamicResource SecondaryTextBrush}" Margin="0,0,8,0" />
+                                <TextBlock Grid.Column="3"
+                                           Text="{Binding OrchestrationSessionText}"
+                                           AutomationProperties.AutomationId="OrchestrationSessionId"
+                                           Foreground="{DynamicResource PrimaryTextBrush}"
+                                           TextTrimming="CharacterEllipsis" />
+                            </Grid>
+                        </Border>
+                        <TextBlock Text="{Binding OrchestrationPluginStatusText}"
+                                   AutomationProperties.AutomationId="OrchestrationPluginStatusText"
+                                   FontWeight="SemiBold"
+                                   Foreground="{DynamicResource PrimaryTextBrush}"
+                                   TextWrapping="Wrap"
+                                   Margin="0,0,0,8"
+                                   Visibility="{Binding OrchestrationPluginStatusText, Converter={StaticResource NullOrEmptyToVisibilityConverter}}" />
+                        <TextBlock Text="{Binding OrchestrationUserToolingInventoryText}"
+                                   AutomationProperties.AutomationId="OrchestrationUserToolingInventory"
+                                   Foreground="{DynamicResource SecondaryTextBrush}"
+                                   TextWrapping="Wrap"
+                                   Margin="0,0,0,8"
+                                   Visibility="{Binding OrchestrationUserToolingInventoryText, Converter={StaticResource NullOrEmptyToVisibilityConverter}}" />
+                        <TextBlock Text="{Binding OrchestrationActivityText}"
+                                   AutomationProperties.AutomationId="OrchestrationActivity"
+                                   Foreground="{DynamicResource SecondaryTextBrush}"
+                                   TextWrapping="Wrap"
+                                   Margin="0,0,0,8" />
+                        <TextBlock Text="{Binding OrchestrationErrorText}"
+                                   AutomationProperties.AutomationId="OrchestrationError"
+                                   TextWrapping="Wrap"
+                                   Margin="0,0,0,8"
+                                   Visibility="{Binding OrchestrationErrorText, Converter={StaticResource NullOrEmptyToVisibilityConverter}}">
+                            <TextBlock.Style>
+                                <Style TargetType="TextBlock">
+                                    <Setter Property="Foreground" Value="{DynamicResource ErrorBrush}" />
+                                    <Style.Triggers>
+                                        <!-- Ein behebbarer Konfigurationsblocker (fehlendes Regelwerk)
+                                             ist kein Fehlverhalten: warnende statt alarmierender Darstellung,
+                                             analog zur bewusst nicht-roten Pausiert-/Deaktiviert-Zeile. -->
+                                        <DataTrigger Binding="{Binding OrchestrationErrorIsConfigurationBlocker}" Value="True">
+                                            <Setter Property="Foreground" Value="{DynamicResource WarningBrush}" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </TextBlock.Style>
+                        </TextBlock>
+                        <TextBlock Text="{Binding OrchestrationOperationMessage}"
+                                   AutomationProperties.AutomationId="OrchestrationOperationMessage"
+                                   Foreground="{DynamicResource AccentBrush}"
+                                   TextWrapping="Wrap"
+                                   Margin="0,0,0,10"
+                                   Visibility="{Binding OrchestrationOperationMessage, Converter={StaticResource NullOrEmptyToVisibilityConverter}}" />
+
+                        <!-- Verlauf -->
+                        <TextBlock Text="{loc:Loc Orch_TranscriptTitle}"
+                                   FontWeight="SemiBold"
+                                   Foreground="{DynamicResource PrimaryTextBrush}"
+                                   Margin="0,0,0,6" />
+                        <ListBox ItemsSource="{Binding OrchestrationTranscriptItems}"
+                                 AutomationProperties.Name="OrchestrationTranscript"
+                                 Background="{DynamicResource BackgroundBrush}"
+                                 BorderBrush="{DynamicResource BorderBrush}"
+                                 MinHeight="100"
+                                 MaxHeight="180"
+                                 Margin="0,0,0,12"
+                                 ScrollViewer.VerticalScrollBarVisibility="Auto"
+                                 ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                                 ScrollViewer.ScrollChanged="OnOrchestrationTranscriptScrollChanged">
+                            <ListBox.ItemContainerStyle>
+                                <Style TargetType="ListBoxItem">
+                                    <Setter Property="Padding" Value="0" />
+                                    <Setter Property="Margin" Value="0" />
+                                    <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                                    <Setter Property="BorderThickness" Value="0" />
+                                </Style>
+                            </ListBox.ItemContainerStyle>
+                            <ListBox.Resources>
+                                <!-- Zeitabschnitt-Header: gliedert den Verlauf statt Zeitstempel je Zeile zu wiederholen -->
+                                <DataTemplate DataType="{x:Type vm:OrchestrationSectionHeaderItem}">
+                                    <Border Background="{DynamicResource SurfaceBrush}"
+                                            Padding="10,5"
+                                            Margin="0,1">
+                                        <TextBlock Text="{Binding Title}"
+                                                   FontWeight="SemiBold"
+                                                   FontSize="12"
+                                                   Foreground="{DynamicResource SecondaryTextBrush}" />
+                                    </Border>
+                                </DataTemplate>
+                                <DataTemplate DataType="{x:Type vm:OrchestrationDateHeaderItem}">
+                                    <Border Padding="24,6,10,2">
+                                        <TextBlock Text="{Binding Title}"
+                                                   FontWeight="SemiBold"
+                                                   FontSize="11"
+                                                   Foreground="{DynamicResource SecondaryTextBrush}" />
+                                    </Border>
+                                </DataTemplate>
+                                <!-- Verlaufsbeitrag: Timeline-Schiene mit arttypischem Marker, kompakte Kopfzeile
+                                     (Art + Uhrzeit + kurze technische Kennung) und umbrechender Text -->
+                                <DataTemplate DataType="{x:Type vm:OrchestrationTranscriptEntryItem}">
+                                    <Grid Margin="0,0,0,1">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="24" />
+                                            <ColumnDefinition Width="*" />
+                                        </Grid.ColumnDefinitions>
+                                        <!-- Schiene + Marker -->
+                                        <Border Grid.Column="0"
+                                                Width="2"
+                                                HorizontalAlignment="Center"
+                                                Background="{DynamicResource TranscriptTimelineBrush}" />
+                                        <Border x:Name="KindDot"
+                                                Grid.Column="0"
+                                                Width="8"
+                                                Height="8"
+                                                CornerRadius="4"
+                                                VerticalAlignment="Top"
+                                                Margin="0,10,0,0"
+                                                Background="{DynamicResource TranscriptAgentBrush}" />
+                                        <!-- Inhalt -->
+                                        <Border x:Name="EntrySurface"
+                                                Grid.Column="1"
+                                                Padding="8,5,10,6">
+                                            <StackPanel>
+                                                <Grid>
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="Auto" />
+                                                        <ColumnDefinition Width="*" />
+                                                    </Grid.ColumnDefinitions>
+                                                    <Border x:Name="KindBadge"
+                                                            Grid.Column="0"
+                                                            CornerRadius="3"
+                                                            Padding="5,1"
+                                                            Margin="0,0,6,0"
+                                                            Background="{DynamicResource SurfaceBrush}"
+                                                            BorderBrush="{DynamicResource TranscriptAgentBrush}"
+                                                            BorderThickness="1">
+                                                        <TextBlock x:Name="KindBadgeText"
+                                                                   Text="{Binding TypeLabel}"
+                                                                   FontSize="10"
+                                                                   FontWeight="SemiBold"
+                                                                   Foreground="{DynamicResource TranscriptAgentBrush}" />
+                                                    </Border>
+                                                    <TextBlock Grid.Column="1"
+                                                               VerticalAlignment="Center"
+                                                               FontSize="11"
+                                                               Foreground="{DynamicResource SecondaryTextBrush}">
+                                                        <Run Text="{Binding TimeLabel}" />
+                                                        <Run Text="{Binding TechnicalLabel, Mode=OneWay}" />
+                                                    </TextBlock>
+                                                </Grid>
+                                                <TextBlock Text="{Binding Text}"
+                                                           TextWrapping="Wrap"
+                                                           Margin="0,2,0,0"
+                                                           Foreground="{DynamicResource PrimaryTextBrush}" />
+                                            </StackPanel>
+                                        </Border>
+                                    </Grid>
+                                    <DataTemplate.Triggers>
+                                        <DataTrigger Binding="{Binding EntryKind}" Value="thought">
+                                            <Setter TargetName="KindDot" Property="Background" Value="{DynamicResource TranscriptThoughtBrush}" />
+                                            <Setter TargetName="KindBadge" Property="BorderBrush" Value="{DynamicResource TranscriptThoughtBrush}" />
+                                            <Setter TargetName="KindBadgeText" Property="Foreground" Value="{DynamicResource TranscriptThoughtBrush}" />
+                                        </DataTrigger>
+                                        <DataTrigger Binding="{Binding EntryKind}" Value="tool">
+                                            <Setter TargetName="KindDot" Property="Background" Value="{DynamicResource TranscriptToolBrush}" />
+                                            <Setter TargetName="KindBadge" Property="BorderBrush" Value="{DynamicResource TranscriptToolBrush}" />
+                                            <Setter TargetName="KindBadgeText" Property="Foreground" Value="{DynamicResource TranscriptToolBrush}" />
+                                        </DataTrigger>
+                                        <DataTrigger Binding="{Binding EntryKind}" Value="plan">
+                                            <Setter TargetName="KindDot" Property="Background" Value="{DynamicResource TranscriptPlanBrush}" />
+                                            <Setter TargetName="KindBadge" Property="BorderBrush" Value="{DynamicResource TranscriptPlanBrush}" />
+                                            <Setter TargetName="KindBadgeText" Property="Foreground" Value="{DynamicResource TranscriptPlanBrush}" />
+                                        </DataTrigger>
+                                        <DataTrigger Binding="{Binding EntryKind}" Value="system">
+                                            <Setter TargetName="KindDot" Property="Background" Value="{DynamicResource TranscriptSystemBrush}" />
+                                            <Setter TargetName="KindBadge" Property="BorderBrush" Value="{DynamicResource TranscriptSystemBrush}" />
+                                            <Setter TargetName="KindBadgeText" Property="Foreground" Value="{DynamicResource TranscriptSystemBrush}" />
+                                        </DataTrigger>
+                                        <DataTrigger Binding="{Binding EntryKind}" Value="user">
+                                            <Setter TargetName="KindDot" Property="Background" Value="{DynamicResource TranscriptUserBrush}" />
+                                            <Setter TargetName="KindBadge" Property="BorderBrush" Value="{DynamicResource TranscriptUserBrush}" />
+                                            <Setter TargetName="KindBadgeText" Property="Foreground" Value="{DynamicResource TranscriptUserBrush}" />
+                                            <Setter TargetName="EntrySurface" Property="Background" Value="{DynamicResource TranscriptUserBackgroundBrush}" />
+                                        </DataTrigger>
+                                        <DataTrigger Binding="{Binding EntryKind}" Value="event-batch">
+                                            <Setter TargetName="KindDot" Property="Background" Value="{DynamicResource TranscriptEventBatchBrush}" />
+                                            <Setter TargetName="KindBadge" Property="BorderBrush" Value="{DynamicResource TranscriptEventBatchBrush}" />
+                                            <Setter TargetName="KindBadgeText" Property="Foreground" Value="{DynamicResource TranscriptEventBatchBrush}" />
+                                        </DataTrigger>
+                                        <DataTrigger Binding="{Binding IsError}" Value="True">
+                                            <Setter TargetName="KindDot" Property="Background" Value="{DynamicResource ErrorBrush}" />
+                                            <Setter TargetName="KindBadge" Property="BorderBrush" Value="{DynamicResource ErrorBrush}" />
+                                            <Setter TargetName="KindBadgeText" Property="Foreground" Value="{DynamicResource ErrorBrush}" />
+                                            <Setter TargetName="EntrySurface" Property="Background" Value="{DynamicResource TranscriptErrorBackgroundBrush}" />
+                                        </DataTrigger>
+                                    </DataTemplate.Triggers>
+                                </DataTemplate>
+                            </ListBox.Resources>
+                        </ListBox>
+
+                        <!-- Zwischenprompt -->
+                        <TextBlock Text="{loc:Loc Orch_InterPromptTitle}"
+                                   FontWeight="SemiBold"
+                                   Foreground="{DynamicResource PrimaryTextBrush}"
+                                   Margin="0,0,0,6" />
+                        <TextBox Text="{Binding IntermediatePromptText, UpdateSourceTrigger=PropertyChanged}"
+                                 AutomationProperties.Name="IntermediatePromptInput"
+                                 AcceptsReturn="True"
+                                 TextWrapping="Wrap"
+                                 MinHeight="64"
+                                 MaxHeight="100"
+                                 VerticalScrollBarVisibility="Auto"
+                                 Background="{DynamicResource BackgroundBrush}"
+                                 Foreground="{DynamicResource PrimaryTextBrush}"
+                                 BorderBrush="{DynamicResource BorderBrush}"
+                                 Padding="8"
+                                 Margin="0,0,0,4" />
+                        <Grid Margin="0,0,0,12">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Grid.Column="0"
+                                       Text="{Binding IntermediatePromptSizeText}"
+                                       AutomationProperties.AutomationId="IntermediatePromptSize"
+                                       Foreground="{DynamicResource SecondaryTextBrush}"
+                                       VerticalAlignment="Center" />
+                            <Button Grid.Column="1"
+                                    Content="{loc:Loc Orch_InterPromptSend}"
+                                    AutomationProperties.Name="SendIntermediatePrompt"
+                                    Command="{Binding SendIntermediatePromptCommand}"
+                                    Background="{DynamicResource AccentBrush}"
+                                    Foreground="White"
+                                    BorderThickness="0"
+                                    Padding="10,4" />
+                        </Grid>
+                        <TextBlock Text="{Binding IntermediatePromptAvailabilityText}"
+                                   AutomationProperties.AutomationId="IntermediatePromptAvailability"
+                                   Foreground="{DynamicResource SecondaryTextBrush}"
+                                   TextWrapping="Wrap"
+                                   Margin="0,-6,0,12"
+                                   Visibility="{Binding IntermediatePromptAvailabilityText, Converter={StaticResource NullOrEmptyToVisibilityConverter}}" />
+
+                        <!-- Zwischenprompt-Warteschlange -->
+                        <TextBlock Text="{loc:Loc Orch_InterPromptHistory}"
+                                   FontWeight="SemiBold"
+                                   Foreground="{DynamicResource PrimaryTextBrush}"
+                                   Margin="0,0,0,6" />
+                        <ListBox ItemsSource="{Binding OrchestrationUserPromptItems}"
+                                 AutomationProperties.Name="IntermediatePromptList"
+                                 Background="{DynamicResource BackgroundBrush}"
+                                 BorderBrush="{DynamicResource BorderBrush}"
+                                 MinHeight="60"
+                                 MaxHeight="120"
+                                 Margin="0,0,0,12"
+                                 ScrollViewer.VerticalScrollBarVisibility="Auto"
+                                 ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+                            <ListBox.ItemContainerStyle>
+                                <Style TargetType="ListBoxItem">
+                                    <Setter Property="Padding" Value="0" />
+                                    <Setter Property="Margin" Value="0" />
+                                    <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                                    <Setter Property="BorderThickness" Value="0" />
+                                </Style>
+                            </ListBox.ItemContainerStyle>
+                            <ListBox.Resources>
+                                <DataTemplate DataType="{x:Type vm:OrchestrationUserPromptDisplayItem}">
+                                    <Border Padding="10,6" Margin="0,0,0,1">
+                                        <StackPanel>
+                                            <Grid>
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="Auto" />
+                                                    <ColumnDefinition Width="*" />
+                                                </Grid.ColumnDefinitions>
+                                                <Border x:Name="StatusBadge"
+                                                        Grid.Column="0"
+                                                        CornerRadius="3"
+                                                        Padding="5,1"
+                                                        Margin="0,0,6,0"
+                                                        Background="{DynamicResource SurfaceBrush}"
+                                                        BorderBrush="{DynamicResource SecondaryTextBrush}"
+                                                        BorderThickness="1">
+                                                    <TextBlock x:Name="StatusBadgeText"
+                                                               Text="{Binding StatusLabel}"
+                                                               FontSize="10"
+                                                               FontWeight="SemiBold"
+                                                               Foreground="{DynamicResource SecondaryTextBrush}" />
+                                                </Border>
+                                                <TextBlock Grid.Column="1"
+                                                           VerticalAlignment="Center"
+                                                           FontSize="11"
+                                                           Foreground="{DynamicResource SecondaryTextBrush}"
+                                                           Text="{Binding TimestampLabel}" />
+                                            </Grid>
+                                            <TextBlock Text="{Binding Text}"
+                                                       TextWrapping="Wrap"
+                                                       Margin="0,2,0,0"
+                                                       Foreground="{DynamicResource PrimaryTextBrush}" />
+                                            <TextBlock x:Name="ErrorText"
+                                                       Text="{Binding ErrorText}"
+                                                       TextWrapping="Wrap"
+                                                       Margin="0,2,0,0"
+                                                       FontSize="11"
+                                                       Foreground="{DynamicResource ErrorBrush}"
+                                                       Visibility="{Binding ErrorText, Converter={StaticResource NullOrEmptyToVisibilityConverter}}" />
+                                        </StackPanel>
+                                    </Border>
+                                    <DataTemplate.Triggers>
+                                        <DataTrigger Binding="{Binding IsCompleted}" Value="True">
+                                            <Setter TargetName="StatusBadge" Property="BorderBrush" Value="{DynamicResource SuccessBrush}" />
+                                            <Setter TargetName="StatusBadgeText" Property="Foreground" Value="{DynamicResource SuccessBrush}" />
+                                        </DataTrigger>
+                                        <DataTrigger Binding="{Binding IsProcessing}" Value="True">
+                                            <Setter TargetName="StatusBadge" Property="BorderBrush" Value="{DynamicResource AccentBrush}" />
+                                            <Setter TargetName="StatusBadgeText" Property="Foreground" Value="{DynamicResource AccentBrush}" />
+                                        </DataTrigger>
+                                    </DataTemplate.Triggers>
+                                </DataTemplate>
+                            </ListBox.Resources>
+                        </ListBox>
+
+                        <!-- Projektbezogener Orchestrierungs-Prompt -->
+                        <TextBlock Text="{loc:Loc Orch_PromptTitle}"
+                                   FontWeight="SemiBold"
+                                   Foreground="{DynamicResource PrimaryTextBrush}"
+                                   Margin="0,0,0,6" />
+                        <TextBlock Text="{loc:Loc Orch_PromptHelp}"
+                                   Foreground="{DynamicResource SecondaryTextBrush}"
+                                   TextWrapping="Wrap"
+                                   Margin="0,0,0,4" />
+                        <TextBox Text="{Binding OrchestrationPromptText, UpdateSourceTrigger=PropertyChanged}"
+                                 AutomationProperties.Name="OrchestrationPromptInput"
+                                 AcceptsReturn="True"
+                                 TextWrapping="Wrap"
+                                 MinHeight="64"
+                                 MaxHeight="100"
+                                 VerticalScrollBarVisibility="Auto"
+                                 Background="{DynamicResource BackgroundBrush}"
+                                 Foreground="{DynamicResource PrimaryTextBrush}"
+                                 BorderBrush="{DynamicResource BorderBrush}"
+                                 Padding="8"
+                                 Margin="0,0,0,4" />
+                        <StackPanel Orientation="Horizontal" Margin="0,0,0,12">
+                            <TextBlock Text="{Binding OrchestrationPromptSizeText}"
+                                       AutomationProperties.AutomationId="OrchestrationPromptSize"
+                                       Foreground="{DynamicResource SecondaryTextBrush}"
+                                       VerticalAlignment="Center"
+                                       Margin="0,0,12,0" />
+                            <Button Content="{loc:Loc Orch_PromptSave}"
+                                    AutomationProperties.Name="SaveOrchestrationPrompt"
+                                    Command="{Binding SaveOrchestrationPromptCommand}"
+                                    Background="{DynamicResource AccentBrush}"
+                                    Foreground="White"
+                                    BorderThickness="0"
+                                    Padding="10,4"
+                                    Margin="0,0,8,0" />
+                            <Button Content="{loc:Loc Common_Reset}"
+                                    AutomationProperties.Name="ResetOrchestrationPrompt"
+                                    Command="{Binding ResetOrchestrationPromptCommand}"
+                                    Padding="10,4" />
+                        </StackPanel>
+
+                        <!-- Pause -->
+                        <Border Background="{DynamicResource BackgroundBrush}"
+                                BorderBrush="{DynamicResource BorderBrush}"
+                                BorderThickness="1"
+                                CornerRadius="8"
+                                Padding="12"
+                                Margin="0,0,0,12">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Grid.Column="0">
+                                    <TextBlock Text="{loc:Loc Orch_PauseTitle}"
+                                               FontWeight="SemiBold"
+                                               Foreground="{DynamicResource PrimaryTextBrush}" />
+                                    <TextBlock Text="{Binding OrchestrationPauseText}"
+                                               AutomationProperties.AutomationId="OrchestrationPauseStatus"
+                                               Foreground="{DynamicResource SecondaryTextBrush}"
+                                               TextWrapping="Wrap"
+                                               Margin="0,4,0,0" />
+                                </StackPanel>
+                                <Button Grid.Column="1"
+                                        Content="{Binding OrchestrationPauseButtonText}"
+                                        AutomationProperties.Name="ToggleOrchestrationPause"
+                                        Command="{Binding ToggleOrchestrationPauseCommand}"
+                                        Padding="10,4"
+                                        VerticalAlignment="Center" />
+                            </Grid>
+                        </Border>
+
+                        <!-- Audit -->
+                        <TextBlock Text="{loc:Loc Orch_AuditTitle}"
+                                   FontWeight="SemiBold"
+                                   Foreground="{DynamicResource PrimaryTextBrush}"
+                                   Margin="0,0,0,6" />
+                        <TextBlock Text="{loc:Loc Orch_AuditFilterHint}"
+                                   Foreground="{DynamicResource SecondaryTextBrush}"
+                                   TextWrapping="Wrap"
+                                   FontSize="11"
+                                   Margin="0,0,0,4" />
+                        <TextBox Text="{Binding OrchestrationAuditFilterText, UpdateSourceTrigger=PropertyChanged}"
+                                 AutomationProperties.Name="OrchestrationAuditFilter"
+                                 Background="{DynamicResource BackgroundBrush}"
+                                 Foreground="{DynamicResource PrimaryTextBrush}"
+                                 BorderBrush="{DynamicResource BorderBrush}"
+                                 Padding="8,5"
+                                 Margin="0,0,0,6" />
+                        <ListBox ItemsSource="{Binding OrchestrationAuditItems}"
+                                 AutomationProperties.Name="OrchestrationAuditList"
+                                 Background="{DynamicResource BackgroundBrush}"
+                                 BorderBrush="{DynamicResource BorderBrush}"
+                                 MinHeight="100"
+                                 MaxHeight="180"
+                                 ScrollViewer.VerticalScrollBarVisibility="Auto"
+                                 ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                                 ScrollViewer.ScrollChanged="OnOrchestrationAuditScrollChanged">
+                            <ListBox.ItemContainerStyle>
+                                <Style TargetType="ListBoxItem">
+                                    <Setter Property="Padding" Value="0" />
+                                    <Setter Property="Margin" Value="0" />
+                                    <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                                    <Setter Property="BorderThickness" Value="0" />
+                                </Style>
+                            </ListBox.ItemContainerStyle>
+                            <ListBox.Resources>
+                                <!-- Komponierter Audit-Eintrag: Werkzeug, Ergebnis, optionale Ausführungszeit und
+                                     Fehlercode in einer Kopfzeile; Repository darunter; technische Kennungen klein -->
+                                <DataTemplate DataType="{x:Type vm:OrchestrationAuditDisplayItem}">
+                                    <Border Padding="10,6" Margin="0,0,0,1">
+                                        <StackPanel>
+                                            <WrapPanel>
+                                                <TextBlock Text="{Binding TimeLabel}"
+                                                           FontSize="11"
+                                                           Foreground="{DynamicResource SecondaryTextBrush}"
+                                                           VerticalAlignment="Center"
+                                                           Margin="0,0,8,0" />
+                                                <TextBlock Text="{Binding ToolLabel}"
+                                                           FontWeight="SemiBold"
+                                                           Foreground="{DynamicResource PrimaryTextBrush}"
+                                                           VerticalAlignment="Center" />
+                                                <TextBlock Text=":"
+                                                           Foreground="{DynamicResource SecondaryTextBrush}"
+                                                           VerticalAlignment="Center"
+                                                           Margin="4,0,4,0" />
+                                                <TextBlock x:Name="OutcomeText"
+                                                           Text="{Binding OutcomeLabel}"
+                                                           FontWeight="SemiBold"
+                                                           Foreground="{DynamicResource PrimaryTextBrush}"
+                                                           VerticalAlignment="Center" />
+                                                <TextBlock Text="{Binding ErrorLabel}"
+                                                           FontSize="11"
+                                                           Foreground="{DynamicResource ErrorBrush}"
+                                                           VerticalAlignment="Center"
+                                                           Margin="8,0,0,0" />
+                                            </WrapPanel>
+                                            <TextBlock Text="{Binding RepositoryAddress}"
+                                                       FontSize="11"
+                                                       Foreground="{DynamicResource SecondaryTextBrush}"
+                                                       TextWrapping="Wrap"
+                                                       Margin="0,1,0,0" />
+                                            <TextBlock Text="{Binding TechnicalLabel}"
+                                                       FontSize="10"
+                                                       Foreground="{DynamicResource DisabledTextBrush}"
+                                                       Margin="0,1,0,0" />
+                                        </StackPanel>
+                                    </Border>
+                                    <DataTemplate.Triggers>
+                                        <DataTrigger Binding="{Binding IsSuccess}" Value="True">
+                                            <Setter TargetName="OutcomeText" Property="Foreground" Value="{DynamicResource SuccessBrush}" />
+                                        </DataTrigger>
+                                        <DataTrigger Binding="{Binding IsFailure}" Value="True">
+                                            <Setter TargetName="OutcomeText" Property="Foreground" Value="{DynamicResource ErrorBrush}" />
+                                        </DataTrigger>
+                                    </DataTemplate.Triggers>
+                                </DataTemplate>
+                            </ListBox.Resources>
+                        </ListBox>
+                    </StackPanel>
+                </Border>
+
+                <!-- Konflikt-Warnung: unaufgelöste Mehrfachzuordnung von Repositories aus Altbeständen -->
+                <Border x:Name="RepositoryConflictWarningTile"
+                        Background="{DynamicResource SurfaceBrush}"
+                        BorderBrush="{DynamicResource ErrorBrush}"
+                        BorderThickness="2"
+                        CornerRadius="12"
+                        Padding="20"
+                        Margin="0 10"
+                        Visibility="{Binding RepositoryConflictWarning, Converter={StaticResource NullOrEmptyToVisibilityConverter}}">
+                    <StackPanel>
+                        <TextBlock Text="⚠ Repository-Konflikt"
+                                   AutomationProperties.AutomationId="RepositoryConflictWarningTitle"
+                                   FontSize="18"
+                                   FontWeight="SemiBold"
+                                   Foreground="{DynamicResource ErrorBrush}"
+                                   Margin="0,0,0,8" />
+                        <TextBlock Text="{Binding RepositoryConflictWarning}"
+                                   AutomationProperties.AutomationId="RepositoryConflictWarningText"
+                                   FontSize="13"
+                                   Foreground="{DynamicResource PrimaryTextBrush}"
+                                   TextWrapping="Wrap" />
+                    </StackPanel>
                 </Border>
 
                 <!-- Basis-Branch-Kachel (nur wenn ein Repository zugewiesen ist) -->
@@ -508,5 +1106,25 @@
 
             </StackPanel>
         </ScrollViewer>
+
+        <!-- Fehlermeldung (ZIndex über dem Inhalt, damit sie auch bei geöffneten Overlays sichtbar ist).
+             Ohne dieses Banner wären verständliche fachliche Ablehnungen — etwa die Zurückweisung einer
+             doppelten Repository-Zuordnung — für den Benutzer unsichtbar. -->
+        <Border Grid.Row="0"
+                Grid.RowSpan="2"
+                Background="{DynamicResource ErrorBrush}"
+                CornerRadius="8"
+                Padding="16,12"
+                HorizontalAlignment="Center"
+                VerticalAlignment="Bottom"
+                Margin="0,0,0,24"
+                Panel.ZIndex="20"
+                Visibility="{Binding ErrorMessage, Converter={StaticResource NullOrEmptyToVisibilityConverter}}">
+            <TextBlock Text="{Binding ErrorMessage}"
+                       AutomationProperties.AutomationId="ErrorMessageText"
+                       Foreground="White"
+                       FontSize="14"
+                       TextWrapping="Wrap" />
+        </Border>
     </Grid>
 </UserControl>

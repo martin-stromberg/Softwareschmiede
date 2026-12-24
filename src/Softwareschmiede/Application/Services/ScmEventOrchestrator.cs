@@ -14,12 +14,12 @@ namespace Softwareschmiede.Application.Services;
 /// <summary>Ein gemeinsamer, dauerhafter Dispatch für Polling und Queue-Bedienung.</summary>
 public sealed class ScmEventOrchestrator(
     SoftwareschmiedeDbContext db, ScmEventStore store, ScmEventOutbox outbox,
-    IPluginManager plugins, PluginSelectionService selection, DevelopmentProcessService development,
+    PluginActivationService pluginActivation, PluginSelectionService selection, DevelopmentProcessService development,
     WorkItemService tasks, AiExecutionService cli, ScmEventExchangeProtocol exchange,
     ScmEventChangeNotifier notifier, IServiceScopeFactory scopes, TimeProvider time, IOptions<ScmEventOptions> options,
     AppSettingService settings, PullRequestReferenceService pullRequestReferences,
     LogService log, ScmEventExecutionLimitService executionLimits,
-    ILogger<ScmEventOrchestrator> logger, ScmStartCheckTrigger? startCheckTrigger = null)
+    ILogger<ScmEventOrchestrator> logger, IWorkItemActivityRecorder activityRecorder, ScmStartCheckTrigger? startCheckTrigger = null)
 {
     /// <summary>Fest verdrahtete Stabilisierungsfrist vor jeder Prompt-Zustellung: Erst wenn die
     /// laufende CLI-Sitzung mindestens so lange ununterbrochen eingabebereit
@@ -225,7 +225,9 @@ public sealed class ScmEventOrchestrator(
                 return;
             }
             var observation = ScmEventStore.Observation(item);
-            var plugin = plugins.GetSourceCodeManagementPlugins().FirstOrDefault(x => x.PluginPrefix == observation.Reference.Repository.ProviderPrefix);
+            // Aktivierungsbewusst wie im smarten Pfad: Ein deaktiviertes SCM-Plugin wird weder
+            // für Verifikation noch für Hostaktionen oder Antworten benutzt.
+            var plugin = (await pluginActivation.GetEnabledSourceCodeManagementPluginsAsync(ct)).FirstOrDefault(x => x.PluginPrefix == observation.Reference.Repository.ProviderPrefix);
             if (plugin is not IScmEventSource source || plugin is not IScmEventResponder responder)
             {
                 await WaitAsync(item, "SCM-Anbieter ist nicht verfügbar.", ct);
@@ -433,6 +435,10 @@ public sealed class ScmEventOrchestrator(
                 {
                     if (await IsCancelledAsync(item.Id, ct)) return;
                     await adapter.WritePromptAsync(attempt.Prompt, ct);
+                    // Die Übergabe ist mit dem erfolgreichen Adapter-Rücklauf bereits fachlich
+                    // unumkehrbar. Selbst ein unmittelbar danach entdeckter Abbruch darf die
+                    // Aktivität nicht unterdrücken — er verhindert nur das SCM-Zustellungsflag.
+                    await activityRecorder.RecordPromptHandoverAsync(task.Id);
                     if (await IsCancelledAsync(item.Id, CancellationToken.None)) return;
                     item.Status = ScmIncomingEventStatus.Zugestellt;
                 }
@@ -497,7 +503,7 @@ public sealed class ScmEventOrchestrator(
             item.Status = ScmIncomingEventStatus.Aufgenommen;
         await db.ScmOutgoingActions.Where(x => x.EventId == eventId && x.Status != "Succeeded")
             .ExecuteUpdateAsync(x => x.SetProperty(p => p.NextAttemptUtc, (long?)null), token);
-        await db.ScmObservationCheckpoints.ExecuteUpdateAsync(x => x.SetProperty(p => p.NextAttemptUtc, (long?)null), token);
+        await ScmObservationCheckpointRetryReset.ResetAsync(db, token);
         return true;
     }, ct);
 
@@ -737,7 +743,7 @@ public sealed class ScmEventOrchestrator(
     private async Task DispatchPreparationAsync(ScmIncomingEvent item, string? explicitPluginPrefix, bool forced, CancellationToken ct)
     {
         var observation = ScmEventStore.Observation(item);
-        var plugin = plugins.GetSourceCodeManagementPlugins().FirstOrDefault(x => x.PluginPrefix == observation.Reference.Repository.ProviderPrefix);
+        var plugin = (await pluginActivation.GetEnabledSourceCodeManagementPluginsAsync(ct)).FirstOrDefault(x => x.PluginPrefix == observation.Reference.Repository.ProviderPrefix);
         if (plugin is not IScmEventSource source || plugin is not IScmEventResponder responder)
         {
             await WaitAsync(item, "SCM-Anbieter ist nicht verfügbar.", ct);
@@ -930,6 +936,10 @@ public sealed class ScmEventOrchestrator(
             {
                 if (await IsCancelledAsync(item.Id, ct)) return;
                 await adapter.WritePromptAsync(attempt.Prompt, ct);
+                // Die Übergabe ist mit dem erfolgreichen Adapter-Rücklauf bereits fachlich
+                // unumkehrbar. Selbst ein unmittelbar danach entdeckter Abbruch darf die
+                // Aktivität nicht unterdrücken — er verhindert nur das SCM-Zustellungsflag.
+                await activityRecorder.RecordPromptHandoverAsync(task.Id);
                 if (await IsCancelledAsync(item.Id, CancellationToken.None)) return;
                 item.Status = ScmIncomingEventStatus.Zugestellt;
                 // Issue #451: Mit der erfolgreichen Zustellung des Analyse-Prompts ist die
@@ -1300,20 +1310,28 @@ public sealed class ScmEventOrchestrator(
         var timeout = item.AcceptedUtc is null ? options.Value.AcceptanceTimeout : options.Value.CompletionTimeout;
         var began = item.AcceptedUtc ?? item.DeliveredUtc ?? now;
         var session = cli.GetScmPromptSession(item.WorkItemId);
-        // Eine lebende, korrelierte Sitzung belegt laufende Verarbeitung und widerspricht der
-        // Diagnose „Abschluss fehlt oder Sitzung beendet" — der Timeout allein deklariert dann
-        // nicht unklar; flag-würdig bleibt der tatsächliche Korrelationsverlust (fehlende,
-        // tote oder fremd zugeordnete Sitzung), ggf. zusammen mit der überschrittenen Frist.
+        // Eine lebende, korrelierte und beschäftigte Sitzung belegt laufende Verarbeitung und
+        // widerspricht der Diagnose „Abschluss fehlt oder Sitzung beendet" — der Timeout allein
+        // deklariert dann nicht unklar. Ist dieselbe Sitzung dagegen wieder eingabebereit, ohne
+        // dass die fachliche Annahme im Exchange eingetroffen ist, ist die Zustellung nach Ablauf
+        // der Annahme-Frist ebenfalls unklar: Technisch übertragene ACP-Prompts können erst nach
+        // ihrer Übergabe protokollseitig verworfen worden sein oder ohne Annahme geendet haben.
         var sessionProblem = session is null ? "CLI-Sitzung fehlt"
             : !session.IsAlive ? "CLI-Sitzung beendet"
             : session.CliRunId != runId ? "CLI-Sitzung gehört zu einem anderen Lauf"
             : null;
-        if (sessionProblem is null) return;
-        item.Status = ScmIncomingEventStatus.VerarbeitungUngeklärt;
         var timedOut = now - began > timeout.TotalMilliseconds;
+        var acceptanceMissingInIdleSession = item.AcceptedUtc is null
+            && timedOut
+            && sessionProblem is null
+            && session?.IsBusy == false;
+        if (sessionProblem is null && !acceptanceMissingInIdleSession) return;
+        item.Status = ScmIncomingEventStatus.VerarbeitungUngeklärt;
         var timeoutNote = timedOut ? $" (Frist von {timeout:g} überschritten)" : string.Empty;
         item.Reason = item.AcceptedUtc is null
-            ? $"Annahme fehlt oder {sessionProblem}{timeoutNote}. Kein automatischer Neuversand."
+            ? sessionProblem is not null
+                ? $"Annahme fehlt oder {sessionProblem}{timeoutNote}. Kein automatischer Neuversand."
+                : $"Annahme fehlt, obwohl die korrelierte CLI-Sitzung nicht mehr beschäftigt ist{timeoutNote}. Kein automatischer Neuversand."
             : $"Korrelierter Abschluss fehlt oder {sessionProblem}{timeoutNote}.";
     }
 
