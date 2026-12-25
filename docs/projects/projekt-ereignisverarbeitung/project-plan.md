@@ -1,7 +1,7 @@
 # Projektplan: Zuverlässige Ereignisverarbeitung und smarte Orchestrierung
 
-Stand: 2026-12-21, Branch `projekt-ereignisverarbeitung` (überarbeitet nach dem unabhängigen Kreuzverhör `plan-review.md` und den Nutzerentscheidungen vom 2026-12-20/21)
-Eingaben: `requirement.md` in der verbindlichen Fassung (FA-1 bis FA-9, DF-1 bis DF-4), `inventory.md` mit Detaildateien, Kontext-Issues #583/#584/#586/#587/#588, `plan-review.md` (codeverifizierte Befunde K1/K2, M1–M6)
+Stand: 2026-12-25, Branch `projekt-ereignisverarbeitung` (ursprünglich überarbeitet nach dem unabhängigen Kreuzverhör `plan-review.md` und den Nutzerentscheidungen vom 2026-12-20/21; fortgeschrieben um die Chat-Orchestrierungs-Anforderungen FA-10 bis FA-17 vom 2026-12-25; nachgeplant nach dem Prüfbericht `project-plan-check.md`: AK-7-Designabdeckung der Ersatzoberflächen in Vorgehensentscheidung 17, Schritt-9-Einordnung in Vorgehensentscheidung 18, akzeptanzkriterien-scharfer Schritt-10-Restumfang)
+Eingaben: `requirement.md` in der verbindlichen Fassung (FA-1 bis FA-17, DF-1 bis DF-4, Ergänzungen vom 2026-12-22 und 2026-12-25), `inventory.md` mit Detaildateien einschließlich `inventory/chat-orchestrierungs-ui.md`, Kontext-Issues #583/#584/#586/#587/#588/#598, `plan-review.md` (codeverifizierte Befunde K1/K2, M1–M6)
 
 ---
 
@@ -13,11 +13,11 @@ Eingaben: `requirement.md` in der verbindlichen Fassung (FA-1 bis FA-9, DF-1 bis
 
 **Betroffene Bereiche:**
 
-- **WPF-Anwendung** (`src/Softwareschmiede`, `src/Softwareschmiede.App`): per-Projekt-Schalter (FA-7), Pull-Dienst, Aktivierungszertifizierung, Fehlerklassifizierung und Anwender-Meldungen (FA-2), Host-Lebenszyklus/Turn-Überwachung, SQLite-Resilienz, Ingestion/Projektzuordnung (FA-3), Plugin-Auflösung (#587), Prompt-System und Skill-Brücke (FA-4), Orchestrierer-Batching (FA-5).
+- **WPF-Anwendung** (`src/Softwareschmiede`, `src/Softwareschmiede.App`): per-Projekt-Schalter (FA-7), Pull-Dienst, Aktivierungszertifizierung, Fehlerklassifizierung und Anwender-Meldungen (FA-2), Host-Lebenszyklus/Turn-Überwachung, SQLite-Resilienz, Ingestion/Projektzuordnung (FA-3), Plugin-Auflösung (#587), Prompt-System und Skill-Brücke (FA-4), Orchestrierer-Batching (FA-5), Transkript-/Ereignis-Datenbereitstellung sowie Projektchat, Warteschlangen und menüaufgerufene Audit-Einsicht (FA-10 bis FA-17).
 - **Status-Server** (`server/Softwareschmiede.StatusServer`): Webhook-Eingang, Fanout-Nachrüstung mit Backfill-Horizont, Token-/Consumer-Art-Verwaltung (FA-1), Update-/Deployment-Trigger-Infrastruktur, Sichtbarkeit dauerhafter Fehlerzustände.
 - **Extern:** produktiver Status-Server (`mstromberg.ddns.net`), GitHub/Sample-Calculator-Repository, produktive Testinstallation des Nutzers (FA-6).
 
-**Nicht-Ziele:** Genereller UI/UX-Umbau der übrigen Anwendung (UI/UX ist vorerst zweitrangig — Ausnahme: der ausdrücklich angeforderte Redesign der Orchestrierungs-Oberflächen als eigener spät positionierter Schritt 10 nach FA-8, sowie die geforderte ehrliche *Kennzeichnung* der Prompt-Anhänge), inhaltliche Vorarbeit für die Neubeginn-Vision #583, **kein appseitiges Skill-Authoring/-Management** (der Skill wird im Nutzerinterview in Schritt 8 erstellt; die Anwendung selbst enthält keine Skill-Verwaltungsfunktion), **keine Worker-Skill-Brücke** (der Skill wirkt ausschließlich für den Orchestrierer — Nutzerentscheidung 2026-12-20/21), keine automatische Plugin-Fallback-Funktion für den Fall instabiler Devin-ACP-Nutzung (bewusste Konfigurationsentscheidung des Nutzers, siehe Vorgehensentscheidung 8). Die SignalR-Reconnect-Flut der Remote-Übersicht bleibt ausgespart, wird aber als Nebenrisiko der Nachweisführung benannt (siehe Schritt 9). Die Befund-Issues #586/#587 werden nur insoweit bearbeitet, als sie den Anforderungen im Weg stehen — das trifft auf ihre Kernmängel vollständig zu.
+**Nicht-Ziele:** Genereller UI/UX-Umbau der übrigen Anwendung (UI/UX ist vorerst zweitrangig — Ausnahme: die ausdrücklich angeforderten Orchestrierungs-Oberflächen; der Timeline-Anteil des Schritts 10 wird dabei durch die Chat- und Warteschlangen-Oberflächen der Schritte 13–18 ersetzt — sowie die geforderte ehrliche *Kennzeichnung* der Prompt-Anhänge), inhaltliche Vorarbeit für die Neubeginn-Vision #583, **kein appseitiges Skill-Authoring/-Management** (der Skill wird im Nutzerinterview in Schritt 8 erstellt; die Anwendung selbst enthält keine Skill-Verwaltungsfunktion), **keine Worker-Skill-Brücke** (der Skill wirkt ausschließlich für den Orchestrierer — Nutzerentscheidung 2026-12-20/21), keine automatische Plugin-Fallback-Funktion für den Fall instabiler Devin-ACP-Nutzung (bewusste Konfigurationsentscheidung des Nutzers, siehe Vorgehensentscheidung 8), **keine Mehr-Sessions-Fähigkeit pro Aufgabe** in den Schritten 13–18 (die Anforderung vom 2026-12-22 bleibt eigener späterer Projektabschnitt; die Chat-Umstellung wird nur mehr-session-fest konzipiert) und **keine Änderung der Audit-Fachlogik/Datenerfassung** (verlagert wird nur ihre Präsentation). Die SignalR-Reconnect-Flut der Remote-Übersicht bleibt ausgespart, wird aber als Nebenrisiko der Nachweisführung benannt (siehe Schritt 9). Die Befund-Issues #586/#587 werden nur insoweit bearbeitet, als sie den Anforderungen im Weg stehen — das trifft auf ihre Kernmängel vollständig zu.
 
 **Ausgangslage der Testinstallation (2026-12-20/21, vom Nutzer bestätigt):** Die smarte Orchestrierung ist in der Testinstallation aktuell **deaktiviert** (`scm.processing.mode = 0`). Das entschärft die akute Gefährdung, ändert aber nichts an der Schrittfolge: Schritt 3 verlangt die Aktivierung, und alle serverseitigen Änderungen ab Schritt 2 erzeugen nachrüstete Smart-Aufträge, die bei Aktivierung verarbeitungswirksam würden — der Schalter (Schritt 1) muss daher vorher existieren.
 
@@ -68,12 +68,56 @@ Der Protokoll-Erstbefund („Devin bekam den Start wegen eines falschen Protokol
 - **Schritt 6 (Prompt/Skill) erst nach der Pipeline-Stabilisierung:** Der Vertrag kann praktisch nur validiert werden, wenn Ereignisse zuverlässig ankommen und kontrolliert verarbeitet werden.
 - **Schritt 7 (Batching) bewusst klein gehalten und nicht zusammengelegt:** Die Ursachenanalyse ist weitgehend schon durch die Bestandsaufnahme beantwortet (verfügbarkeitsgetriebene Batchbildung — im Normalbetrieb Batch der Größe 1, weil der minütliche Pull einzeln ingestiert und sofort zustellt, siehe inventory `client-pull-orchestrierung.md`). Eine Zusammenlegung mit Schritt 6 wurde erwogen und verworfen: Das Batching ist eine eigenständig testbare Zustell-Verhaltensänderung mit eigenem Regressionsschutz (Dedupe/Sequenz/Boundary), die inhaltlich nichts mit dem Prompt-Vertrag zu tun hat — als kleiner separater Schritt bleibt er sauber lifecycle-fähig und unabhängig rückführbar. Er folgt auf Schritt 6, weil die Batch-Prompts das verankerte Regelwerk tragen müssen und die praktische Wirkung erst mit dem finalen Vertrag beurteilbar ist.
 - **Schritt 8 (Erstellung des Event-Behandlungs-Skills im Nutzerinterview, FA-9) vor dem End-to-End-Nachweis — Projektleiter-Festlegung zur Sequenzierung:** Erstens referenziert der produktive Ablauf des End-to-End-Nachweises den Skill über den Ergänzungsprompt — ohne den Skill ist der Nachweis nicht im Zielbild führbar (DF-3/DF-4: kein Regelwerk, keine funktionierende Bearbeitung). Zweitens ist erst nach den Schritten 5–7 die Mechanik final bekannt, die das Interview belastbar macht: wie Ereignisse gebündelt zugestellt werden (Schritt 7), welche Vertragswerkzeuge der Orchestrierer hat, wie der Ergänzungsprompt verankert ist und welche Ablagekonvention die Skill-Brücke erwartet (Schritt 6). Der Schritt steht damit am Ende der funktionalen Kette, aber zwingend vor dem Nachweis.
-- **Schritt 9 (End-to-End-Nachweis inkl. Sample-Calculator-Vorbereitung) zwingend letzter *funktionaler* Schritt** — er schließt die funktionale Nachweisführung ab; nur noch der UI-Redesign-Schritt 10 folgt danach.
+- **Schritt 9 (End-to-End-Nachweis inkl. Sample-Calculator-Vorbereitung) zwingend letzter *funktionaler* Schritt** — er schließt die funktionale Nachweisführung ab; nur noch der UI-Redesign-Schritt 10 folgt danach. **Ehrliche Fortschreibung 2026-12-25 (siehe Vorgehensentscheidung 18):** Schritt 9 ist kein Implementierungsschritt, sondern ein organisatorischer Nachweis-/Erprobungsschritt, der zum Planungszeitpunkt dieser Fortschreibung bereits live läuft und parallel zu den UI-Schritten 13–18 weiterläuft; die ursprüngliche „letzter funktionaler Schritt"-Logik gilt nur noch für die Implementierungsschritte 1–8 bzw. deren Abhängigkeitskette, nicht als Sperre für die Chat-Orchestrierungs-Schritte.
 - **Schritt 10 (Redesign der Orchestrierungs-Oberflächen, FA-8) nach Schritt 9 — Projektleiter-Festlegung zur Sequenzierung:** Erst nach Abschluss aller funktionalen Schritte existieren alle UI-relevanten Elemente in finaler Form (per-Projekt-Schalter aus Schritt 1, Fehlersichtbarkeit aus den Schritten 2/3, Zuordnungs-/NotApplicable-Sichtbarkeit aus Schritt 5, Prompt-Vertrag-Konfiguration aus Schritt 6), sodass das Redesign alle Elemente in einem Zug abbildet statt mehrfach nachzuziehen. Zudem läuft die End-to-End-Nachweisführung in Schritt 9 (inkl. der strukturell UI-abhängigen FlaUI-E2E-Tests) dann nicht auf einem sich bewegenden UI-Ziel. Und UI/UX ist laut Nutzer zweitrangig gegenüber der Funktionszuverlässigkeit — die funktionale Kette wird nicht durch den Redesign-Schritt verzögert. Die Abhängigkeit von Schritt 9 ist damit sowohl technisch (alle UI-Elemente final) als auch eine bewusste Sequenzierungsentscheidung.
 
 ### 10. Verifikationsstrategie
 
 Lokal verifizierbar: Unit-/Integrationstests (`src/Softwareschmiede.Tests`), server-Tests (`server/Softwareschmiede.StatusServer.Tests`), Testserver `src/Softwareschmiede.AcpTestServer`. Externe Verifikation für: produktiver Status-Server, echte GitHub-Webhooks, Sample-Calculator-Repository, Testinstallation des Nutzers. Frühester externer Verifikationsschritt: Deployment des Serverstands aus Schritt 2 mit Fanout-Nachrüstungs-Probe — jetzt mit abgesichertem Deployment-Pfad (Vorgehensentscheidung 7) und bereits existierendem Schalter (Schritt 1), der die Verarbeitung auf das kontrollierte Testziel begrenzt bzw. vollständig sperrt.
+
+### 11. Die Transkript-Konsolidierung gehört in den Host-Persistenzpfad, nicht in eine reine Anzeigeoptimierung
+
+Die Bestandsaufnahme vom 2026-12-25 hat die Ursache der unleserlichen Fragmentierung eindeutig im Persistenzpfad gefunden: `PersistAgentUpdatesAsync` schreibt rohe ACP-Chunks 1:1 als einzelne Transkriptzeilen. Eine nur anzeigeseitige Zusammenführung müsste ohne verlässliche Turn-/Sequenz-/Korrelationsmarken raten und würde die durable Wahrheit weiterhin fragmentiert lassen. Verbindlich ist daher: Der Host persistiert neue Orchestrierungsverläufe bereits konsolidiert und mit den nötigen Turn-/Korrelationsinformationen; die Chat-Anzeige konsumiert diese verwertbare Datenquelle. Bestandstranskripte werden **nicht destruktiv migriert**; sie bleiben als Rohbestand erhalten und werden für die Chatansicht leseseitig so kompatibel aufbereitet, dass sie niemals als einzelne Tokenfragmente sichtbar werden (Projektleiter-Festlegung als Lösung der Altdatenfrage, siehe Schritt 13).
+
+### 12. Verbindliche Architekturentscheidung: Adapter/Datenquellen-Abstraktion statt zweiter Chat-Implementierung
+
+`AcpSessionControl`/`AcpSessionViewModel` sind die vom Nutzer ausdrücklich gewünschte Zielvorlage und decken Rendering, Chunk-Merging, Zeitmarken, Tool-Korrelation, Berechtigungskarten und Eingabemechanik bereits ab. Sie sind jedoch hart an eine live `IAcpSession` gekoppelt, während die durable Orchestrierungs-Wahrheit in `ProjectOrchestrationTranscriptEntries` liegt. Der Plan legt deshalb verbindlich fest: **Die vorhandene Chat-Oberfläche wird über eine datenquellen-neutrale Abstraktion bzw. einen Adapter für die Orchestrierung wiederverwendet; es wird keine eigenständige zweite Chat-Implementierung für die Projektansicht gebaut.** Begründung: Eine Kopie würde Bedienung und Darstellung zwangsläufig auseinanderlaufen lassen, doppelt zu pflegende Rendering-/Eingabelogik schaffen und genau die Einheitlichkeit gefährden, die FA-10/FA-13 verlangen. Die Adapterausprägung ist Lifecycle-Detail; die fachliche Entscheidung gegen eine Parallelimplementierung ist Planvorgabe.
+
+### 13. Warteschlangen sind Pflicht und Teil des Gesprächsmodells — mit kuratierter, geheimnisfreier Ereignisanzeige
+
+Die Klärungsfrage „Direktzustellung oder Warteschlange" ist durch die Bestandsaufnahme entschieden: Für Orchestrierungs-Zwischenprompts ist die durable FIFO-Warteschlange **protokollbedingt Pflicht**; eine Direktzustellung in einen laufenden ACP-Turn ist ausgeschlossen. Die UI darf diese technische Wahrheit nicht verstecken: Wartende Prompts erscheinen chatartig oberhalb des Eingabefelds und sind einzeln löschbar; bei freiem Agenten wirkt die Zustellung für den Anwender quasi unmittelbar, läuft aber dennoch über dieselbe durable FIFO. Ebenso gehören vorgehaltene und gerade verarbeitete Ereignisse (`Pending`/`Processing`) als chatartige Warteschlangeneinträge in dieselbe Übersicht. Für Ereignisse ist eine kuratierte, geheimnisfreie Anzeigezeile verbindlich; die heutigen `event-batch`-Transkripte mit vollständigem technischem Host-Prompt und Boundary-Markern sind keine anzeigbaren Nutzerinformationen.
+
+### 14. Schritt-10-Ersetzung und FA-13 realistisch einordnen
+
+Die Timeline aus Schritt 10 wird nicht weiterentwickelt. Ersetzt werden nur ihre timeline-spezifischen Teile: die Listenbildung mit Zeitabschnitten/Datumstrennern, das ListBox-Template in der Projektansicht und die timeline-spezifischen Badge-Texte. Das Ribbon-System, die Theme-Palette, der Refresh-Mechanismus, die Synchronisationshilfe sowie die Status-/Pause-/Prompt-Editor-Kacheln überleben und werden weiterverwendet; die Schritt-10-Redesigns von `ScmEventQueueView` und `SettingsView` bleiben unberührt. FA-13 (einheitliche Aufgabenliste und unveränderte Aufgabenfunktionsweise) ist nach der Bestandsaufnahme weitgehend Ist-Zustand: Der Plan behandelt sie deshalb als **Verifikations- und Feinschliffschritt**, nicht als Neubau.
+
+### 15. Endanwender-Abnahme ist verbindlicher Bestandteil der UI-Umstellung
+
+Das Prozesslearning vom 2026-12-25 ist verbindlich: Eine UI-Abnahme durch Agenten ersetzt die Abnahme durch den Endanwender nicht. Die Schritte 13–17 werden deshalb lokal abgesichert, aber erst mit der konkret durchgeführten Endanwender-Abnahme in Schritt 18 als fachlich abgeschlossen betrachtet. Diese Abnahme erfolgt an der nutzbaren Oberfläche in der Installation des Nutzers, nicht an Screenshots oder Agentenbeschreibungen.
+
+### 16. Verhältnis zur Mehr-Sessions-Anforderung vom 2026-12-22 — mehr-session-fest ohne Scope-Ausweitung
+
+Die Schritte 13–18 implementieren **nicht** die Mehr-Sessions-Fähigkeit pro Aufgabe und verändern auch nicht die heutige `ALREADY_ACTIVE`-Dedupe. Sie dürfen aber keine Daten- oder UI-Struktur einführen, die zwingend genau eine Session je Projekt/Aufgabe annimmt: Sessionbezug bleibt in den Daten erhalten, und die Chatdarstellung kann später Zwecksessions kennzeichnen oder gruppieren, ohne erneut ersetzt werden zu müssen. Die spätere Ausprägung — eigener Gesprächsstrang je Zweck oder gemeinsamer Strom mit Kennzeichnung — bleibt Teil des späteren Mehr-Sessions-Schritts und ist hier bewusst nicht entschieden.
+
+### 17. Geltung des Stitch-Redesigns (FA-8/AK-7) für die Ersatzoberflächen: Aufgaben-Chat ist die verbindliche Designreferenz, Stitch-System gilt für die einbettenden Oberflächen
+
+Verbindliche Klarstellung auf Basis der Nutzerentscheidung vom 2026-12-25 („wird ersetzt durch die chatansicht die wir bei den aufgaben bereits haben + Warteschlange, deren einträge übrigens auch chatartig sein sollen"): Der Nutzer hat mit dieser Äußerung die **Designreferenz selbst benannt**. Damit gilt zweigeteilt:
+
+- **Projektchat und chatartige Warteschlangeneinträge** folgen der **bestehenden Aufgaben-Chat-Oberfläche als verbindlicher Designvorgabe** — sie ist selbst das vom Nutzer benannte Zielbild. Ein neuer Stitch-Entwurf für den Chat selbst ist nicht vorgesehen und würde der Nutzerentscheidung widersprechen; hierfür besteht eine **begründete, nutzerentscheidungsgestützte Befreiung** vom Stitch-Entwurf im engeren Sinne. AK-7 ist für diesen Teil erfüllt durch die nachweisliche Übereinstimmung mit der Aufgaben-Chat-Designreferenz plus der Endanwender-Abnahme in Schritt 18.
+- **Die umgebenden und überlebenden Orchestrierungs-Oberflächen** unterliegen weiterhin dem Stitch-basierten Redesign-System aus Schritt 10: Ribbon-/Menü-System, Theme-Palette, Status-/Pause-/Prompt-Editor-Kacheln, die Menü-Integration der Audit-Einsicht sowie neue umschließende Elemente in ihrer Einbettung (insbesondere der Warteschlangenbereich als Rahmen-/Ordnungselement oberhalb des Eingabefelds — nicht die chatartige Einzelentry-Darstellung, die der Designreferenz folgt). Für diese Elemente bleibt das Schritt-10-Redesign-System (Designsystem-Konsistenz, Theme-Token, de/en-Lokalisierung, Dark-/Light-Prüfung) maßgeblich; wo ein ersetzendes Element neu in eine bereits stitch-redesignte Umgebung eingebettet wird (Projektchat statt Timeline, Warteschlangenbereich, Audit-Menüeintrag), muss die Einbettung dem abgenommenen Stitch-Entwurf bzw. seinem Designsystem folgen — neue Stitch-Entwurfsphase dafür ist nicht erforderlich, weil das Designsystem bereits abgenommen ist, wohl aber die Konsistenzprüfung gegen es.
+
+Damit bleibt AK-7 für **alle** Orchestrierungs-Oberflächen prüfbar abgedeckt: Der Chat folgt der bestehenden Aufgaben-Chat-Designreferenz, die ihn einbettenden/umschließenden Oberflächenelemente folgen dem Stitch-basierten Redesign-System aus Schritt 10 — beides mit Akzeptanzkriterien in den Schritten 14, 15, 16 und der Endanwender-Abnahme in Schritt 18.
+
+### 18. Verhältnis der UI-Schritte 13–18 zum laufenden End-to-End-Schritt 9: keine Implementierungsabhängigkeit, aber verpflichtende Erkenntnis-Zufuhr
+
+Schritt 9 ist — ehrlich eingeordnet — **kein Implementierungsschritt, sondern ein organisatorischer Nachweis-/Erprobungsschritt**: Er implementiert keinen Produktcode in der Verarbeitungskette, sondern bereitet das Sample-Calculator-Repository vor und führt die funktionale Nachweisführung an realer Beispielaufgabe durch. Zum Zeitpunkt dieser Fortschreibung läuft er bereits live (Issue #1 ist vollständig bis zum Pre-Release durchlaufen worden inkl. QC; Issue #3 als berührungsloser Test in Arbeit), obwohl `steps.md` ihn formal noch als „Offen" führt — der reale Ausführungsstand ist dem Planstatus voraus.
+
+Verbindliche Festlegungen:
+
+1. **Es besteht keine Implementierungsabhängigkeit der UI-Schritte 13–18 von Schritt 9.** Die Schritte 13–18 verändern Persistenzaufbereitung und Darstellung, nicht die zu nachweisende Verarbeitungssemantik von Schritt 9 (Eingang, Abruf, Zuordnung, Batching, Zustellung, Plugin-Ausführung). Eine Invalidierung der Schritt-9-Nachweise durch die Chat-Umstellung ist nicht zu erwarten; sollte die Erprobung dennoch einen Eingriff in die Verarbeitungskette erfordern, wird er als eigenständiger Befund behandelt und nicht über eine künstliche Abhängigkeit erzwungen.
+2. **Die alte Sequenzierungslogik („Schritt 9 zwingend letzter funktionaler Schritt") gilt ab dieser Fortschreibung nur noch als Beschreibung der Implementierungskette 1–8**, nicht als Sperre für die Schritte 13–18. Die formale Abhängigkeit von Schritt 10 von Schritt 9 bleibt als historische Sequenzierungsentscheidung dokumentiert, ist aber durch den realen Stand (Schritt 10 bereits „In Nacharbeit", Schritt 9 live) faktisch aufgelöst — Schritt 10 bleibt im Restumfang eigenständig abnehmbar.
+3. **Die laufende E2E-Erprobung von Schritt 9 liefert Erkenntnisse, die in die UI-Schritte einfließen sollen** — z. B. die beobachtete tokenweise Fragmentierung der Transkriptanzeige oder die Sichtbarkeit bzw. fehlende Sichtbarkeit von Turn-Stalls. Die Erkenntnis-Zufuhr erfolgt als **verpflichtender Input-Hinweis in den betroffenen Schritten (13, 14, 15), nicht als harte Abhängigkeit**: Der Lifecycle eines UI-Schritts muss vor seinem Abschluss prüfen und dokumentieren, welche Beobachtungen aus der laufenden Schritt-9-Erprobung für seinen Gegenstand relevant sind (Konflikte, zusätzliche Anforderungen an Lesbarkeit/Sichtbarkeit), und sie entweder einarbeiten oder begründet zurückstellen. Er darf aber nicht auf den Abschluss von Schritt 9 warten — die UI-Schritte laufen parallel.
+4. Umgekehrt versorgt die fertige Chat-Oberfläche die spätere Gesamtabnahme von Schritt 9 mit Informationsinput: Die Erprobungsbeobachtung wird mit der lesbaren Darstellung deutlich einfacher, was als positiver Nebeneffekt dokumentiert ist, aber keine Abhängigkeit in die Gegenrichtung begründet.
 
 ---
 
@@ -304,6 +348,14 @@ Die im Zusammenhang der smarten Orchestrierung entstandenen Oberflächen der WPF
 
 **Phase 2 — Umsetzung in WPF:** Überführung des abgenommenen Entwurfs in die WPF-Oberflächen. Stitch-HTML ist dabei statische Referenz, kein Template — das Design wird auf WPF/XAML und die vorhandenen Projekt-Token (Themes, Styles, Farben) abgebildet. Die Projektregeln gelten vollumfänglich: UI-Texte in resx-Ressourcen für de/en, keine hartkodierten Strings, vorhandene Themes/Styles nutzen, bestehende Guard-Tests beachten, FlaUI-E2E-Tests werden angepasst und bleiben grün.
 
+**Aktualisierungsvermerk 2026-12-25 (FA-17), akzeptanzkriterien-scharf:** Der in diesem Schritt entworfene und gebaute **Timeline-Anteil der Projektansicht** ist durch die nachträgliche Nutzerentscheidung entfallen und wird durch die Schritte 13–18 ersetzt; er ist kein Abnahmegegenstand mehr. Die verbindliche Dreiteilung des Restumfangs lautet:
+
+- **Vollständig entfallen (timeline-spezifisch, keine Nacharbeit mehr):** die Listenbildung mit Zeitabschnitten/Datumstrennern (`OrchestrationTranscriptDisplayItem.BuildList` und zugehörige Gruppierungs-/Trennerlogik), das Timeline-ListBox-Template in `ProjectDetailView.xaml` inklusive Schiene/Markern/Badges, die timeline-spezifischen `TranscriptKind*`-Anzeigetexte und -resx-Einträge sowie sämtliche timeline-spezifische resx-Nacharbeit aus M1–M4. Diese Arbeit wird **eingestellt, nicht fertiggestellt** — halbfertige timeline-spezifische Lokalisierung wird mit der Entfernung der Timeline in Schritt 14 gegenstandslos und ist kein Abnahmeresiduum.
+- **Weiterlaufender Schritt-10-Restumfang (überlebende Oberflächen, bleibt Abnahmegegenstand dieses Schritts):** die Redesigns von `ScmEventQueueView` und `SettingsView`, das Ribbon-/Theme-/Lokalisierungsgerüst sowie die **nicht timeline-spezifischen** Status-, Pause- und Prompt-Editor-Kacheln der Projektansicht — einschließlich ihrer resx-Nacharbeit M1–M4 (de/en-Vollständigkeit, keine hartkodierten sichtbaren Texte) und der Dark-/Light-Theme-Prüfung. Diese Elemente überleben den Umbau und werden von den Schritten 14–16 wiederverwendet; ihr Designsystem bleibt das verbindliche Stitch-Redesign-System für alle einbettenden Oberflächen (siehe Vorgehensentscheidung 17).
+- **Aus Schritt 10 herausgelöst und den neuen Schritten zugeordnet (kein Schritt-10-Abnahmegegenstand mehr):** alles, was die ersetzenden Oberflächen betrifft — Projektchat-Darstellung (Schritt 14), Warteschlangenbereich (Schritt 15), Audit-Menü-Integration (Schritt 16). Deren Lokalisierungs- und Theme-Anforderungen sind in den Akzeptanzkriterien der Schritte 14–16 jeweils selbst verbindlich festgelegt und gehören nicht zur Schritt-10-Nacharbeit.
+
+Die nachfolgenden ursprünglichen Akzeptanzkriterien gelten daher **im Timeline-Anteil als außer Kraft gesetzt und im übrigen Umfang unverändert**; wo sie oberflächenübergreifend formuliert sind (AK 1–3 und 6), ist die verbindliche Lesart: Abnahmegegenstand sind ausschließlich die oben als „weiterlaufend" benannten überlebenden Oberflächen. Dieser Abschnitt bleibt als historische Planungs- und Umsetzungsgrundlage erhalten.
+
 **Akzeptanzkriterien:**
 
 1. Stitch-Entwürfe für die benannten Orchestrierungs-Oberflächen existieren, sind designsystem-konsistent, in deutscher Sprache und enthalten nachweislich nur existierende oder im Plan vorgesehene Features/Daten — keine erfundenen Extras. — Verifikation: `[lokal verifizierbar]` (Abgleich Entwurf gegen Plan/Anforderung), für die Abnahme `[externe Verifikation — Nutzerabnahme des Designs]`
@@ -316,6 +368,181 @@ Die im Zusammenhang der smarten Orchestrierung entstandenen Oberflächen der WPF
 **Abhängigkeiten:** 9 (transitiv alle)
 
 **Betroffene fachliche Bereiche:** WPF-App (Views, Themes, Ressourcen), Google-Stitch-Entwurf
+
+---
+
+### Nummerierungsvermerk zu den Schritten 9b, 11 und 12
+
+Die projektweite Nummerierung wurde nach der ursprünglichen Fassung dieses Plans in `steps.md` um die nachträglich eingegliederten Schritte **9b** (GitHub-Schreibwerkzeuge im MCP-Vertrag), **11** (Zustandskonsistenz der Ereignisbehandlung) und **12** (Auto-Response-Pfad für Permission-Requests unbeaufsichtigter ACP-Sessions, Issue #598) fortgeschrieben. Diese Schritte besitzen eigene Lifecycle-Dokumente unter `docs/features/projekt-ereignisverarbeitung-schritt-9b-mcp-github-write`, `docs/features/projekt-ereignisverarbeitung-schritt-11-zustandskonsistenz` und `docs/features/projekt-ereignisverarbeitung-schritt-12-permission-autoresponse` und werden hier nicht rückwirkend als neue Planabschnitte dupliziert. Die folgenden neuen Entwicklungsschritte beginnen daher projektweit fortlaufend bei **Schritt 13**.
+
+### Schritt 13: Konsolidierte Transkript- und Ereignisdatenquelle für den Projektchat
+
+**Fachliche Beschreibung:**
+Der Projektchat erhält eine verwertbare durable Datengrundlage (FA-10/FA-12), bevor die Oberfläche umgestellt wird. Heute schreibt der Host jedes rohe ACP-Chunk-Update als eigene Transkriptzeile; dadurch entstehen tokenweise Fragmente, Tool-Updates verlieren ihre Korrelation, und während eines Turns erscheint nichts im Verlauf. In diesem Schritt wird der **Host-Persistenzpfad selbst** konsolidiert: Zusammenhängende Agenten-, Denk- und sonstige Gesprächsbeiträge werden turn- und sprecherbezogen als zusammenhängende Nachrichten statt als Rohfragmente aufgezeichnet; Tool-Aufrufe und ihre Fortschreibungen bleiben über ihre Korrelation als ein zusammenhängender Vorgang nachvollziehbar. Die Aufzeichnung enthält die dafür erforderlichen Turn-/Sequenz-/Korrelationsinformationen, sodass die spätere Anzeige nicht mehr auf zeitliche Nähe raten muss. Berechtigungsentscheidungen unbeaufsichtigter Sessions aus Schritt 12 bleiben im Verlauf nachvollziehbar.
+
+Die Persistierung erfolgt so zeitnah während eines Turns, dass die spätere Projektansicht denselben lebendigen Gesprächsfluss wie der Aufgaben-Chat zeigen kann und nicht erst am Turn-Ende sichtbar wird. Dabei bleibt die durable Recovery-Eigenschaft erhalten: App-Neustart, Session-Wiederaufnahme und Fehlerpfade erzeugen weder Duplikate noch Lücken.
+
+Für Ereignisse wird die Anzeigequelle ebenfalls aufbereitet: Wenn ein Ereignis der Orchestrierung zugestellt wird, entsteht eine **ereignisorientierte, kuratierte Darstellung** im Gesprächsstrom — je Ereignis verständlich, z. B. Art, Quellobjekt und Zeitpunkt — statt des vollständigen technischen Batch-/Host-Prompts. Die kuratierte Zeile wird aus erlaubten, normalisierten Ereignisfeldern gebildet und enthält weder Rohpayloads noch Boundary-/Prompt-Markierungen noch Geheimnisse. Technische Zustellinformationen dürfen intern weiter nachvollziehbar bleiben, sind aber kein Bestandteil der nutzerseitigen Chat-Darstellung.
+
+**Altdaten-Festlegung:** Bestehende fragmentierte Transkripte werden nicht destruktiv migriert und nicht nachträglich als vermeintlich eindeutige Nachrichten umgeschrieben. Für die Chatansicht werden sie leseseitig kompatibel aufbereitet: Aufeinanderfolgende Altfragmente dürfen nur dann konservativ zusammengeführt werden, wenn die Zusammengehörigkeit aus den vorhandenen Daten ausreichend sicher ist; andernfalls werden sie zu einer klar als ältere Aufzeichnung erkennbaren zusammengefassten Karte zusammengefasst. In keinem Fall erscheinen Altfragmente einzeln als tokenweise Chat-Nachrichten. Technische `event-batch`-/Host-Prompt-Alteinträge werden niemals als Chat-Text dargestellt; sie werden — soweit die verknüpften Ereignisdaten es zulassen — durch kuratierte Ereignisdarstellungen ersetzt oder andernfalls nur als neutrale ältere Ereignisaufzeichnung ohne technischen Promptinhalt kenntlich gemacht. Die Rohzeilen bleiben für Diagnose und Nachvollziehbarkeit erhalten.
+
+Die Datenstruktur wird mehr-session-fest gehalten: Sessionbezug und Zugehörigkeit eines Eintrags bleiben erhalten, ohne dass dieser Schritt Mehr-Sessions-Fähigkeit oder eine Mehr-Sessions-Darstellung einführt.
+
+**Verpflichtender Input-Hinweis (Vorgehensentscheidung 18):** Vor dem Abschluss dieses Schritts ist zu prüfen und zu dokumentieren, welche Beobachtungen aus der parallel laufenden Schritt-9-Erprobung für die Persistenz-/Darstellungsaufbereitung relevant sind (z. B. neu beobachtete Fragmentierungsarten, Turn-Stall-Sichtbarkeit); sie werden eingearbeitet oder begründet zurückgestellt. Dies ist ein Input-Hinweis, keine Abhängigkeit — der Schritt wartet nicht auf den Abschluss von Schritt 9.
+
+**Akzeptanzkriterien:**
+
+1. Ein simulierter tokenweiser ACP-Strom erzeugt im neuen Persistenzpfad zusammenhängende Gesprächseinträge statt einzelner Chunk-Zeilen; der Negativnachweis des Ausgangsbefunds gelingt — Fragmente wie „EDE_DEVIN_OR“ oder „CHESTRATOR_PROFILE“ existieren nicht als eigenständige nutzerseitige Transkripteinträge. — Verifikation: `[lokal verifizierbar]`
+2. Tool-Aufrufe und ihre Updates werden über persistierte Korrelationsinformationen als zusammenhängender Vorgang dargestellt; die nötigen Turn-/Sequenz-/Korrelationsdaten sind durable verfügbar, sodass keine Minuten-/Nachbarschaftsheuristik der Aufgabenansicht auf Orchestrierungsdaten erraten muss. — Verifikation: `[lokal verifizierbar]`
+3. Während eines langen Turns werden konsolidierte Beiträge bereits vor dem Turn-Ende persistent fortgeschrieben und sind spätestens im nächsten regulären Aktualisierungszyklus der Projektansicht lesbar; nach App-Neustart oder Session-Wiederaufnahme erscheint derselbe Verlauf vollständig, geordnet und ohne Duplikate. — Verifikation: `[lokal verifizierbar]`
+4. Jedes der Orchestrierung zugestellte Ereignis erhält eine kuratierte, verständliche Ereignisdarstellung; Tests mit repräsentativen normalisierten Payloads weisen nach, dass weder technischer Host-Prompt noch Boundary-Marker noch Rohpayload noch Geheimnisse in dieser Anzeigezeile enthalten sind. — Verifikation: `[lokal verifizierbar]`
+5. Für Altbestände ist die nicht destruktive Kompatibilitätsaufbereitung implementiert und dokumentiert: Originalzeilen bleiben erhalten, die Chat-Lesefassung zeigt niemals einzelne Tokenfragmente, kennzeichnet unsicher gruppierbare Altdaten als ältere Aufzeichnung und zeigt technische `event-batch`-/Host-Prompt-Alteinträge niemals mit ihrem Promptinhalt. — Verifikation: `[lokal verifizierbar]`
+6. Batching, Dedupe, Sequenztreue, Recovery und die Nachvollziehbarkeit automatischer Berechtigungsentscheidungen aus Schritt 12 bleiben nachweislich unverändert funktionsfähig; bestehende Host- und Orchestrierungstests laufen grün. — Verifikation: `[lokal verifizierbar]`
+
+**Abhängigkeiten:** 7, 12
+
+**Betroffene fachliche Bereiche:** WPF-Anwendung/Orchestrierung (Host-Persistenz, SQLite-Transkriptmodell, Ereignisaufbereitung, Recovery)
+
+---
+
+### Schritt 14: Projektchat in der Projektansicht — wiederverwendete Chat-Oberfläche ersetzt die Timeline
+
+**Fachliche Beschreibung:**
+Die Projektansicht zeigt den Orchestrierer-Verlauf als Gespräch (FA-10/FA-11) — mit derselben Chat-Logik, die der Anwender bereits aus den Aufgaben kennt. Verbindliche Umsetzungsentscheidung gemäß Vorgehensentscheidung 12: Die vorhandene Aufgaben-Chat-Oberfläche wird wiederverwendet und von ihrer Kopplung an eine live `IAcpSession` gelöst, indem eine datenquellen-neutrale Chat-Anbindung bzw. ein Adapter über der konsolidierten Orchestrierungs-Datenquelle aus Schritt 13 in `ProjectOrchestrationTranscriptEntries` geschaffen wird. XAML/Templates, Eintragsarten, Zeitmarken, Tool-Darstellung, Statusanzeigen und Bedienmuster werden nicht als zweite, parallel gepflegte Chat-Implementierung kopiert. Die konkrete Adapterform ist Lifecycle-Detail; die Wiederverwendung statt einer Zweitimplementierung ist Planvorgabe.
+
+Der Projektchat zeigt Denk-, Sprach-, Tool-, Plan-, Nutzer-, System- und Fehlereinträge als zusammenhängende, verständlich beschriftete Karten — einschließlich der ereignisorientierten Einträge aus Schritt 13. Die Anzeige aktualisiert sich nahezu live mit dem vorhandenen Refresh-/Synchronisationsmechanismus, ohne Duplikate und ohne den Scroll-/Eingabekontext des Anwenders unnötig zu zerstören. Das Eingabefeld steht unterhalb der Ausgabe. Seine Absendung legt Zwischenprompts stets in der durable FIFO-Warteschlange ab; eine Direktzustellung aus der UI wird nicht eingeführt. Die eigentliche Warteschlangen-Sichtbarkeit und Löschung werden in Schritt 15 vervollständigt.
+
+Dieser Schritt ersetzt den bereits gebauten Timeline-Anteil der Schritt-10-Projektansicht sauber und begrenzt (FA-17). Die verbindliche Artefakt-Dreiteilung für den Lifecycle-Implementierer — ohne Kontextwissen anwendbar — lautet:
+
+- **Zu entfernen (timeline-spezifische Alt-Artefakte):** `OrchestrationTranscriptDisplayItem.BuildList` samt Zeitabschnitten/Datumstrennern und der zugehörigen Gruppierungs-/Trennerlogik; das Timeline-ListBox-Template in `ProjectDetailView.xaml` (im Bestand etwa Zeilen 321–470) inklusive Schiene/Markern/Badges; die timeline-spezifischen `TranscriptKind*`-Anzeigetexte und ihre resx-Einträge. Die timeline-spezifische resx-Nacharbeit aus dem Schritt-10-Residuum M1–M4 wird **nicht fertiggestellt, sondern eingestellt** — sie entfällt mit den entfernten Artefakten und ist kein Abnahmeresiduum (siehe den akzeptanzkriterien-scharfen Aktualisierungsvermerk in Schritt 10).
+- **Zu behalten und weiterzuverwenden (überlebende Schritt-10-Bestandteile):** Ribbon-System, Theme-Palette, Refresh-Timer, `DisplayListSync`, Sessionstatus-/Pluginstatus-/Pause-/Prompt-Editor-Kacheln sowie die Redesigns von `ScmEventQueueView` und `SettingsView`. Ihre **nicht timeline-spezifische** resx-Nacharbeit M1–M4 läuft als Schritt-10-Restumfang weiter und wird durch diesen Schritt weder dupliziert noch blockiert; wo dieser Schritt neue sichtbare Texte hinzufügt, lokalisiert er sie selbst vollständig (AK 5).
+- **Neu hinzuzufügen bzw. nachzuziehen:** der Projektchat auf Basis der wiederverwendeten Aufgaben-Chat-Oberfläche über der Datenquelle aus Schritt 13 sowie seine Einbettung in die verbleibende Projektansichtsstruktur an der Stelle der entfernten Timeline.
+
+Die Audit-Einsicht bleibt in diesem Schritt zunächst funktional erhalten; ihre Verlagerung ins Menü erfolgt in Schritt 16. Eine formale Abhängigkeit vom Abschluss des alten Schritts 10 wird bewusst nicht gesetzt: Der zu ersetzende Stand ist bereits im Branch vorhanden, und die timeline-spezifische Restnacharbeit dieses Schritts entfällt durch FA-17; benötigt wird der vorhandene Codebestand, nicht die Abnahme der ersetzten Timeline.
+
+**Designfestlegung (Vorgehensentscheidung 17):** Der Projektchat folgt der bestehenden Aufgaben-Chat-Oberfläche als verbindlicher Designvorgabe — ein neuer Stitch-Entwurf für den Chat selbst ist nicht vorgesehen (nutzerentscheidungsgestützte Befreiung). Die Einbettung des Chats in die Projektansicht (Anordnung, Abstände, umschließende Container, Zusammenspiel mit Ribbon und Kacheln) folgt dagegen dem abgenommenen Stitch-Redesign-System aus Schritt 10.
+
+**Verpflichtender Input-Hinweis (Vorgehensentscheidung 18):** Vor dem Abschluss dieses Schritts ist zu prüfen und zu dokumentieren, welche Beobachtungen aus der parallel laufenden Schritt-9-Erprobung für die Chat-Darstellung relevant sind (insbesondere tokenweise Fragmentierung und Turn-Stall-Sichtbarkeit); sie werden eingearbeitet oder begründet zurückgestellt — ohne auf den Abschluss von Schritt 9 zu warten.
+
+Die Umsetzung ist mehr-session-fest konzipiert: Die Chat-Anbindung setzt nicht voraus, dass es dauerhaft genau eine ununterscheidbare Orchestrierungs-Session gibt; Einträge behalten ihren Sessionbezug. Es wird aber weder Mehr-Sessions-Fähigkeit noch eine Zwecksession-Darstellung eingeführt.
+
+**Akzeptanzkriterien:**
+
+1. Die Projektansicht zeigt den Orchestrierer-Verlauf als aggregierten Gesprächsstrom mit Denk-, Sprach-, Tool- und weiteren relevanten Einträgen; keine nutzerseitige Chat-Karte besteht aus tokenweisen Rohfragmenten. — Verifikation: `[lokal verifizierbar]`
+2. Die Projektansicht nutzt nachweislich dieselbe Chat-Rendering-/Interaktionsgrundlage wie die Aufgabenansicht über die datenquellen-neutrale Anbindung; es existiert keine kopierte Parallelimplementierung der Chat-Darstellung, und die bestehende Aufgabenansicht bleibt funktionsfähig. — Verifikation: `[lokal verifizierbar]`
+3. Die timeline-spezifischen Bestandteile sind entfernt; die ausdrücklich überlebenden Schritt-10-Bestandteile (Ribbon, Theme/Refresh/Synchronisationshilfen, Status-/Pause-/Prompt-Editor-Kacheln) und die nicht betroffenen Redesign-Oberflächen bleiben nachweislich funktionsfähig. — Verifikation: `[lokal verifizierbar]`
+4. Das Eingabefeld liegt unterhalb des Gesprächsstroms; Absenden erzeugt ausschließlich einen durable FIFO-Eintrag und niemals eine direkte `session/prompt`-Zustellung aus der UI; bei Fehlern bleibt der Eingabetext nachvollziehbar erhalten bzw. wird nicht lautlos verworfen. — Verifikation: `[lokal verifizierbar]`
+5. Alle neuen und überlebenden sichtbaren Texte der Projektchat-Oberfläche stehen in deutschen und englischen resx-Ressourcen; Dark- und Light-Theme sind geprüft; angepasste FlaUI-/UI-Tests und der reguläre Testlauf sind grün. — Verifikation: `[lokal verifizierbar]`
+6. Die Daten-/UI-Struktur trägt den Sessionbezug der Einträge und verhindert keine spätere Zwecksession-Kennzeichnung oder -Gruppierung; gleichzeitig ist nachweislich keine Mehr-Sessions-Funktionalität Teil dieses Schritts. — Verifikation: `[lokal verifizierbar]`
+7. **AK-7-Teilabdeckung (Designreferenz):** Die Chat-Karten des Projektchats entsprechen nachweislich der bestehenden Aufgaben-Chat-Designreferenz (Eintragsarten, Zeitmarken, Tool-/Berechtigungsdarstellung, Bedienmuster — Abgleich dokumentiert); es existiert kein neuer Stitch-Entwurf für den Chat selbst, sondern die nutzerentscheidungsgestützte Befreiung gemäß Vorgehensentscheidung 17 ist dokumentiert. Die Einbettung des Chats in die Projektansicht (Anordnung, umschließende Container, Zusammenspiel mit Ribbon und Kacheln) ist nachweislich konsistent mit dem abgenommenen Stitch-Redesign-System aus Schritt 10. — Verifikation: `[lokal verifizierbar]`
+
+**Abhängigkeiten:** 13
+
+**Betroffene fachliche Bereiche:** WPF-App (Projektansicht, Chat-Wiederverwendung, Themes/Lokalisierung), Orchestrierungs-Transkriptanzeige
+
+---
+
+### Schritt 15: Chatartige Warteschlangen für Zwischenprompts und vorgehaltene Ereignisse
+
+**Fachliche Beschreibung:**
+Die technisch erzwungene Vorhaltung wird für den Anwender ehrlich und chatnah sichtbar (FA-14/FA-15). Zwischenprompts werden protokollbedingt ausschließlich über die durable FIFO des `ProjectOrchestrationUserPromptService` verarbeitet; es gibt keinen Direktzustellungsweg aus der UI — auch dann nicht, wenn gerade kein Turn läuft. Bei freiem Agenten erfolgt die Zustellung durch die FIFO praktisch unmittelbar; während eines laufenden Turns bleibt der Prompt sichtbar vorgehalten.
+
+Der Projektchat erhält deshalb oberhalb des Eingabefelds einen Warteschlangenbereich mit chatartigen Einträgen. Wartende Zwischenprompts erscheinen dort sofort nach dem Absenden in FIFO-Reihenfolge, verständlich und mit nachvollziehbarem Zustand (wartend/in Zustellung/fehlerhaft bzw. erneut anstehend). Jeder **noch wartende** Prompt ist einzeln löschbar. Das Löschen verhindert durable die spätere Zustellung; ein Prompt, dessen Zustellung bereits begonnen oder abgeschlossen ist, ist nicht mehr löschbar. Der Integritätsfall, dass zwischen Anzeige und Löschung die Zustellung beginnt, wird eindeutig behandelt statt eine scheinbar erfolgreiche Löschung vorzutäuschen.
+
+Derselbe Warteschlangenbereich zeigt vorgehaltene und gerade verarbeitete Ereignisse aus `ProjectOrchestrationEvent` als chatartige Einträge. Dafür wird eine UI-taugliche listenorientierte Abfrage dieser Ereignisse geschaffen — der heutige reine Pending-Zähler reicht nicht aus. Der Anwender kann unterscheiden, **was aktuell verarbeitet wird** (`Processing` bzw. aktueller Batch) und **was noch ansteht** (`Pending`), jeweils in fachlich sinnvoller Reihenfolge. Die Einträge verwenden die kuratierte, geheimnisfreie Anzeigezeile aus Schritt 13 — niemals Rohpayload, technischen Batch-Prompt oder Boundary-Marker. Ereignis-Warteschlangeneinträge sind eine Sichtbarkeitsfunktion, keine neue Ereignisbearbeitung: Sie verändern weder FIFO-/Batching-Reihenfolge noch Dedupe oder Zustellung und sind nicht löschbar. Sobald ein Ereignis zugestellt ist, wird es im Gesprächsstrom als ereignisorientierter Eintrag nachvollziehbar; der Warteschlangenzustand aktualisiert sich entsprechend.
+
+**Designfestlegung (Vorgehensentscheidung 17):** Die einzelnen Warteschlangeneinträge sind chatartig und folgen der Aufgaben-Chat-Designreferenz (nutzerentscheidungsgestützt, kein eigener Stitch-Entwurf für die Eintragsdarstellung); der umschließende Warteschlangenbereich als Rahmen-/Ordnungselement oberhalb des Eingabefelds folgt in seiner Einbettung dem abgenommenen Stitch-Redesign-System aus Schritt 10.
+
+**Verpflichtender Input-Hinweis (Vorgehensentscheidung 18):** Vor dem Abschluss dieses Schritts ist zu prüfen und zu dokumentieren, welche Beobachtungen aus der parallel laufenden Schritt-9-Erprobung für die Warteschlangen-Sichtbarkeit relevant sind (z. B. Turn-Stall-Sichtbarkeit, erkannte Vorhaltemuster); sie werden eingearbeitet oder begründet zurückgestellt — ohne auf den Abschluss von Schritt 9 zu warten.
+
+**Akzeptanzkriterien:**
+
+1. Ein abgesendeter Zwischenprompt erscheint bei laufendem Turn unmittelbar als chatartiger wartender Eintrag oberhalb des Eingabefelds; die Zustellung erfolgt ausschließlich turn-sequenziert über die durable FIFO und in FIFO-Reihenfolge. — Verifikation: `[lokal verifizierbar]`
+2. Jeder wartende Prompt ist einzeln löschbar; ein gelöschter Prompt wird nachweislich niemals zugestellt; Prompts im Zustellungs- oder Endzustand sind nicht löschbar; ein Zustellungs-/Lösch-Wettlauf wird eindeutig und ehrlich behandelt. — Verifikation: `[lokal verifizierbar]`
+3. Wartende, in Zustellung befindliche und fehlerhaft/rückgestellte Prompts sind für den Anwender verständlich unterscheidbar, ohne technische Rohdaten lesen zu müssen; Eingabetexte gehen bei Fehlern nicht lautlos verloren. — Verifikation: `[lokal verifizierbar]`
+4. Pending- und Processing-Ereignisse erscheinen als chatartige Warteschlangeneinträge; der Anwender kann an der Oberfläche ablesen, welche Ereignisse aktuell verarbeitet werden und welche noch eintreffen/anhängig sind. — Verifikation: `[lokal verifizierbar]`
+5. Ereignis-Warteschlangeneinträge verwenden ausschließlich die kuratierte geheimnisfreie Anzeigezeile; Tests weisen nach, dass Rohpayloads, technische Host-Prompts, Boundary-Marker und Geheimnisse nicht sichtbar sind. — Verifikation: `[lokal verifizierbar]`
+6. Alle neuen Warteschlangen-, Status- und Löschtexte sind in deutschen und englischen resx-Ressourcen lokalisiert und in Dark- sowie Light-Theme lesbar. — Verifikation: `[lokal verifizierbar]`
+7. Die Warteschlangenanzeige verändert weder Batching, Dedupe, Sequenztreue noch die Zustellpriorität von Zwischenprompts vor Ereignis-Batches; konsolidierte UI-/FlaUI-Tests decken Prompt-Anzeige, Löschung und Ereignisübergänge auf möglichst wenigen App-Instanzen ab. — Verifikation: `[lokal verifizierbar]`
+8. **AK-7-Teilabdeckung (Designreferenz):** Die chatartigen Warteschlangeneinträge entsprechen nachweislich der Aufgaben-Chat-Designreferenz (Abgleich dokumentiert); die Einbettung des umschließenden Warteschlangenbereichs in die Projektansicht ist nachweislich konsistent mit dem abgenommenen Stitch-Redesign-System aus Schritt 10. — Verifikation: `[lokal verifizierbar]`
+
+**Abhängigkeiten:** 13, 14
+
+**Betroffene fachliche Bereiche:** WPF-App (Projektchat/Warteschlangenbereich), Orchestrierung (Zwischenprompt-FIFO, Ereignisvorhaltung)
+
+---
+
+### Schritt 16: Audit-Einsicht über das Menü — volle Funktion ohne Dauerpräsenz in der Projektansicht
+
+**Fachliche Beschreibung:**
+Die Audit-Einsicht bleibt vollständig erhalten, wird aber aus der dauerhaft präsenten Projektansicht entfernt und über das vorhandene Menü-/Ribbon-System aufrufbar (FA-16). Die Projektansicht besitzt bereits ein Ribbon mit vier Gruppen; ein Audit-Aufruf wird dort eingehängt, ohne neue Menü-Infrastruktur zu erfinden. Der Aufruf öffnet eine eigene Dialog- oder Ansichtsfläche mit der bestehenden filterbaren Audit-Liste. Datenquelle, Filterbarkeit, übersetzte Werkzeug-/Ergebnisnamen und die fachliche Audit-Datenerfassung bleiben unverändert; verlagert wird ausschließlich die Präsentation.
+
+Die menüaufgerufene Audit-Einsicht zeigt weiterhin alle technisch relevanten Einträge — insbesondere Absenderprüfungs-Ablehnungen, Werkzeugausführungen und die automatischen Berechtigungsentscheidungen unbeaufsichtigter Sessions — mit denselben Filter- und Nachvollziehbarkeitsmöglichkeiten wie bisher. Nach dem Entfernen der Inline-Audit-Liste entsteht in der Projektansicht kein toter Bereich; die verbleibenden Status-, Pause- und Prompt-Editor-Kacheln bleiben verständlich angeordnet. Alle neuen bzw. überlebenden statischen Oberflächentexte werden resx-konform lokalisiert; die eingestellte Timeline-spezifische Lokalisierungsarbeit wird nicht fortgeführt.
+
+**Designfestlegung (Vorgehensentscheidung 17):** Die Menü-Integration der Audit-Einsicht und die Audit-Dialogfläche sind einbettende/umschließende Oberflächenelemente und folgen daher dem abgenommenen Stitch-Redesign-System aus Schritt 10 — die Aufgaben-Chat-Designreferenz gilt hier nicht, da die Audit-Einsicht keine Chat-Oberfläche ist.
+
+**Akzeptanzkriterien:**
+
+1. Die Projektansicht enthält keine dauerhaft präsente Audit-Liste und keinen Audit-Filter mehr; der frei werdende Bereich ist UI-seitig sauber geschlossen statt als Leerraum oder abgeschnittenes Restlayout sichtbar. — Verifikation: `[lokal verifizierbar]`
+2. Ein Audit-Aufruf ist im vorhandenen Menü-/Ribbon-System der Projektansicht vorhanden und öffnet die vollständige filterbare Audit-Einsicht. — Verifikation: `[lokal verifizierbar]`
+3. In der menüaufgerufenen Audit-Einsicht sind die bisherigen technischen Einträge unverändert einsehbar — mindestens Absenderprüfungs-Ablehnungen, Werkzeug-/Ergebniseinträge und automatische Permission-Entscheidungen; die Audit-Datenerfassung wurde nicht verändert. — Verifikation: `[lokal verifizierbar]`
+4. Die zum Umsetzungszeitpunkt vorhandenen überlebenden Projektansichts-Elemente (mindestens Status, Pause, Prompt-Editor und Projektchat; nach Schritt 15 zusätzlich der Warteschlangenbereich) bleiben nach der Entfernung funktional und verständlich angeordnet. — Verifikation: `[lokal verifizierbar]`
+5. Alle neuen und überlebenden statischen Texte der Audit-Aufruf-/Dialogfläche sind in de/en-resx lokalisiert; timeline-spezifische resx-Nacharbeit ist eingestellt bzw. entfallen, und keine sichtbaren Texte der verbleibenden Oberflächen verbleiben hartkodiert. — Verifikation: `[lokal verifizierbar]`
+
+**Abhängigkeiten:** 14
+
+**Betroffene fachliche Bereiche:** WPF-App (Ribbon/Menü, Projektansicht, Audit-Präsentation, Lokalisierung)
+
+---
+
+### Schritt 17: Einheitliche Aufgabenliste und unveränderte Aufgabenfunktionsweise — Verifikation und Feinschliff
+
+**Fachliche Beschreibung:**
+Orchestrierte Aufgaben sind technisch bereits reguläre Aufgaben und werden in den vorhandenen Listen nicht nach Herkunft gefiltert. Dieser Schritt ist deshalb ausdrücklich **kein Neubau** der Aufgabenliste, sondern der verbindliche Nachweis mit begrenztem Feinschliff (FA-13): Laufende orchestrierte Aufgaben müssen wie klassische Aufgaben gelistet, aufrufbar und bedienbar sein; die Aufgabe selbst bleibt in ihrer Funktionsweise unverändert.
+
+Geprüft werden alle drei relevanten Perspektiven: die zentrale aktive Aufgabenliste/Seitenleiste, die projektinterne Aufgabenliste und die geöffnete Aufgabenansicht. In der geöffneten Aufgabe kann der Anwender wie gehabt eigene Eingaben absenden — mit dem bestehenden Direktzustellungsverhalten klassischer Aufgaben, Texterhalt bei Busy und unveränderten Berechtigungsinteraktionen. Orchestriererseitige `send_prompt`-Eingaben erscheinen im selben Aufgaben-Chat und sind von menschlichen Eingaben nicht in eine separate oder versteckte Technikansicht ausgelagert. Falls die Verifikation kleine Verständnis- oder Bedienlücken aufdeckt (z. B. fehlende Navigation, unklare Sprecheranzeige oder inkonsistente Statusdarstellung), werden nur diese gezielt korrigiert; eine neue Aufgabenart, eine getrennte Liste oder ein Umbau der Aufgabenansicht ist nicht Inhalt dieses Schritts.
+
+**Akzeptanzkriterien:**
+
+1. Eine automatisiert erzeugte orchestrierte Aufgabe erscheint in derselben zentralen aktiven Aufgabenliste und in derselben projektinternen Liste wie eine klassische Aufgabe und ist aus beiden heraus aufrufbar. — Verifikation: `[lokal verifizierbar]`
+2. Die geöffnete orchestrierte Aufgabe verhält sich funktional wie eine klassische Aufgabe: Der Anwender kann eigene Prompts wie gewohnt eingeben, bestehendes Busy-/Texterhaltsverhalten und Berechtigungsinteraktionen bleiben unverändert. — Verifikation: `[lokal verifizierbar]`
+3. Orchestriererseitige `send_prompt`-Eingaben erscheinen nachweislich im selben Aufgaben-Chat, ohne die Aufgabe für den Anwender unbedienbar oder funktional verändert zu machen. — Verifikation: `[lokal verifizierbar]`
+4. Die bestehende `sourceKey`-Dedupe und Aufgabenanlage bleiben unverändert; es entstehen weder Duplikate noch eine separate Orchestrierungs-Aufgabenliste. — Verifikation: `[lokal verifizierbar]`
+5. Das Ergebnis der Ist-Verifikation ist dokumentiert; aufgedeckte kleine Lücken sind entweder im Feinschliff behoben oder als bewusst nicht erforderlich begründet — in jedem Fall ohne Neubau der Aufgabenliste. — Verifikation: `[lokal verifizierbar]`
+
+**Abhängigkeiten:** 6
+
+**Betroffene fachliche Bereiche:** WPF-App (Aufgabenlisten, Aufgabenansicht), Orchestrierung (`send_prompt`-gesteuerte Aufgaben)
+
+---
+
+### Schritt 18: Endanwender-Abnahme der Orchestrierungs-Chat-Oberfläche
+
+**Fachliche Beschreibung:**
+Die neue Orchestrierungs-Oberfläche gilt erst nach Abnahme durch den Endanwender als abgeschlossen (AK-15 und Prozesslearning vom 2026-12-25). Dieser Schritt ist der verbindliche externe Verifikations- und Gate-Schritt. Vor der Abnahme werden die vollständigen relevanten lokalen Prüfungen ausgeführt: vollständiger Build, reguläre Testlane sowie die OS-abhängigen/UI-E2E-Tests in der vorgesehenen getrennten Ausführung. Erst danach wird dem Nutzer eine nutzbare Installation bzw. ein nutzbarer Build bereitgestellt — keine Abnahme anhand von Screenshots, Agentenberichten oder nicht bedienbaren Entwürfen.
+
+Die Abnahme erfolgt als konkreter, dokumentierter Walkthrough mit dem Nutzer selbst an mindestens diesen Szenarien:
+
+1. Projektchat: zusammenhängende Denk-, Sprach-, Tool- und sonstige Einträge; keine tokenweisen Fragmente; Ereigniseinträge sind verständlich.
+2. Zwischenprompts: während laufender Aktivität werden mindestens zwei Prompts abgesendet, erscheinen oberhalb des Eingabefelds, einer wird einzeln gelöscht und nicht zugestellt, der andere wird in FIFO-Reihenfolge verarbeitet.
+3. Ereignis-Warteschlange: vorgehaltene und verarbeitete Ereignisse sind unterscheidbar; der Nutzer kann ablesen, was aktuell passiert und was noch kommt; keine technischen Host-Prompts oder Rohpayloads sind sichtbar.
+4. Aufgaben: eine orchestrierte Aufgabe wird aus der normalen Aufgabenliste geöffnet, zeigt den gewohnten Aufgaben-Chat einschließlich orchestrierter Eingaben und bleibt durch den Nutzer bedienbar.
+5. Audit: Die Audit-Einsicht ist nicht mehr präsent, über das Menü aufrufbar und enthält weiterhin die technischen Nachweise (u. a. Absenderprüfungs-Ablehnungen).
+6. Allgemeine Bedienbarkeit: Dark-/Light-Darstellung und die verbleibenden Status-/Pause-/Prompt-Editor-Elemente werden stichprobenartig geprüft.
+
+Festgestellte Mängel werden dokumentiert, in den zuständigen Schritten 13–17 behoben und der Abnahme erneut vorgelegt. Der Schritt ist erst abgeschlossen, wenn der Endanwender die Oberfläche ausdrücklich abgenommen hat.
+
+**Akzeptanzkriterien:**
+
+1. Vor der Nutzerabnahme sind vollständiger Build, reguläre Testlane und die relevanten OS-/UI-E2E-Tests nachweislich grün ausgeführt worden; die verwendete Build-/Versionsgrundlage ist dokumentiert. — Verifikation: `[lokal verifizierbar]`
+2. Der Walkthrough wurde mit dem Endanwender an der nutzbaren Oberfläche durchgeführt und ist dokumentiert — inklusive der sechs vorgegebenen Szenarien und der jeweils beobachteten Ergebnisse. — Verifikation: `[externe Verifikation — Endanwender in seiner Installation]`
+3. Der Endanwender hat die neue Projektchat-, Warteschlangen-, Aufgabenlisten- und Menü-Audit-Oberfläche ausdrücklich abgenommen; alle eingebrachten Änderungsanforderungen sind entweder umgesetzt und erneut abgenommen oder vom Endanwender ausdrücklich als nicht erforderlich zurückgestellt worden. — Verifikation: `[externe Verifikation — Endanwender-Abnahme]`
+4. Die Abnahme belegt insbesondere den AK-15-Ersetzungsbefund: Die Schritt-10-Timeline ist nicht mehr sichtbar; an ihrer Stelle steht die bei Aufgaben bereits bekannte Chatansicht plus Warteschlangenbereich. — Verifikation: `[externe Verifikation — Endanwender in seiner Installation]`
+5. **AK-7-Gesamtabdeckung belegt:** Die Abnahme belegt beide Teilbereiche der Designfestlegung aus Vorgehensentscheidung 17 — der Endanwender erkennt die Projektchat- und Warteschlangen-Darstellung als die bei den Aufgaben bereits bekannte Chatansicht wieder (Aufgaben-Chat-Designreferenz), und die einbettenden/umschließenden Oberflächenelemente (Ribbon, Kacheln, Warteschlangen-Rahmen, Audit-Menüintegration) stehen nachweislich im abgenommenen Stitch-Redesign-System aus Schritt 10. — Verifikation: `[externe Verifikation — Endanwender in seiner Installation]`
+
+**Abhängigkeiten:** 14, 15, 16, 17
+
+**Betroffene fachliche Bereiche:** Endanwender-Abnahme, Testinstallation des Nutzers, alle neuen Orchestrierungs-Oberflächen
 
 ---
 
@@ -332,9 +559,36 @@ Die im Zusammenhang der smarten Orchestrierung entstandenen Oberflächen der WPF
 | 7 | Orchestrierer-Batching — gesammelte Zustellung anstehender Ereignisse | 6 | Orchestrierung (Batch-Zustellung) |
 | 8 | Erstellung des Event-Behandlungs-Skills im Nutzerinterview | 6, 7 | Skills (Benutzerverzeichnis), Ergänzungsprompt-Konfiguration, Nutzerinterview |
 | 9 | End-to-End-Nachweis im Sample-Calculator-Repository | 6, 7, 8 (transitiv 1–5) | Gesamte Kette, Sample-Calculator-Repo, externe Systeme |
-| 10 | Modernisierter Redesign der Orchestrierungs-Oberflächen (Google Stitch) | 9 (transitiv alle) | WPF-App (Views, Themes, Ressourcen), Google-Stitch-Entwurf |
+| 9b | GitHub-Schreibwerkzeuge und Delegations-Vertragsaufklärung im Orchestrierungs-MCP-Vertrag | 9 | Orchestrierungs-MCP-Vertrag, GitHub-Schreibaktionen |
+| 10 | Modernisierter Redesign der Orchestrierungs-Oberflächen (Google Stitch) — Timeline-Anteil durch Schritte 13–18 ersetzt | 9 (transitiv alle) | WPF-App (Views, Themes, Ressourcen), Google-Stitch-Entwurf |
+| 11 | Zustandskonsistenz der Ereignisbehandlung — Zustandsmaschine im Skill, Rekonstruktionspflicht beim Wiederanlauf | 9 | Skill, Wiederanlauf-Prompt, Quellzustandsrekonstruktion |
+| 12 | Unbeaufsichtigte ACP-Sessions: Auto-Response-Pfad für Permission-Requests | 6 | ACP-Berechtigungen, Orchestrierung/Worker, Audit/Transkript |
+| 13 | Konsolidierte Transkript- und Ereignisdatenquelle für den Projektchat | 7, 12 | Orchestrierung (Host-Persistenz, SQLite-Transkript, Ereignisaufbereitung) |
+| 14 | Projektchat in der Projektansicht — wiederverwendete Chat-Oberfläche ersetzt die Timeline | 13 | WPF-App (Projektansicht, Chat-Wiederverwendung, Themes/Lokalisierung) |
+| 15 | Chatartige Warteschlangen für Zwischenprompts und vorgehaltene Ereignisse | 13, 14 | WPF-App (Warteschlangen), Orchestrierung (Prompt-FIFO, Ereignisvorhaltung) |
+| 16 | Audit-Einsicht über das Menü — volle Funktion ohne Dauerpräsenz | 14 | WPF-App (Ribbon/Menü, Audit-Präsentation, Lokalisierung) |
+| 17 | Einheitliche Aufgabenliste und unveränderte Aufgabenfunktionsweise — Verifikation und Feinschliff | 6 | Aufgabenlisten, Aufgabenansicht, orchestrierte Aufgaben |
+| 18 | Endanwender-Abnahme der Orchestrierungs-Chat-Oberfläche | 14, 15, 16, 17 | Endanwender-Abnahme, Testinstallation, alle neuen Orchestrierungs-Oberflächen |
 
-Abhängigkeitskette: **1 → 2 → 3 → {4, 5} → 6 → 7 → 8 → 9 → 10** (4 und 5 parallel zueinander, beide nach 3).
+Die Zeilen 9b, 11 und 12 synchronisieren die projektweite Nummerierung aus `steps.md`; ihre vollständigen Lifecycle-Dokumente liegen in `docs/features/` und werden hier nicht rückwirkend dupliziert.
+
+Abhängigkeitsketten: **1 → 2 → 3 → {4, 5} → 6 → 7 → 8 → 9**; **9 → {9b, 10, 11}**; **6 → 12**. Ergänzungskette Chat-Orchestrierung: **{7, 12} → 13 → 14 → {15, 16} → 18** sowie parallel **6 → 17 → 18**. Die Nummerierung drückt keine zwingende serielle Ausführungsreihenfolge aus, soweit die Abhängigkeiten dies nicht verlangen.
+
+**Klarstellung zu Schritt 9 (2026-12-25, Vorgehensentscheidung 18):** Schritt 9 ist kein Implementierungsschritt, sondern ein organisatorischer Nachweis-/Erprobungsschritt, der parallel zu den UI-Schritten 13–18 weiterläuft. Es besteht **keine Implementierungsabhängigkeit der Schritte 13–18 von Schritt 9** — bewusst ist Schritt 13 nur von {7, 12} abhängig, weil die Chat-Umstellung Persistenzaufbereitung und Darstellung betrifft, nicht die von Schritt 9 nachzuweisende Verarbeitungssemantik. Die Erkenntnis-Zufuhr aus der laufenden Erprobung in die UI-Schritte erfolgt als verpflichtender Input-Hinweis in den Schritten 13/14/15, nicht als harte Abhängigkeit. Die formale Abhängigkeit von Schritt 10 von Schritt 9 bleibt als historische Sequenzierungsentscheidung dokumentiert, ist aber durch den realen Ausführungsstand (Schritt 10 in Nacharbeit, Schritt 9 live) faktisch aufgelöst; Schritt 10 bleibt im verbleibenden Restumfang eigenständig abnehmbar.
+
+### Abdeckung der Ergänzungsanforderungen vom 2026-12-25 — einschließlich des AK-7-Querbezugs zu den Ersatzoberflächen
+
+| Anforderung / Akzeptanzkriterium | Abdeckung im Plan |
+|---|---|
+| FA-8 / AK-7 (Stitch-Redesign der Orchestrierungs-Oberflächen, Endanwender-Abnahme) | Schritt 10 im Restumfang der überlebenden Oberflächen (akzeptanzkriterien-scharfer Aktualisierungsvermerk); für die ersetzenden Chat-/Warteschlangen-Oberflächen zweigeteilt gemäß Vorgehensentscheidung 17: Chat- und Warteschlangeneinträge folgen der nutzerbenannten Aufgaben-Chat-Designreferenz (Schritt 14 AK 7, Schritt 15 AK 8), einbettende/umschließende Elemente folgen dem Stitch-Redesign-System aus Schritt 10 (Schritte 14/15/16); Gesamtbeleg durch die Endanwender-Abnahme in Schritt 18 AK 5 |
+| FA-10 / AK-9 (aggregierter Orchestrierer-Chat in der Projektansicht) | Schritte 13 und 14 |
+| FA-11 / AK-9 (Ort: Projektansicht) | Schritt 14 |
+| FA-12 / AK-10 (Ereignisausgaben im Gesprächsstrom) | Schritte 13 und 14 |
+| FA-13 / AK-11 (einheitliche Aufgabenliste, unveränderte Aufgabenfunktionsweise) | Schritt 17 |
+| FA-14 / AK-12 (Zwischenprompt-Eingabe, sichtbare/löschbare Prompt-Warteschlange) | Schritte 14 und 15 |
+| FA-15 / AK-13 (sichtbare Ereignis-Warteschlange) | Schritte 13 und 15 |
+| FA-16 / AK-14 (Audit ins Menü, Funktion erhalten) | Schritt 16 |
+| FA-17 / AK-15 (Timeline ersetzt; Endanwender-Abnahme) | Schritte 14 und 18 |
 
 ---
 
@@ -359,7 +613,7 @@ Abhängigkeitskette: **1 → 2 → 3 → {4, 5} → 6 → 7 → 8 → 9 → 10**
 
 ## Offene Punkte
 
-**Stand 2026-12-21: alle geklärt.** Keine unbehandelten Fragen mehr. Dokumentation der getroffenen Entscheidungen:
+**Stand 2026-12-25: alle bislang bekannten Klärungsfragen planerisch behandelt.** Die Entscheidungen der ursprünglichen Klärungsrunden bleiben dokumentiert; die drei offenen Punkte der Ergänzungsanforderung vom 2026-12-25 sind unten unter den Nummern 16–18 entschieden bzw. als verbindlicher Planvermerk eingearbeitet. Verbleibende externe Nutzerbeiträge sind keine ungeklärten Anforderungsfragen, sondern vereinbarte Verifikations-/Abnahmeschritte (insbesondere Schritt 18).
 
 **Klärungsrunde 2026-12-20:**
 
@@ -382,3 +636,9 @@ Abhängigkeitskette: **1 → 2 → 3 → {4, 5} → 6 → 7 → 8 → 9 → 10**
 14. **FA-9 Skill-Erstellung im Nutzerinterview (neue Nutzeranforderung 2026-12-20):** „und am ende brauchen wir noch die erstellung eines skills. in dem projektschritt wirst du mit mir ein interview führen müssen, um zu ermitteln, was der skill enthalten soll." — Die Inhaltsermittlung erfolgt zwingend im Interview mit dem Nutzer (nicht durch Agenten-Ableitung); der Skill ist Nutzerhoheit. Diese Entscheidung präzisiert Entscheidung 4: Die Skill-*Datei* wird im Projektschritt auf Basis des interviewten Nutzerinhalts erstellt und im Benutzerverzeichnis abgelegt — „kein appseitiges Skill-Authoring" bezieht sich weiterhin auf die Anwendung (kein Skill-Verwaltungsfeature im Produkt), nicht auf den einmaligen Erstellungsprozess im Projekt. Umsetzung in Schritt 8. **Projektleiter-Festlegung zur Positionierung:** vor dem End-to-End-Nachweis, weil der produktive Ablauf den Skill über den Ergänzungsprompt referenziert; erst nach den Schritten 5–7 ist die Mechanik final bekannt, die das Interview belastbar macht. Der Schritt ist ein Gate-Schritt mit zwingender Nutzerbeteiligung (Interview + Abnahme) — nicht autonom abschließbar.
 
 15. **Folgetest PR-Ablehnung (Nutzerauftrag 2026-12-23):** Sobald ein Issue einmal vollständig automatisiert bis zum Pre-Release durchgelaufen ist, wird ein Fall mit PR-Ablehnung (Review mit Change-Request durch den Anwender) durchgespielt — Nachweis, ob die Kette Review-Feedback korrekt aufnimmt, iteriert und erneut vorlegt. Bewusst zurückgestellt, um den Erstnachweis nicht zu verkomplizieren.
+
+**Ergänzungsanforderung Chat-Orchestrierung 2026-12-25:**
+
+16. **resx-Nacharbeit M1–M4 nach dem Wegfall der Timeline (offener Punkt der Ergänzung 2026-12-25):** Entschieden entsprechend dem Vorschlag der Anforderung: Die resx-Nacharbeit wird nur für die überlebenden Oberflächen fortgeführt (u. a. Menü-/Audit-Aufruf, Status-, Pause-, Prompt-Editor-, Chat- und Warteschlangentexte); timeline-spezifische Lokalisierungsarbeit wird eingestellt, weil die Timeline durch Schritt 14 ersetzt wird. Umsetzung querschnittlich in den Schritten 14–16.
+17. **Zwischenprompt-Zustellung vs. Warteschlange (offener Punkt der Ergänzung 2026-12-25):** **Geklärt.** Die durable FIFO-Warteschlange ist protokollbedingt Pflicht; es gibt keine Direktzustellung aus der UI. Deshalb ist die sichtbare, chatartige Sammlung wartender Prompts oberhalb des Eingabefelds einschließlich Einzel-Löschung verbindlich. Umsetzung in Schritt 15.
+18. **Verhältnis zur Mehr-Sessions-Anforderung vom 2026-12-22 (offener Punkt der Ergänzung 2026-12-25):** Als Planvermerk entschieden: Die Chat-UI-Schritte 13–18 werden mehr-session-fest konzipiert (Sessionbezug bleibt erhalten, spätere Zwecksession-Kennzeichnung/Gruppierung wird nicht verbaut), enthalten aber nicht die Mehr-Sessions-Fähigkeit selbst und ändern nicht die heutige `ALREADY_ACTIVE`-Dedupe. Die konkrete spätere Darstellung — eigener Gesprächsstrang je Zweck oder gemeinsamer Strom mit Kennzeichnung — wird erst im späteren Mehr-Sessions-Entwicklungsschritt festgelegt.

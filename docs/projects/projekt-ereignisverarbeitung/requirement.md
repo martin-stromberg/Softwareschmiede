@@ -120,7 +120,7 @@ Aus den Zielen abgeleitet (**Vorgabe** in der Zuordnung, Formulierung als Kriter
 4. **AK-4 (aus FA-4 + Abschnitt 3):** Die Anweisung ist generisch; der Umgang mit den drei Event-Arten (Neuanlage, Zuweisung, Beendigung) ist über den neuen Skill bzw. den anwendereigenen Prompt erklärt und wird in der Praxis befolgt; Systemprompts enthalten keine Ereignis-Behandlungsanweisungen.
 5. **AK-5 (aus FA-5):** Liegen mehrere Ereignismeldungen vor, werden sie zusammengefasst gemeldet.
 6. **AK-6 (aus FA-6, End-to-End-Nachweis):** Eine Beispielaufgabe wird vollständig automatisiert über die Kette Webhook → Status-Server → Abruf → Orchestrierung → Worker umgesetzt; der Nachweis gilt als erbracht, wenn die Aufgabe in einem Pull Request mit Pre-Release endet.
-7. **AK-7 (aus FA-8):** Die Orchestrierungs-Oberflächen der WPF-Anwendung sind nach einem mit Google Stitch entworfenen, vom Nutzer abgenommenen modernen Redesign mit einfacher UX umgesetzt.
+7. **AK-7 (aus FA-8):** Die Orchestrierungs-Oberflächen der WPF-Anwendung sind nach einem mit Google Stitch entworfenen, vom Nutzer abgenommenen modernen Redesign mit einfacher UX umgesetzt. **Ergänzungsvermerk (2026-12-25):** Die in Schritt 10 gebaute Timeline-Darstellung der Projektansicht entfällt als abzunehmende Oberfläche — sie wird durch die Chatansicht + Warteschlange ersetzt (siehe „Ergänzende Anforderung (nachträglich aufgenommen, 2026-12-25)"). Das Stitch-Redesign gilt für die verbleibenden bzw. ersetzenden Oberflächen; „vom Nutzer abgenommen" ist wörtlich zu verstehen — eine Abnahme durch Agenten ersetzt die Abnahme durch den Endanwender nicht.
 8. **AK-8 (aus FA-9):** Der Event-Behandlungs-Skill ist im Nutzerinterview ermittelt, erstellt und vom Nutzer abgenommen; er liegt im Benutzerverzeichnis des Nutzers und ist mit der Orchestrierer-Skill-Brücke kompatibel.
 
 ## 8. Explizite Nicht-Ziele
@@ -177,3 +177,62 @@ Aufgenommen als Kandidat für einen späteren Projektabschnitt bzw. einen zusät
 
 
 **Klarstellung (2026-12-22):** Mit der Mehr-Sessions-Fähigkeit entfällt die Begrenzung auf eine orchestrierte Session pro Aufgabe (die heutige `ALREADY_ACTIVE`-Dedupe verliert in diesem Zusammenhang ihre Daseinsberechtigung in ihrer jetzigen Form — die Ausprägung der Zusammenarbeit mit der Zweck-Adressierbarkeit ist Teil des späteren Entwicklungsschritts). Benutzergestartete Sessions erhalten als Zweck die Kennung „Benutzersitzung" — sie sind damit von orchestrierten Zwecksessions (Umsetzung, Review etc.) unterscheidbar und werden bei der Zweck-basierten Wiederfindung/Adressierung berücksichtigt.
+
+
+## Ergänzende Anforderung (nachträglich aufgenommen, 2026-12-25)
+
+**Orchestrierung als Chat: Projektchat, einheitliche Aufgabenliste und sichtbare Warteschlangen**
+
+Quelle: Nutzeräußerungen vom 2026-12-25 (Ausgangsäußerung und Klärungsantworten, wörtlich, siehe unten). Hinweis zur Lesart wie im Hauptdokument: **Vorgabe** = unmittelbar nutzergestützt, **Annahme** = ergänzende Interpretation, bedarf der Bestätigung.
+
+### Ausgangsbefund (Kontext, kein Scope)
+
+Die aktuelle Anzeige „Session-Verlauf (chronologisch)" in der Projektansicht rendert Rohfragmente des Transkript-Stroms tokenweise — ein Screenshot zeigte Einträge wie „Agent 12:12:35 CHMI", „EDE_DEVIN_OR", „CHESTRATOR_PROFILE" (Zeichenfragmente des Skill-Ladevorgangs). Für den Anwender unleserlich. Die Audit-Einsicht darunter zeigt technische Einträge (z. B. „Ereignis-Absenderprüfung: abgelehnt — Fehlercode sender-not-authorized"). Dieser Befund **motiviert** die Anforderung, erweitert den Scope aber nicht.
+
+**Prozesslearning (dokumentierter Hintergrund, kein Scope):** Die in Schritt 10 gebaute Timeline-UI wurde von Agenten statt vom tatsächlichen Anwender abgenommen; eine Usability-Abnahme ohne den Endanwender ist wertlos. Der Nutzer stellte zudem fest, dass den Agenten Erklärungen zu Ausgaben abverlangt wurden, die noch gar nicht nutzbar dargestellt waren — die Nachforderung einer neuen UI-Anforderung entstand so erst durch die fehlerhafte Darstellung. Konsequenz für das Projekt: UI-Abnahmen erfolgen durch den Endanwender an der nutzbaren Oberfläche.
+
+### Nutzeräußerungen (wörtlich, verbindlich)
+
+Äußerung 1 (2026-12-25):
+
+> „im sessionverlauf werden mir die Ausgaben abgehakt ausgegeben. mir scheint schon fast tokenweise. im prinzip müsste die smarte orchestrierung so aussehen wie ein chat in einer aufgabe. manuelle zwischenprompt werden im eingabefeld unter der ausgabe abgesendet und werden dann in die verarbeitung reingereicht. falls sie irgendwie aus technischen gründen heute schon nicht direkt reingegeben werden, sondern in eine warteschlangenkommen, dann gibt es über dem eingabefeld eine sammlung der wartenden prompts mit möglichkeit der löschung. laufende aufgaben müssen wie die klassischen gelistet sein und aufrufbar sein. dort sieht man dann wie gewohnt den chat, der eben vom orchestrierer mit eingaben versehen wird. der anwender soll auch hier wie gehabt eingaben reingeben können, also ist die aufgabe an sich unverändert in ihrer funktionsweise. im projektchat gibt es dann neben denkausgaben, sprachausgaben toolausgaben eben auch ereignisausgaben. auch Ereignisse, die aufgrund von aktivität in eine warteschlange kommen sollten dann in der warteschlangenbereich gezeigt werden. so kann ich sehen was aktuell passiert, was noch reinkommt"
+
+Äußerung 2 (Klärungsantworten, 2026-12-25):
+
+> „der orchestrierer chat soll in der projektansicht gezeigt werden, das audit bleibt erhalten aber nicht so präsent sondern aufrufbar über das menü. was schritt 10 angeht: im prinzip war die timeline eine richtige ansicht, eventuell hätte sich hinterher herausgestellt, dass die chatlogik dann gefehlt hätte. das problem war wohl, dass du von mir erwartet hast, dir die ausgaben zu erklären, obwohl diese noch nicht durch schritt 10 vernünftig dargestellt wurden. dadurch ergab sich jetzt dass du eine neue ui Anforderung von mir wolltest, die nun etwas von der timeline abweicht. schritt 10 ist nun tatsächlich überflüssig und wird ersetzt durch die chatansicht die wir bei den aufgaben bereits haben + Warteschlange, deren einträge übrigens auch chatartig sein sollen."
+
+### Fachliche Anforderungen
+
+- **FA-10: Einheitliches Chat-Modell der Orchestrierung.** **Vorgabe:** Die smarte Orchestrierung wird als Gespräch dargestellt — „so aussehen wie ein chat in einer aufgabe". Nachrichten sind aggregierte, zusammenhängende Einträge (Denk-, Sprach-, Tool-Ausgaben), **nicht** tokenweise Rohfragmente des Transkript-Stroms.
+- **FA-11: Orchestrierer-Chat in der Projektansicht.** **Vorgabe (Klärungsantwort):** „der orchestrierer chat soll in der projektansicht gezeigt werden" — der Ort ist die Projektansicht, nicht ein Eintrag in der Aufgabenliste.
+- **FA-12: Ereignisausgaben im Projektchat.** **Vorgabe:** „im projektchat gibt es dann neben denkausgaben, sprachausgaben toolausgaben eben auch ereignisausgaben" — eingehende Ereignisse erscheinen als Einträge im Gesprächsstrom.
+- **FA-13: Einheitliche Aufgabenliste, unveränderte Aufgabenfunktionsweise.** **Vorgabe:** „laufende aufgaben müssen wie die klassischen gelistet sein und aufrufbar sein. dort sieht man dann wie gewohnt den chat, der eben vom orchestrierer mit eingaben versehen wird. der anwender soll auch hier wie gehabt eingaben reingeben können, also ist die aufgabe an sich unverändert in ihrer funktionsweise." — Orchestrierte (smarte) Aufgaben werden wie klassische Aufgaben gelistet und sind aufrufbar; einziger Unterschied: der Orchestrierer steuert (statt/neben dem Menschen) Eingaben bei.
+- **FA-14: Zwischenprompt-Eingabe und sichtbare Prompt-Warteschlange.** **Vorgabe:** „manuelle zwischenprompt werden im eingabefeld unter der ausgabe abgesendet und werden dann in die verarbeitung reingereicht. falls sie irgendwie aus technischen gründen heute schon nicht direkt reingegeben werden, sondern in eine warteschlangenkommen, dann gibt es über dem eingabefeld eine sammlung der wartenden prompts mit möglichkeit der löschung." — Ergänzend aus der Klärung: die Warteschlangeneinträge sind „chatartig". **Annahme:** Ob eine Warteschlange technisch nötig ist, ist implementierungsabhängig — die bedingte Formulierung des Nutzers („falls") legt die Direktzustellung als Wunschfall nahe; die Warteschlangenanzeige ist Pflicht nur, wenn vorgehalten wird.
+- **FA-15: Sichtbare Ereignis-Warteschlange.** **Vorgabe:** „auch Ereignisse, die aufgrund von aktivität in eine warteschlange kommen sollten dann in der warteschlangenbereich gezeigt werden. so kann ich sehen was aktuell passiert, was noch reinkommt" — Ereignisse, die wegen laufender Aktivität vorgehalten werden, erscheinen im Warteschlangenbereich (chatartig, wie in FA-14).
+- **FA-16: Audit-Ansicht ins Menü verlagert.** **Vorgabe (Klärungsantwort):** „das audit bleibt erhalten aber nicht so präsent sondern aufrufbar über das menü" — die Audit-Einsicht bleibt funktional erhalten, wird aber aus der präsenten Projektansicht entfernt und über das Menü aufrufbar.
+- **FA-17: Ersetzung der Schritt-10-Timeline.** **Vorgabe (Klärungsantwort):** „schritt 10 ist nun tatsächlich überflüssig und wird ersetzt durch die chatansicht die wir bei den aufgaben bereits haben + Warteschlange, deren einträge übrigens auch chatartig sein sollen." — Die in Schritt 10 gebaute Timeline-Darstellung der Projektansicht entfällt; ersetzt wird sie durch die bei den Aufgaben bereits existierende Chatansicht plus Warteschlange.
+
+### Akzeptanzkriterien (Fortsetzung der Nummerierung aus Abschnitt 7)
+
+Formulierung als Kriterium ist **Annahme** in der jeweils konkreten Messbarkeit, die Zuordnung zu den Nutzeräußerungen ist **Vorgabe**:
+
+9. **AK-9 (aus FA-10/FA-11):** Die Projektansicht zeigt den Orchestrierer-Verlauf als aggregierten Gesprächsstrom; Denk-, Sprach- und Tool-Ausgaben erscheinen als zusammenhängende Einträge. Kein Eintrag des Projektchats besteht aus tokenweisen Rohfragmenten des Transkript-Stroms (Negativnachweis anhand des Ausgangsbefunds: Fragmente wie „EDE_DEVIN_OR"/„CHESTRATOR_PROFILE" dürfen nicht mehr als Einträge erscheinen).
+10. **AK-10 (aus FA-12):** Jedes eingehende Ereignis, das die Orchestrierung erreicht, erscheint als Eintrag im Projektchat-Gesprächsstrom.
+11. **AK-11 (aus FA-13):** Orchestrierte Aufgaben erscheinen in derselben Aufgabenliste wie klassische Aufgaben und sind aufrufbar; die geöffnete Aufgabenansicht verhält sich funktional unverändert — der Anwender kann Zwischenprompts wie gehabt eingeben, während orchestriererseitige Eingaben im selben Chat sichtbar sind.
+12. **AK-12 (aus FA-14):** Werden Zwischenprompts technisch bedingt vorgehalten statt direkt zugestellt, erscheinen sie als chatartige Einträge in einer sichtbaren Sammlung oberhalb des Eingabefelds; jeder wartende Prompt ist einzeln löschbar. Werden sie direkt zugestellt, entfällt die Sammlung.
+13. **AK-13 (aus FA-15):** Ereignisse, die wegen laufender Aktivität vorgehalten werden, erscheinen als chatartige Einträge im Warteschlangenbereich; der Anwender kann an der Oberfläche ablesen, was aktuell verarbeitet wird und was noch eintreffen wird.
+14. **AK-14 (aus FA-16):** Die Audit-Einsicht ist nicht mehr präsent in der Projektansicht, bleibt aber vollständig erhalten und ist über das Menü aufrufbar; ihre technischen Einträge (z. B. Absenderprüfungs-Ablehnungen) sind dort unverändert einsehbar.
+15. **AK-15 (aus FA-17):** Die Schritt-10-Timeline der Projektansicht ist entfernt; an ihrer Stelle steht die bei den Aufgaben bereits existierende Chatansicht plus Warteschlangenbereich. Die Abnahme der neuen Oberfläche erfolgt durch den Endanwender (Konsequenz aus dem Prozesslearning).
+
+### Nicht-Ziele dieser Ergänzung
+
+- **Kein genereller UI-Umbau der übrigen Anwendung** — die Änderungen betreffen ausschließlich Projektansicht/Orchestrierungs-Oberflächen; die Aufgabenansicht bleibt ausdrücklich „unverändert in ihrer funktionsweise" (Vorgabe).
+- **Die Audit-Fachlogik bleibt unverändert** — die Datenerfassung des Audits wird nicht angetastet; verlagert wird ausschließlich ihre Präsentation (deplatziert ins Menü).
+
+### Offene Punkte
+
+1. **Fortführung der Schritt-10-Nacharbeit (resx-Lokalisierung M1–M4, Stand „In Nacharbeit"):** Unklar ist, ob und wie viel dieser Nacharbeit für die verbleibenden UI-Teile (Menü-Audit u. a.) weiterläuft. **Vorschlag (Annahme):** Die resx-Nacharbeit nur für die überlebenden Oberflächen fortführen; Timeline-spezifische Lokalisierungsarbeit einstellen, da die Timeline entfällt.
+2. **Zustellung vs. Warteschlange bei Zwischenprompts:** Ob die technischen Gründe für eine Vorhaltung tatsächlich bestehen, ist zu prüfen; die UI muss beide Fälle abbilden können (Direktzustellung ohne Sammlung, Vorhaltung mit Sammlung — siehe FA-14/AK-12).
+3. **Verhältnis zur Mehr-Sessions-Anforderung vom 2026-12-22:** Wie die Zwecksessions (Umsetzung, Review) im einheitlichen Chat-Modell adressierbar/sichtbar werden (z. B. eigener Gesprächsstrang pro Zweck oder ein gemeinsamer Strom mit Kennzeichnung), ist bei der nächsten Projektplan-Fortschreibung zu klären — der Nutzer hat dazu keine Vorgabe gemacht.
+
+Einordnung wie die Ergänzung vom 2026-12-22: Aufgenommen als verbindliche Anforderung; die konkrete Position in der Schrittfolge (Ersetzung von Schritt 10 bzw. eigener Entwicklungsschritt) bestimmt der Projektleiter bei der nächsten Projektplan-Fortschreibung.

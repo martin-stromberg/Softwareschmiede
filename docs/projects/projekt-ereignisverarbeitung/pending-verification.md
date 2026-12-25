@@ -11,3 +11,4 @@
 ## Eigenständige Beobachtung: E2E-Neustart-Flake
 
 `ProjectDetail_OrchestrationSessionPromptPauseAndAudit_E2E` zeigt einen produktfremden FlaUI-Neustart-Flake (Timeout beim zweiten OpenProject nach kontrolliertem App-Neustart, ~2/3 der Läufe in der Sandbox; Root-Cause-Analyse ergab keinen Produktivcode-Bezug — der `PullRequestReferenzen`-Startup-Race wurde separat als echter Defekt gefunden und in Schritt 6 behoben). Als projektübergreifende Beobachtung registriert, damit er nicht verloren geht; ggf. in einem separaten Wartungs-Issue untersuchen.
+| 18 | Endanwender-Abnahme der Orchestrierungs-Chat-Oberfläche durch den Nutzer selbst (AK-15) | Nutzerinteraktion mit der fertigen Oberfläche | Schritt 18 | offen | — |
