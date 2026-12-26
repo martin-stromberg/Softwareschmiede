@@ -21,5 +21,5 @@ Branch: `projekt-ereignisverarbeitung`
 | 14 | Projektchat in der Projektansicht — wiederverwendete Chat-Oberfläche ersetzt die Timeline | 13 | `projekt-ereignisverarbeitung-schritt-14-projektchat` | Abgeschlossen | geprüft |
 | 15 | Chatartige Warteschlangen für Zwischenprompts und vorgehaltene Ereignisse | 13, 14 | `projekt-ereignisverarbeitung-schritt-15-warteschlangen` | Abgeschlossen | geprüft |
 | 16 | Audit-Einsicht über das Menü — volle Funktion ohne Dauerpräsenz in der Projektansicht | 14 | `projekt-ereignisverarbeitung-schritt-16-audit-menue` | Abgeschlossen | geprüft |
-| 17 | Einheitliche Aufgabenliste und unveränderte Aufgabenfunktionsweise — Verifikation und Feinschliff | 6 | `projekt-ereignisverarbeitung-schritt-17-aufgabenliste` | In Arbeit | ungeprüft |
+| 17 | Einheitliche Aufgabenliste und unveränderte Aufgabenfunktionsweise — Verifikation und Feinschliff | 6 | `projekt-ereignisverarbeitung-schritt-17-aufgabenliste` | Abgeschlossen | geprüft |
 | 18 | Endanwender-Abnahme der Orchestrierungs-Chat-Oberfläche | 14, 15, 16, 17 | `projekt-ereignisverarbeitung-schritt-18-endanwender-abnahme` | Offen | ungeprüft |
