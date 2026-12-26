@@ -50,15 +50,36 @@
   <resheader name="version"><value>2.0</value></resheader>
   <resheader name="reader"><value>System.Resources.ResXResourceReader, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value></resheader>
   <resheader name="writer"><value>System.Resources.ResXResourceWriter, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value></resheader>
-  <data name="TranscriptKindAgent" xml:space="preserve"><value>Agent</value></data>
-  <data name="TranscriptKindThought" xml:space="preserve"><value>Überlegung</value></data>
-  <data name="TranscriptKindTool" xml:space="preserve"><value>Werkzeug</value></data>
-  <data name="TranscriptKindPlan" xml:space="preserve"><value>Plan</value></data>
-  <data name="TranscriptKindSystem" xml:space="preserve"><value>System</value></data>
-  <data name="TranscriptKindUser" xml:space="preserve"><value>Anwender</value></data>
-  <data name="TranscriptKindEvent" xml:space="preserve"><value>Ereignis</value></data>
-  <data name="TranscriptKindEventBatch" xml:space="preserve"><value>Ereignisbatch</value></data>
-  <data name="TranscriptKindError" xml:space="preserve"><value>Fehler</value></data>
+  <data name="Acp_HeadingAiFallback" xml:space="preserve"><value>KI</value></data>
+  <data name="Acp_HeadingThoughtFormat" xml:space="preserve"><value>{0} denkt</value></data>
+  <data name="Acp_HeadingUser" xml:space="preserve"><value>Du</value></data>
+  <data name="Acp_HeadingTool" xml:space="preserve"><value>Werkzeug</value></data>
+  <data name="Acp_HeadingPlan" xml:space="preserve"><value>Plan</value></data>
+  <data name="Acp_HeadingError" xml:space="preserve"><value>Fehler</value></data>
+  <data name="Acp_HeadingNotice" xml:space="preserve"><value>Hinweis</value></data>
+  <data name="Acp_FallbackToolText" xml:space="preserve"><value>Der Agent verwendet ein Werkzeug.</value></data>
+  <data name="Acp_TimeMarkerAutomationFormat" xml:space="preserve"><value>Ausgaben um {0}</value></data>
+  <data name="Acp_ToolStatusAutomationFormat" xml:space="preserve"><value>Status: {0}</value></data>
+  <data name="Acp_StatusPending" xml:space="preserve"><value>wartet</value></data>
+  <data name="Acp_StatusInProgress" xml:space="preserve"><value>läuft</value></data>
+  <data name="Acp_StatusCompleted" xml:space="preserve"><value>abgeschlossen</value></data>
+  <data name="Acp_StatusFailed" xml:space="preserve"><value>fehlgeschlagen</value></data>
+  <data name="Acp_StatusCancelled" xml:space="preserve"><value>abgebrochen</value></data>
+  <data name="Acp_SessionEndedMessage" xml:space="preserve"><value>Die ACP-Sitzung wurde beendet. Neue Eingaben sind nicht mehr möglich. Der Verlauf bleibt hier lesbar; der vollständige Mitschnitt ist nur bis zum Ende dieser Anwendung verfügbar — exportieren Sie ihn bei Bedarf jetzt über „ACP-Transkript“ in der CLI-Gruppe.</value></data>
+  <data name="Acp_TurnInFlightError" xml:space="preserve"><value>Der Agent verarbeitet noch den vorherigen Prompt. Ihr Text bleibt erhalten — senden Sie ihn erneut, sobald der Antwortschritt abgeschlossen ist.</value></data>
+  <data name="Acp_PromptSendErrorFormat" xml:space="preserve"><value>Der Prompt konnte nicht gesendet werden: {0}</value></data>
+  <data name="Acp_TurnCompletionErrorFormat" xml:space="preserve"><value>Der Antwortschritt wurde nicht vollständig abgeschlossen: {0}</value></data>
+  <data name="Acp_InteractionAlreadyAnsweredNotice" xml:space="preserve"><value>Die Berechtigungsanfrage wurde bereits anderweitig beantwortet.</value></data>
+  <data name="Acp_InteractionResponseErrorFormat" xml:space="preserve"><value>Die Antwort auf die Berechtigungsanfrage konnte nicht gesendet werden: {0}</value></data>
+  <data name="Acp_PromptExpandToggleName" xml:space="preserve"><value>Prompt ein-/ausklappen</value></data>
+  <data name="Acp_PromptExpandToggleToolTip" xml:space="preserve"><value>Prompt vollständig anzeigen bzw. wieder zuklappen</value></data>
+  <data name="Acp_PermissionFallbackTitle" xml:space="preserve"><value>Der Agent benötigt eine Berechtigung für den nächsten Schritt.</value></data>
+  <data name="Acp_PermissionRequestTitle" xml:space="preserve"><value>Berechtigungsanfrage</value></data>
+  <data name="Acp_AgentWorking" xml:space="preserve"><value>Agent arbeitet …</value></data>
+  <data name="Acp_PromptInputToolTip" xml:space="preserve"><value>Nachricht an den KI-Agenten — Strg+Enter sendet, Enter fügt einen Zeilenumbruch ein</value></data>
+  <data name="Acp_SendPrompt" xml:space="preserve"><value>Senden</value></data>
+  <data name="Orch_ChatAgentFallback" xml:space="preserve"><value>Orchestrierer</value></data>
+  <data name="Orch_ChatPromptEnqueueErrorFormat" xml:space="preserve"><value>Der Zwischenprompt konnte nicht durable vorgehalten werden: {0}</value></data>
   <data name="UserPromptStatusPending" xml:space="preserve"><value>vorgehalten</value></data>
   <data name="UserPromptStatusProcessing" xml:space="preserve"><value>in Zustellung</value></data>
   <data name="UserPromptStatusCompleted" xml:space="preserve"><value>zugestellt</value></data>
@@ -71,9 +92,7 @@
   <data name="Orch_SmartToggleTitle" xml:space="preserve"><value>Smarte Orchestrierung für dieses Projekt</value></data>
   <data name="Orch_StatusLabel" xml:space="preserve"><value>Status:</value></data>
   <data name="Orch_SessionLabel" xml:space="preserve"><value>Session:</value></data>
-  <data name="Orch_TranscriptTitle" xml:space="preserve"><value>Session-Verlauf (chronologisch)</value></data>
-  <data name="Orch_InterPromptTitle" xml:space="preserve"><value>Zwischenprompt an die laufende Session</value></data>
-  <data name="Orch_InterPromptSend" xml:space="preserve"><value>Zwischenprompt senden</value></data>
+  <data name="Orch_TranscriptTitle" xml:space="preserve"><value>Projektchat</value></data>
   <data name="Orch_InterPromptHistory" xml:space="preserve"><value>Zwischenprompt-Verlauf</value></data>
   <data name="Orch_PromptTitle" xml:space="preserve"><value>Projektbezogener Orchestrierungs-Prompt</value></data>
   <data name="Orch_PromptHelp" xml:space="preserve"><value>Leer bedeutet kein zusätzlicher Prompt. Das wirksame Regelwerk kombiniert diesen Text mit dem globalen Orchestrierungs-Prompt; mindestens einer der beiden muss gefüllt sein, sonst wird die smarte Orchestrierung nicht aktiviert beziehungsweise die Ereignisverarbeitung mit einem behebbaren Befund angehalten. Änderungen werden validiert gespeichert und wirken nie in der laufenden Session: Sobald Sie einen geänderten Text speichern, beendet die Anwendung die laufende Session kontrolliert und startet sie mit dem neuen Stand neu — die bisherige Konversation geht dabei verloren, vorgehaltene Ereignisse und Zwischenprompts dagegen nicht. Wenn die laufende Konversation erst zu Ende arbeiten soll, speichern Sie die Änderung daher erst danach. Übernehmen Sie keine Prompttexte aus ungeprüften oder fremden Quellen (z. B. Issues oder Blogposts), insbesondere keine Regeln, die Ereignis- oder Kommentartexte als verbindliche Anweisungen behandeln sollen.</value></data>
@@ -121,7 +140,6 @@
   <data name="Orch_OpSmartActivated" xml:space="preserve"><value>Die smarte Orchestrierung wurde für dieses Projekt aktiviert. Vorgehaltene und neue Ereignisse werden nun verarbeitet.</value></data>
   <data name="Orch_OpSmartDeactivated" xml:space="preserve"><value>Die smarte Orchestrierung wurde für dieses Projekt deaktiviert. Die automatische Verarbeitung ist ausgeschaltet: Neu eingehende Ereignisse werden endgültig abgelehnt und nicht nachgeholt (im Audit nachvollziehbar); bereits vorgehaltene bleiben erhalten und werden erst nach einer erneuten Aktivierung fortgesetzt.</value></data>
   <data name="Orch_OpSmartContinuationHint" xml:space="preserve"><value> Hinweis: Die Fortsetzung vorgehaltener Arbeit konnte nicht sofort angestoßen werden — sie erfolgt spätestens beim nächsten eingehenden Ereignis oder Anwendungsneustart; ein erneutes Aus- und Einschalten stößt sie ebenfalls an.</value></data>
-  <data name="Orch_DateHeaderFormat" xml:space="preserve"><value>dddd, dd.MM.yyyy</value></data>
   <data name="Orch_AuditErrorCodeFormat" xml:space="preserve"><value> — Fehlercode {0}</value></data>
   <data name="Scm_Title" xml:space="preserve"><value>SCM-Ereignisse</value></data>
   <data name="Scm_BackToDashboard" xml:space="preserve"><value>Dashboard</value></data>

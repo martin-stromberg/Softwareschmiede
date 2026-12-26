@@ -59,7 +59,8 @@ public sealed class AcpSessionControlTests
         var xaml = ReadControlXaml();
 
         xaml.Should().Contain("PreviewKeyDown=\"OnPromptInputPreviewKeyDown\"");
-        xaml.Should().Contain("Strg+Enter sendet");
+        xaml.Should().Contain("ToolTip=\"{loc:Loc Acp_PromptInputToolTip}\"",
+            "der Ctrl+Enter-Hinweis muss lokalisiert aus den UiStrings kommen statt fest im XAML zu stehen");
     }
 
     /// <summary>Alle vier Eintragsart-Symbole der linken Symbolspalte (💬/🗨/💭/🛠) beziehen ihre

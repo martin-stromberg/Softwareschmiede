@@ -45,7 +45,7 @@ public partial class AcpSessionControl : UserControl
             return;
 
         e.Handled = true;
-        if (DataContext is AcpSessionViewModel viewModel && viewModel.SendPromptCommand.CanExecute(null))
+        if (DataContext is IAcpSessionControlViewModel viewModel && viewModel.SendPromptCommand.CanExecute(null))
             viewModel.SendPromptCommand.Execute(null);
     }
 

@@ -29,6 +29,7 @@ public enum OrchestrationPluginRuntimeState
 /// <param name="ActivePluginDisplayName">Geheimnisfreier Anzeigename des aktiven Plugins.</param>
 /// <param name="BoundSessionPluginId">Die beim letzten Lesen persistierte Plugin-Bindung der Session (Legacy-leer = Copilot).</param>
 /// <param name="PluginRuntimeState">Flüchtiger Laufzeitzustand des aktiven Plugins.</param>
+/// <param name="IsTurnInProgress">Ob der Host aktuell auf das quittierte Ende eines Agenten-Turns wartet.</param>
 public sealed record ProjectOrchestrationHostRuntimeSnapshot(
     string? CurrentSessionId,
     string CurrentActivity,
@@ -39,4 +40,5 @@ public sealed record ProjectOrchestrationHostRuntimeSnapshot(
     string? ActivePluginId = null,
     string? ActivePluginDisplayName = null,
     string? BoundSessionPluginId = null,
-    OrchestrationPluginRuntimeState PluginRuntimeState = OrchestrationPluginRuntimeState.Inactive);
+    OrchestrationPluginRuntimeState PluginRuntimeState = OrchestrationPluginRuntimeState.Inactive,
+    bool IsTurnInProgress = false);

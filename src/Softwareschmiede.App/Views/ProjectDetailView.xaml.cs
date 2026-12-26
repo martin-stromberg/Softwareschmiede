@@ -48,11 +48,7 @@ public sealed partial class ProjectDetailView : UserControl
         }
     }
 
-    private readonly ListEndAutoScroller _transcriptScroller = new();
     private readonly ListEndAutoScroller _auditScroller = new();
-
-    private void OnOrchestrationTranscriptScrollChanged(object sender, ScrollChangedEventArgs e)
-        => _transcriptScroller.HandleScrollChanged(e);
 
     private void OnOrchestrationAuditScrollChanged(object sender, ScrollChangedEventArgs e)
         => _auditScroller.HandleScrollChanged(e);

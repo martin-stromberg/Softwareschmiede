@@ -719,6 +719,7 @@ public sealed class AcpSession : IAcpSession
             {
                 Sequence = ++_nextSequence,
                 TimestampUtc = _timeProvider.GetUtcNow(),
+                SessionId = template.SessionId ?? SessionId,
             };
             _events.Add(sessionEvent);
             if (_events.Count > MaxEventLogEntries)

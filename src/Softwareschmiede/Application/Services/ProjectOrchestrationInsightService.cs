@@ -32,7 +32,8 @@ public sealed record ProjectOrchestrationInsight(
     OrchestrationPluginRuntimeState PluginRuntimeState = OrchestrationPluginRuntimeState.Inactive,
     ProjectOrchestrationQuarantineSnapshot? Quarantine = null,
     // Ans Ende positioniert (optional), damit bestehende positionelle Konstruktionen stabil bleiben.
-    bool SmartOrchestrationEnabled = false);
+    bool SmartOrchestrationEnabled = false,
+    bool IsTurnInProgress = false);
 
 /// <summary>Liest die projektbezogene Orchestrierungs-Einsicht: Sessionfakten, chronologischen
 /// Verlauf, Zwischenprompts sowie filterbare Audit-Einträge. Es werden ausschließlich bereits
@@ -107,7 +108,8 @@ public sealed class ProjectOrchestrationInsightService(
             // erschiene ein von der Orchestrierung ausgeschlossenes Projekt aus der weiterhin
             // persistierten Session-Bindung heraus fälschlich „aktiv" oder „bereit".
             sessionManager.GetQuarantine(projectId),
-            SmartOrchestrationEnabled: project.SmartOrchestrationEnabled);
+            SmartOrchestrationEnabled: project.SmartOrchestrationEnabled,
+            IsTurnInProgress: runtime?.IsTurnInProgress ?? false);
     }
 
     /// <summary>Listet den kuratierten Session-Verlauf chronologisch (älteste zuerst).</summary>

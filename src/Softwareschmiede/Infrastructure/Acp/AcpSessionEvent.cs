@@ -46,6 +46,10 @@ public sealed record AcpSessionEvent
     /// <summary>Korrelations-ID eines Tool-Aufrufs.</summary>
     public string? ToolCallId { get; init; }
 
+    /// <summary>Fachliche Session-Bezugskennung des Ereignisses, soweit die Datenquelle sie kennt.
+    /// Sie ist reine Herkunfts-/Gruppierungsinformation und setzt keine Ein-Session-Annahme voraus.</summary>
+    public string? SessionId { get; init; }
+
     /// <summary>Titel oder Anzeigename eines Tool-Aufrufs.</summary>
     public string? Title { get; init; }
 
@@ -93,10 +97,6 @@ public sealed class AcpPendingInteraction
     /// <summary>Anzeigetitel des Kontexts, falls vorhanden.</summary>
     public string? Title { get; }
 
-    /// <summary>Endanwender-verständlicher Titel mit Fallback bei fehlender Agentenangabe.</summary>
-    public string DisplayTitle => string.IsNullOrWhiteSpace(Title)
-        ? "Der Agent benötigt eine Berechtigung für den nächsten Schritt."
-        : Title!;
 
     /// <summary>Vom Agenten angebotene Optionen.</summary>
     public IReadOnlyList<AcpPermissionOption> Options { get; }

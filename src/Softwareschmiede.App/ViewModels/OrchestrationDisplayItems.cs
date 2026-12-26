@@ -6,129 +6,6 @@ using Softwareschmiede.Domain.Enums;
 
 namespace Softwareschmiede.App.ViewModels;
 
-/// <summary>Gemeinsame Basisklasse der Timeline-Darstellungselemente des Session-Verlaufs.
-/// Die abgeleiteten Typen (Gruppenheader, Datumstrenner, Verlaufsbeitrag) ermöglichen
-/// typgebundene DataTemplates statt der früheren Flachstring-Formatierung, die keine
-/// visuelle Hierarchie zuließ.</summary>
-public abstract record OrchestrationTranscriptDisplayItem
-{
-    /// <summary>Baut die Timeline-Darstellung: chronologische Beiträge mit 5-Minuten-Zeitabschnitten
-    /// als Zwischenüberschriften und Datumstrennern bei Tageswechsel. Rein und statisch testbar.</summary>
-    public static IReadOnlyList<OrchestrationTranscriptDisplayItem> BuildList(
-        IEnumerable<ProjectOrchestrationTranscriptEntry> entries)
-    {
-        var result = new List<OrchestrationTranscriptDisplayItem>();
-        DateOnly? currentDate = null;
-        TimeSpan? currentWindow = null;
-
-        foreach (var entry in entries)
-        {
-            var local = entry.TimestampUtc.ToLocalTime();
-            var date = DateOnly.FromDateTime(local.DateTime);
-            // Zeitabschnitte bündig zur Uhr: [14:25, 14:30) → „14:25–14:30“.
-            var windowStart = TimeSpan.FromMinutes((long)(local.TimeOfDay.TotalMinutes / 5) * 5);
-
-            if (currentDate != date)
-            {
-                result.Add(new OrchestrationDateHeaderItem
-                {
-                    Title = local.ToString(UiStrings.Get("Orch_DateHeaderFormat")),
-                });
-                currentDate = date;
-                currentWindow = null;
-            }
-
-            if (currentWindow != windowStart)
-            {
-                var windowEnd = windowStart.Add(TimeSpan.FromMinutes(5));
-                result.Add(new OrchestrationSectionHeaderItem
-                {
-                    Title = $"{windowStart:hh\\:mm}–{windowEnd:hh\\:mm}",
-                });
-                currentWindow = windowStart;
-            }
-
-            result.Add(OrchestrationTranscriptEntryItem.FromDomain(entry));
-        }
-
-        return result;
-    }
-
-    internal static string ShortenTechnicalId(string id)
-        => id.Length <= 8 ? id : id[..8] + "…";
-}
-
-/// <summary>Gliedernder Zeitabschnitt-Header der Timeline (z. B. „14:25–14:30“).</summary>
-public sealed record OrchestrationSectionHeaderItem : OrchestrationTranscriptDisplayItem
-{
-    /// <summary>Anzeigetext des Zeitabschnitts (z. B. „14:25–14:30“).</summary>
-    public string Title { get; init; } = string.Empty;
-}
-
-/// <summary>Datumstrenner der Timeline bei Tageswechsel (z. B. „Dienstag, 23.12.2026“).</summary>
-public sealed record OrchestrationDateHeaderItem : OrchestrationTranscriptDisplayItem
-{
-    /// <summary>Anzeigetext des Datumstrenners (z. B. „Dienstag, 23.12.2026“).</summary>
-    public string Title { get; init; } = string.Empty;
-}
-
-/// <summary>Typisierter Verlaufsbeitrag der Timeline: stabile Art aus dem Domänenwert
-/// steuert über DataTrigger Badge-Farbe, Timeline-Marker und Hervorhebungen;
-/// die Uhrzeit steht kompakt in der Kopfzeile statt als vollständiger Zeitstempel je Zeile.</summary>
-public sealed record OrchestrationTranscriptEntryItem : OrchestrationTranscriptDisplayItem
-{
-    /// <summary>Stabile Domänenart des Beitrags in Kleinbuchstaben (z. B. <c>agent</c>, <c>thought</c>,
-    /// <c>tool</c>, <c>plan</c>, <c>system</c>, <c>user</c>, <c>event</c>, <c>event-batch</c>, <c>error</c>) —
-    /// verbindlicher Wert für die DataTrigger der Timeline-Farbgebung.</summary>
-    public string EntryKind { get; init; } = string.Empty;
-
-    /// <summary>Lokalisierter Anzeigename der Beitragsart (z. B. „Agent“, „Überlegung“).</summary>
-    public string TypeLabel { get; init; } = string.Empty;
-
-    /// <summary>Vollständiger, geheimnisfreier Beitragstext — wird in der UI umbrechend dargestellt.</summary>
-    public string Text { get; init; } = string.Empty;
-
-    /// <summary>Kompakte Uhrzeit mit Sekunden (HH:mm:ss), keine Datums-Wiederholung.</summary>
-    public string TimeLabel { get; init; } = string.Empty;
-
-    /// <summary>Abgesetzte, gekürzte technische Batch-Kennung zur Korrelation mit der
-    /// Audit-Einsicht oder leer, wenn der Beitrag keinen Batchbezug hat.</summary>
-    public string TechnicalLabel { get; init; } = string.Empty;
-
-    /// <summary>True für Fehlerbeiträge — steuert die Warnhervorhebung der ganzen Zeile.</summary>
-    public bool IsError => string.Equals(EntryKind, "error", StringComparison.Ordinal);
-
-    internal static OrchestrationTranscriptEntryItem FromDomain(ProjectOrchestrationTranscriptEntry entry)
-    {
-        var local = entry.TimestampUtc.ToLocalTime();
-        var technical = entry.BatchId.HasValue
-            ? $" — {UiStrings.Get("Orch_BatchLabel")} {ShortenTechnicalId(entry.BatchId.Value.ToString())}"
-            : string.Empty;
-        return new OrchestrationTranscriptEntryItem
-        {
-            EntryKind = entry.EntryType,
-            TypeLabel = MapTypeLabel(entry.EntryType),
-            Text = entry.Text,
-            TimeLabel = local.ToString("HH:mm:ss"),
-            TechnicalLabel = technical,
-        };
-    }
-
-    internal static string MapTypeLabel(string entryType) => entryType switch
-    {
-        "agent" => UiStrings.TranscriptKindAgent,
-        "thought" => UiStrings.TranscriptKindThought,
-        "tool" => UiStrings.TranscriptKindTool,
-        "plan" => UiStrings.TranscriptKindPlan,
-        "system" => UiStrings.TranscriptKindSystem,
-        "user" => UiStrings.TranscriptKindUser,
-        "event" => UiStrings.TranscriptKindEvent,
-        "event-batch" => UiStrings.TranscriptKindEventBatch,
-        "error" => UiStrings.TranscriptKindError,
-        _ => entryType,
-    };
-}
-
 /// <summary>Typisierter Eintrag der Zwischenprompt-Warteschlange (FIFO-Zustände):
 /// Statusbadge mit farblicher Kennzeichnung, Zeitstempel mit Versuchszähler und
 /// umbrechender Prompttext statt der früheren Einheitszeile.</summary>
@@ -209,10 +86,10 @@ public sealed record OrchestrationAuditDisplayItem
     {
         var technicalDetail = entry.BatchId.HasValue
             ? string.Format(UiStrings.AuditTechnicalDetailBatch,
-                OrchestrationTranscriptDisplayItem.ShortenTechnicalId(entry.BatchId.Value.ToString()),
-                OrchestrationTranscriptDisplayItem.ShortenTechnicalId(entry.CorrelationId))
+                ShortenTechnicalId(entry.BatchId.Value.ToString()),
+                ShortenTechnicalId(entry.CorrelationId))
             : string.Format(UiStrings.AuditTechnicalDetailCorrelation,
-                OrchestrationTranscriptDisplayItem.ShortenTechnicalId(entry.CorrelationId));
+                ShortenTechnicalId(entry.CorrelationId));
         var isFailure = IsFailureOutcome(entry.Outcome);
         return new OrchestrationAuditDisplayItem
         {
@@ -227,6 +104,9 @@ public sealed record OrchestrationAuditDisplayItem
         };
     }
 
+    private static string ShortenTechnicalId(string id)
+        => id.Length <= 8 ? id : id[..8] + "…";
+
     private static bool IsFailureOutcome(string outcome)
         => outcome.Contains("fail", StringComparison.OrdinalIgnoreCase)
            || outcome.Contains("error", StringComparison.OrdinalIgnoreCase)
@@ -238,39 +118,53 @@ public sealed record OrchestrationAuditDisplayItem
 /// Aktualisierungsrhythmus unverändert stabil bleiben. Records vergleichen per Wert.</summary>
 internal static class DisplayListSync
 {
+    /// <summary>Synchronisiert eine sichtbare Liste positionsweise mit dem neuen fachlichen Stand.
+    /// Unveränderte Präfixe bleiben objektstabil, echte Fortschreibungen werden einzeln ersetzt,
+    /// einfache Einfügungen/Entfernungen werden gezielt abgebildet und neue Endelemente append-only
+    /// angehängt. Nur wenn der Bestand am Ende überschüssig ist, wird dieser Rest entfernt; ein
+    /// pauschaler Reset wird bewusst vermieden, damit Scrollposition und Selektion erhalten bleiben.</summary>
     public static void SyncItems<T>(ObservableCollection<T> target, IReadOnlyList<T> items)
     {
-        if (target.Count <= items.Count)
+        var index = 0;
+        while (index < items.Count)
         {
-            var isPrefix = true;
-            for (var i = 0; i < target.Count; i++)
+            if (index >= target.Count)
             {
-                if (!EqualityComparer<T>.Default.Equals(target[i], items[i]))
-                {
-                    isPrefix = false;
-                    break;
-                }
-            }
-            if (isPrefix)
-            {
-                for (var i = target.Count; i < items.Count; i++)
-                    target.Add(items[i]);
+                for (var appendIndex = index; appendIndex < items.Count; appendIndex++)
+                    target.Add(items[appendIndex]);
                 return;
             }
-        }
 
-        if (target.Count == items.Count)
-        {
-            for (var i = 0; i < items.Count; i++)
+            if (EqualityComparer<T>.Default.Equals(target[index], items[index]))
             {
-                if (!EqualityComparer<T>.Default.Equals(target[i], items[i]))
-                    target[i] = items[i];
+                index++;
+                continue;
             }
-            return;
+
+            // Das aktuelle Ziel entspricht bereits dem nächsten Soll-Element: Es fehlt genau
+            // das aktuelle Soll-Element an dieser Position.
+            if (index + 1 < items.Count && EqualityComparer<T>.Default.Equals(target[index], items[index + 1]))
+            {
+                target.Insert(index, items[index]);
+                index++;
+                continue;
+            }
+
+            // Das nächste Ziel entspricht bereits dem aktuellen Soll-Element: Das aktuelle
+            // Ziel-Element ist im neuen Stand entfallen.
+            if (index + 1 < target.Count && EqualityComparer<T>.Default.Equals(target[index + 1], items[index]))
+            {
+                target.RemoveAt(index);
+                continue;
+            }
+
+            // Keine erkennbare Verschiebung: Dasselbe logische Element wurde inhaltlich
+            // fortgeschrieben und wird gezielt an seiner Position ersetzt.
+            target[index] = items[index];
+            index++;
         }
 
-        target.Clear();
-        foreach (var item in items)
-            target.Add(item);
+        while (target.Count > items.Count)
+            target.RemoveAt(target.Count - 1);
     }
 }
