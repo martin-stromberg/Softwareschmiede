@@ -58,7 +58,21 @@ public sealed class DevinControlledCompletionTests
         await harness.IngestEventAsync("completion-drain-inflight");
         await harness.Manager.NotifyEventIngestedAsync(projectId, TestContext.Current.CancellationToken);
         await OrchestrationSessionHarness.WaitForAsync(
-            () => File.Exists(promptLog) && File.ReadAllText(promptLog).Contains("completion-drain-inflight", StringComparison.Ordinal),
+            () =>
+            {
+                // Die Prompt-Aufzeichnung wird vom Kindprozess mit geöffnetem Handle geschrieben:
+                // Ein exklusiver Leseversuch im parallelen Regressionslauf ist eine zeitabhängige
+                // IOException ohne jeden fachlichen Gehalt — die Abfrage gilt dann schlicht als
+                // (noch) nicht erfüllt und wird im nächsten Poll erneut versucht.
+                try
+                {
+                    return File.Exists(promptLog) && File.ReadAllText(promptLog).Contains("completion-drain-inflight", StringComparison.Ordinal);
+                }
+                catch (IOException)
+                {
+                    return false;
+                }
+            },
             "der in-flight Turn der aktiven Devin-Session hat begonnen",
             60000);
         capturingMcp.Should().NotBeNull();
