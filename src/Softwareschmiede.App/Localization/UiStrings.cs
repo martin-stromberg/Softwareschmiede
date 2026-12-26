@@ -17,10 +17,6 @@ public static class UiStrings
     public static string Get(string key)
         => Manager.GetString(key, CultureInfo.CurrentUICulture) ?? key;
 
-    /// <summary>Lokalisierter UI-Text (Schlüssel UserPromptStatusPending).</summary>
-    public static string UserPromptStatusPending => Get(nameof(UserPromptStatusPending));
-    /// <summary>Lokalisierter UI-Text (Schlüssel UserPromptStatusProcessing).</summary>
-    public static string UserPromptStatusProcessing => Get(nameof(UserPromptStatusProcessing));
     /// <summary>Lokalisierter UI-Text (Schlüssel UserPromptStatusCompleted).</summary>
     public static string UserPromptStatusCompleted => Get(nameof(UserPromptStatusCompleted));
     /// <summary>Lokalisierter UI-Text (Schlüssel AuditTechnicalDetailBatch).</summary>

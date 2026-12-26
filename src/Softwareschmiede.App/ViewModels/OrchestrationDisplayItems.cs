@@ -6,48 +6,97 @@ using Softwareschmiede.Domain.Enums;
 
 namespace Softwareschmiede.App.ViewModels;
 
-/// <summary>Typisierter Eintrag der Zwischenprompt-Warteschlange (FIFO-Zustände):
-/// Statusbadge mit farblicher Kennzeichnung, Zeitstempel mit Versuchszähler und
-/// umbrechender Prompttext statt der früheren Einheitszeile.</summary>
-public sealed record OrchestrationUserPromptDisplayItem
+/// <summary>Fachliche Art eines kombinierten Orchestrierungs-Warteschlangeneintrags.</summary>
+public enum OrchestrationQueueEntryKind
 {
-    /// <summary>Lokalisierter FIFO-Zustand (z. B. „vorgehalten“, „zugestellt“).</summary>
+    /// <summary>Vom Anwender formulierter Zwischenprompt.</summary>
+    UserPrompt,
+
+    /// <summary>Durable vorgehaltenes oder aktuell verarbeitetes Orchestrierungsereignis.</summary>
+    Event,
+}
+
+/// <summary>Typsicherer, geheimnisfreier Eintrag der kombinierten Orchestrierungs-Warteschlange.
+/// Ereignistexte werden ausschließlich aus der kuratierten Anzeigezeile gebildet; Rohpayloads und
+/// technische Zustellprompts werden niemals in dieses Anzeigemodell übernommen.</summary>
+public sealed record OrchestrationQueueDisplayItem
+{
+    /// <summary>Fachliche Art des Eintrags.</summary>
+    public OrchestrationQueueEntryKind Kind { get; init; }
+
+    /// <summary>Durable Prompt-ID für die Pending-only-Löschung; bei Ereignissen leer.</summary>
+    public Guid? PromptId { get; init; }
+
+    /// <summary>Lokalisierte Artbezeichnung (Zwischenprompt/Ereignis).</summary>
+    public string KindLabel { get; init; } = string.Empty;
+
+    /// <summary>Lokalisierter, verständlicher Zustand des Eintrags.</summary>
     public string StatusLabel { get; init; } = string.Empty;
 
-    /// <summary>Kombinierte Zeitangabe mit Versuchszähler (z. B. „14:32:07 — Versuche: 2“).</summary>
+    /// <summary>Kompakte lokale Zeitangabe, bei Prompts ergänzt um den Versuchszähler.</summary>
     public string TimestampLabel { get; init; } = string.Empty;
 
-    /// <summary>Vollständiger Prompttext — wird in der UI umbrechend dargestellt.</summary>
+    /// <summary>Sichtbarer vollständiger Prompttext oder kuratierte Ereigniszeile.</summary>
     public string Text { get; init; } = string.Empty;
 
-    /// <summary>Zustellfehler, soweit vorhanden — steuert die Fehlerzeile in der UI.</summary>
+    /// <summary>Verständlicher Fehler-/Wiederherstellungshinweis ohne technische Rohdaten.</summary>
     public string ErrorText { get; init; } = string.Empty;
 
-    /// <summary>True bei erfolgreicher Zustellung — steuert die Erfolgsfarbe des Statusbadges.</summary>
-    public bool IsCompleted { get; init; }
-
-    /// <summary>True während der Zustellung — steuert die Akzentfarbe des Statusbadges.</summary>
+    /// <summary>True, während Zustellung oder Verarbeitung aktiv läuft.</summary>
     public bool IsProcessing { get; init; }
 
-    /// <summary>Bildet den Domäneneintrag auf den typisierten Anzeigeeintrag ab.</summary>
-    public static OrchestrationUserPromptDisplayItem FromDomain(ProjectOrchestrationUserPrompt prompt)
+    /// <summary>True nur für noch wartende Zwischenprompts; Ereignisse sind grundsätzlich nicht löschbar.</summary>
+    public bool CanDelete { get; init; }
+
+    /// <summary>Bildet einen durable Zwischenprompt auf den Warteschlangeneintrag ab.</summary>
+    public static OrchestrationQueueDisplayItem FromUserPrompt(ProjectOrchestrationUserPrompt prompt)
     {
+        var retryPending = prompt.Status == ProjectOrchestrationUserPromptStatus.Pending && !string.IsNullOrWhiteSpace(prompt.DeliveryError);
         var label = prompt.Status switch
         {
-            ProjectOrchestrationUserPromptStatus.Pending => UiStrings.UserPromptStatusPending,
-            ProjectOrchestrationUserPromptStatus.Processing => UiStrings.UserPromptStatusProcessing,
-            ProjectOrchestrationUserPromptStatus.Completed => UiStrings.UserPromptStatusCompleted,
-            _ => prompt.Status.ToString(),
+            ProjectOrchestrationUserPromptStatus.Pending when retryPending => UiStrings.Get("Orch_QueueStatusRetryPending"),
+            ProjectOrchestrationUserPromptStatus.Pending => UiStrings.Get("Orch_QueueStatusWaiting"),
+            ProjectOrchestrationUserPromptStatus.Processing => UiStrings.Get("Orch_QueueStatusDelivering"),
+            ProjectOrchestrationUserPromptStatus.Failed => UiStrings.Get("Orch_QueueStatusFailed"),
+            _ => UiStrings.UserPromptStatusCompleted,
         };
-        var timestamp = $"{prompt.CreatedUtc.ToLocalTime():HH:mm:ss} — {string.Format(UiStrings.UserPromptAttemptsFormat, prompt.AttemptCount)}";
-        return new OrchestrationUserPromptDisplayItem
+        return new OrchestrationQueueDisplayItem
         {
+            Kind = OrchestrationQueueEntryKind.UserPrompt,
+            PromptId = prompt.Id,
+            KindLabel = UiStrings.Get("Orch_QueueKindUserPrompt"),
             StatusLabel = label,
-            TimestampLabel = timestamp,
+            TimestampLabel = $"{prompt.CreatedUtc.ToLocalTime():HH:mm:ss} — {string.Format(UiStrings.UserPromptAttemptsFormat, prompt.AttemptCount)}",
             Text = prompt.PromptText,
             ErrorText = prompt.DeliveryError ?? string.Empty,
-            IsCompleted = prompt.Status == ProjectOrchestrationUserPromptStatus.Completed,
             IsProcessing = prompt.Status == ProjectOrchestrationUserPromptStatus.Processing,
+            CanDelete = prompt.Status == ProjectOrchestrationUserPromptStatus.Pending,
+        };
+    }
+
+    /// <summary>Bildet ein durable Orchestrierungsereignis ausschließlich über den kuratierten,
+    /// geheimnisfreien Text der Schritt-13-Kuratierung ab.</summary>
+    public static OrchestrationQueueDisplayItem FromEvent(ProjectOrchestrationEvent orchestrationEvent)
+    {
+        var label = orchestrationEvent.Status switch
+        {
+            ProjectOrchestrationEventStatus.Pending => UiStrings.Get("Orch_QueueStatusWaiting"),
+            ProjectOrchestrationEventStatus.Delivered => UiStrings.Get("Orch_QueueStatusDelivering"),
+            ProjectOrchestrationEventStatus.Processing => UiStrings.Get("Orch_QueueStatusProcessing"),
+            _ => UiStrings.UserPromptStatusCompleted,
+        };
+        return new OrchestrationQueueDisplayItem
+        {
+            Kind = OrchestrationQueueEntryKind.Event,
+            KindLabel = UiStrings.Get("Orch_QueueKindEvent"),
+            StatusLabel = label,
+            TimestampLabel = orchestrationEvent.IngestedUtc.ToLocalTime().ToString("HH:mm:ss"),
+            Text = ProjectOrchestrationEventTranscriptCurator.Curate(orchestrationEvent),
+            ErrorText = string.IsNullOrWhiteSpace(orchestrationEvent.ProcessingError)
+                ? string.Empty
+                : UiStrings.Get("Orch_QueueEventRedeliveryHint"),
+            IsProcessing = orchestrationEvent.Status is ProjectOrchestrationEventStatus.Delivered or ProjectOrchestrationEventStatus.Processing,
+            CanDelete = false,
         };
     }
 }

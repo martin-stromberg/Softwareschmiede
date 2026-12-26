@@ -423,9 +423,6 @@ public sealed class ProjectDetailViewModel : ViewModelBase, IDisposable
     /// ausdrücklich keine Live-ACP-Session, sondern die datenquellen-neutrale durable Anbindung.</summary>
     public ProjectOrchestrationChatViewModel OrchestrationChat { get; }
 
-    /// <summary>Typisierte Einträge der durable Zwischenprompt-Warteschlange mit FIFO-Zuständen.</summary>
-    public ObservableCollection<OrchestrationUserPromptDisplayItem> OrchestrationUserPromptItems { get; } = new();
-
     /// <summary>Typisierte, gefilterte Audit-Einträge ohne Zugangsdaten.</summary>
     public ObservableCollection<OrchestrationAuditDisplayItem> OrchestrationAuditItems { get; } = new();
 
@@ -584,7 +581,9 @@ public sealed class ProjectDetailViewModel : ViewModelBase, IDisposable
 
         InitializationScriptSuggestionsView = (CollectionView)CollectionViewSource.GetDefaultView(InitializationScriptSuggestions);
         InitializationScriptSuggestionsView.Filter = FilterInitializationScriptSuggestion;
-        OrchestrationChat = new ProjectOrchestrationChatViewModel(EnqueueIntermediatePromptAsync);
+        OrchestrationChat = new ProjectOrchestrationChatViewModel(
+            EnqueueIntermediatePromptAsync,
+            deletePromptAsync: DeleteIntermediatePromptAsync);
 
         LoadCommand = new AsyncRelayCommand(LoadAsync);
         CreateWorkItemCommand = new AsyncRelayCommand(
@@ -740,7 +739,7 @@ public sealed class ProjectDetailViewModel : ViewModelBase, IDisposable
         if (!IsOrchestrationSectionVisible || _projectId == Guid.Empty)
         {
             OrchestrationChat.UpdateTranscript([], null);
-            OrchestrationUserPromptItems.Clear();
+            OrchestrationChat.UpdateQueue([], []);
             OrchestrationAuditItems.Clear();
             return;
         }
@@ -750,14 +749,16 @@ public sealed class ProjectDetailViewModel : ViewModelBase, IDisposable
             using var scope = _serviceProvider.CreateScope();
             var insightService = scope.ServiceProvider.GetRequiredService<ProjectOrchestrationInsightService>();
             var userPromptService = scope.ServiceProvider.GetRequiredService<ProjectOrchestrationUserPromptService>();
+            var eventStore = scope.ServiceProvider.GetRequiredService<ProjectOrchestrationEventStore>();
             var insight = await insightService.GetAsync(_projectId, ct);
             var transcript = await insightService.ListTranscriptAsync(_projectId, ct: ct);
-            var userPrompts = await userPromptService.ListAsync(_projectId, ct: ct);
+            var userPrompts = await userPromptService.ListQueueVisibleAsync(_projectId, ct: ct);
+            var queueEvents = await eventStore.ListQueueVisibleAsync(_projectId, ct: ct);
             var audit = await insightService.ListAuditAsync(_projectId, OrchestrationAuditFilterText, ct: ct);
 
             ApplyOrchestrationInsight(insight);
             OrchestrationChat.UpdateTranscript(transcript, insight.ActivePluginDisplayName);
-            DisplayListSync.SyncItems(OrchestrationUserPromptItems, userPrompts.Select(OrchestrationUserPromptDisplayItem.FromDomain).ToList());
+            OrchestrationChat.UpdateQueue(userPrompts, queueEvents);
             DisplayListSync.SyncItems(OrchestrationAuditItems, audit.Select(OrchestrationAuditDisplayItem.FromDomain).ToList());
         }
         catch (OperationCanceledException)
@@ -964,6 +965,32 @@ public sealed class ProjectDetailViewModel : ViewModelBase, IDisposable
         await service.EnqueueAsync(_projectId, prompt, ct);
         OrchestrationOperationMessage = UiStrings.Get("Orch_OpInterPromptEnqueued");
         await LoadOrchestrationDataAsync(ct);
+    }
+
+    /// <summary>Löscht einen noch wartenden Zwischenprompt durable. Der Service trifft die
+    /// Pending-only-Entscheidung atomar; ein negatives Ergebnis wird daher nicht als Erfolg,
+    /// sondern als ehrlich erkannter Zustellungs-/Lösch-Wettlauf dargestellt.</summary>
+    private async Task DeleteIntermediatePromptAsync(Guid promptId, CancellationToken ct)
+    {
+        try
+        {
+            using var scope = _serviceProvider.CreateScope();
+            var service = scope.ServiceProvider.GetRequiredService<ProjectOrchestrationUserPromptService>();
+            var deleted = await service.DeletePendingAsync(_projectId, promptId, ct);
+            OrchestrationOperationMessage = UiStrings.Get(deleted
+                ? "Orch_OpQueuedPromptDeleted"
+                : "Orch_OpQueuedPromptDeleteRace");
+            await LoadOrchestrationDataAsync(ct);
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Wartender Zwischenprompt {PromptId} für Projekt {ProjektId} konnte nicht gelöscht werden.", promptId, _projectId);
+            OrchestrationOperationMessage = string.Format(UiStrings.Get("Orch_OpQueuedPromptDeleteErrorFormat"), ex.Message);
+        }
     }
 
     private async Task ToggleOrchestrationPauseAsync(CancellationToken ct)

@@ -1022,6 +1022,117 @@ public sealed class ProjectOrchestrationSessionHostTests
             "kuratierte Ereigniseinträge bleiben batchkorreliert");
     }
 
+    /// <summary>Dedizierter Integrationsnachweis des Zustell-/Lösch-Wettlaufs: Gewinnt die
+    /// Pending-only-Löschung vor dem Host-Claim, wird der Prompt niemals zugestellt; gewinnt der
+    /// atomare Host-Claim zuerst, meldet dieselbe Löschung ehrlich <see langword="false"/> und
+    /// entfernt die bereits begonnene Zustellung nicht. Der Test nutzt einen gehaltenen Ereignis-Turn
+    /// und anschließend einen gehaltenen Zwischenprompt-Turn, sodass beide Reihenfolgen ohne
+    /// UI-Schicht gegen dieselbe SQLite-Datei nachgewiesen werden.</summary>
+    [Fact]
+    public async Task Session_UserPromptDeleteRace_ShouldBeAtomicInEitherOrder()
+    {
+        await using var harness = new OrchestrationSessionHarness();
+        await harness.EnableSmartOrchestrationAsync();
+        const string blockerEventKey = "ev-loesch-wettlauf-blocker";
+        const string deletedBeforeClaimText = "ZWISCHENPROMPT-GELOESCHT-VOR-CLAIM";
+        const string claimedBeforeDeleteText = "ZWISCHENPROMPT-CLAIM-VOR-LOESCHUNG";
+        var blockerTurnGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var claimedTurnGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var claimedTurnStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        Guid claimedPromptId = Guid.Empty;
+        bool? deleteResultDuringClaimedTurn = null;
+        bool? rowExistsDuringClaimedTurn = null;
+        ProjectOrchestrationUserPromptStatus? observedStatusDuringClaimedTurn = null;
+
+        harness.Backend.PromptHandler = async context =>
+        {
+            if (IsBatchPrompt(context.Prompt) && context.Prompt.Contains(blockerEventKey, StringComparison.Ordinal))
+            {
+                await blockerTurnGate.Task;
+                return;
+            }
+
+            if (!context.Prompt.Contains(claimedBeforeDeleteText, StringComparison.Ordinal))
+                return;
+
+            // Der Host hat diesen Prompt bereits atomar von Pending auf Processing gehoben,
+            // bevor session/prompt im Backend beginnt. Genau in diesem gehaltenen Zustellungsfenster
+            // läuft hier die konkurrierende Pending-only-Löschung gegen dieselbe SQLite-Datei.
+            using var raceScope = harness.Provider.CreateScope();
+            var raceDb = raceScope.ServiceProvider.GetRequiredService<SoftwareschmiedeDbContext>();
+            var userPrompts = new ProjectOrchestrationUserPromptService(
+                raceDb,
+                raceScope.ServiceProvider.GetRequiredService<AppSettingService>(),
+                harness.Manager);
+            deleteResultDuringClaimedTurn = await userPrompts.DeletePendingAsync(
+                harness.ProjectId, claimedPromptId, TestContext.Current.CancellationToken);
+            var claimedRow = await raceDb.ProjectOrchestrationUserPrompts.AsNoTracking()
+                .SingleOrDefaultAsync(x => x.Id == claimedPromptId, TestContext.Current.CancellationToken);
+            rowExistsDuringClaimedTurn = claimedRow is not null;
+            observedStatusDuringClaimedTurn = claimedRow?.Status;
+            claimedTurnStarted.TrySetResult();
+            await claimedTurnGate.Task;
+        };
+
+        await harness.IngestEventAsync(blockerEventKey);
+        await harness.Manager.NotifyEventIngestedAsync(harness.ProjectId, TestContext.Current.CancellationToken);
+        await OrchestrationSessionHarness.WaitForAsync(
+            () => harness.Backend.Prompts.Any(p => IsBatchPrompt(p.Prompt) && p.Prompt.Contains(blockerEventKey, StringComparison.Ordinal)),
+            "Beginn des gehaltenen Blocker-Turns");
+
+        using var scope = harness.Provider.CreateScope();
+        var enqueueService = new ProjectOrchestrationUserPromptService(
+            scope.ServiceProvider.GetRequiredService<SoftwareschmiedeDbContext>(),
+            scope.ServiceProvider.GetRequiredService<AppSettingService>(),
+            harness.Manager);
+        var deletedBeforeClaim = await enqueueService.EnqueueAsync(
+            harness.ProjectId, deletedBeforeClaimText, TestContext.Current.CancellationToken);
+        var claimedBeforeDelete = await enqueueService.EnqueueAsync(
+            harness.ProjectId, claimedBeforeDeleteText, TestContext.Current.CancellationToken);
+        claimedPromptId = claimedBeforeDelete.Id;
+
+        // Erste Wettlaufseite: Der noch wartende FIFO-Eintrag wird physisch gelöscht, bevor der
+        // Host nach dem blockierenden Turn überhaupt wieder eine Auswahl treffen kann.
+        (await enqueueService.DeletePendingAsync(
+            harness.ProjectId, deletedBeforeClaim.Id, TestContext.Current.CancellationToken)).Should().BeTrue(
+                "ein noch wartender Prompt gewinnt die Löschung vor jedem Host-Claim");
+
+        blockerTurnGate.TrySetResult();
+        await OrchestrationSessionHarness.WaitForAsync(
+            () => claimedTurnStarted.Task.IsCompleted,
+            "Beginn des geclaimten Zwischenprompt-Turns");
+        claimedTurnGate.TrySetResult();
+        await OrchestrationSessionHarness.WaitForAsync(
+            async () =>
+            {
+                using var verifyScope = harness.Provider.CreateScope();
+                var verifyDb = verifyScope.ServiceProvider.GetRequiredService<SoftwareschmiedeDbContext>();
+                return await verifyDb.ProjectOrchestrationUserPrompts.AsNoTracking()
+                    .AnyAsync(x => x.Id == claimedBeforeDelete.Id && x.Status == ProjectOrchestrationUserPromptStatus.Completed,
+                        TestContext.Current.CancellationToken);
+            },
+            "Abschluss des bereits geclaimten Zwischenprompts");
+
+        deleteResultDuringClaimedTurn.Should().BeFalse(
+            "die Pending-only-Löschung verliert ehrlich gegen den bereits erfolgten atomaren Host-Claim");
+        rowExistsDuringClaimedTurn.Should().BeTrue(
+            "die verlorene Löschung entfernt die bereits begonnene Zustellung nicht physisch");
+        observedStatusDuringClaimedTurn.Should().Be(ProjectOrchestrationUserPromptStatus.Processing,
+            "der Wettlauf wurde nachweislich im geclaimten Zustellungsfenster ausgeführt");
+
+        using var finalScope = harness.Provider.CreateScope();
+        var finalDb = finalScope.ServiceProvider.GetRequiredService<SoftwareschmiedeDbContext>();
+        (await finalDb.ProjectOrchestrationUserPrompts.AsNoTracking()
+            .AnyAsync(x => x.Id == deletedBeforeClaim.Id, TestContext.Current.CancellationToken)).Should().BeFalse(
+                "die erfolgreiche Pending-Löschung bleibt durable physisch");
+        harness.Backend.Prompts.Should().NotContain(
+            x => x.Prompt.Contains(deletedBeforeClaimText, StringComparison.Ordinal),
+            "der vor dem Claim gelöschte Prompt wird niemals an den Agenten zugestellt");
+        harness.Backend.Prompts.Should().Contain(
+            x => x.Prompt.Contains(claimedBeforeDeleteText, StringComparison.Ordinal),
+            "der geclaimte Prompt wurde tatsächlich zugestellt — die false-Meldung ist daher ehrlich");
+    }
+
     /// <summary>Die projektbezogene Pause hält auch Benutzer-Zwischenprompts zurück; nach dem
     /// Pausenende werden sie ohne neue Ereignisse asynchron zugestellt.</summary>
     [Fact]

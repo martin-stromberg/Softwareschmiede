@@ -55,14 +55,36 @@ public sealed class ProjectOrchestrationUserPromptService(
         return prompt;
     }
 
-    /// <summary>Listet die durable erfassten Zwischenprompts eines Projekts, älteste zuerst,
-    /// damit die FIFO-Reihenfolge in der Projekt-UI unmittelbar nachvollziehbar ist.</summary>
-    public async Task<IReadOnlyList<ProjectOrchestrationUserPrompt>> ListAsync(
+    /// <summary>Listet rein lesend die für die Warteschlangenansicht relevanten Zwischenprompts:
+    /// wartende, aktuell zugestellte und endgültig fehlerhafte Einträge in FIFO-Reihenfolge.
+    /// Bereits zugestellte Aufnahmen werden vor der Begrenzung ausgeschlossen, damit ein langer
+    /// Verlauf niemals einen aktuell wartenden Prompt aus der sichtbaren Warteschlange verdrängt.</summary>
+    public async Task<IReadOnlyList<ProjectOrchestrationUserPrompt>> ListQueueVisibleAsync(
         Guid projectId, int maxCount = 100, CancellationToken ct = default)
         => await db.ProjectOrchestrationUserPrompts.AsNoTracking()
-            .Where(x => x.ProjectId == projectId)
+            .Where(x => x.ProjectId == projectId
+                && x.Status != ProjectOrchestrationUserPromptStatus.Completed)
             .OrderBy(x => x.CreatedUtc)
             .ThenBy(x => x.Id)
             .Take(maxCount)
             .ToListAsync(ct);
+
+    /// <summary>Löscht einen noch wartenden Zwischenprompt durable und atomar. Die Statusbedingung
+    /// ist Teil desselben Löschbefehls: Beginnt der sequenzierte Host die Zustellung zuerst, ist der
+    /// Eintrag bereits <see cref="ProjectOrchestrationUserPromptStatus.Processing"/> und die Methode
+    /// liefert ehrlich <see langword="false"/> statt eine nachträgliche Zustellung zu verbergen.
+    /// Wird umgekehrt zuerst gelöscht, fehlt der Datensatz dem Host bereits vor dessen
+    /// Zustellungsbeginn.</summary>
+    /// <returns><see langword="true"/>, wenn genau dieser noch wartende Projektprompt gelöscht wurde;
+    /// andernfalls <see langword="false"/>.</returns>
+    public async Task<bool> DeletePendingAsync(Guid projectId, Guid promptId, CancellationToken ct = default)
+    {
+        var deleted = await db.ProjectOrchestrationUserPrompts
+            .Where(x => x.ProjectId == projectId
+                && x.Id == promptId
+                && x.Status == ProjectOrchestrationUserPromptStatus.Pending)
+            .ExecuteDeleteAsync(ct)
+            .ConfigureAwait(false);
+        return deleted == 1;
+    }
 }

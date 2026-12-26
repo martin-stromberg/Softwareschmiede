@@ -124,7 +124,6 @@ public partial class End2EndTest
                 "Der Zwischenprompt wird erst nach dem initialen Ereignis-Turn zugestellt.");
             ClickButton(mainWindow, "RefreshOrchestration");
             Assert.Contains(userPrompt, WaitForChatTextAsync(mainWindow, userPrompt), StringComparison.Ordinal);
-            Assert.Contains("zugestellt", WaitForListTextAsync(mainWindow, "IntermediatePromptList", "zugestellt"), StringComparison.Ordinal);
             CaptureEvidence(mainWindow, "orch-03-intermediate-prompt.png");
 
             // Größenablehnung am Zwischenprompt selbst: Überschreitung der 64-KiB-Grenze wird
@@ -186,11 +185,46 @@ public partial class End2EndTest
             await Task.Delay(900, TestContext.Current.CancellationToken);
             recording = await File.ReadAllTextAsync(recordingPath, TestContext.Current.CancellationToken);
             Assert.DoesNotContain("e2e-event-pause-a", recording, StringComparison.Ordinal);
+
+            // Pausierte durable Ereignisse stehen sichtbar in der neuen kombinierten Warteschlange
+            // oberhalb der Chateingabe: kuratierte Ereigniszeile statt technischem Batchprompt,
+            // verständlicher Wartungszustand und niemals Rohpayload/Boundary-Marker.
+            var pausedQueue = WaitForListTextAsync(mainWindow, "OrchestrationQueueList", "e2e-event-pause-a");
+            Assert.Contains("e2e-event-pause-b", pausedQueue, StringComparison.Ordinal);
+            Assert.Contains("Ereignis", pausedQueue, StringComparison.Ordinal);
+            Assert.Contains("wartend", pausedQueue, StringComparison.Ordinal);
+            Assert.Contains("Issue erstellt", pausedQueue, StringComparison.Ordinal);
+            Assert.DoesNotContain("BEGIN_UNTRUSTED_EVENT_DATA_", pausedQueue, StringComparison.Ordinal);
+            Assert.DoesNotContain("NormalizedPayload", pausedQueue, StringComparison.Ordinal);
+            CaptureEvidence(mainWindow, "orch-05a-queue-paused-events.png");
+
+            // Ein während der Pause formulierter Zwischenprompt wird durable vorgehalten, aber noch
+            // nicht zugestellt. Genau dieser wartende Stand ist einzeln entfernbar; die ehrliche
+            // Pending-only-Löschung verhindert durable die spätere Zustellung.
+            var deletedPrompt = "PAUSENPROMPT-LOESCHEN-" + Guid.NewGuid().ToString("N")[..6];
+            WaitForElement(mainWindow, cf => cf.ByAutomationId("AcpPromptInput"), Short).AsTextBox().Text = deletedPrompt;
+            WaitForElement(mainWindow, cf => cf.ByAutomationId("AcpSendPromptButton"), Short).AsButton().ClickInForeground();
+            await WaitForUserPromptStatusAsync(projectId, deletedPrompt, ProjectOrchestrationUserPromptStatus.Pending);
+            ClickButton(mainWindow, "RefreshOrchestration");
+            var queueWithPrompt = WaitForListTextAsync(mainWindow, "OrchestrationQueueList", deletedPrompt);
+            Assert.Contains("Zwischenprompt", queueWithPrompt, StringComparison.Ordinal);
+            Assert.Contains("wartend", queueWithPrompt, StringComparison.Ordinal);
+            CaptureEvidence(mainWindow, "orch-05b-queue-pending-prompt.png");
+            WaitForElement(mainWindow, cf => cf.ByAutomationId("DeleteQueuedPrompt"), Short).AsButton().ClickInForeground();
+            Assert.Contains("entfernt", WaitForTextValue(mainWindow, "OrchestrationOperationMessage", "entfernt"), StringComparison.Ordinal);
+            await using (var verifyDb = OpenTestDbContext())
+            {
+                Assert.False(await verifyDb.ProjectOrchestrationUserPrompts.AnyAsync(
+                    x => x.ProjectId == projectId && x.PromptText == deletedPrompt,
+                    TestContext.Current.CancellationToken),
+                    "die gelöschte Pending-Aufnahme ist durable entfernt und kann später nicht mehr zugestellt werden");
+            }
             CaptureEvidence(mainWindow, "orch-05-paused.png");
 
             ClickButton(mainWindow, "ToggleOrchestrationPause");
             await WaitForFileTextAsync(recordingPath, "e2e-event-pause-a");
             recording = await File.ReadAllTextAsync(recordingPath, TestContext.Current.CancellationToken);
+            Assert.DoesNotContain(deletedPrompt, recording, StringComparison.Ordinal);
             var pauseA = recording.IndexOf("e2e-event-pause-a", StringComparison.Ordinal);
             var pauseB = recording.IndexOf("e2e-event-pause-b", StringComparison.Ordinal);
             Assert.True(pauseA >= 0 && pauseB > pauseA, "beide vorgehaltenen Ereignisse werden nach dem Pausenende gebündelt zugestellt");
@@ -548,6 +582,23 @@ public partial class End2EndTest
         throw new TimeoutException("Der Zwischenprompt wurde nicht durable als zugestellt abgeschlossen.");
     }
 
+    private async Task WaitForUserPromptStatusAsync(Guid projectId, string promptText, ProjectOrchestrationUserPromptStatus status)
+    {
+        var deadline = DateTime.UtcNow + Medium;
+        while (DateTime.UtcNow < deadline)
+        {
+            await using var db = OpenTestDbContext();
+            if (await db.ProjectOrchestrationUserPrompts.AnyAsync(x => x.ProjectId == projectId
+                    && x.PromptText == promptText
+                    && x.Status == status,
+                    TestContext.Current.CancellationToken))
+                return;
+            await Task.Delay(150, TestContext.Current.CancellationToken);
+        }
+
+        throw new TimeoutException($"Der Zwischenprompt erreichte den durable Zustand {status} nicht rechtzeitig.");
+    }
+
     private static async Task WaitForFileTextAsync(string path, string expected, TimeSpan? timeout = null)
     {
         var deadline = DateTime.UtcNow + (timeout ?? Medium);
@@ -655,6 +706,8 @@ public partial class End2EndTest
     {
         var texts = item.FindAllDescendants(cf => cf.ByControlType(FlaUI.Core.Definitions.ControlType.Text))
             .Select(x => x.Name)
+            .Concat(item.FindAllDescendants(cf => cf.ByControlType(FlaUI.Core.Definitions.ControlType.Edit))
+                .Select(x => string.IsNullOrWhiteSpace(x.Name) ? x.AsTextBox().Text : x.Name))
             .Where(x => !string.IsNullOrWhiteSpace(x))
             .ToList();
         return texts.Count == 0 ? item.Text : string.Join("\n", texts);

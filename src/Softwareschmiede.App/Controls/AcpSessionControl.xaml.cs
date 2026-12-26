@@ -11,6 +11,18 @@ public partial class AcpSessionControl : UserControl
     private const double EndOfHistoryTolerance = 12;
     private bool _autoScrollToEnd = true;
 
+    /// <summary>Registriert optionalen Inhalt unmittelbar oberhalb der Eingabezeile.</summary>
+    public static readonly DependencyProperty PreInputContentProperty =
+        DependencyProperty.Register(nameof(PreInputContent), typeof(object), typeof(AcpSessionControl), new PropertyMetadata(null));
+
+    /// <summary>Optionaler kontextspezifischer Inhalt oberhalb der Eingabezeile; ohne gesetzten
+    /// Inhalt bleibt das gemeinsame Chat-Control vollständig unverändert.</summary>
+    public object? PreInputContent
+    {
+        get => GetValue(PreInputContentProperty);
+        set => SetValue(PreInputContentProperty, value);
+    }
+
     /// <summary>Erstellt das Control.</summary>
     public AcpSessionControl()
     {

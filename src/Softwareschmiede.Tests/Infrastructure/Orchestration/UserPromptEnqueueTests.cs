@@ -2,6 +2,7 @@ using FluentAssertions;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Softwareschmiede.Application.Services;
+using Softwareschmiede.Domain.Enums;
 using Softwareschmiede.Domain.Exceptions;
 using Softwareschmiede.Infrastructure.Data;
 
@@ -117,5 +118,76 @@ public sealed class UserPromptEnqueueTests
         ex.Message.Should().Contain("keine aktive Orchestrierungs-Session");
         var db = scope.ServiceProvider.GetRequiredService<SoftwareschmiedeDbContext>();
         (await db.ProjectOrchestrationUserPrompts.CountAsync(TestContext.Current.CancellationToken)).Should().Be(0);
+    }
+
+    /// <summary>Die Warteschlangenabfrage filtert bereits zugestellte Aufnahmen vor der
+    /// Ergebnisbegrenzung. Dadurch kann selbst ein langer abgeschlossener Verlauf niemals den
+    /// aktuell wartenden FIFO-Kopf aus der Anzeige verdrängen.</summary>
+    [Fact]
+    public async Task ListQueueVisibleAsync_ExcludesCompletedBacklogBeforeLimit()
+    {
+        await using var harness = new OrchestrationSessionHarness();
+        using var scope = harness.Provider.CreateScope();
+        var sut = CreateService(scope, harness);
+        var db = scope.ServiceProvider.GetRequiredService<SoftwareschmiedeDbContext>();
+        var baseTime = DateTimeOffset.UtcNow.AddHours(-2);
+        for (var i = 0; i < 105; i++)
+        {
+            db.ProjectOrchestrationUserPrompts.Add(new()
+            {
+                ProjectId = harness.ProjectId,
+                PromptText = "abgeschlossen " + i,
+                CreatedUtc = baseTime.AddSeconds(i),
+                Status = ProjectOrchestrationUserPromptStatus.Completed,
+            });
+        }
+        db.ProjectOrchestrationUserPrompts.Add(new()
+        {
+            ProjectId = harness.ProjectId,
+            PromptText = "aktuell wartend",
+            CreatedUtc = baseTime.AddMinutes(3),
+            Status = ProjectOrchestrationUserPromptStatus.Pending,
+        });
+        await db.SaveChangesAsync(TestContext.Current.CancellationToken);
+
+        var visible = await sut.ListQueueVisibleAsync(harness.ProjectId, ct: TestContext.Current.CancellationToken);
+
+        visible.Should().ContainSingle(x => x.PromptText == "aktuell wartend");
+        visible.Should().NotContain(x => x.Status == ProjectOrchestrationUserPromptStatus.Completed);
+    }
+
+    /// <summary>Die Löschung ist durable und atomar auf den noch wartenden Stand begrenzt: Ein
+    /// Pending-Prompt verschwindet vollständig aus der FIFO, während bereits begonnene oder
+    /// abgeschlossene Zustellungen erhalten bleiben und ehrlich als nicht mehr löschbar gemeldet werden.</summary>
+    [Fact]
+    public async Task DeletePendingAsync_RemovesOnlyPendingPrompts()
+    {
+        await using var harness = new OrchestrationSessionHarness();
+        await harness.EnableSmartOrchestrationAsync();
+        await harness.SetPersistedSessionIdAsync("session-fuer-loeschregel");
+
+        using var scope = harness.Provider.CreateScope();
+        var sut = CreateService(scope, harness);
+        var pending = await sut.EnqueueAsync(harness.ProjectId, "wartender prompt", TestContext.Current.CancellationToken);
+        var processing = await sut.EnqueueAsync(harness.ProjectId, "zustellung begonnen", TestContext.Current.CancellationToken);
+        var completed = await sut.EnqueueAsync(harness.ProjectId, "bereits zugestellt", TestContext.Current.CancellationToken);
+        var db = scope.ServiceProvider.GetRequiredService<SoftwareschmiedeDbContext>();
+        var processingRow = await db.ProjectOrchestrationUserPrompts.SingleAsync(x => x.Id == processing.Id, TestContext.Current.CancellationToken);
+        processingRow.Status = ProjectOrchestrationUserPromptStatus.Processing;
+        var completedRow = await db.ProjectOrchestrationUserPrompts.SingleAsync(x => x.Id == completed.Id, TestContext.Current.CancellationToken);
+        completedRow.Status = ProjectOrchestrationUserPromptStatus.Completed;
+        await db.SaveChangesAsync(TestContext.Current.CancellationToken);
+
+        (await sut.DeletePendingAsync(harness.ProjectId, pending.Id, TestContext.Current.CancellationToken)).Should().BeTrue();
+        (await sut.DeletePendingAsync(harness.ProjectId, processing.Id, TestContext.Current.CancellationToken)).Should().BeFalse();
+        (await sut.DeletePendingAsync(harness.ProjectId, completed.Id, TestContext.Current.CancellationToken)).Should().BeFalse();
+
+        var remaining = await db.ProjectOrchestrationUserPrompts.AsNoTracking()
+            .Where(x => x.ProjectId == harness.ProjectId)
+            .OrderBy(x => x.CreatedUtc)
+            .ToListAsync(TestContext.Current.CancellationToken);
+        remaining.Select(x => x.Id).Should().BeEquivalentTo([processing.Id, completed.Id]);
+        remaining.Should().NotContain(x => x.Id == pending.Id,
+            "ein erfolgreich gelöschter wartender Prompt kann vom Host nicht mehr ausgewählt und daher niemals zugestellt werden");
     }
 }

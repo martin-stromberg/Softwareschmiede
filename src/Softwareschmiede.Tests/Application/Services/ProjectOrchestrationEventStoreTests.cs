@@ -210,6 +210,40 @@ public sealed class ProjectOrchestrationEventStoreTests : IDisposable
         truncated.Should().Be(filler + "ü", "das erste vollständige 'ü' passt noch, das zweite wird sauber abgeschnitten");
     }
 
+    /// <summary>Die reine Leseabfrage der Warteschlange zeigt nur unabgeschlossene Ereignisse und
+    /// ordnet bereits zugestellte/in Verarbeitung befindliche Arbeit sichtbar vor weiterhin
+    /// vorgehaltenen Ereignissen — innerhalb beider Gruppen bleibt die lokale durable Sequenz
+    /// verbindlich. Abgeschlossene Ereignisse bleiben im Verlauf, aber nicht in der Warteschlange.</summary>
+    [Fact]
+    public async Task ListQueueVisible_FiltersCompletedAndPrioritizesActiveStatesInSequence()
+    {
+        using var db = CreateContext();
+        var projectId = await AddProjectAsync(db);
+        var sut = new ProjectOrchestrationEventStore(db, NullLogger<ProjectOrchestrationEventStore>.Instance);
+        for (var i = 0; i < 5; i++)
+        {
+            await sut.IngestAsync(projectId, CreateInput($"queue-{i}"), TestContext.Current.CancellationToken);
+        }
+        var rows = await db.ProjectOrchestrationEvents.OrderBy(x => x.LocalSequence).ToListAsync(TestContext.Current.CancellationToken);
+        rows[0].Status = ProjectOrchestrationEventStatus.Delivered;
+        rows[1].Status = ProjectOrchestrationEventStatus.Processing;
+        rows[2].Status = ProjectOrchestrationEventStatus.Pending;
+        rows[3].Status = ProjectOrchestrationEventStatus.Completed;
+        rows[4].Status = ProjectOrchestrationEventStatus.Pending;
+        await db.SaveChangesAsync(TestContext.Current.CancellationToken);
+
+        var visible = await sut.ListQueueVisibleAsync(projectId, ct: TestContext.Current.CancellationToken);
+
+        visible.Select(x => x.LocalSequence).Should().Equal(1L, 2L, 3L, 5L);
+        visible.Should().NotContain(x => x.LocalSequence == 4,
+            "abgeschlossene Ereignisse sind keine vorgehaltene oder laufende Arbeit mehr");
+        visible.Select(x => x.Status).Should().Equal(
+            ProjectOrchestrationEventStatus.Delivered,
+            ProjectOrchestrationEventStatus.Processing,
+            ProjectOrchestrationEventStatus.Pending,
+            ProjectOrchestrationEventStatus.Pending);
+    }
+
     /// <summary>Der Batch-Lifecycle führt vorgehaltene Ereignisse nachvollziehbar über zugestellt
     /// und in Verarbeitung nach abgeschlossen — in Sequenzreihenfolge und mit Batch-Bezug.</summary>
     [Fact]

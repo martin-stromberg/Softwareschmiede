@@ -1254,24 +1254,50 @@ public sealed class ProjectOrchestrationSessionHost : IAsyncDisposable
         using (var scope = _scopeFactory.CreateScope())
         {
             var db = scope.ServiceProvider.GetRequiredService<SoftwareschmiedeDbContext>();
-            var queued = await db.ProjectOrchestrationUserPrompts
-                .Where(x => x.ProjectId == _projectId && x.Status == ProjectOrchestrationUserPromptStatus.Pending)
-                .OrderBy(x => x.CreatedUtc)
-                .ThenBy(x => x.Id)
-                .FirstOrDefaultAsync(ct).ConfigureAwait(false);
-            if (queued is null)
-                return false;
+            while (true)
+            {
+                var queued = await db.ProjectOrchestrationUserPrompts.AsNoTracking()
+                    .Where(x => x.ProjectId == _projectId && x.Status == ProjectOrchestrationUserPromptStatus.Pending)
+                    .OrderBy(x => x.CreatedUtc)
+                    .ThenBy(x => x.Id)
+                    .FirstOrDefaultAsync(ct).ConfigureAwait(false);
+                if (queued is null)
+                    return false;
 
-            queued.Status = ProjectOrchestrationUserPromptStatus.Processing;
-            queued.AttemptCount++;
-            queued.StartedUtc = DateTimeOffset.UtcNow;
-            queued.CompletedUtc = null;
-            queued.DeliveryError = null;
-            queued.SessionId = sessionKey;
-            await db.SaveChangesAsync(ct).ConfigureAwait(false);
-            promptId = queued.Id;
-            promptText = queued.PromptText;
-            attemptCount = queued.AttemptCount;
+                // Der Übergang Pending → Processing ist bewusst ein atomarer, statusbedingter
+                // Datenbank-UPDATE-Befehl. Nur so ist der Wettlauf mit der Pending-only-Löschung
+                // eindeutig: Gewinnt die Löschung zuerst, betrifft dieses UPDATE keine Zeile und es
+                // wird niemals eine Zustellung begonnen; gewinnt der Host zuerst, ist der Datensatz
+                // für die Löschung bereits sichtbar nicht mehr Pending. Ein zuvor gelesener,
+                // zwischenzeitlich gelöschter EF-Trackingdatensatz darf hier nicht erneut gespeichert
+                // und dadurch scheinbar zustellbar werden. Nach einem verlorenen Claim wird die FIFO
+                // sofort erneut gelesen, damit kein Ereignis-Batch einen dahinter wartenden Prompt
+                // nur wegen des gelöschten Kopfelements überholt.
+                var startedUtc = DateTimeOffset.UtcNow;
+                var claimed = await db.ProjectOrchestrationUserPrompts
+                    .Where(x => x.Id == queued.Id && x.ProjectId == _projectId && x.Status == ProjectOrchestrationUserPromptStatus.Pending)
+                    .ExecuteUpdateAsync(x => x
+                        .SetProperty(p => p.Status, ProjectOrchestrationUserPromptStatus.Processing)
+                        .SetProperty(p => p.AttemptCount, p => p.AttemptCount + 1)
+                        .SetProperty(p => p.StartedUtc, startedUtc)
+                        .SetProperty(p => p.CompletedUtc, (DateTimeOffset?)null)
+                        .SetProperty(p => p.DeliveryError, (string?)null)
+                        .SetProperty(p => p.SessionId, sessionKey), ct)
+                    .ConfigureAwait(false);
+                if (claimed != 1)
+                    continue;
+
+                // Erst nach dem erfolgreichen Claim wird der durable Versuchszähler erneut
+                // gelesen; die atomare SQL-Erhöhung vermeidet eine veraltete Arbeitskopie.
+                attemptCount = await db.ProjectOrchestrationUserPrompts.AsNoTracking()
+                    .Where(x => x.Id == queued.Id)
+                    .Select(x => x.AttemptCount)
+                    .SingleAsync(ct)
+                    .ConfigureAwait(false);
+                promptId = queued.Id;
+                promptText = queued.PromptText;
+                break;
+            }
         }
 
         try

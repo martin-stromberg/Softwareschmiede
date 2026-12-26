@@ -235,6 +235,7 @@
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
 
         <ScrollViewer x:Name="EntriesScrollViewer"
@@ -321,7 +322,10 @@
                     Style="{StaticResource AcpSelectableTextStyle}" />
         </Border>
 
-        <StackPanel Grid.Row="4"
+        <ContentControl Grid.Row="4"
+                        Content="{Binding PreInputContent, RelativeSource={RelativeSource AncestorType=UserControl}}" />
+
+        <StackPanel Grid.Row="5"
                     Orientation="Horizontal"
                     Margin="16,0,16,6"
                     Visibility="{Binding IsAgentWorking, Converter={StaticResource BoolToVisibilityConverter}}">
@@ -337,7 +341,7 @@
                        Foreground="{DynamicResource SecondaryTextBrush}" />
         </StackPanel>
 
-        <Grid Grid.Row="5" Margin="16,0,16,16">
+        <Grid Grid.Row="6" Margin="16,0,16,16">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*" />
                 <ColumnDefinition Width="Auto" />
