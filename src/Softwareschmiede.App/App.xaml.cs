@@ -494,7 +494,8 @@ public sealed partial class App : System.Windows.Application
                 new RecordingOrchestrationAgentBackendFactory(
                     sp.GetRequiredService<IServiceScopeFactory>(),
                     orchestrationRecordingPath!,
-                    Environment.GetEnvironmentVariable("SOFTWARESCHMIEDE_TEST_ORCHESTRATION_CONTROL")));
+                    Environment.GetEnvironmentVariable("SOFTWARESCHMIEDE_TEST_ORCHESTRATION_CONTROL"),
+                    sp.GetRequiredService<IOrchestrationMcpServer>()));
         }
         else
         {
