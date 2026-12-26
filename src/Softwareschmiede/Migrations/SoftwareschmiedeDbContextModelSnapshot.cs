@@ -15,7 +15,7 @@ partial class SoftwareschmiedeDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261222162418_AddOrchestrationEventLedger";
+    public override string LastMigrationId => "20261225223803_AddOrchestrationTranscriptConsolidation";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -1142,13 +1142,24 @@ partial class SoftwareschmiedeDbContextModelSnapshot : ModelSnapshot
                 b.Property<Guid?>("BatchId")
                     .HasColumnType("TEXT");
 
+                b.Property<string>("CorrelationId")
+                    .HasMaxLength(200)
+                    .HasColumnType("TEXT");
+
                 b.Property<string>("EntryType")
                     .IsRequired()
                     .HasMaxLength(50)
                     .HasColumnType("TEXT");
 
+                b.Property<string>("GroupId")
+                    .HasMaxLength(80)
+                    .HasColumnType("TEXT");
+
                 b.Property<Guid>("ProjectId")
                     .HasColumnType("TEXT");
+
+                b.Property<long?>("Sequence")
+                    .HasColumnType("INTEGER");
 
                 b.Property<string>("SessionId")
                     .HasMaxLength(128)
@@ -1161,11 +1172,23 @@ partial class SoftwareschmiedeDbContextModelSnapshot : ModelSnapshot
                 b.Property<long>("TimestampUtc")
                     .HasColumnType("INTEGER");
 
+                b.Property<string>("TurnId")
+                    .HasMaxLength(64)
+                    .HasColumnType("TEXT");
+
                 b.HasKey("Id");
 
                 b.HasIndex("BatchId");
 
+                b.HasIndex("ProjectId", "CorrelationId");
+
+                b.HasIndex("ProjectId", "Sequence")
+                    .IsUnique()
+                    .HasFilter("[Sequence] IS NOT NULL");
+
                 b.HasIndex("ProjectId", "TimestampUtc");
+
+                b.HasIndex("ProjectId", "TurnId");
 
                 b.ToTable("ProjectOrchestrationTranscriptEntries");
             });

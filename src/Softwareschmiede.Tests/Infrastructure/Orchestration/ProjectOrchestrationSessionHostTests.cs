@@ -949,8 +949,8 @@ public sealed class ProjectOrchestrationSessionHostTests
             "der Anwenderbeitrag wird im Session-Verlauf sichtbar");
         transcript.Should().Contain(x => x.EntryType == "agent" && x.Text.Contains("Test-Agent"),
             "synthetische Agentenantworten werden kuratiert durable persistiert");
-        transcript.Should().Contain(x => x.EntryType == "event-batch" && x.BatchId != null,
-            "Ereignisbatch-Einträge bleiben batchkorreliert");
+        transcript.Should().Contain(x => x.EntryType == "event" && x.BatchId != null,
+            "kuratierte Ereigniseinträge bleiben batchkorreliert");
     }
 
     /// <summary>Die projektbezogene Pause hält auch Benutzer-Zwischenprompts zurück; nach dem

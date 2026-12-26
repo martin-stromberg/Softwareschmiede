@@ -779,8 +779,23 @@ public sealed class SoftwareschmiedeDbContext : DbContext
                 .IsRequired();
             e.Property(x => x.SessionId)
                 .HasMaxLength(128);
+            e.Property(x => x.TurnId)
+                .HasMaxLength(64);
+            e.Property(x => x.GroupId)
+                .HasMaxLength(80);
+            e.Property(x => x.CorrelationId)
+                .HasMaxLength(200);
             e.Property(x => x.TimestampUtc).HasConversion(UnixMillisConverter);
             e.HasIndex(x => new { x.ProjectId, x.TimestampUtc });
+            // Sequence ist die verbindliche durable Ordnungsmarke neuer Einträge je Projekt.
+            // Legacyzeilen bleiben NULL und werden vom gefilterten Unique-Index nicht erfasst;
+            // eine etwaige nebenläufige Fehvergabe neuer Zeilen wird dadurch fail-closed sichtbar
+            // statt später als unentscheidbare Gleichordnung im Verlauf zu enden.
+            e.HasIndex(x => new { x.ProjectId, x.Sequence })
+                .IsUnique()
+                .HasFilter("[Sequence] IS NOT NULL");
+            e.HasIndex(x => new { x.ProjectId, x.TurnId });
+            e.HasIndex(x => new { x.ProjectId, x.CorrelationId });
             e.HasIndex(x => x.BatchId);
             e.HasOne(x => x.Project)
                 .WithMany()

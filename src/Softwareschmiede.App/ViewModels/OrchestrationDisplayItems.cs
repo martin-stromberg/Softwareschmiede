@@ -78,7 +78,7 @@ public sealed record OrchestrationDateHeaderItem : OrchestrationTranscriptDispla
 public sealed record OrchestrationTranscriptEntryItem : OrchestrationTranscriptDisplayItem
 {
     /// <summary>Stabile Domänenart des Beitrags in Kleinbuchstaben (z. B. <c>agent</c>, <c>thought</c>,
-    /// <c>tool</c>, <c>plan</c>, <c>system</c>, <c>user</c>, <c>event-batch</c>, <c>error</c>) —
+    /// <c>tool</c>, <c>plan</c>, <c>system</c>, <c>user</c>, <c>event</c>, <c>event-batch</c>, <c>error</c>) —
     /// verbindlicher Wert für die DataTrigger der Timeline-Farbgebung.</summary>
     public string EntryKind { get; init; } = string.Empty;
 
@@ -122,6 +122,7 @@ public sealed record OrchestrationTranscriptEntryItem : OrchestrationTranscriptD
         "plan" => UiStrings.TranscriptKindPlan,
         "system" => UiStrings.TranscriptKindSystem,
         "user" => UiStrings.TranscriptKindUser,
+        "event" => UiStrings.TranscriptKindEvent,
         "event-batch" => UiStrings.TranscriptKindEventBatch,
         "error" => UiStrings.TranscriptKindError,
         _ => entryType,

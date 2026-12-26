@@ -90,7 +90,9 @@ public partial class End2EndTest
             Assert.Contains("e2e-", ReadElementText(mainWindow, "OrchestrationSessionId"), StringComparison.Ordinal);
             Assert.Contains("vorgehaltene Ereignisse", ReadElementText(mainWindow, "OrchestrationActivity"), StringComparison.Ordinal);
             Assert.Contains("Test-Agent", WaitForListTextAsync(mainWindow, "OrchestrationTranscript", "Test-Agent"), StringComparison.Ordinal);
-            Assert.Contains("e2e-event-initial", ReadListText(mainWindow, "OrchestrationTranscript"), StringComparison.Ordinal);
+            var initialTranscriptText = ReadListText(mainWindow, "OrchestrationTranscript");
+            Assert.Contains("Issue erstellt", initialTranscriptText, StringComparison.Ordinal);
+            Assert.DoesNotContain("BEGIN_UNTRUSTED_EVENT_DATA_", initialTranscriptText, StringComparison.Ordinal);
             var recording = await File.ReadAllTextAsync(recordingPath, TestContext.Current.CancellationToken);
             Assert.Contains("PROJEKTPROMPT-E2E", recording, StringComparison.Ordinal);
             Assert.Contains("keinen menschlichen Gesprächspartner", recording, StringComparison.Ordinal);
@@ -505,7 +507,11 @@ public partial class End2EndTest
             EventKey = eventKey,
             EventType = "issues.opened",
             Kind = "issueOpened",
-            NormalizedPayload = "{\"eventKey\":\"" + eventKey + "\"}",
+            // Die Nutzlast bildet bewusst die kuratierten Kernfelder des normalisierten
+            // SCM-Vertrags nach: Der sichtbare Verlauf soll den fachlichen Titel/die Referenz
+            // zeigen, nicht den internen Batchprompt oder die Rohpayload. Der Titel enthält den
+            // EventKey nur als eindeutiges Testmerkmal; produktiv wäre es der reale Issue-Titel.
+            NormalizedPayload = "{\"eventKey\":\"" + eventKey + "\",\"reference\":{\"titleOrName\":\"Pausen-Issue " + eventKey + "\"},\"repository\":{\"fullName\":\"e2e/repo\"},\"sender\":{\"login\":\"e2e-user\"}}",
             OccurredUtc = DateTimeOffset.UtcNow,
             IngestedUtc = DateTimeOffset.UtcNow,
         });
