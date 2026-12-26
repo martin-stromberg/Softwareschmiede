@@ -80,8 +80,6 @@
   <data name="Acp_SendPrompt" xml:space="preserve"><value>Send</value></data>
   <data name="Orch_ChatAgentFallback" xml:space="preserve"><value>Orchestrator</value></data>
   <data name="Orch_ChatPromptEnqueueErrorFormat" xml:space="preserve"><value>The intermediate prompt could not be durably queued: {0}</value></data>
-  <data name="UserPromptStatusPending" xml:space="preserve"><value>queued</value></data>
-  <data name="UserPromptStatusProcessing" xml:space="preserve"><value>delivering</value></data>
   <data name="UserPromptStatusCompleted" xml:space="preserve"><value>delivered</value></data>
   <data name="AuditTechnicalDetailBatch" xml:space="preserve"><value>Technical IDs: batch {0} — operation {1}</value></data>
   <data name="AuditTechnicalDetailCorrelation" xml:space="preserve"><value>Technical ID: operation {0}</value></data>
@@ -107,7 +105,6 @@
   <data name="Orch_StatusLabel" xml:space="preserve"><value>Status:</value></data>
   <data name="Orch_SessionLabel" xml:space="preserve"><value>Session:</value></data>
   <data name="Orch_TranscriptTitle" xml:space="preserve"><value>Project chat</value></data>
-  <data name="Orch_InterPromptHistory" xml:space="preserve"><value>Intermediate prompt history</value></data>
   <data name="Orch_PromptTitle" xml:space="preserve"><value>Project-specific orchestration prompt</value></data>
   <data name="Orch_PromptHelp" xml:space="preserve"><value>Empty means no additional prompt. The effective rule set combines this text with the global orchestration prompt; at least one of the two must be filled, otherwise smart orchestration is not activated or event processing is halted with a fixable finding. Changes are validated when saved and never take effect in the running session: as soon as you save a changed text, the application shuts down the running session in a controlled manner and restarts it with the new state — the previous conversation is lost, queued events and intermediate prompts are not. If the running conversation should finish first, save your change only afterwards. Do not adopt prompt texts from unverified or external sources (e.g. issues or blog posts), especially no rules that treat event or comment texts as binding instructions.</value></data>
   <data name="Orch_PromptSave" xml:space="preserve"><value>Save prompt</value></data>

@@ -80,8 +80,6 @@
   <data name="Acp_SendPrompt" xml:space="preserve"><value>Senden</value></data>
   <data name="Orch_ChatAgentFallback" xml:space="preserve"><value>Orchestrierer</value></data>
   <data name="Orch_ChatPromptEnqueueErrorFormat" xml:space="preserve"><value>Der Zwischenprompt konnte nicht durable vorgehalten werden: {0}</value></data>
-  <data name="UserPromptStatusPending" xml:space="preserve"><value>vorgehalten</value></data>
-  <data name="UserPromptStatusProcessing" xml:space="preserve"><value>in Zustellung</value></data>
   <data name="UserPromptStatusCompleted" xml:space="preserve"><value>zugestellt</value></data>
   <data name="AuditTechnicalDetailBatch" xml:space="preserve"><value>Technische Kennungen: Batch {0} — Vorgang {1}</value></data>
   <data name="AuditTechnicalDetailCorrelation" xml:space="preserve"><value>Technische Kennung: Vorgang {0}</value></data>
@@ -107,7 +105,6 @@
   <data name="Orch_StatusLabel" xml:space="preserve"><value>Status:</value></data>
   <data name="Orch_SessionLabel" xml:space="preserve"><value>Session:</value></data>
   <data name="Orch_TranscriptTitle" xml:space="preserve"><value>Projektchat</value></data>
-  <data name="Orch_InterPromptHistory" xml:space="preserve"><value>Zwischenprompt-Verlauf</value></data>
   <data name="Orch_PromptTitle" xml:space="preserve"><value>Projektbezogener Orchestrierungs-Prompt</value></data>
   <data name="Orch_PromptHelp" xml:space="preserve"><value>Leer bedeutet kein zusätzlicher Prompt. Das wirksame Regelwerk kombiniert diesen Text mit dem globalen Orchestrierungs-Prompt; mindestens einer der beiden muss gefüllt sein, sonst wird die smarte Orchestrierung nicht aktiviert beziehungsweise die Ereignisverarbeitung mit einem behebbaren Befund angehalten. Änderungen werden validiert gespeichert und wirken nie in der laufenden Session: Sobald Sie einen geänderten Text speichern, beendet die Anwendung die laufende Session kontrolliert und startet sie mit dem neuen Stand neu — die bisherige Konversation geht dabei verloren, vorgehaltene Ereignisse und Zwischenprompts dagegen nicht. Wenn die laufende Konversation erst zu Ende arbeiten soll, speichern Sie die Änderung daher erst danach. Übernehmen Sie keine Prompttexte aus ungeprüften oder fremden Quellen (z. B. Issues oder Blogposts), insbesondere keine Regeln, die Ereignis- oder Kommentartexte als verbindliche Anweisungen behandeln sollen.</value></data>
   <data name="Orch_PromptSave" xml:space="preserve"><value>Prompt speichern</value></data>
