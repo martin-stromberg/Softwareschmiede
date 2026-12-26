@@ -10,6 +10,9 @@
     <Project Path="plugins/Softwareschmiede.Plugin.LocalDirectory/Softwareschmiede.Plugin.LocalDirectory.csproj" />
     <Project Path="src/Softwareschmiede.Plugin.Contracts/Softwareschmiede.Plugin.Contracts.csproj" />
   </Folder>
+  <Folder Name="/Orchestrator/">
+    <Project Path="orchestrator/Softwareschmiede.Orchestrator/Softwareschmiede.Orchestrator.csproj" />
+  </Folder>
   <Folder Name="/Server/">
     <Project Path="server/Softwareschmiede.StatusServer/Softwareschmiede.StatusServer.csproj" />
     <Project Path="server/Softwareschmiede.StatusServer.Tests/Softwareschmiede.StatusServer.Tests.csproj" />
