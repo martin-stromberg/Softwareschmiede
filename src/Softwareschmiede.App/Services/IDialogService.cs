@@ -42,6 +42,11 @@ public interface IDialogService
         OpenTodosDialogViewModel viewModel,
         CancellationToken ct = default);
 
+    /// <summary>Zeigt die projektbezogene Orchestrierungs-Audit-Einsicht read-only an.</summary>
+    Task ShowProjectOrchestrationAuditDialogAsync(
+        ProjectOrchestrationAuditDialogViewModel viewModel,
+        CancellationToken ct = default);
+
     /// <summary>Zeigt den Solution-Auswahl-Dialog und gibt den gewählten Solution-Pfad zurück, oder null wenn abgebrochen.</summary>
     Task<string?> ShowSolutionSelectionDialogAsync(
         IReadOnlyList<string> solutionPath,

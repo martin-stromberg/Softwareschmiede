@@ -87,7 +87,6 @@ public sealed class ProjectDetailViewModel : ViewModelBase, IDisposable
     private readonly CancellationTokenSource _orchestrationRefreshCts = new();
     private bool _orchestrationRefreshInProgress;
     private string _orchestrationPauseText = UiStrings.Get("Orch_PauseNone");
-    private string? _orchestrationAuditFilterText;
     private string? _orchestrationOperationMessage;
 
     /// <summary>Die Projekt-ID, deren Details angezeigt werden.</summary>
@@ -404,13 +403,6 @@ public sealed class ProjectDetailViewModel : ViewModelBase, IDisposable
         ? UiStrings.Get("Orch_SmartToggleDeactivate")
         : UiStrings.Get("Orch_SmartToggleActivate");
 
-    /// <summary>Freitextfilter für Repository-, Werkzeug-, Batch- und Korrelationsbezüge im Audit.</summary>
-    public string? OrchestrationAuditFilterText
-    {
-        get => _orchestrationAuditFilterText;
-        set => SetProperty(ref _orchestrationAuditFilterText, value);
-    }
-
     /// <summary>Unmittelbare Rückmeldung zu Prompt-, Zwischenprompt- und Pausenaktionen.</summary>
     public string? OrchestrationOperationMessage
     {
@@ -422,9 +414,6 @@ public sealed class ProjectDetailViewModel : ViewModelBase, IDisposable
     /// Das eingebettete Control ist dasselbe wie in der Aufgabenansicht; dieses Modell ist dagegen
     /// ausdrücklich keine Live-ACP-Session, sondern die datenquellen-neutrale durable Anbindung.</summary>
     public ProjectOrchestrationChatViewModel OrchestrationChat { get; }
-
-    /// <summary>Typisierte, gefilterte Audit-Einträge ohne Zugangsdaten.</summary>
-    public ObservableCollection<OrchestrationAuditDisplayItem> OrchestrationAuditItems { get; } = new();
 
     /// <summary>Speichert den projektbezogenen Orchestrierungs-Prompt validiert.</summary>
     public ICommand SaveOrchestrationPromptCommand { get; private set; } = null!;
@@ -441,6 +430,9 @@ public sealed class ProjectDetailViewModel : ViewModelBase, IDisposable
 
     /// <summary>Aktualisiert den Orchestrierungsbereich vollständig.</summary>
     public ICommand RefreshOrchestrationCommand { get; private set; } = null!;
+
+    /// <summary>Öffnet die eigenständige filterbare Audit-Einsicht des Projekts.</summary>
+    public ICommand ShowOrchestrationAuditCommand { get; private set; } = null!;
 
     /// <summary>Gibt an, ob der Basis-Branch des ausgewählten Repositories gerade bearbeitet wird.</summary>
     public bool IsEditingSourceBranch
@@ -613,6 +605,7 @@ public sealed class ProjectDetailViewModel : ViewModelBase, IDisposable
         ToggleOrchestrationPauseCommand = new AsyncRelayCommand(ToggleOrchestrationPauseAsync, () => IsOrchestrationSectionVisible);
         ToggleSmartOrchestrationEnabledCommand = new AsyncRelayCommand(ToggleSmartOrchestrationEnabledAsync, () => IsOrchestrationSectionVisible);
         RefreshOrchestrationCommand = new AsyncRelayCommand(RefreshOrchestrationAsync, () => IsOrchestrationSectionVisible);
+        ShowOrchestrationAuditCommand = new AsyncRelayCommand(ShowOrchestrationAuditAsync, () => _projectId != Guid.Empty);
 
         // Der Orchestrierungszustand ändert sich durch den Hintergrund-Host ohne eine
         // Benutzeraktion in dieser Ansicht. Die kurze, überlappungsgeschützte Aktualisierung
@@ -740,7 +733,6 @@ public sealed class ProjectDetailViewModel : ViewModelBase, IDisposable
         {
             OrchestrationChat.UpdateTranscript([], null);
             OrchestrationChat.UpdateQueue([], []);
-            OrchestrationAuditItems.Clear();
             return;
         }
 
@@ -754,12 +746,10 @@ public sealed class ProjectDetailViewModel : ViewModelBase, IDisposable
             var transcript = await insightService.ListTranscriptAsync(_projectId, ct: ct);
             var userPrompts = await userPromptService.ListQueueVisibleAsync(_projectId, ct: ct);
             var queueEvents = await eventStore.ListQueueVisibleAsync(_projectId, ct: ct);
-            var audit = await insightService.ListAuditAsync(_projectId, OrchestrationAuditFilterText, ct: ct);
 
             ApplyOrchestrationInsight(insight);
             OrchestrationChat.UpdateTranscript(transcript, insight.ActivePluginDisplayName);
             OrchestrationChat.UpdateQueue(userPrompts, queueEvents);
-            DisplayListSync.SyncItems(OrchestrationAuditItems, audit.Select(OrchestrationAuditDisplayItem.FromDomain).ToList());
         }
         catch (OperationCanceledException)
         {
@@ -1065,6 +1055,14 @@ public sealed class ProjectDetailViewModel : ViewModelBase, IDisposable
             _logger.LogWarning(ex, "Schalter der smarten Orchestrierung für Projekt {ProjektId} konnte nicht geändert werden.", _projectId);
             OrchestrationOperationMessage = ex.Message;
         }
+    }
+
+    private async Task ShowOrchestrationAuditAsync(CancellationToken ct)
+    {
+        var logger = _serviceProvider.GetService<ILogger<ProjectOrchestrationAuditDialogViewModel>>()
+            ?? Microsoft.Extensions.Logging.Abstractions.NullLogger<ProjectOrchestrationAuditDialogViewModel>.Instance;
+        var viewModel = new ProjectOrchestrationAuditDialogViewModel(_projectId, ProjectName, _serviceProvider, logger);
+        await _dialogService.ShowProjectOrchestrationAuditDialogAsync(viewModel, ct);
     }
 
     private async Task RefreshOrchestrationAsync(CancellationToken ct)

@@ -125,6 +125,23 @@ public sealed class WpfDialogService : IDialogService
     }
 
     /// <inheritdoc/>
+    public Task ShowProjectOrchestrationAuditDialogAsync(
+        ProjectOrchestrationAuditDialogViewModel viewModel,
+        CancellationToken ct = default)
+    {
+        ct.ThrowIfCancellationRequested();
+        return System.Windows.Application.Current.Dispatcher.InvokeAsync(() =>
+        {
+            ct.ThrowIfCancellationRequested();
+            var dialog = new ProjectOrchestrationAuditDialog(viewModel)
+            {
+                Owner = System.Windows.Application.Current.MainWindow
+            };
+            dialog.ShowDialog();
+        }).Task;
+    }
+
+    /// <inheritdoc/>
     public Task<string?> ShowSolutionSelectionDialogAsync(
         IReadOnlyList<string> solutionPath,
         CancellationToken ct = default)

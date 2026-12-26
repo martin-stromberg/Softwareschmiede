@@ -20,6 +20,7 @@ Die Projektdetailansicht ist das zentrale Bearbeitungswerkzeug für Projekte und
 **Projekt**
 - **Speichern** (💾): Speichert Änderungen am Projektnamen und der Beschreibung. Beim Anlegen eines neuen Projekts wird es hier erstmalig dauerhaft angelegt und die Ansicht schaltet in den Bearbeitungsmodus.
 - **Löschen** (🗑): Löscht das Projekt nach Bestätigungsabfrage. Diese Aktion kann nicht rückgängig gemacht werden und löscht auch alle zugeordneten Aufgaben.
+- **Audit** (🧾): Öffnet die projektbezogene Orchestrierungs-Audit-Einsicht in einem eigenen filterbaren Dialog. Die Einsicht ist bewusst nicht dauerhaft Teil der Inhalts-Kacheln.
 
 **Aufgaben**
 - **Neue Aufgabe** (➕): Erstellt sofort eine neue Aufgabe für das Projekt mit dem Standardtitel "Neue Aufgabe" und öffnet ihre Detailansicht.
@@ -31,7 +32,7 @@ Die Projektdetailansicht ist das zentrale Bearbeitungswerkzeug für Projekte und
 
 **Inhalts-Kacheln:**
 - **Projekt-Kachel** (oben, immer sichtbar): Zeigt das Projektsymbol (📁), einen bearbeitbaren Projektnamen und eine bearbeitbare Projektbeschreibung. Der Name ist Pflichtfeld und das „Speichern"-Button wird deaktiviert, solange das Feld leer ist.
-- **Orchestrierungs-Kachel** (nur bei aktivem smarten Orchestrierungsmodus): projektbezogener Schalter „Smarte Orchestrierung für dieses Projekt", Sessionzustand und chronologischer Verlauf der projektverankerten Orchestrierungs-Session, Zwischenprompts an die laufende Session mit FIFO-Zuständen, projektbezogener Orchestrierungs-Prompt, projektbezogene Pause sowie gefilterbare Audit-Einsicht der Werkzeugaufrufe. Details: [Orchestrierung in der Projektdetailansicht](orchestrierung-ui.md).
+- **Orchestrierungs-Kachel** (nur bei aktivem smarten Orchestrierungsmodus): projektbezogener Schalter „Smarte Orchestrierung für dieses Projekt", Sessionzustand und chronologischer Verlauf der projektverankerten Orchestrierungs-Session, Zwischenprompts an die laufende Session mit FIFO-Zuständen, projektbezogener Orchestrierungs-Prompt und projektbezogene Pause. Die filterbare Audit-Einsicht der Werkzeugaufrufe wird über die Ribbon-Schaltfläche **„Audit"** in einem eigenen Dialog geöffnet. Details: [Orchestrierung in der Projektdetailansicht](orchestrierung-ui.md).
 
   Der Schalter startet bei bestehenden und neu angelegten Projekten immer im Zustand **deaktiviert**. In diesem Zustand werden neue Ereignisse des Projekts nicht verarbeitet; sie werden stattdessen nachvollziehbar in der Audit-Einsicht ausgewiesen. Erst nach dem bewussten **Aktivieren** im jeweiligen Projekt werden neue Ereignisse orchestriert. Die Umstellung wirkt ohne Neustart der Anwendung. Der Schalter ergänzt den globalen smarten Modus als notwendige projektbezogene Freigabe: Auch wenn der globale Modus eingeschaltet ist, wird ein deaktiviertes Projekt nicht verarbeitet.
 - **Aufgaben-Kachel** (unten, nur bei bestehendem Projekt): Listet die Aufgaben des Projekts mit Titel und Status auf. Nicht beendete Aufgaben werden direkt sichtbar angezeigt. Beendete Aufgaben befinden sich in einem separaten, beim Öffnen der Projektdetailansicht zugeklappten Register und können bei Bedarf aufgeklappt werden. Doppelklick auf eine Aufgabe öffnet die Aufgabendetailansicht; das Filter-Overlay ermöglicht weiterhin die Einschränkung der geladenen Aufgaben nach Status.

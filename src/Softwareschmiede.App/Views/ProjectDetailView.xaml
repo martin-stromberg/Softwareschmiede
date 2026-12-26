@@ -43,6 +43,10 @@
                                                         AutomationName="Delete"
                                                         ButtonCommand="{Binding DeleteCommand}" />
                             <controls:RibbonLargeButton ButtonIcon="🔄" ButtonText="Aktualisieren" AutomationName="Refresh" ButtonCommand="{Binding LoadCommand}" />
+                            <controls:RibbonLargeButton ButtonIcon="🧾"
+                                                        ButtonText="{loc:Loc Orch_AuditMenu}"
+                                                        AutomationName="OpenOrchestrationAudit"
+                                                        ButtonCommand="{Binding ShowOrchestrationAuditCommand}" />
                         </StackPanel>
                     </controls:RibbonGroup.ItemsContent>
                 </controls:RibbonGroup>
@@ -556,94 +560,6 @@
                                         VerticalAlignment="Center" />
                             </Grid>
                         </Border>
-
-                        <!-- Audit -->
-                        <TextBlock Text="{loc:Loc Orch_AuditTitle}"
-                                   FontWeight="SemiBold"
-                                   Foreground="{DynamicResource PrimaryTextBrush}"
-                                   Margin="0,0,0,6" />
-                        <TextBlock Text="{loc:Loc Orch_AuditFilterHint}"
-                                   Foreground="{DynamicResource SecondaryTextBrush}"
-                                   TextWrapping="Wrap"
-                                   FontSize="11"
-                                   Margin="0,0,0,4" />
-                        <TextBox Text="{Binding OrchestrationAuditFilterText, UpdateSourceTrigger=PropertyChanged}"
-                                 AutomationProperties.Name="OrchestrationAuditFilter"
-                                 Background="{DynamicResource BackgroundBrush}"
-                                 Foreground="{DynamicResource PrimaryTextBrush}"
-                                 BorderBrush="{DynamicResource BorderBrush}"
-                                 Padding="8,5"
-                                 Margin="0,0,0,6" />
-                        <ListBox ItemsSource="{Binding OrchestrationAuditItems}"
-                                 AutomationProperties.Name="OrchestrationAuditList"
-                                 Background="{DynamicResource BackgroundBrush}"
-                                 BorderBrush="{DynamicResource BorderBrush}"
-                                 MinHeight="100"
-                                 MaxHeight="180"
-                                 ScrollViewer.VerticalScrollBarVisibility="Auto"
-                                 ScrollViewer.HorizontalScrollBarVisibility="Disabled"
-                                 ScrollViewer.ScrollChanged="OnOrchestrationAuditScrollChanged">
-                            <ListBox.ItemContainerStyle>
-                                <Style TargetType="ListBoxItem">
-                                    <Setter Property="Padding" Value="0" />
-                                    <Setter Property="Margin" Value="0" />
-                                    <Setter Property="HorizontalContentAlignment" Value="Stretch" />
-                                    <Setter Property="BorderThickness" Value="0" />
-                                </Style>
-                            </ListBox.ItemContainerStyle>
-                            <ListBox.Resources>
-                                <!-- Komponierter Audit-Eintrag: Werkzeug, Ergebnis, optionale Ausführungszeit und
-                                     Fehlercode in einer Kopfzeile; Repository darunter; technische Kennungen klein -->
-                                <DataTemplate DataType="{x:Type vm:OrchestrationAuditDisplayItem}">
-                                    <Border Padding="10,6" Margin="0,0,0,1">
-                                        <StackPanel>
-                                            <WrapPanel>
-                                                <TextBlock Text="{Binding TimeLabel}"
-                                                           FontSize="11"
-                                                           Foreground="{DynamicResource SecondaryTextBrush}"
-                                                           VerticalAlignment="Center"
-                                                           Margin="0,0,8,0" />
-                                                <TextBlock Text="{Binding ToolLabel}"
-                                                           FontWeight="SemiBold"
-                                                           Foreground="{DynamicResource PrimaryTextBrush}"
-                                                           VerticalAlignment="Center" />
-                                                <TextBlock Text=":"
-                                                           Foreground="{DynamicResource SecondaryTextBrush}"
-                                                           VerticalAlignment="Center"
-                                                           Margin="4,0,4,0" />
-                                                <TextBlock x:Name="OutcomeText"
-                                                           Text="{Binding OutcomeLabel}"
-                                                           FontWeight="SemiBold"
-                                                           Foreground="{DynamicResource PrimaryTextBrush}"
-                                                           VerticalAlignment="Center" />
-                                                <TextBlock Text="{Binding ErrorLabel}"
-                                                           FontSize="11"
-                                                           Foreground="{DynamicResource ErrorBrush}"
-                                                           VerticalAlignment="Center"
-                                                           Margin="8,0,0,0" />
-                                            </WrapPanel>
-                                            <TextBlock Text="{Binding RepositoryAddress}"
-                                                       FontSize="11"
-                                                       Foreground="{DynamicResource SecondaryTextBrush}"
-                                                       TextWrapping="Wrap"
-                                                       Margin="0,1,0,0" />
-                                            <TextBlock Text="{Binding TechnicalLabel}"
-                                                       FontSize="10"
-                                                       Foreground="{DynamicResource DisabledTextBrush}"
-                                                       Margin="0,1,0,0" />
-                                        </StackPanel>
-                                    </Border>
-                                    <DataTemplate.Triggers>
-                                        <DataTrigger Binding="{Binding IsSuccess}" Value="True">
-                                            <Setter TargetName="OutcomeText" Property="Foreground" Value="{DynamicResource SuccessBrush}" />
-                                        </DataTrigger>
-                                        <DataTrigger Binding="{Binding IsFailure}" Value="True">
-                                            <Setter TargetName="OutcomeText" Property="Foreground" Value="{DynamicResource ErrorBrush}" />
-                                        </DataTrigger>
-                                    </DataTemplate.Triggers>
-                                </DataTemplate>
-                            </ListBox.Resources>
-                        </ListBox>
                     </StackPanel>
                 </Border>
 

@@ -99,7 +99,7 @@
   <data name="Orch_OpQueuedPromptDeleteRace" xml:space="preserve"><value>The intermediate prompt could not be removed because its delivery has already started or finished. The display has been refreshed.</value></data>
   <data name="Orch_OpQueuedPromptDeleteErrorFormat" xml:space="preserve"><value>The waiting intermediate prompt could not be removed: {0}</value></data>
   <data name="Orch_Title" xml:space="preserve"><value>Orchestration</value></data>
-  <data name="Orch_Subtitle" xml:space="preserve"><value>Session state, transcript, intermediate prompts, project prompt, pause and audit of smart orchestration.</value></data>
+  <data name="Orch_Subtitle" xml:space="preserve"><value>Session state, transcript, intermediate prompts, project prompt and pause of smart orchestration.</value></data>
   <data name="Common_Refresh" xml:space="preserve"><value>Refresh</value></data>
   <data name="Orch_SmartToggleTitle" xml:space="preserve"><value>Smart orchestration for this project</value></data>
   <data name="Orch_StatusLabel" xml:space="preserve"><value>Status:</value></data>
@@ -151,6 +151,12 @@
   <data name="Orch_OpSmartActivated" xml:space="preserve"><value>Smart orchestration has been activated for this project. Queued and new events are now processed.</value></data>
   <data name="Orch_OpSmartDeactivated" xml:space="preserve"><value>Smart orchestration has been deactivated for this project. Automatic processing is switched off: newly incoming events are permanently rejected and not caught up (traceable in the audit); events already queued are preserved and are continued only after reactivation.</value></data>
   <data name="Orch_OpSmartContinuationHint" xml:space="preserve"><value> Note: the continuation of queued work could not be triggered immediately — it will happen at the latest with the next incoming event or application restart; toggling the switch off and on again also triggers it.</value></data>
+  <data name="Common_Close" xml:space="preserve"><value>Close</value></data>
+  <data name="Orch_AuditMenu" xml:space="preserve"><value>Audit</value></data>
+  <data name="Orch_AuditDialogProjectFormat" xml:space="preserve"><value>Project: {0}</value></data>
+  <data name="Orch_AuditEmpty" xml:space="preserve"><value>No audit entries match the current filter.</value></data>
+  <data name="Orch_AuditLoading" xml:space="preserve"><value>Loading audit entries…</value></data>
+  <data name="Orch_AuditLoadErrorFormat" xml:space="preserve"><value>The audit view could not be loaded: {0}</value></data>
   <data name="Orch_AuditErrorCodeFormat" xml:space="preserve"><value> — error code {0}</value></data>
   <data name="Scm_Title" xml:space="preserve"><value>SCM events</value></data>
   <data name="Scm_BackToDashboard" xml:space="preserve"><value>Dashboard</value></data>
