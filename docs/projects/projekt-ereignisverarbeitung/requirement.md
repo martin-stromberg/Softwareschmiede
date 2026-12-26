@@ -1,7 +1,7 @@
 # Anforderungen: Zuverlässige Ereignisverarbeitung und smarte Orchestrierung
 
-Stand: 2026-12-20
-Quelle: Nutzeranforderung vom 2026-12-20 (wörtlich zitiert, siehe Abschnitt 10)
+Stand: 2026-12-26 (fortgeschrieben um die Architektur- und Verfahrens-Neuorientierung, siehe Abschnitt 11)
+Quelle: Nutzeranforderung vom 2026-12-20 (wörtlich zitiert, siehe Abschnitt 10), ergänzt um Nutzervorgaben vom 2026-12-22, 2026-12-25 und 2026-12-26
 
 Hinweis zur Lesart: Aussagen, die sich unmittelbar auf Nutzeräußerungen stützen, sind als **Vorgabe** gekennzeichnet. Ergänzende Interpretationen sind als **Annahme** ausgewiesen und bedürfen der Bestätigung.
 
@@ -236,3 +236,104 @@ Formulierung als Kriterium ist **Annahme** in der jeweils konkreten Messbarkeit,
 3. **Verhältnis zur Mehr-Sessions-Anforderung vom 2026-12-22:** Wie die Zwecksessions (Umsetzung, Review) im einheitlichen Chat-Modell adressierbar/sichtbar werden (z. B. eigener Gesprächsstrang pro Zweck oder ein gemeinsamer Strom mit Kennzeichnung), ist bei der nächsten Projektplan-Fortschreibung zu klären — der Nutzer hat dazu keine Vorgabe gemacht.
 
 Einordnung wie die Ergänzung vom 2026-12-22: Aufgenommen als verbindliche Anforderung; die konkrete Position in der Schrittfolge (Ersetzung von Schritt 10 bzw. eigener Entwicklungsschritt) bestimmt der Projektleiter bei der nächsten Projektplan-Fortschreibung.
+
+---
+
+## 11. Architektur- und Verfahrens-Neuorientierung (2026-12-26)
+
+Quelle: Nutzervorgabe vom 2026-12-26 (sinngemäß verdichtet). Das Projektziel (Abschnitt 1) ist **unverändert**; geändert wird der verbindliche Architektur- und Verfahrensweg. Die fachlichen Anforderungen FA-1 bis FA-17 bleiben als Anforderungen bestehen (Mapping siehe 11.4); die bisherigen Architektur-Annahmen (Orchestrierung als Bestandteil der WPF-Anwendung) werden durch die folgenden Vorgaben ersetzt.
+
+### 11.1 Begründende Betriebsausfälle (Belege, kein Scope)
+
+Die Neuorientierung ist Reaktion auf wiederholte, teils tagelang unbemerkte Betriebsausfälle der bestehenden Architektur:
+
+1. **36-Stunden-Token-Blackout, unbemerkt:** Über 36 Stunden kamen keine Ereignisse an, ohne dass die Anwendung dies als Zustand meldete — der Ausfall wurde erst durch Zufall entdeckt.
+2. **#602 — klassische Kommentar-Ingestion tagelang still tot:** Die Ingestion von Issue-/PR-Kommentaren im klassischen Pfad war über Tage funktional tot, ohne Fehlermeldung an den Anwender.
+3. **#603 — zwei Turn-Stalls:** Zwei aufeinanderfolgende Ausführungs-Turns blieben ohne Fortschritt hängen, ohne dass die Orchestrierung den Stillstand erkannte oder behandelte.
+4. **#604 — Isolationsbruch mit fail-closed-Neustart-Endlosschleife:** Durch PATH-Verschmutzung brach die Prozessisolation; die fail-closed-Reaktion erzeugte eine Neustart-Endlosschleife statt eines kontrollierten, sichtbaren Fehlerzustands.
+5. **Desktop-/Selbst-Hosting-Fragilität:** Die Orchestrierung läuft innerhalb der WPF-Desktop-App, mit der sie selbst weiterentwickelt wird. Build-Locks, Prozessabhängigkeiten und das Selbst-Hosting-Risiko (der entwickelnde Agent darf die hostende Instanz nie beenden) machen Entwicklung, Diagnose und Wiederbelebung strukturell brüchig.
+
+Gemeinsames Muster der Ausfälle: **stiller Funktionsverlust ohne verwertbare Meldung** plus **fehlende agentseitige Kontrolle über den Lebenszyklus** der orchestrierenden Anwendung. Die Neuorientierung zielt genau auf diese zwei Muster.
+
+### 11.2 Zielbild (Vorgabe)
+
+**Vorgabe:** Der technische Orchestrierungsablauf wird in einer **eigenständigen kopflosen Anwendung unter Windows** implementiert — kein Bestandteil der WPF-Desktop-App. Der entwickelnde Agent (Devin) kontrolliert diese Anwendung vollständig selbst: starten, stoppen, neu bauen, Logs lesen, neue Versionen einspielen — ohne die Desktop-App und ohne Selbst-Hosting-Risiko.
+
+**Vorgabe (Präzisierung 2026-12-26):** Kopflos ist die Anwendung **ausschließlich als Entwicklungsphase** — nur solange der Agent automatisiert entwickelt, bis der technische Ablauf nachweislich steht und funktioniert. Der Endzustand ist dagegen die **vollständige Einbettung in die Benutzeroberfläche** der Softwareschmiede: Am Ende steckt wieder alles in der UI. Die Kopflosigkeit ist ein Verfahrensmittel für beweisbare Entwicklung, keine Produkteigenschaft.
+
+**Vorgabe:** Der Datenfluss bleibt konzeptionell wie heute: GitHub-Ereignisse → Status-Anwendung (existiert, läuft auf dem Linux-Server, **bleibt wo sie ist** — sie wird nicht neu erfunden) → abrufbare Queue → die neue Anwendung ruft regelmäßig und zuverlässig ab. Sicherzustellen ist nur, dass **alle** Ereignisse in der Status-Anwendung ankommen und abrufbar vorliegen.
+
+**Vorgabe:** Die neue Anwendung entsteht im **selben Repository** (Monorepo); das Integrationsziel bleibt die Softwareschmiede.
+
+**Vorgabe (Simulationsstrategie 2026-12-26):** Die produktiv auf dem Linux-Server eingegangenen GitHub-Meldungen (echte Webhook-Nutzdaten) dürfen und sollen als Grundlage für simulierte Tests verwendet werden — abgespielt über eine **lokale IIS-Instanz** der Status-Anwendung auf dem Entwicklungsrechner. Damit werden Filter-, Dedupe- und Batching-Verhalten gegen die reale Ereigniswirklichkeit geprüft statt nur gegen handgeschriebene Fixture-Daten.
+
+**Vorgabe:** Die klassischen Automatismen fallen am Ende komplett weg, sobald die Orchestrierung steht. Der klassische Modus wird **nicht mehr geheilt oder gepflegt** — der Defekt #602 wird bewusst akzeptiert; der Nutzer startet klassische Aufgaben notfalls manuell.
+
+### 11.3 Verbindliche Schichtfolge mit Betriebsgattern (Vorgabe)
+
+**Vorgabe:** Strikte Schichtung — jede Schicht wird erst gebaut, wenn die darunterliegende **im realen Betrieb bewiesen** ist. Funktionstestgrün allein ist **kein** Gate-Kriterium; gefordert sind Betriebsnachweise mit Kalenderzeit (Tage/Stunden reales Laufen). Reihenfolge:
+
+- **Schicht (a) — Ereignis-Abruf:** Die neue Anwendung ruft die Ereignisse aus der Status-Anwendung zuverlässig über Zeit ab. Nachweis: ununterbrochener, vollständiger Abruf über einen definierten realen Zeitraum (siehe AK-16/AK-17).
+- **Schicht (b) — Orchestrierungs-Session-Start:** Eine projektbezogene Orchestrierungs-Session startet zuverlässig — zunächst mit **simuliertem Devin**, später mit echtem Devin.
+- **Schicht (c) — Ereignis-Filterung:** Ereignisse kommen einzeln und zusammengefasst **richtig gefiltert** in der Orchestrierung an.
+- **Schicht (d) — Kommunikationsschnittstelle:** Implementiert und nachgewiesen, dass sie durch Meldungen Aufgaben startet und ACP-Sessions beginnt.
+- **Schicht (e) — Feste Prompts:** Feste Prompts werden an die ACP-Sessions übergeben.
+- **Schicht (f) — ACP-Ausgaben:** Die Ausgaben der ACP-Sessions sind implementiert und abgesichert.
+- **Schicht (g) — Orchestrierer-Anbindung:** Der Orchestrierer wird angebunden.
+- **Schicht (h) — Agentseitiges eigenständiges Arbeiten:** Issues anlegen, kommentieren, zuweisen — alles durch den Agenten selbst, per Logs prüfbar.
+- **Schicht (i) — Überführung in die Softwareschmiede:** Erst wenn Aufgaben **real automatisch verarbeitet** wurden, erfolgt die Überführung in die Softwareschmiede — eventuell als eigene Bibliothek.
+- **Schicht (j) — UI zuletzt:** Die Oberfläche kommt erst am Ende — Nutzerwort: „weil ich dann ins Spiel komme".
+
+**Vorgabe:** Integrationstests begleiten **alle** Schichten. Wenn der Agent nicht an die Logs einer Komponente kommt, implementiert er eine **Status-Abrufschnittstelle** — agentseitige Selbstverifikation ist Teil jeder Schicht, keine Zusatzaufgabe.
+
+### 11.4 Mapping der bestehenden fachlichen Anforderungen (FA-1 bis FA-17)
+
+Die FAs bleiben bestehen; ihre Geltung und Form ändert sich wie folgt:
+
+**Unverändert gültig (Kernfachlichkeit, wird in der neuen Anwendung weiterverfolgt):**
+
+- **FA-1** (Eingang/Zwischenspeicherung im Status-Server) — unverändert; die Status-Anwendung bleibt wo sie ist, Vollständigkeit ist nachzuweisen (AK-17).
+- **FA-3** (Projektzuordnung) — unverändert.
+- **FA-4/FA-9** (generische Anweisung, Skill-Verweis, Skill-Erstellung im Nutzerinterview) — unverändert; der Skill wirkt in den ACP-Sessions der neuen Anwendung.
+- **FA-5** (zusammengefasste Meldung / Orchestrierer-Batching) — unverändert, konkretisiert durch Schicht (c).
+- **FA-6** (End-to-End-Nachweis am Sample-Calculator) — unverändert; der Nachweis wird über die neue Anwendung geführt.
+- **FA-7** (Per-Projekt-Schalter) — unverändert.
+- **Designfestlegungen DF-1 bis DF-4** (generische Systemprompts, Nutzerregelwerk) — unverändert, gelten für die festen Prompts der Schicht (e).
+- **Ergänzung 2026-12-22** (mehrere KI-Sessions pro Aufgabe mit Zweckbeschreibung) und die in den Schritten 1–17 entstandenen Konzepte **Zustandsmaschine, Dedupe, Batching, Transkript als Datenquelle** — fachlich unverändert gültig; die Implementierungsform in der neuen Anwendung wird bei den jeweiligen Schichten entschieden.
+
+**Formänderung — von Sofortanforderung zu Integrationsanforderung:**
+
+- **FA-2** (Abruf durch die WPF-Anwendung) — wird ersetzt durch: Abruf durch die neue kopflose Anwendung (Schicht a). Die WPF-Anwendung ist nicht mehr der Abnehmer des Ereignisstroms, sondern späterer Integrationsadressat.
+- **FA-8** (Stitch-Redesign) und **FA-10 bis FA-17** (Chat-Modell, Projektchat, Aufgabenliste, Warteschlangen, Audit-Verlagerung) — bleiben als Anforderungen bestehen, sind aber **Integrationsanforderungen** für die Schicht (j): Sie werden erst relevant, wenn die Überführung in die Softwareschmiede (Schicht i) ansteht und die UI gebaut wird. Vor Integrationsreife wird keine UI gebaut; die in Schritt 10 und den Folgeschritten entstandenen WPF-Oberflächen der Orchestrierung sind bis dahin nicht maßgeblich. Die Abnahme durch den Endanwender („weil ich dann ins Spiel komme") bleibt ausdrücklich Bestandteil.
+
+### 11.5 Explizite Nicht-Ziele der Neuorientierung (Vorgabe)
+
+1. **Der klassische Modus wird nicht geheilt und nicht gepflegt.** #602 wird bewusst akzeptiert; der Nutzer startet klassische Aufgaben notfalls manuell. Sobald die Orchestrierung steht, fallen die klassischen Automatismen komplett weg.
+2. **Keine UI vor Integrationsreife.** Die Oberfläche kommt zuletzt (Schicht j) — es wird keine Orchestrierungs-UI in der WPF-App gebaut oder weitergebaut, bevor die Schichten (a) bis (h) im realen Betrieb bewiesen sind und die Überführung (i) ansteht.
+3. **Kein Linux-Umzug der Orchestrierung.** Die neue Anwendung läuft unter Windows; allein die Status-Anwendung bleibt auf dem Linux-Server, wo sie ist.
+4. **Keine Neuerfindung der Status-Anwendung.** Es ist nur sicherzustellen, dass alle Ereignisse dort ankommen und abrufbar vorliegen — nicht mehr.
+
+### 11.6 Neue Akzeptanzkriterien der Neuorientierung
+
+Fortsetzung der Nummerierung aus Abschnitt 7. Zuordnung zu den Nutzervorgaben ist **Vorgabe**; die konkreten Zeitdauern und Messweisen sind **Annahme** und mit dem Nutzer festzulegen, bevor das jeweilige Gate beantragt wird:
+
+16. **AK-16 (Schicht a, Betriebsnachweis Abruf):** Der Ereignis-Abruf der neuen Anwendung läuft **ununterbrochen über eine vereinbarte Kalenderzeitspanne** (Tage/Stunden reales Laufen, nicht Funktionstestgrün) ohne manuellen Eingriff. Vorschlag (Annahme): mindestens 72 Stunden Dauerbetrieb.
+17. **AK-17 (Schicht a, Vollständigkeitsnachweis):** Die in der neuen Anwendung angekommenen Ereignisse werden gegen die **GitHub-Wahrheit** (tatsächlich eingetretene Issue-/PR-/Kommentar-Ereignisse der verarbeiteten Repositories) abgeglichen: kein Ereignis fehlt, kein Ereignis ist falsch zugeordnet. Der Abgleich ist dokumentiert und wiederholbar.
+18. **AK-18 (alle Gates, agentseitige Selbstverifikation):** Für jede Schicht kann der entwickelnde Agent den Betriebszustand **selbst** verifizieren — über Logs oder, wo Logs nicht zugänglich sind, über eine implementierte Status-Abrufschnittstelle. Ein Gate gilt nicht als erreicht, wenn die Verifikation auf Aussagen des Nutzers oder manuelle Einsicht in die Desktop-App angewiesen ist.
+19. **AK-19 (Wiederbelebung nach provoziertem Ausfall):** Nach **provozierten** Ausfällen (Prozessabbruch, Netzwerkunterbrechung, Status-Server-Neustart) kehrt die neue Anwendung nachweislich selbstständig in den funktionierenden Betrieb zurück oder meldet konkret und handlungsleitend — ohne Neustart-Endlosschleife (Negativbeleg #604) und ohne stillen Funktionsverlust (Negativbelege 36h-Blackout, #602, #603). Jeder provozierte Ausfall und sein Verlauf sind protokolliert.
+20. **AK-20 (Schicht b):** Eine projektbezogene Orchestrierungs-Session startet nachweislich zuverlässig — zuerst mit simuliertem Devin, in einer zweiten Ausbaustufe mit echtem Devin; der Start ist per Log/Statusschnittstelle agentseitig prüfbar.
+21. **AK-21 (Schicht c):** Ereignisse erreichen die Orchestrierung einzeln und zusammengefasst (Batching, FA-5) **richtig gefiltert** — projektbezogen und nach dem Per-Projekt-Schalter (FA-7).
+22. **AK-22 (Schicht d–g):** Die Kommunikationsschnittstelle startet durch Meldungen Aufgaben und beginnt ACP-Sessions; feste Prompts (generisch gemäß DF-1 bis DF-4) werden übergeben; ACP-Ausgaben werden verarbeitet; der Orchestrierer ist angebunden — jeweils per Log/Statusschnittstelle nachweisbar.
+23. **AK-23 (Schicht h, agentseitiges Arbeiten):** Der Agent legt Issues an, kommentiert und weist zu — vollständig eigenständig; jede dieser Aktionen ist per Log/Statusschnittstelle nachprüfbar.
+24. **AK-24 (Gate zu Schicht i):** Die Überführung in die Softwareschmiede beginnt erst, wenn Aufgaben **real automatisch** über die neue Anwendung verarbeitet wurden (End-to-End wie in FA-6/AK-6, jetzt über die kopflose Anwendung). Die Form der Überführung (eigene Bibliothek o. ä.) wird dann entschieden.
+25. **AK-25 (Gate zu Schicht j):** UI-Arbeit an den Integrationsanforderungen (FA-8, FA-10 bis FA-17) beginnt erst nach bestandenem AK-24; die Abnahme erfolgt durch den Endanwender.
+
+### 11.7 Offene Fragen der Neuorientierung
+
+Ausdrücklich **nicht** vorab entschieden (keine Agenten-Annahme, Klärung mit dem Nutzer bzw. beim jeweiligen Schichtübergang):
+
+1. **Persistenz der neuen Anwendung:** Nutzt sie die bestehende EF-Datenbank der Softwareschmiede oder einen eigenen Speicher? — Offen, nicht selbst beantworten.
+2. **Verhältnis zum laufenden Live-Test:** Der derzeit laufende Live-Test der bestehenden (WPF-integrierten) Orchestrierung — wird er beendet, weitergeführt oder als Vergleichsreferenz genutzt? — Offen.
+3. **Umgang mit den Schritten 18–20 des alten Plans** (siehe `steps.md`): Die dort vorgesehenen Arbeiten sind vor dem Hintergrund der Schichtfolge neu einzuordnen — Übernahme, Verwerfung oder Verschiebung in die Integrationsschichten (i)/(j) ist einzeln zu entscheiden, nicht pauschal.
+4. **Konkrete Gate-Zeitdauern:** Die Kalenderzeitspanne je Betriebsnachweis (AK-16-Vorschlag: 72 Stunden) ist mit dem Nutzer festzulegen.
+5. **Simulierter Devin (Schicht b):** Ausprägung der Simulation (Protokollumfang, wann auf echten Devin umgeschaltet wird) ist bei Schicht (b) zu konkretisieren.
