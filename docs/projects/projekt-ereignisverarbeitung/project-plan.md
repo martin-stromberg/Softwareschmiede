@@ -540,9 +540,61 @@ Festgestellte Mängel werden dokumentiert, in den zuständigen Schritten 13–17
 4. Die Abnahme belegt insbesondere den AK-15-Ersetzungsbefund: Die Schritt-10-Timeline ist nicht mehr sichtbar; an ihrer Stelle steht die bei Aufgaben bereits bekannte Chatansicht plus Warteschlangenbereich. — Verifikation: `[externe Verifikation — Endanwender in seiner Installation]`
 5. **AK-7-Gesamtabdeckung belegt:** Die Abnahme belegt beide Teilbereiche der Designfestlegung aus Vorgehensentscheidung 17 — der Endanwender erkennt die Projektchat- und Warteschlangen-Darstellung als die bei den Aufgaben bereits bekannte Chatansicht wieder (Aufgaben-Chat-Designreferenz), und die einbettenden/umschließenden Oberflächenelemente (Ribbon, Kacheln, Warteschlangen-Rahmen, Audit-Menüintegration) stehen nachweislich im abgenommenen Stitch-Redesign-System aus Schritt 10. — Verifikation: `[externe Verifikation — Endanwender in seiner Installation]`
 
-**Abhängigkeiten:** 14, 15, 16, 17
+**Abhängigkeiten:** 14, 15, 16, 17, 19 (20 vor oder parallel — siehe Begründung in Schritt 20)
 
 **Betroffene fachliche Bereiche:** Endanwender-Abnahme, Testinstallation des Nutzers, alle neuen Orchestrierungs-Oberflächen
+
+---
+
+### Schritt 19: Isolationsbruch der Orchestrierungs-Sessions schließen und Wiederanlauf heilen (Issue #604)
+
+**Fachliche Beschreibung:**
+Am 2026-12-26 wurde forensisch belegt, dass eine isolierte Orchestrierungs-Session die persistente Benutzerumgebung verändern konnte: Der Benutzer-PATH (`HKCU\Environment\Path`) enthielt das bin-Verzeichnis innerhalb der wegwerfbaren Session-Isolation (`orchestration-sessions\<id>\plugins\devin-acp\home\...\devin\cli\bin`). Dadurch fand der `DevinNativeExecutableResolver` zwei native devin.exe-Kandidaten und sperrte jeden kontrollierten Neustart fail-closed — endlos im 5-Minuten-Takt, ohne Eskalation. Die Wiederanlauf-Fähigkeit (Kernversprechen der Schritte 3/4/11) war damit in der Praxis vollständig wirkungslos.
+
+Dieser Schritt behebt die drei in Issue #604 zerlegten Defekte:
+
+1. **Isolationsbruch schließen:** Prozesse im Sandbox-/Isolationskontext dürfen die persistente Benutzerumgebung (insbesondere `HKCU\Environment`) nicht verändern — oder wenn die Isolation das technisch nicht verhindern kann, muss die Veränderung zumindest erkannt und rückgängig gemacht bzw. der Anwender gewarnt werden. Die Untersuchung hat zu klären, welcher Akteur (devin-CLI-Installer/Updater, Plugin-Bootstrap) den Registry-Eintrag schreibt und auf welchem Weg.
+2. **Resolver-Robustheit:** Kandidaten innerhalb von `orchestration-sessions\` werden bei der host-seitigen Auflösung grundsätzlich nicht akzeptiert (fail-closed bleibt korrekt, aber die Selbst-Kopien der Isolation sind keine legitimen Host-Kandidaten). Zusätzlich ist zu prüfen, ob eine explizite Executable-Konfiguration die Mehrdeutigkeit verbindlich auflösen soll.
+3. **Neustart-Schleife mit Backoff und Eskalation:** Deterministisch wiederkehrende identische Neustart-Fehler dürfen nicht endlos im 5-Minuten-Takt wiederholt werden. Es entsteht eine Backoff-Strategie mit eskalierender, für den Anwender sichtbarer Meldung (nicht nur Transkript) nach wenigen identischen Fehlversuchen — inklusive der Angabe der manuellen Abhilfe.
+
+Zusätzlich wird die bestehende PATH-Verschmutzung der Produktivinstallation bereinigt (das vorbereitete Skript `repair-orchestration-path.ps1` ist die dokumentierte Referenz; die Bereinigung selbst ist eine manuelle Anwenderaktion, kein Automatismus des Produkts — aber das Produkt soll künftig eine solche Verschmutzung erkennen und melden können).
+
+**Akzeptanzkriterien:**
+
+1. Nachweis (Test oder reproduzierbare Analyse): Eine isolierte Orchestrierungs-Session kann die persistente Benutzer-PATH-Umgebung nicht (mehr) wirksam verändern, oder eine solche Veränderung wird erkannt, durable gemeldet und dem Anwender mit Abhilfeanleitung angezeigt. — Verifikation: `[lokal verifizierbar]`
+2. Der `DevinNativeExecutableResolver` ignoriert Kandidaten innerhalb von `orchestration-sessions\` bei der host-seitigen Auflösung; bei exakt einem verbleibenden nativen Kandidaten startet die Orchestrierung auch bei vorhandener Session-Kopie; Tests belegen beide Richtungen (fail-closed bei echter Mehrdeutigkeit bleibt). — Verifikation: `[lokal verifizierbar]`
+3. Bei deterministisch identischem wiederkehrendem Neustart-Fehler greift eine Backoff-Strategie; nach wenigen identischen Fehlversuchen erscheint eine eskalierende, in der Projektansicht sichtbare Meldung mit Abhilfehinweis; der Neustart wird nicht endlos im gleichen Takt wiederholt. — Verifikation: `[lokal verifizierbar]`
+4. Die produktive PATH-Verschmutzung des Anwenders ist bereinigt und die Orchestrierung im Sample-Calculator startet wieder nachweislich (kontrollierter Neustart gelingt). — Verifikation: `[externe Verifikation — Anwender-Installation]`
+5. Alle neuen Texte in de/en-resx lokalisiert. — Verifikation: `[lokal verifizierbar]`
+
+**Abhängigkeiten:** 4 (baut auf der Host-Kontinuität auf)
+
+**Betroffene fachliche Bereiche:** Orchestrierung (Session-Isolation, Executable-Auflösung, Neustart-Logik), WPF-App (Fehlersichtbarkeit)
+
+---
+
+### Schritt 20: Turn-Lebenszeichen-Überwachung mit automatischer Wiederbelebung (Issue #603)
+
+**Fachliche Beschreibung:**
+Am 2026-12-25/-26 verstummten zwei verschiedene Orchestrierungs-Sessions (keen-equipment, coal-bell) mitten im Turn — mitten im Wort bzw. mitten in der Komposition — ohne dass der Host reagierte. Die Sessions blieben prozessseitig lebendig, produzierten aber über Stunden keinen einzigen Transkript-Eintrag mehr. Die Wiederbelebung erfolgte nur durch manuelles Schalter-Umlegen des Anwenders. Eine berührungslose Orchestrierung, die alle 30–60 Minuten einen menschlichen Schalter-Klick braucht, verfehlt das Projektziel.
+
+Dieser Schritt schafft die Turn-Lebenszeichen-Überwachung: Der Host erkennt, wenn eine Session mitten im Turn (begonnener Turn ohne Abschluss) über eine eindeutig definierte, konfigurierbare Schwelle hinaus keinerlei Fortschritt mehr produziert (keine Stream-Events, keine Token, keine Tool-Aktivität — zu klären, welche Lebenszeichen der ACP-Stream tatsächlich liefert). Nach Erkennen wird die Session kontrolliert beendet und die Wiederbelebung mit der Schritt-11-Rekonstruktionspflicht selbsttätig ausgelöst — genau der Pfad, der beim manuellen Schalter-Umlegen bereits zweimal erfolgreich gezeigt wurde. Die Schwelle muss lang genug sein, um legitime lange Turns (große Refactorings, umfangreiche Analysen) nicht abzuwürgen; die Unterscheidung „langer legitimer Turn" vs. „toter Stream" sollte möglichst an tatsächlicher Stream-Aktivität hängen, nicht an reiner Turn-Dauer.
+
+Die Erkennung und jede Wiederbelebung werden im Transkript und in der Projektansicht sichtbar (Anknüpfung an die Schritt-15-Beobachtung zur Stall-Sichtbarkeit). Grenzfälle sind zu behandeln: wiederholte Wiederbelebungen desselben Turns (Schleifenschutz mit Backoff, Anschluss an Schritt 19), Wiederbelebung während der Anwender gerade zuschaut, Permission-Klärungen in toten Turns.
+
+**Akzeptanzkriterien:**
+
+1. Ein mitten im Turn verstummter Stream wird innerhalb der definierten Schwelle als Stall erkannt — nachweislich per Test mit simuliertem Stream-Abbruch; ein langer, aber aktiver Turn (regelmäßige Stream-Events) wird nicht als Stall behandelt. — Verifikation: `[lokal verifizierbar]`
+2. Nach Stall-Erkennung wird die Session kontrolliert beendet und die Wiederbelebung mit Rekonstruktion selbsttätig ausgelöst, ohne Anwenderhandlung; der Test weist nach, dass die frische Session den halbfertigen Zustand übernimmt. — Verifikation: `[lokal verifizierbar]`
+3. Stall-Erkennung und Wiederbelebung sind im Projektchat/Transkript als kuratierte Einträge sichtbar; der Anwender kann vergangene Stalls von normaler Aktivität unterscheiden. — Verifikation: `[lokal verifizierbar]`
+4. Schleifenschutz: Wiederholte Stalls desselben Zustands führen zu Backoff und schließlich zu einer eskalierenden Anwender-Meldung statt endloser Wiederbelebungs-Schleife. — Verifikation: `[lokal verifizierbar]`
+5. Alle neuen Texte in de/en-resx lokalisiert. — Verifikation: `[lokal verifizierbar]`
+
+**Hinweis zur Position vor Schritt 18:** Die Endanwender-Abnahme-Szenarien 2+3 verlangen laufende Orchestrierungsaktivität. Ohne Schritt 19 kann die Orchestrierung nach einem Ausfall gar nicht wieder starten — daher ist 19 verbindliche Abhängigkeit von 18. Ohne Schritt 20 kann ein Stall während der Abnahme die Vorführung zwar stören, aber der Anwender kann manuell schalten; dennoch ist die Abnahme einer Oberfläche, deren Datenquelle unbemerkt einfrieren kann, nur dann ehrlich, wenn zumindest die Erkennungsseite von Schritt 20 erkennbar ist. Die endgültige Reihenfolge (20 vor oder parallel zu 18) entscheidet der Anwender beim Start von Schritt 18.
+
+**Abhängigkeiten:** 4, 19 (Wiederbelebung setzt funktionierenden Neustart voraus)
+
+**Betroffene fachliche Bereiche:** Orchestrierung (Turn-Überwachung, Session-Host), WPF-App (Stall-Sichtbarkeit)
 
 ---
 
