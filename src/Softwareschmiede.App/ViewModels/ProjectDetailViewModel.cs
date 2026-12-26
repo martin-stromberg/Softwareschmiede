@@ -902,10 +902,30 @@ public sealed class ProjectDetailViewModel : ViewModelBase, IDisposable
                 // mit dem durable-Erhalt-Hinweis die ungerechtfertigte Alarmwirkung heraus.
                 lines.Add(UiStrings.Get("Orch_ErrorMissingRulebook"));
             }
+            else if (insight.IdenticalFailureEscalationCount >= OrchestrationErrorEscalationPolicy.EscalationThreshold)
+            {
+                // Issue #604: Der deterministische Dauerfehler erhält eine eigene, deutlich
+                // handlungsleitende Rahmung statt der transitorischen Sessionfehler-Rahmung —
+                // die Lage heilt nicht von selbst, aber auch nichts geht verloren, und die
+                // Selbstheilung nach der Ursachenbehebung ist ausdrücklich zugesagt.
+                lines.Add(string.Format(
+                    UiStrings.Get("Orch_ErrorEscalatedFormat"),
+                    insight.IdenticalFailureEscalationCount,
+                    insight.LastUnhandledError));
+            }
             else
             {
                 lines.Add(string.Format(UiStrings.Get("Orch_ErrorSessionFormat"), insight.LastUnhandledError));
             }
+        }
+        if (insight.SessionPathPollutionEntries is { Count: > 0 } pollutionEntries)
+        {
+            // Der Verschmutzungsbefund ist unabhängig vom aktuellen Fehlerzustand sichtbar:
+            // Selbst eine aktuell fehlerfrei laufende Orchestrierung droht beim nächsten
+            // Anwendungsneustart an der Mehrdeutigkeit fail-closed zu sperren.
+            lines.Add(string.Format(
+                UiStrings.Get("Orch_PathPollutionWarningFormat"),
+                string.Join("; ", pollutionEntries)));
         }
         if (!string.IsNullOrWhiteSpace(insight.LastUserPromptError))
         {

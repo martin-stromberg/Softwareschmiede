@@ -435,6 +435,104 @@ public partial class End2EndTest
             ClickButton(mainWindow, "RefreshOrchestration");
             Assert.Contains("Devin ACP", ReadElementText(mainWindow, "OrchestrationPluginStatusText"), StringComparison.Ordinal);
             CaptureEvidence(mainWindow, "orch-switch-recovered.png");
+
+            // Eskalations-Nachweis (Issue #604, AK-3) an derselben laufenden Instanz: Mehrfach
+            // armierte identische Kommunikationsfehler erzeugen den deterministischen Dauerfehler.
+            // Ab dem dritten identischen Fehlschlag trägt die Projektansicht die eskalierende
+            // Dauerfehler-Rahmung mit Abhilfe — nicht mehr die verharmlosende transitorische
+            // Sessionfehler-Rahmung. Die Armierung ist bewusst großzügig: Bereits im selben Test
+            // wurde ein communication-error desselben Plugins verbraucht (die Verbrauchsverfolgung
+            // ist prozessweit), und jede weitere Wirksamkeit hält den eskalierten Zustand für die
+            // verlässliche Sichtprüfung stabil; nach dem letzten Verbrauch heilt die Verarbeitung
+            // ohne jeden manuellen Eingriff selbst (das Kernversprechen des Wiederanlaufs).
+            WriteOrchestrationControl(controlPath, "{\"backend\":{\"devin-acp\":{\"faults\":[\"communication-error\",\"communication-error\",\"communication-error\",\"communication-error\",\"communication-error\"]}}}");
+            await AppendPendingEventAsync(projectId, "ev-escalation");
+            await WaitForFileTextAsync(recordingPath, "fault-injected type=communication-error plugin=devin-acp", Long);
+
+            var escalationSeen = false;
+            var escalationDeadline = DateTime.UtcNow + TimeSpan.FromSeconds(90);
+            while (DateTime.UtcNow < escalationDeadline && !escalationSeen)
+            {
+                try
+                {
+                    ClickButton(mainWindow, "RefreshOrchestration");
+                    escalationSeen = ReadElementText(mainWindow, "OrchestrationError").Contains("Dauerhafte Verarbeitungsunterbrechung", StringComparison.Ordinal);
+                }
+                catch (FlaUI.Core.Exceptions.FlaUIException)
+                {
+                    // Der Fehlerbereich kann während der UIA-Abfrage kurzzeitig verschwinden.
+                }
+                catch (TimeoutException)
+                {
+                    // Noch kein Fehlerbereich im UIA-Baum — weiter pollen.
+                }
+                if (!escalationSeen)
+                    Thread.Sleep(400);
+            }
+
+            Assert.True(escalationSeen, "Die eskalierende Dauerfehler-Rahmung muss im Fehlerbereich der Projektansicht sichtbar sein (AK-3).");
+            var errorElement = WaitForElement(mainWindow, cf => cf.ByAutomationId("OrchestrationError"), Short);
+            ScrollElementIntoWindow(mainWindow, errorElement);
+            AssertWithinWindow(mainWindow, errorElement, "Eskalations-Fehlerbereich der Projektansicht");
+            var escalationText = ReadElementText(mainWindow, "OrchestrationError");
+            Assert.Contains("in Folge", escalationText, StringComparison.Ordinal);
+            Assert.DoesNotContain("Die Session wird automatisch kontrolliert neu aufgebaut", escalationText, StringComparison.Ordinal);
+            CaptureEvidence(mainWindow, "orch-escalation-visible.png");
+
+            // Selbstheilung nach Verbrauch des letzten armierten Faults: Das Ereignis wird ohne
+            // manuellen Eingriff abgeschlossen und die Dauerfehler-Anzeige verschwindet wieder.
+            // Der Wartehorizont ist großzügig: Der eskalierende Backoff der Produktivwerte
+            // (5 s → 10 s → 20 s → 40 s) verzögert den erfolgreichen Wiederanlauf erwartbar.
+            var healDeadline = DateTime.UtcNow + TimeSpan.FromSeconds(180);
+            var healed = false;
+            while (DateTime.UtcNow < healDeadline && !healed)
+            {
+                await using var healDb = OpenTestDbContext();
+                healed = await healDb.ProjectOrchestrationEvents.AnyAsync(x => x.ProjectId == projectId
+                        && x.EventKey == "ev-escalation"
+                        && x.Status == ProjectOrchestrationEventStatus.Completed,
+                    TestContext.Current.CancellationToken);
+                if (!healed)
+                    await Task.Delay(500, TestContext.Current.CancellationToken);
+            }
+            Assert.True(healed, "Nach dem Verbrauch der armierten Faults muss das Ereignis ohne manuellen Eingriff abgeschlossen werden (Selbstheilung des Wiederanlaufs).");
+
+            // Sichtbarkeitsnachweis der Selbstheilung in der Projektansicht: Nach einer echten
+            // Aktualisierung der Einsicht verschwindet die eskalierende Dauerfehler-Rahmung wieder —
+            // der zentral sichtbare Zustand kehrt ohne manuellen Eingriff in den fehlerfreien Lauf
+            // zurück. Der Fehlerbereich ist im fehlerfreien Zustand ausgeblendet: Sein Fehlen im
+            // UIA-Baum gilt ebenfalls als geheilt, nachdem er zuvor nachweislich sichtbar war.
+            var uiHealed = false;
+            var uiHealDeadline = DateTime.UtcNow + TimeSpan.FromSeconds(60);
+            while (DateTime.UtcNow < uiHealDeadline && !uiHealed)
+            {
+                try
+                {
+                    ClickButton(mainWindow, "RefreshOrchestration");
+                    uiHealed = !ReadElementText(mainWindow, "OrchestrationError").Contains("Dauerhafte Verarbeitungsunterbrechung", StringComparison.Ordinal);
+                }
+                catch (FlaUI.Core.Exceptions.FlaUIException)
+                {
+                    // UIA-Abfrage während eines Neuaufbaus des Bereichs — weiter pollen.
+                }
+                catch (TimeoutException)
+                {
+                    // Der Fehlerbereich ist im fehlerfreien Lauf ausgeblendet und damit nicht mehr
+                    // im UIA-Baum — genau der erwartete Endzustand der Selbstheilung.
+                    uiHealed = true;
+                }
+                if (!uiHealed)
+                    Thread.Sleep(400);
+            }
+            Assert.True(uiHealed, "Die eskalierende Dauerfehler-Rahmung muss nach der Selbstheilung auch in der Projektansicht verschwinden.");
+
+            // Für den Nachweis der Ausgangslage wird die Ansicht wieder an den Anfang des
+            // Orchestrierungsbereichs gescrollt — der zuvor ins Bild geholte Fehlerbereich ist
+            // im geheilten Zustand nicht mehr vorhanden.
+            var scrollViewer = WaitForElement(mainWindow, cf => cf.ByAutomationId("ProjectDetailScrollViewer"), Medium);
+            scrollViewer.Patterns.Scroll.Pattern.SetScrollPercent(-1, 0);
+            Thread.Sleep(300);
+            CaptureEvidence(mainWindow, "orch-escalation-healed.png");
         }
         finally
         {

@@ -68,7 +68,6 @@ public sealed class ProjectOrchestrationSessionHost : IAsyncDisposable
 {
     private static readonly TimeSpan IdleWaitInterval = TimeSpan.FromSeconds(15);
     private static readonly TimeSpan MinimumBackoff = TimeSpan.FromSeconds(5);
-    private static readonly TimeSpan MaximumBackoff = TimeSpan.FromMinutes(5);
 
     /// <summary>Verbindliche Turn-Frist der produktiven Laufzeit: Ein Agenten-Turn ohne
     /// quittiertes Turn-Ende wird nach dieser Dauer als hängend behandelt und kontrolliert
@@ -112,6 +111,9 @@ public sealed class ProjectOrchestrationSessionHost : IAsyncDisposable
     private IOrchestrationAgentSession? _session;
     private string? _sessionKey;
     private int _consecutiveFailures;
+    private int _consecutiveIdenticalFailures;
+    private volatile string? _lastErrorSignature;
+    private volatile IReadOnlyList<string> _sessionPathPollutionEntries = Array.Empty<string>();
     private int _abandonedEstablishmentCleanupsInFlight;
     private int _watchdogAbortCount;
     private int _watchdogAbortSignaled;
@@ -304,6 +306,19 @@ public sealed class ProjectOrchestrationSessionHost : IAsyncDisposable
 
     /// <summary>Anzahl aufeinanderfolgender Session-/Zustellfehler des aktuellen Hosts.</summary>
     public int ConsecutiveFailureCount => Volatile.Read(ref _consecutiveFailures);
+
+    /// <summary>Anzahl aufeinanderfolgender <em>identischer</em> Session-/Zustellfehler des aktuellen
+    /// Hosts (Issue #604): Die Signatur ist der geheimnisredigierte Fehlertext. Ab der Eskalationsschwelle
+    /// (<see cref="OrchestrationErrorEscalationPolicy.EscalationThreshold"/>) gilt der Fehler als
+    /// deterministischer, nicht selbstheilender Dauerfehler — der Neustart-Takt verlängert sich
+    /// eskalierend und der Zustand wird für die zentral sichtbare Meldung der Projektansicht
+    /// freigegeben. 0, wenn keine identische Wiederholung vorliegt.</summary>
+    public int IdenticalFailureEscalationCount => Volatile.Read(ref _consecutiveIdenticalFailures);
+
+    /// <summary>Session-interne PATH-Einträge der zuletzt erkannten Benutzerumgebungs-Verschmutzung
+    /// (Issue #604); leer, wenn kein Befund vorliegt. Der Befund ist ein reiner Anzeigefakt — die
+    /// Anwendung verändert die Benutzer-Registry niemals selbst.</summary>
+    public IReadOnlyList<string> SessionPathPollutionEntries => _sessionPathPollutionEntries;
 
     /// <summary>Geheimnisfreies benutzerbezogenes Devin-/MCP-Inventar des aktuellen Backend-Starts, sofern das Plugin eine solche Inventarisierung besitzt.</summary>
     public string? UserToolingInventorySummary => _userToolingInventorySummary;
@@ -554,6 +569,34 @@ public sealed class ProjectOrchestrationSessionHost : IAsyncDisposable
         ct = linkedCancellation.Token;
         try
         {
+            // Proaktive Verschmutzungserkennung beim Hoststart (Issue #604): Ein bereits
+            // verschmutzter Benutzer-PATH ist eine latente Gefährdung jedes künftigen
+            // Anwendungsneustarts, auch wenn die aktuelle Session fehlerfrei liefe. Der Befund
+            // wird früh sichtbar vorgehalten (Snapshot → Projektansicht) und durable im Audit
+            // festgehalten — er verändert selbst niemals die Benutzer-Registry.
+            try
+            {
+                var startupPollution = OrchestrationUserEnvironmentInspector.Inspect();
+                if (startupPollution.IsPolluted)
+                {
+                    _sessionPathPollutionEntries = startupPollution.PersistedUserEntries.Count > 0
+                        ? startupPollution.PersistedUserEntries
+                        : startupPollution.ProcessEntries;
+                    _logger.LogWarning(
+                        "PATH-Verschmutzung durch Orchestrierungs-Sessionverzeichnisse erkannt (Projekt {ProjektId}): persistiert [{Persistiert}], im Prozess geerbt [{Prozess}]. Der Anwender wird in der Projektansicht zur geführten Bereinigung aufgefordert.",
+                        _projectId,
+                        string.Join("; ", startupPollution.PersistedUserEntries),
+                        string.Join("; ", startupPollution.ProcessEntries));
+                    await RecordLifecycleAuditAsync("session-path-pollution-detected", null, null).ConfigureAwait(false);
+                }
+            }
+            catch (Exception inspectionEx)
+            {
+                // Die Erkennung ist best effort: Ein Fehler der Inspektion selbst (z. B. ein
+                // nicht lesbarer Registry-Zweig) darf den Sessionstart niemals gefährden.
+                _logger.LogWarning("Die PATH-Verschmutzungserkennung für Projekt {ProjektId} konnte nicht ausgeführt werden: {Fehler}", _projectId, DescribeExceptionSecretFree(inspectionEx));
+            }
+
             while (!ct.IsCancellationRequested)
             {
                 try
@@ -579,9 +622,38 @@ public sealed class ProjectOrchestrationSessionHost : IAsyncDisposable
                     // sichtbar offen (Log + Audit), ein Fallback in den klassischen Modus existiert nicht.
                     Interlocked.Increment(ref _consecutiveFailures);
                     var redactedError = OrchestrationSecretRedactor.Redact(ex.Message);
-                    _lastUnhandledError = redactedError;
-                    _currentActivity = "Fehlerhaft — kontrollierter Neustart wird vorbereitet";
-                    _logger.LogError("Orchestrierungs-Session für Projekt {ProjektId} fehlgeschlagen (Versuch {Versuch}); kontrollierter Neustart folgt. Fehler: {Fehler}", _projectId, _consecutiveFailures, DescribeExceptionSecretFree(ex));
+
+                    // Issue #604: Deterministisch identische, nicht selbstheilende Dauerfehler werden
+                    // von transienten Fehlern unterschieden. Die Signatur ist der redigierte Fehlertext —
+                    // ein unveränderter Konfigurationsfehler (z. B. die fail-closed-Executable-Mehrdeutigkeit
+                    // durch die PATH-Verschmutzung) erzeugt über jeden Neustart exakt denselben Text,
+                    // während transiente Fehler in der Regel variieren oder ausbleiben.
+                    var identicalCount = OrchestrationErrorEscalationPolicy.NextIdenticalCount(
+                        _lastErrorSignature, redactedError, Volatile.Read(ref _consecutiveIdenticalFailures));
+                    _lastErrorSignature = redactedError;
+                    Interlocked.Exchange(ref _consecutiveIdenticalFailures, identicalCount);
+                    var escalated = OrchestrationErrorEscalationPolicy.IsEscalated(identicalCount);
+
+                    // Die Verschmutzungserkennung läuft best effort und niemals werfend: Sie ist
+                    // Diagnosezugabe, niemals ein eigener Fehlerpfad. Der Befund wird bei jedem
+                    // Fehlschlag erneuert, damit eine vom Anwender durchgeführte Bereinigung in der
+                    // Anzeige zeitnah wieder verschwindet.
+                    var pollution = OrchestrationUserEnvironmentInspector.Inspect();
+                    _sessionPathPollutionEntries = pollution.PersistedUserEntries.Count > 0
+                        ? pollution.PersistedUserEntries
+                        : pollution.ProcessEntries;
+
+                    _lastUnhandledError = escalated
+                        ? BuildEscalatedDurableErrorText(redactedError, identicalCount, pollution)
+                        : redactedError;
+                    _currentActivity = escalated
+                        ? "Deterministischer Dauerfehler — eskalierter Neustart-Takt, Ursachenbehebung erforderlich"
+                        : "Fehlerhaft — kontrollierter Neustart wird vorbereitet";
+                    _logger.LogError("Orchestrierungs-Session für Projekt {ProjektId} fehlgeschlagen (Versuch {Versuch}, identisch in Folge {Identisch}); kontrollierter Neustart folgt. Fehler: {Fehler}", _projectId, _consecutiveFailures, identicalCount, DescribeExceptionSecretFree(ex));
+                    if (escalated && identicalCount == OrchestrationErrorEscalationPolicy.EscalationThreshold)
+                    {
+                        _logger.LogError("Die Orchestrierungs-Session für Projekt {ProjektId} erreicht die Eskalationsschwelle deterministischer Dauerfehler ({Anzahl} identische Fehlschläge in Folge); der Neustart-Takt verlängert sich und der Zustand wird zentral sichtbar eskaliert.", _projectId, identicalCount);
+                    }
 
                     // Der Cleanup-/Audit-Teil der Fehlerbehandlung ist selbst vollständig
                     // abgesichert: Ein Fehler hier (z. B. ein lock-konkurrenzierter Datenbankzugriff
@@ -605,8 +677,32 @@ public sealed class ProjectOrchestrationSessionHost : IAsyncDisposable
                         _logger.LogWarning("Der Ersatzstart der Orchestrierungs-Session für Projekt {ProjektId} wird evidenz-gated zurückgehalten: {Fehler}", _projectId, teardownEvidence.Failure ?? "Teardown-Nachweis unvollständig");
                     }
                     await RecordLifecycleAuditAsync("session-error", ex.GetType().Name, null).ConfigureAwait(false);
-                    await RunErrorCleanupStepAsync("transcript-after-error", async () => await RecordTranscriptAsync("error", $"Die Orchestrierungs-Session ist fehlgeschlagen und wird kontrolliert neu gestartet: {redactedError}", null, null).ConfigureAwait(false)).ConfigureAwait(false);
-                    var backoff = TimeSpan.FromTicks(Math.Min(_minimumErrorBackoff.Ticks * (1L << Math.Min(_consecutiveFailures - 1, 6)), MaximumBackoff.Ticks));
+                    if (escalated && identicalCount == OrchestrationErrorEscalationPolicy.EscalationThreshold)
+                        await RecordLifecycleAuditAsync("session-error-escalated", ex.GetType().Name, null).ConfigureAwait(false);
+
+                    // Transkript-Disziplin der Eskalation (Issue #604): Solange der Fehler transient
+                    // wirkt, dokumentiert jeder Fehlschlag seinen kontrollierten Neustart. Sobald der
+                    // Dauerfehler eskaliert ist, würde dieselbe Meldung im gleichen Takt endlos
+                    // wiederholt — genau diese beobachtete Transkript-Flut ohne Informationsgehalt.
+                    // Es bleiben der Eskalationsübergang selbst sowie jede Signaturänderung sichtbar;
+                    // die identischen Wiederholungsfehlschläge danach sind über den eskalierenden
+                    // Dauerfehlertext (mit Wiederholungszähler) und den Audit-Eintrag jederzeit
+                    // nachweisbar, ohne das Transkript zuzusetzen.
+                    var suppressIdenticalTranscript = escalated && identicalCount > OrchestrationErrorEscalationPolicy.EscalationThreshold;
+                    if (!suppressIdenticalTranscript)
+                    {
+                        var transcriptText = escalated
+                            ? $"Die Orchestrierungs-Session ist zum {identicalCount}. Mal in Folge mit demselben Fehler fehlgeschlagen und wird kontrolliert neu gestartet — der Neustart-Takt verlängert sich eskalierend, bis die Ursache behoben ist: {redactedError}"
+                            : $"Die Orchestrierungs-Session ist fehlgeschlagen und wird kontrolliert neu gestartet: {redactedError}";
+                        await RunErrorCleanupStepAsync("transcript-after-error", async () => await RecordTranscriptAsync("error", transcriptText, null, null).ConfigureAwait(false)).ConfigureAwait(false);
+                    }
+
+                    // Eskalierende Backoff-Kappe: transient 5 Minuten (bisheriger Produktivwert),
+                    // ab der Eskalationsschwelle 15 Minuten, in der vollen Eskalation 60 Minuten —
+                    // der Neustart wird niemals endlos im gleichen festen Takt wiederholt, heilt aber
+                    // nach einer externen Ursachenbehebung ohne manuellen Eingriff selbst.
+                    var backoffCap = OrchestrationErrorEscalationPolicy.EffectiveMaximumBackoff(identicalCount);
+                    var backoff = TimeSpan.FromTicks(Math.Min(_minimumErrorBackoff.Ticks * (1L << Math.Min(_consecutiveFailures - 1, 6)), backoffCap.Ticks));
                     try
                     {
                         await Task.Delay(backoff, ct).ConfigureAwait(false);
@@ -1236,8 +1332,42 @@ public sealed class ProjectOrchestrationSessionHost : IAsyncDisposable
     private void MarkDeliverySucceeded()
     {
         Interlocked.Exchange(ref _consecutiveFailures, 0);
+        Interlocked.Exchange(ref _consecutiveIdenticalFailures, 0);
+        _lastErrorSignature = null;
         _lastUnhandledError = null;
         Interlocked.Exchange(ref _watchdogAbortCount, 0);
+    }
+
+    /// <summary>Escalating durable error text of the identical-failure escalation (Issue #604):
+    /// repetition count, technical cause and concrete remediation. The pollution evidence names the
+    /// exact session-internal PATH entries, so the user can remove precisely those entries — the
+    /// application itself never rewrites the user registry.</summary>
+    private static string BuildEscalatedDurableErrorText(string redactedError, int identicalCount, OrchestrationPathPollutionReport pollution)
+    {
+        // Der Text ist bewusst auf die technischen Details und die Abhilfe beschränkt: Die
+        // handlungsleitende Rahmung (Wiederholungszähler, eskalierender Takt, Selbstheilungszusage)
+        // ist Aufgabe der darstellenden Schicht — siehe Orch_ErrorEscalatedFormat in der
+        // Projektansicht. Eine doppelte Rahmung in beiden Schichten ergäbe einen redundanten,
+        // schwer lesbaren Meldungstext.
+        var text = "Deterministischer Dauerfehler nach " + identicalCount + " identischen Fehlschlägen in Folge. "
+            + "Ursache: " + redactedError;
+        if (pollution.PersistedUserEntries.Count > 0)
+        {
+            text += " Erkannte PATH-Verschmutzung der persistenten Benutzerumgebung (Isolationsbruch des Devin-Updaters): "
+                + string.Join("; ", pollution.PersistedUserEntries)
+                + ". Abhilfe: Den aktuellen Wert von HKCU\\Environment\\Path sichern, nur die Einträge entfernen, die in ein orchestration-sessions-Verzeichnis zeigen (die echte Devin-Installation muss bestehen bleiben), anschließend die Anwendung vollständig neu starten und die native devin.exe in den Devin-Einstellungen explizit konfigurieren.";
+        }
+        else if (pollution.ProcessEntries.Count > 0)
+        {
+            text += " Der laufende Anwendungsprozess hat session-interne PATH-Einträge geerbt ("
+                + string.Join("; ", pollution.ProcessEntries)
+                + "). Abhilfe: Die persistente Benutzerumgebung ist bereits sauber oder wurde es inzwischen — ein vollständiger Neustart der Anwendung ist erforderlich, weil ein laufender Prozess seine Umgebung nicht nachträglich aus der Registry aktualisiert; zusätzlich die native devin.exe in den Devin-Einstellungen explizit konfigurieren.";
+        }
+        else
+        {
+            text += " Abhilfe: Die genannte Ursache beheben; bei Mehrdeutigkeiten der Executable-Auflösung die reale native devin.exe in den Devin-Einstellungen explizit konfigurieren.";
+        }
+        return text;
     }
 
     /// <summary>Stellt den ältesten durable vorgehaltenen Benutzer-Zwischenprompt zu, sofern

@@ -164,7 +164,9 @@ internal sealed class ProjectOrchestrationHostRegistry
                 host.ActivePluginDisplayName,
                 host.BoundSessionPluginId,
                 host.PluginRuntimeState,
-                host.IsTurnInProgress);
+                host.IsTurnInProgress,
+                host.IdenticalFailureEscalationCount,
+                host.SessionPathPollutionEntries.Count == 0 ? null : host.SessionPathPollutionEntries);
         }
     }
 

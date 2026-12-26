@@ -33,7 +33,9 @@ public sealed record ProjectOrchestrationInsight(
     ProjectOrchestrationQuarantineSnapshot? Quarantine = null,
     // Ans Ende positioniert (optional), damit bestehende positionelle Konstruktionen stabil bleiben.
     bool SmartOrchestrationEnabled = false,
-    bool IsTurnInProgress = false);
+    bool IsTurnInProgress = false,
+    int IdenticalFailureEscalationCount = 0,
+    IReadOnlyList<string>? SessionPathPollutionEntries = null);
 
 /// <summary>Liest die projektbezogene Orchestrierungs-Einsicht: Sessionfakten, chronologischen
 /// Verlauf, Zwischenprompts sowie filterbare Audit-Einträge. Es werden ausschließlich bereits
@@ -109,7 +111,9 @@ public sealed class ProjectOrchestrationInsightService(
             // persistierten Session-Bindung heraus fälschlich „aktiv" oder „bereit".
             sessionManager.GetQuarantine(projectId),
             SmartOrchestrationEnabled: project.SmartOrchestrationEnabled,
-            IsTurnInProgress: runtime?.IsTurnInProgress ?? false);
+            IsTurnInProgress: runtime?.IsTurnInProgress ?? false,
+            IdenticalFailureEscalationCount: runtime?.IdenticalFailureEscalationCount ?? 0,
+            SessionPathPollutionEntries: runtime?.SessionPathPollutionEntries);
     }
 
     /// <summary>Listet den kuratierten Session-Verlauf chronologisch (älteste zuerst).</summary>
