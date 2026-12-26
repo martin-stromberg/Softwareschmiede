@@ -23,5 +23,5 @@ Branch: `projekt-ereignisverarbeitung`
 | 16 | Audit-Einsicht über das Menü — volle Funktion ohne Dauerpräsenz in der Projektansicht | 14 | `projekt-ereignisverarbeitung-schritt-16-audit-menue` | Abgeschlossen | geprüft |
 | 17 | Einheitliche Aufgabenliste und unveränderte Aufgabenfunktionsweise — Verifikation und Feinschliff | 6 | `projekt-ereignisverarbeitung-schritt-17-aufgabenliste` | Abgeschlossen | geprüft |
 | 18 | Endanwender-Abnahme der Orchestrierungs-Chat-Oberfläche | 14, 15, 16, 17 | `projekt-ereignisverarbeitung-schritt-18-endanwender-abnahme` | Offen | ungeprüft |
-| 19 | Isolationsbruch der Orchestrierungs-Sessions schließen und Wiederanlauf heilen (Issue #604) | 4 | `projekt-ereignisverarbeitung-schritt-19-isolationsbruch` | In Arbeit | ungeprüft |
+| 19 | Isolationsbruch der Orchestrierungs-Sessions schließen und Wiederanlauf heilen (Issue #604) | 4 | `projekt-ereignisverarbeitung-schritt-19-isolationsbruch` | Abgeschlossen | geprüft |
 | 20 | Turn-Lebenszeichen-Überwachung mit automatischer Wiederbelebung (Issue #603) | 4, 19 | `projekt-ereignisverarbeitung-schritt-20-turn-watchdog` | Offen | ungeprüft |
