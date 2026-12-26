@@ -87,7 +87,7 @@
   <data name="AuditTechnicalDetailCorrelation" xml:space="preserve"><value>Technische Kennung: Vorgang {0}</value></data>
   <data name="UserPromptAttemptsFormat" xml:space="preserve"><value>Versuche: {0}</value></data>
   <data name="Orch_Title" xml:space="preserve"><value>Orchestrierung</value></data>
-  <data name="Orch_Subtitle" xml:space="preserve"><value>Sessionzustand, Verlauf, Zwischenprompts, projektbezogener Prompt, Pause und Audit der smarten Orchestrierung.</value></data>
+  <data name="Orch_Subtitle" xml:space="preserve"><value>Sessionzustand, Verlauf, Zwischenprompts, projektbezogener Prompt und Pause der smarten Orchestrierung.</value></data>
   <data name="Common_Refresh" xml:space="preserve"><value>Aktualisieren</value></data>
   <data name="Orch_SmartToggleTitle" xml:space="preserve"><value>Smarte Orchestrierung für dieses Projekt</value></data>
   <data name="Orch_StatusLabel" xml:space="preserve"><value>Status:</value></data>
@@ -140,6 +140,12 @@
   <data name="Orch_OpSmartActivated" xml:space="preserve"><value>Die smarte Orchestrierung wurde für dieses Projekt aktiviert. Vorgehaltene und neue Ereignisse werden nun verarbeitet.</value></data>
   <data name="Orch_OpSmartDeactivated" xml:space="preserve"><value>Die smarte Orchestrierung wurde für dieses Projekt deaktiviert. Die automatische Verarbeitung ist ausgeschaltet: Neu eingehende Ereignisse werden endgültig abgelehnt und nicht nachgeholt (im Audit nachvollziehbar); bereits vorgehaltene bleiben erhalten und werden erst nach einer erneuten Aktivierung fortgesetzt.</value></data>
   <data name="Orch_OpSmartContinuationHint" xml:space="preserve"><value> Hinweis: Die Fortsetzung vorgehaltener Arbeit konnte nicht sofort angestoßen werden — sie erfolgt spätestens beim nächsten eingehenden Ereignis oder Anwendungsneustart; ein erneutes Aus- und Einschalten stößt sie ebenfalls an.</value></data>
+  <data name="Common_Close" xml:space="preserve"><value>Schließen</value></data>
+  <data name="Orch_AuditMenu" xml:space="preserve"><value>Audit</value></data>
+  <data name="Orch_AuditDialogProjectFormat" xml:space="preserve"><value>Projekt: {0}</value></data>
+  <data name="Orch_AuditEmpty" xml:space="preserve"><value>Keine Audit-Einträge für den aktuellen Filter.</value></data>
+  <data name="Orch_AuditLoading" xml:space="preserve"><value>Audit-Einträge werden geladen…</value></data>
+  <data name="Orch_AuditLoadErrorFormat" xml:space="preserve"><value>Die Audit-Einsicht konnte nicht geladen werden: {0}</value></data>
   <data name="Orch_AuditErrorCodeFormat" xml:space="preserve"><value> — Fehlercode {0}</value></data>
   <data name="Scm_Title" xml:space="preserve"><value>SCM-Ereignisse</value></data>
   <data name="Scm_BackToDashboard" xml:space="preserve"><value>Dashboard</value></data>

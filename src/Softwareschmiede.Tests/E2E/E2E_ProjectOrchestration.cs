@@ -12,7 +12,7 @@ namespace Softwareschmiede.Tests.E2E;
 /// <summary>Konsolidierte FlaUI-Abnahme des projektbezogenen Orchestrierungsbereichs:
 /// modusabhängige Sichtbarkeit, Session-Verlauf und Status, asynchroner Zwischenprompt,
 /// projektbezogener Prompt mit 64-KiB-Ablehnung und Reset, manuelle Pause mit Bündelung sowie
-/// filterbare Audit-Einsicht. Alle Szenarien nutzen denselben App-Lebenszyklus, damit die
+/// dialogbezogene filterbare Audit-Einsicht. Alle Szenarien nutzen denselben App-Lebenszyklus, damit die
 /// Laufzeit der echten Fensterautomatisierung minimal bleibt.</summary>
 public partial class End2EndTest
 {
@@ -201,22 +201,51 @@ public partial class End2EndTest
             Assert.Contains("e2e-event-pause-a", WaitForChatTextAsync(mainWindow, "e2e-event-pause-a"), StringComparison.Ordinal);
             CaptureEvidence(mainWindow, "orch-06-resumed-batch.png");
 
-            // Audit: chronologische Sicht mit Repository-/Batch-Korrelation und wirksamer Freitextfilter.
-            Assert.Contains("audit-tool-alpha", WaitForListTextAsync(mainWindow, "OrchestrationAuditList", "audit-tool-alpha"), StringComparison.Ordinal);
-            Assert.Contains("audit-tool-beta", ReadListText(mainWindow, "OrchestrationAuditList"), StringComparison.Ordinal);
+            // Audit: Die Liste ist nicht mehr Teil der dauerhaften Projektansicht. Der Ribbon-Aufruf
+            // öffnet einen eigenen Dialog mit derselben chronologischen Datenquelle, Repository-/Batch-
+            // Korrelation und wirksamem Freitextfilter; nach dem Schließen bleibt die Projektansicht auditfrei.
+            Assert.Null(mainWindow.FindFirstDescendant(cf => cf.ByName("OrchestrationAuditList")));
+            Assert.Null(mainWindow.FindFirstDescendant(cf => cf.ByName("OrchestrationAuditFilter")));
+            ClickButton(mainWindow, "OpenOrchestrationAudit");
+            var auditDialogElement = ElementWaitHelper.WaitForProcessWindow(
+                mainWindow,
+                cf => cf.ByName("Audit-Einsicht").And(cf.ByControlType(FlaUI.Core.Definitions.ControlType.Window)),
+                Short);
+            var auditDialog = auditDialogElement.AsWindow();
+            Assert.Contains(projectName, ReadElementText(auditDialog, "AuditDialogProject"), StringComparison.Ordinal);
+            var unfilteredAudit = WaitForListTextAsync(auditDialog, "OrchestrationAuditList", "audit-tool-alpha");
+            Assert.Contains("audit-tool-alpha", unfilteredAudit, StringComparison.Ordinal);
+            Assert.Contains("audit-tool-beta", unfilteredAudit, StringComparison.Ordinal);
+            Assert.Contains("Ereignis-Absenderprüfung", unfilteredAudit, StringComparison.Ordinal);
+            Assert.Contains("abgelehnt", unfilteredAudit, StringComparison.Ordinal);
+            CaptureEvidence(auditDialog, "orch-07a-audit-dialog.png");
             // Der Audit-Filter wirkt live während der Eingabe (keine explizite Anwenden-Schaltfläche):
             // die automatische Aktualisierung übernimmt den Text in die nächste gefilterte Ansicht.
-            WaitForElement(mainWindow, cf => cf.ByName("OrchestrationAuditFilter"), Short).AsTextBox().Text = "audit-tool-alpha";
-            var filteredAudit = WaitForListTextAsync(mainWindow, "OrchestrationAuditList", "audit-tool-alpha", absent: "audit-tool-beta");
+            WaitForElement(auditDialog, cf => cf.ByName("OrchestrationAuditFilter"), Short).AsTextBox().Text = "audit-tool-alpha";
+            var filteredAudit = WaitForListTextAsync(auditDialog, "OrchestrationAuditList", "audit-tool-alpha", absent: "audit-tool-beta");
             Assert.Contains("audit-tool-alpha", filteredAudit, StringComparison.Ordinal);
             Assert.DoesNotContain("audit-tool-beta", filteredAudit, StringComparison.Ordinal);
             Assert.Contains("e2e/repo", filteredAudit, StringComparison.Ordinal);
             Assert.Contains("Batch", filteredAudit, StringComparison.Ordinal);
-            CaptureEvidence(mainWindow, "orch-07-audit-filter.png");
+            Assert.DoesNotContain("Ereignis-Absenderprüfung", filteredAudit, StringComparison.Ordinal);
+
+            // Die produktiv geformte Absenderprüfungs-Ablehnung bleibt über denselben Filter gezielt
+            // auffindbar; das Mapping zeigt den übersetzten Werkzeug- und Ergebnisnamen.
+            WaitForElement(auditDialog, cf => cf.ByName("OrchestrationAuditFilter"), Short).AsTextBox().Text = "absender";
+            var senderAudit = WaitForListTextAsync(auditDialog, "OrchestrationAuditList", "Ereignis-Absenderprüfung", absent: "audit-tool-alpha");
+            Assert.Contains("abgelehnt", senderAudit, StringComparison.Ordinal);
+            Assert.Contains("e2e/repo", senderAudit, StringComparison.Ordinal);
+            CaptureEvidence(auditDialog, "orch-07b-audit-dialog-filter.png");
+            ClickButton(auditDialog, "CloseAuditDialog");
+            ElementWaitHelper.WaitUntilProcessWindowGone(
+                mainWindow,
+                cf => cf.ByName("Audit-Einsicht").And(cf.ByControlType(FlaUI.Core.Definitions.ControlType.Window)),
+                Short);
+            Assert.Null(mainWindow.FindFirstDescendant(cf => cf.ByName("OrchestrationAuditList")));
+            Assert.Null(mainWindow.FindFirstDescendant(cf => cf.ByName("OrchestrationAuditFilter")));
 
             // Deaktivierung: Der Schalter wirkt in beide Richtungen ohne Neustart; der
             // deaktivierte Zustand ist verständlich ausgewiesen und persistent.
-            WaitForElement(mainWindow, cf => cf.ByName("OrchestrationAuditFilter"), Short).AsTextBox().Text = string.Empty;
             ClickButton(mainWindow, "ToggleSmartOrchestrationEnabled");
             Assert.Contains("nicht verarbeitet", WaitForTextValue(mainWindow, "SmartOrchestrationEnabledStatus", "nicht verarbeitet"), StringComparison.Ordinal);
             Assert.Contains("Projekt deaktiviert", WaitForTextValue(mainWindow, "OrchestrationOperationMessage", "Projekt deaktiviert"), StringComparison.Ordinal);
@@ -472,6 +501,17 @@ public partial class End2EndTest
             IngestedUtc = DateTimeOffset.UtcNow,
         });
         var batchId = Guid.NewGuid();
+        db.ProjectOrchestrationAuditEntries.Add(new ProjectOrchestrationAuditEntry
+        {
+            ProjectId = project.Id,
+            CanonicalRepositoryAddress = "test|e2e/repo",
+            ToolName = "ingestion_sender_policy",
+            Outcome = "rejected",
+            ErrorCode = "sender-not-allowed",
+            CorrelationId = "corr-sender-policy",
+            BatchId = batchId,
+            TimestampUtc = DateTimeOffset.UtcNow.AddMinutes(-3),
+        });
         db.ProjectOrchestrationAuditEntries.Add(new ProjectOrchestrationAuditEntry
         {
             ProjectId = project.Id,

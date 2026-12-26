@@ -1,3 +1,11 @@
+## 2026-12-26 — Audit-Einsicht der Projekt-Orchestrierung über das Menü
+
+- **Audit aus der Daueransicht verlagert:** Die Projektansicht enthält keine permanent sichtbare Audit-Liste und keinen Audit-Filter mehr. Der lokalisierbare Ribbon-Eintrag „Audit" in der Projektgruppe öffnet stattdessen einen modalen Audit-Dialog; der frei werdende Bereich wird vollständig geschlossen, ohne leere Restfläche.
+- **Fachliche Nachweise unverändert:** Der Dialog verwendet weiterhin die bestehende projektbezogene Audit-Datenquelle mit chronologischer Sortierung, übersetzten Werkzeug- und Ergebnisnamen sowie Repository-, Batch- und Korrelationsdetails. Die Audit-Datenerfassung und Filtersemantik wurden nicht geändert.
+- **Bedienung im Dialog:** Der Freitextfilter wirkt während der Eingabe, bündelt schnell aufeinanderfolgende Änderungen seriell und kann zusätzlich über „Aktualisieren" erneut geladen werden. Lade- und Leerzustände sowie Fehlermeldungen sind verständlich lokalisiert; die Liste folgt weiterhin automatisch dem Ende, solange der Anwender nicht manuell nach oben scrollt.
+- **Projektansicht entlastet:** Status, Projektchat, Zwischenprompts, Prompt-Editor und Pause bleiben in der Projektansicht funktional. Deren periodische Aktualisierung lädt keine Audit-Daten mehr mit.
+- **Dokumentation und Nachweise:** Hilfe, Architekturübersicht, Release Notes und der konsolidierte reale FlaUI-E2E wurden auf den Menüpfad umgestellt; neue ViewModel-Tests decken Laden, Übersetzung, Filterwechsel und Fehlerzustände ab.
+
 ## 2026-12-23 — Hostseitige Beantwortung unbeaufsichtigter ACP-Berechtigungsanfragen
 
 - **Unbeaufsichtigte Sessions laufen weiter:** Eine ACP-Berechtigungsanfrage (`session/request_permission`) bleibt nicht mehr endlos offen, wenn aktuell keine bedienbare UI an der Session angemeldet ist. Der Host entscheidet dann je Request selbst: bevorzugt eine angebotene einmalige Erlaubnis (`allow_once`/`allowOnce`), sonst eine andere maschinell erkennbare `allow*`-Option; ohne Allow-Option wird protokollgemäß abgebrochen. Mit angemeldeter Berechtigungskarte bleibt die manuelle Beantwortung unverändert.

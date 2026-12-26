@@ -69,7 +69,7 @@ Die Projektdetailansicht ist in drei visuelle Bereiche unterteilt:
 
 2. **ScrollViewer mit Inhalts-Kacheln** (GridRow 1)
    - **Projekt-Kachel:** TextBlock (Icon) + TextBox (Name) + TextBox (Beschreibung)
-   - **Orchestrierungs-Kachel:** nur im globalen Smart-Modus sichtbar; oberster Block ist der projektbezogene Schalter „Smarte Orchestrierung für dieses Projekt" mit Zustandstext und Aktivieren/Deaktivieren-Schaltfläche, gefolgt von Sessionstatus, Verlauf, Zwischenprompts, Prompt, Pause und Audit
+   - **Orchestrierungs-Kachel:** nur im globalen Smart-Modus sichtbar; oberster Block ist der projektbezogene Schalter „Smarte Orchestrierung für dieses Projekt" mit Zustandstext und Aktivieren/Deaktivieren-Schaltfläche, gefolgt von Sessionstatus, Verlauf, Zwischenprompts, Prompt und Pause; die Audit-Einsicht ist dagegen ein eigener Dialog des Ribbon-Aufrufs
    - **Aufgaben-Kachel:** ListBox mit DataTemplate (Titel + Status)
    - **Filter-Overlay:** Border mit RadioButtons (Alle/Aktiv/Archiviert)
    - **Aufgabendetail-Inline:** TaskDetailView wenn SelectedTaskViewModel nicht null

@@ -12,17 +12,17 @@ Branch: `projekt-ereignisverarbeitung-schritt-16-audit-menue`
 | [x] | 5 | Umsetzungsplanung | `plan.md` |
 | [x] | 5a | Offene Punkte prüfen und ggf. Planung wiederholen | `plan.md` (keine offenen Punkte) |
 | [x] | 5b | Plan gegen Anforderung und Testbedarf prüfen | `plan-check.md` |
-| [ ] | 5c | Planungscommit | – |
-| [ ] | 6 | Implementierung | Codeänderungen |
-| [ ] | 7 | Plan-Review | `review.md` |
-| [ ] | 8 | Usability-Review mit Sichtprüfung | `review-usability.md` |
-| [ ] | 9 | Code-Review | `review-code.md` |
-| [ ] | 9b | Lizenzprüfung der Abhängigkeiten | `license-check.md` |
-| [ ] | 10 | Tests ausführen | `test-results.md` |
-| [ ] | – | Iteration oder Abschluss entscheiden | – |
-| [ ] | 11 | Folgeaufgaben dokumentieren, bei Schleifenabbruch | `continue.md` |
-| [ ] | 12 | Dokumentation erstellen | `docs/help/` |
-| [ ] | 12b | README aktualisieren | `README.md` |
-| [ ] | 12c | Release Notes aktualisieren | `docs/RELEASE_NOTES.md` |
-| [ ] | – | Feature-Verzeichnis löschen | bewusst aufbewahren wie in den Schritten 10–13 |
-| [ ] | – | Commit durchführen | – |
+| [x] | 5c | Planungscommit | `11e8917f` |
+| [x] | 6 | Implementierung | Codeänderungen |
+| [x] | 7 | Plan-Review | `review.md` |
+| [x] | 8 | Usability-Review mit Sichtprüfung | `review-usability.md` |
+| [x] | 9 | Code-Review | `review-code.md` |
+| [x] | 9b | Lizenzprüfung der Abhängigkeiten | `license-check.md` |
+| [x] | 10 | Tests ausführen inkl. Sichtprüfung der Abnahme-Screenshots | `test-results.md` |
+| [x] | – | Iteration oder Abschluss entscheiden | Abschluss ohne weitere Iteration; der einzelne OS-Lane-Ausfall ist als nicht featurebezogener, isoliert grüner UI-Timing-Flake in `test-results.md` analysiert |
+| [x] | 11 | Folgeaufgaben dokumentieren, bei Schleifenabbruch | nicht erforderlich — kein Schleifenabbruch |
+| [x] | 12 | Dokumentation erstellen | `docs/help/` |
+| [x] | 12b | README aktualisieren | nicht erforderlich: kein konkreter Inline-Auditpfad beschrieben |
+| [x] | 12c | Release Notes aktualisieren | `docs/RELEASE_NOTES.md` |
+| [x] | – | Feature-Verzeichnis löschen | bewusst aufbewahrt wie in den Schritten 10–13; Nachweis-/Abnahmeartefakte werden committet |
+| [x] | – | Commit durchführen | Abschlusscommit dieses Laufs |
