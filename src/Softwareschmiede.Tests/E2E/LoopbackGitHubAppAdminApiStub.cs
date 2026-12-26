@@ -104,6 +104,10 @@ internal sealed class LoopbackGitHubAppAdminApiStub : IDisposable
             {
                 "/api/admin/github-apps/status" => (HttpStatusCode.OK, StatusJson()),
                 "/api/admin/github-apps/migration" => (HttpStatusCode.OK, MigrationJson()),
+                // Die Aktivierung der smarten Orchestrierung prüft zusätzlich dieselbe
+                // seitenefektfreie Pending-Schnittstelle wie der produktive Pull. Ohne diesen
+                // Endpunkt scheitert der echte HTTP-Gate-Pfad bereits am Stub statt am Verhalten.
+                "/api/scm/work-orders/v1/pending" => (HttpStatusCode.OK, "{\"protocolVersion\":1,\"orders\":[]}"),
                 _ => (HttpStatusCode.NotFound, "{}"),
             };
             await WriteResponseAsync(stream, status, body);
