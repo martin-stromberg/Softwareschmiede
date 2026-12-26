@@ -25,6 +25,12 @@ public enum ScmWorkOrderConsumerKind
 
     /// <summary>Die smarte KI-Orchestrierung.</summary>
     SmartOrchestration,
+
+    /// <summary>Die neu aufgebaute eigenständige Orchestrierung (Neuorientierung).
+    /// Eine additive, vollständig getrennte Consumer-Art: Serverseitig verhält sie sich
+    /// in jeder Auswertung wie eine eigene eigenständige Art — eigener Fanout, eigene
+    /// Ereignisströme, eigene Deduplizierung und eigene Watermarks.</summary>
+    SmartOrchestrationV2,
 }
 
 /// <summary>Transportdarstellung eines SCM-neutralen Arbeitsauftrags für die Abholung durch eine Softwareschmiede-Instanz.</summary>

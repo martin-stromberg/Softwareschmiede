@@ -184,8 +184,8 @@ internal static class ScmWorkOrderEndpoints
         }
         if (effectiveDeclaration != tokenConsumerKind)
         {
-            error = tokenConsumerKind == ScmWorkOrderConsumerKind.SmartOrchestration
-                ? "consumerKind muss für dieses Token explizit SmartOrchestration sein."
+            error = tokenConsumerKind != ScmWorkOrderConsumerKind.Classic
+                ? $"consumerKind muss für dieses Token explizit {tokenConsumerKind} sein."
                 : "consumerKind passt nicht zur serverseitig registrierten Consumer-Art des Tokens.";
             return false;
         }

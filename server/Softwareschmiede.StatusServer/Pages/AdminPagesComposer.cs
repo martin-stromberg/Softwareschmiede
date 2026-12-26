@@ -155,9 +155,7 @@ public static class AdminPagesComposer
             foreach (var token in tokens)
             {
                 sb.Append("<tr><td><strong>").Append(PageShell.E(token.Label)).Append("</strong></td><td>")
-                    .Append(token.ConsumerKind == ScmWorkOrderConsumerKind.SmartOrchestration
-                        ? "Smarte Orchestrierung"
-                        : "Klassische Überwachung")
+                    .Append(ConsumerKindLabel(token.ConsumerKind))
                     .Append("</td><td>")
                     .Append(token.CreatedUtc.ToString("dd.MM.yyyy HH:mm")).Append("</td><td>");
                 if (token.RevokedUtc is { } revokedAt)
@@ -357,6 +355,7 @@ public static class AdminPagesComposer
         AppendOption(sb, string.Empty, "— bitte ausdrücklich wählen —", true);
         AppendOption(sb, nameof(ScmWorkOrderConsumerKind.Classic), "Klassische Überwachung", false);
         AppendOption(sb, nameof(ScmWorkOrderConsumerKind.SmartOrchestration), "Smarte Orchestrierung", false);
+        AppendOption(sb, nameof(ScmWorkOrderConsumerKind.SmartOrchestrationV2), "Eigenständige Orchestrierung (V2)", false);
         sb.Append("</select></label>");
         sb.Append("<label class=\"check\"><input type=\"checkbox\" name=\"confirmChange\" value=\"true\" required> ")
             .Append("Ich bestätige die Änderung der Consumer-Art — die Instanz erhält ab sofort ")
@@ -370,9 +369,12 @@ public static class AdminPagesComposer
     }
 
     private static string ConsumerKindLabel(ScmWorkOrderConsumerKind kind)
-        => kind == ScmWorkOrderConsumerKind.SmartOrchestration
-            ? "Smarte Orchestrierung"
-            : "Klassische Überwachung";
+        => kind switch
+        {
+            ScmWorkOrderConsumerKind.SmartOrchestration => "Smarte Orchestrierung",
+            ScmWorkOrderConsumerKind.SmartOrchestrationV2 => "Eigenständige Orchestrierung (V2)",
+            _ => "Klassische Überwachung",
+        };
 
     /// <summary>Rendert die Fehlersicht der Ereignisverarbeitung: endgültig
     /// fehlgeschlagene Arbeitsaufträge (die niemals automatisch gelöscht werden) und
@@ -762,13 +764,18 @@ public static class AdminPagesComposer
             formConsumerKind == ScmWorkOrderConsumerKind.Classic);
         AppendOption(sb, nameof(ScmWorkOrderConsumerKind.SmartOrchestration), "Smarte Orchestrierung",
             formConsumerKind == ScmWorkOrderConsumerKind.SmartOrchestration);
+        AppendOption(sb, nameof(ScmWorkOrderConsumerKind.SmartOrchestrationV2), "Eigenständige Orchestrierung (V2)",
+            formConsumerKind == ScmWorkOrderConsumerKind.SmartOrchestrationV2);
         sb.Append("</select></label>");
         sb.Append("<p class=\"note\">Die Consumer-Art bestimmt, welche Aufträge die Instanz mit diesem Token erhält, ")
             .Append("und muss ausdrücklich gewählt werden — es gibt keinen stillen Standard. ")
             .Append("<strong>Klassische Überwachung</strong> ist die richtige Wahl für die bestehende Softwareschmiede-App ")
             .Append("und in jedem Zweifelsfall: Die Instanz erhält die gewohnten Überwachungsmeldungen der Remote-Übersicht. ")
             .Append("<strong>Smarte Orchestrierung</strong> wählen Sie nur, wenn die Instanz gezielt im smarten ")
-            .Append("Verarbeitungsmodus betrieben wird — sie erhält dann stattdessen die Aufträge der smarten Orchestrierung.</p>");
+            .Append("Verarbeitungsmodus betrieben wird — sie erhält dann stattdessen die Aufträge der smarten Orchestrierung. ")
+            .Append("<strong>Eigenständige Orchestrierung (V2)</strong> ist die neu aufgebaute eigenständige Orchestrierung ")
+            .Append("der Neuorientierung — ein vollständig getrennter Auftragsstrom, den ausschließlich Instanzen ")
+            .Append("der neuen Orchestrierung abholen.</p>");
         sb.Append("<button type=\"submit\">Token anlegen</button>");
         sb.Append("</form>");
     }

@@ -279,11 +279,16 @@ app.UseForwardedHeaders();
 // Die Relay-Tokens werden flächendeckend an App-Installationen auf Anwender-Maschinen
 // ausgegeben und dürften den Update-Trigger nicht auslösen können (Berechtigungstrennung,
 // siehe docs/projects/projekt-ereignisverarbeitung/schritt-2-bedrohungsbetrachtung-update-trigger.md).
+// Dieselbe Schutzart gilt für den administrativen SCM-Export unter /api/admin/scm-export:
+// Die exportierten Webhook-Rohbelege enthalten private Repository-Inhalte — die härteste
+// existente Schutzart (Admin-Maschinentoken statt Cookie-Session oder Relay-Token) ist
+// angemessen, weil der Export maschinell und wiederholbar durch die Orchestrierung erfolgt.
 // Query-Tokens werden nicht akzeptiert (kein Secret in URLs/Proxy-Logs); ohne
 // konfiguriertes Admin-Token ist der Trigger fail-closed deaktiviert.
 _ = app.Services.GetRequiredService<McpAdminAccessValidator>();
 app.UseWhen(
-    context => context.Request.Path.StartsWithSegments("/mcp"),
+    context => context.Request.Path.StartsWithSegments("/mcp")
+        || context.Request.Path.StartsWithSegments("/api/admin/scm-export"),
     branch => branch.Use(async (context, next) =>
     {
         var authorization = context.Request.Headers.Authorization.ToString();
@@ -324,6 +329,7 @@ app.MapAdminEndpoints();
 app.MapGitHubAppAdminEndpoints();
 app.MapGitHubWebhookEndpoints();
 app.MapScmWorkOrderEndpoints();
+app.MapScmExportEndpoints();
 app.MapRepositoryStatisticsEndpoints();
 app.MapMcp("/mcp");
 
