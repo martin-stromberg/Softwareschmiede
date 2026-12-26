@@ -168,14 +168,37 @@ public sealed class UserPromptEnqueueTests
 
         using var scope = harness.Provider.CreateScope();
         var sut = CreateService(scope, harness);
-        var pending = await sut.EnqueueAsync(harness.ProjectId, "wartender prompt", TestContext.Current.CancellationToken);
-        var processing = await sut.EnqueueAsync(harness.ProjectId, "zustellung begonnen", TestContext.Current.CancellationToken);
-        var completed = await sut.EnqueueAsync(harness.ProjectId, "bereits zugestellt", TestContext.Current.CancellationToken);
         var db = scope.ServiceProvider.GetRequiredService<SoftwareschmiedeDbContext>();
-        var processingRow = await db.ProjectOrchestrationUserPrompts.SingleAsync(x => x.Id == processing.Id, TestContext.Current.CancellationToken);
-        processingRow.Status = ProjectOrchestrationUserPromptStatus.Processing;
-        var completedRow = await db.ProjectOrchestrationUserPrompts.SingleAsync(x => x.Id == completed.Id, TestContext.Current.CancellationToken);
-        completedRow.Status = ProjectOrchestrationUserPromptStatus.Completed;
+
+        // Die drei Ausgangszustände werden direkt durable hergestellt statt über EnqueueAsync:
+        // Jeder Einreihe-Aufruf weckt den realen Session-Host des Harness, der den ältesten
+        // wartenden Prompt zeitabhängig bereits in die Zustellung übernommen haben kann — die
+        // Löschregel-Abnahme wäre dann eine reine Timingfrage des parallelen Regressionslaufs
+        // ohne fachlichen Gehalt. Die Annahme- und Validierungslogik von EnqueueAsync selbst
+        // ist durch die übrigen Tests dieser Datei gedeckt und hier nicht Prüfgegenstand.
+        var baseTime = DateTimeOffset.UtcNow;
+        var pending = new Softwareschmiede.Domain.Entities.ProjectOrchestrationUserPrompt
+        {
+            ProjectId = harness.ProjectId,
+            PromptText = "wartender prompt",
+            Status = ProjectOrchestrationUserPromptStatus.Pending,
+            CreatedUtc = baseTime,
+        };
+        var processing = new Softwareschmiede.Domain.Entities.ProjectOrchestrationUserPrompt
+        {
+            ProjectId = harness.ProjectId,
+            PromptText = "zustellung begonnen",
+            Status = ProjectOrchestrationUserPromptStatus.Processing,
+            CreatedUtc = baseTime.AddSeconds(1),
+        };
+        var completed = new Softwareschmiede.Domain.Entities.ProjectOrchestrationUserPrompt
+        {
+            ProjectId = harness.ProjectId,
+            PromptText = "bereits zugestellt",
+            Status = ProjectOrchestrationUserPromptStatus.Completed,
+            CreatedUtc = baseTime.AddSeconds(2),
+        };
+        db.ProjectOrchestrationUserPrompts.AddRange(pending, processing, completed);
         await db.SaveChangesAsync(TestContext.Current.CancellationToken);
 
         (await sut.DeletePendingAsync(harness.ProjectId, pending.Id, TestContext.Current.CancellationToken)).Should().BeTrue();

@@ -29,15 +29,24 @@ public sealed class RecordingOrchestrationAgentBackend : IOrchestrationAgentBack
     public sealed class RecordingOrchestrationTestControlState
     {
         private readonly object _faultSync = new();
-        private readonly HashSet<string> _consumedFaults = new(StringComparer.Ordinal);
+        private readonly Dictionary<string, int> _consumedFaultCounts = new(StringComparer.Ordinal);
 
-        /// <summary>Verbraucht ein armiertes Fault atomar: genau der erste Aufruf je
-        /// Plugin/Fault-Paar liefert <see langword="true"/>, jeder weitere <see langword="false"/>.</summary>
-        public bool TryConsumeFault(string pluginId, string fault)
+        /// <summary>Verbraucht ein armiertes Fault atomar: solange die Anzahl bisheriger Verbräuche
+        /// die in der Steuerdatei armierte Anzahl (<paramref name="armedCount"/>) noch nicht erreicht
+        /// hat, liefert der Aufruf <see langword="true"/> und zählt einen Verbrauch; danach
+        /// <see langword="false"/>. Ein einfach gelistetes Fault wirkt damit wie bisher genau einmal;
+        /// eine mehrfache Listung desselben Faults armiert dieselbe Anzahl identischer Wirksamkeiten —
+        /// genau der Prüfstein deterministisch identischer Dauerfehler der Eskalations-E2E-Nachweise.</summary>
+        public bool TryConsumeFault(string pluginId, string fault, int armedCount = 1)
         {
             lock (_faultSync)
             {
-                return _consumedFaults.Add(pluginId + "|" + fault);
+                var key = pluginId + "|" + fault;
+                _consumedFaultCounts.TryGetValue(key, out var consumed);
+                if (consumed >= armedCount)
+                    return false;
+                _consumedFaultCounts[key] = consumed + 1;
+                return true;
             }
         }
     }
@@ -234,8 +243,9 @@ public sealed class RecordingOrchestrationAgentBackend : IOrchestrationAgentBack
             if (controlFilePath is null)
                 return false;
             var control = RecordingOrchestrationTestControl.Load(controlFilePath).BackendForPlugin(pluginId);
-            return control.Faults.Contains(fault, StringComparer.Ordinal)
-                && controlState.TryConsumeFault(pluginId, fault);
+            var armedCount = control.Faults.Count(x => string.Equals(x, fault, StringComparison.Ordinal));
+            return armedCount > 0
+                && controlState.TryConsumeFault(pluginId, fault, armedCount);
         }
 
         private void ThrowIfProcessExited()

@@ -30,6 +30,8 @@ public enum OrchestrationPluginRuntimeState
 /// <param name="BoundSessionPluginId">Die beim letzten Lesen persistierte Plugin-Bindung der Session (Legacy-leer = Copilot).</param>
 /// <param name="PluginRuntimeState">Flüchtiger Laufzeitzustand des aktiven Plugins.</param>
 /// <param name="IsTurnInProgress">Ob der Host aktuell auf das quittierte Ende eines Agenten-Turns wartet.</param>
+/// <param name="IdenticalFailureEscalationCount">Anzahl aufeinanderfolgender identischer Fehlschläge (Issue #604); ab der Eskalationsschwelle deterministischer Dauerfehler.</param>
+/// <param name="SessionPathPollutionEntries">Zuletzt erkannte session-interne PATH-Einträge der Benutzerumgebungs-Verschmutzung; <see langword="null"/>/leer ohne Befund.</param>
 public sealed record ProjectOrchestrationHostRuntimeSnapshot(
     string? CurrentSessionId,
     string CurrentActivity,
@@ -41,4 +43,7 @@ public sealed record ProjectOrchestrationHostRuntimeSnapshot(
     string? ActivePluginDisplayName = null,
     string? BoundSessionPluginId = null,
     OrchestrationPluginRuntimeState PluginRuntimeState = OrchestrationPluginRuntimeState.Inactive,
-    bool IsTurnInProgress = false);
+    bool IsTurnInProgress = false,
+    // Ans Ende positioniert (optional), damit bestehende positionelle Konstruktionen stabil bleiben.
+    int IdenticalFailureEscalationCount = 0,
+    IReadOnlyList<string>? SessionPathPollutionEntries = null);
