@@ -448,6 +448,11 @@
                                             <Setter TargetName="KindBadgeText" Property="Foreground" Value="{DynamicResource TranscriptUserBrush}" />
                                             <Setter TargetName="EntrySurface" Property="Background" Value="{DynamicResource TranscriptUserBackgroundBrush}" />
                                         </DataTrigger>
+                                        <DataTrigger Binding="{Binding EntryKind}" Value="event">
+                                            <Setter TargetName="KindDot" Property="Background" Value="{DynamicResource TranscriptEventBatchBrush}" />
+                                            <Setter TargetName="KindBadge" Property="BorderBrush" Value="{DynamicResource TranscriptEventBatchBrush}" />
+                                            <Setter TargetName="KindBadgeText" Property="Foreground" Value="{DynamicResource TranscriptEventBatchBrush}" />
+                                        </DataTrigger>
                                         <DataTrigger Binding="{Binding EntryKind}" Value="event-batch">
                                             <Setter TargetName="KindDot" Property="Background" Value="{DynamicResource TranscriptEventBatchBrush}" />
                                             <Setter TargetName="KindBadge" Property="BorderBrush" Value="{DynamicResource TranscriptEventBatchBrush}" />

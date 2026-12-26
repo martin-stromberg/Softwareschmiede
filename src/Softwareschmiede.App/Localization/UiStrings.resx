@@ -56,6 +56,7 @@
   <data name="TranscriptKindPlan" xml:space="preserve"><value>Plan</value></data>
   <data name="TranscriptKindSystem" xml:space="preserve"><value>System</value></data>
   <data name="TranscriptKindUser" xml:space="preserve"><value>Anwender</value></data>
+  <data name="TranscriptKindEvent" xml:space="preserve"><value>Ereignis</value></data>
   <data name="TranscriptKindEventBatch" xml:space="preserve"><value>Ereignisbatch</value></data>
   <data name="TranscriptKindError" xml:space="preserve"><value>Fehler</value></data>
   <data name="UserPromptStatusPending" xml:space="preserve"><value>vorgehalten</value></data>

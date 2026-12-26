@@ -114,15 +114,50 @@ public sealed class ProjectOrchestrationInsightService(
     public async Task<IReadOnlyList<ProjectOrchestrationTranscriptEntry>> ListTranscriptAsync(
         Guid projectId, int maxCount = 300, CancellationToken ct = default)
     {
-        // Für eine chronologische Anzeige werden zunächst die neuesten maxCount Einträge begrenzt
-        // und anschließend im Speicher aufsteigend sortiert. So bleibt das Ende aktuell, ohne die
-        // verbindliche zeitliche Lesereihenfolge umzukehren.
+        // Für eine chronologische Anzeige werden zunächst die neuesten Rohzeilen begrenzt und
+        // anschließend im Speicher aufsteigend sortiert. Weil Legacy-Fragmente leseseitig zu
+        // Karten zusammenlaufen, wird bewusst ein moderates Vielfaches des sichtbaren Limits
+        // geladen; die aufbereitete Fassung wird erst danach wieder auf maxCount begrenzt. Die
+        // neue durable Sequence dient als exakter Tiebreaker gleicher Zeitstempel, ohne alte
+        // Zeitstempelordnung umzudeuten.
+        var rawLimit = Math.Min(Math.Max(maxCount, 1) * 4, 1200);
         var newest = await db.ProjectOrchestrationTranscriptEntries.AsNoTracking()
             .Where(x => x.ProjectId == projectId)
             .OrderByDescending(x => x.TimestampUtc)
-            .Take(maxCount)
+            .ThenByDescending(x => x.Sequence)
+            .Take(rawLimit)
             .ToListAsync(ct).ConfigureAwait(false);
-        return newest.OrderBy(x => x.TimestampUtc).ThenBy(x => x.Id).ToArray();
+        // Der Id-Tiebreak ist reine Stabilisierung der Sortierung und trägt keine fachliche
+        // Reihenfolgeaussage: Bei gleichen Zeitstempeln ohne durable Sequence (Legacy-Fragmente)
+        // bleibt die echte Schreibreihenfolge unbekannt; die Kompatibilitätsschicht behandelt
+        // solche Gleichstände deshalb als nicht beweisbar geordnet und verzichtet auf eine
+        // wörtliche Zusammenführung.
+        var chronological = newest
+            .OrderBy(x => x.TimestampUtc)
+            .ThenBy(x => x.Sequence ?? long.MaxValue)
+            .ThenBy(x => x.Id)
+            .ToArray();
+        var legacyBatchIds = chronological
+            .Where(x => x.BatchId.HasValue
+                && string.Equals(x.EntryType, "event-batch", StringComparison.Ordinal)
+                && ProjectOrchestrationTranscriptCompatibility.IsLegacy(x))
+            .Select(x => x.BatchId!.Value)
+            .Distinct()
+            .ToArray();
+        var legacyEvents = legacyBatchIds.Length == 0
+            ? new List<ProjectOrchestrationEvent>()
+            : await db.ProjectOrchestrationEvents.AsNoTracking()
+                .Where(x => x.ProjectId == projectId && x.BatchId.HasValue && legacyBatchIds.Contains(x.BatchId.Value))
+                .OrderBy(x => x.LocalSequence)
+                .ToListAsync(ct)
+                .ConfigureAwait(false);
+        var eventsByBatch = legacyEvents
+            .GroupBy(x => x.BatchId!.Value)
+            .ToDictionary(
+                x => x.Key,
+                x => (IReadOnlyList<ProjectOrchestrationEvent>)x.OrderBy(y => y.LocalSequence).ToArray());
+        var prepared = ProjectOrchestrationTranscriptCompatibility.PrepareForDisplay(chronological, eventsByBatch);
+        return prepared.TakeLast(maxCount).ToArray();
     }
 
     /// <summary>Listet Audit-Einträge chronologisch (älteste zuerst) und optional gefiltert.

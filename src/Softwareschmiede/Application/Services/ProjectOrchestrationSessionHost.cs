@@ -85,6 +85,12 @@ public sealed class ProjectOrchestrationSessionHost : IAsyncDisposable
     /// Ereignissen niemals erneut.</summary>
     public static readonly TimeSpan DefaultEventBatchCollectionWindow = TimeSpan.FromSeconds(2);
 
+    /// <summary>Best-effort-Intervall der durable in-turn-Verlaufspersistenz. Es schreibt nur bei
+    /// tatsächlich neu beobachteten Updates und bündelt diese in einer einzigen SaveChanges-Einheit;
+    /// das Intervall verkürzt damit die Verlust- und Wartezeit bis zur ersten sichtbaren Karte, ohne
+    /// pro Transportfragment eine eigene Datenbankoperation zu erzeugen.</summary>
+    private static readonly TimeSpan LiveTranscriptPersistenceInterval = TimeSpan.FromMilliseconds(500);
+
     private readonly Guid _projectId;
     private readonly IServiceScopeFactory _scopeFactory;
     private readonly IOrchestrationAgentBackendFactory _backendFactory;
@@ -130,6 +136,10 @@ public sealed class ProjectOrchestrationSessionHost : IAsyncDisposable
     private readonly List<PendingTeardownReference> _pendingTeardownReferences = [];
     private readonly SemaphoreSlim _teardownRetryGate = new(1, 1);
     private readonly SemaphoreSlim _teardownOperationGate = new(1, 1);
+    private readonly object _transcriptTurnsSync = new();
+    private readonly List<ProjectOrchestrationTranscriptTurnBuffer> _transcriptTurnBuffers = [];
+    private readonly SemaphoreSlim _transcriptPersistenceGate = new(1, 1);
+    private ProjectOrchestrationTranscriptTurnBuffer? _activeTranscriptTurn;
     private bool _disposed;
 
     /// <summary>Nicht-geheime Referenz eines aus der aktiven Session überführten Teardowns.
@@ -1269,6 +1279,7 @@ public sealed class ProjectOrchestrationSessionHost : IAsyncDisposable
             _currentActivity = "Verarbeitet Zwischenprompt des Anwenders";
             var redelivery = attemptCount > 1;
             var prompt = OrchestrationPromptComposer.BuildUserPrompt(promptText, redelivery);
+            var transcriptTurnId = NewTranscriptTurnId();
             if (redelivery)
             {
                 // Anwenderlesbarer Recovery-Vermerk getrennt vom maschinellen Zustellprompt: Der
@@ -1278,10 +1289,14 @@ public sealed class ProjectOrchestrationSessionHost : IAsyncDisposable
                     "system",
                     "Wiederherstellung: Dieser Zwischenprompt wird erneut zugestellt, weil der vorherige Versuch nicht eindeutig quittiert wurde. Der Agent wurde angewiesen, vor verändernden Aktionen den bereits erreichten Stand zu prüfen. Sie müssen den Prompt nicht erneut senden.",
                     null,
-                    sessionKey).ConfigureAwait(false);
+                    sessionKey,
+                    transcriptTurnId).ConfigureAwait(false);
             }
-            await RecordTranscriptAsync("user", promptText, null, sessionKey).ConfigureAwait(false);
-            await SendPromptWithTurnTimeoutAsync(session, prompt, ct).ConfigureAwait(false);
+            // Die Nutzerkarte ist über die durable Prompt-Identität idempotent: Wird derselbe
+            // Zwischenprompt nach einem nicht quittierten Versuch erneut zugestellt, entsteht
+            // keine sichtbare Duplikatzeile — der Transportversuch ist kein neuer Anwenderbeitrag.
+            await RecordTranscriptAsync("user", promptText, null, sessionKey, transcriptTurnId, "userprompt:" + promptId.ToString("N")).ConfigureAwait(false);
+            await SendPromptWithTurnTimeoutAsync(session, prompt, ct, transcriptTurnId).ConfigureAwait(false);
             await PersistAgentUpdatesAsync(session).ConfigureAwait(false);
             MarkDeliverySucceeded();
 
@@ -1344,6 +1359,7 @@ public sealed class ProjectOrchestrationSessionHost : IAsyncDisposable
             // schlägt die Zustellung fehl oder bleibt die Quittierung aus, werden die Ereignisse
             // wieder vorgehalten — „zugestellt" ist damit eindeutig der quittierte Frame.
             _currentActivity = $"Verarbeitet Orchestrierungsbatch ({events.Count} Ereignis{(events.Count == 1 ? string.Empty : "se")})";
+            var transcriptTurnId = NewTranscriptTurnId();
             if (recoveryHint)
             {
                 // Anwenderlesbarer Unsicherheitsvermerk: Er benennt ehrlich, dass ein früherer
@@ -1353,10 +1369,15 @@ public sealed class ProjectOrchestrationSessionHost : IAsyncDisposable
                     "system",
                     "Wiederherstellung: Dieser Ereignisbatch wird erneut zugestellt, weil ein früherer Zustell- oder Verarbeitungsversuch nicht eindeutig quittiert wurde. Möglicherweise wurden bereits Teile verarbeitet; der Agent wurde deshalb angewiesen, vor verändernden Aktionen den aktuellen Stand zu prüfen. Sie müssen nichts manuell wiederholen.",
                     batchId,
-                    sessionKey).ConfigureAwait(false);
+                    sessionKey,
+                    transcriptTurnId).ConfigureAwait(false);
             }
-            await RecordTranscriptAsync("event-batch", prompt, batchId, sessionKey).ConfigureAwait(false);
-            await SendPromptWithTurnTimeoutAsync(session, prompt, ct).ConfigureAwait(false);
+            // Der maschinelle Zustellprompt bleibt ausschließlich Transportvertrag gegenüber dem
+            // Agenten. Im anwenderseitigen Verlauf wird derselbe Batch ab Schritt 13 als kuratierte
+            // Ereigniskarten persistiert: fachlich vollständig referenzierbar, aber ohne interne
+            // Prompt-Grenzen, Steueranweisungen oder im Payload etwaig mitgeführte Geheimnisse.
+            await RecordEventTranscriptsAsync(events, batchId, sessionKey, transcriptTurnId).ConfigureAwait(false);
+            await SendPromptWithTurnTimeoutAsync(session, prompt, ct, transcriptTurnId).ConfigureAwait(false);
             await PersistAgentUpdatesAsync(session).ConfigureAwait(false);
             MarkDeliverySucceeded();
             using (var scope = _scopeFactory.CreateScope())
@@ -1402,17 +1423,23 @@ public sealed class ProjectOrchestrationSessionHost : IAsyncDisposable
     /// verwaiste Turn-Task wird in jedem Verlassensweg zuverlässig fehlerbeobachtet (kein
     /// unobserved exception); sie besitzt keinen eigenen Zugriff auf den durable Stand, weil
     /// sämtliche Persistenz im Host-Flow nach dem erfolgreichen await liegt.</summary>
-    private async Task SendPromptWithTurnTimeoutAsync(IOrchestrationAgentSession session, string prompt, CancellationToken ct)
+    private async Task SendPromptWithTurnTimeoutAsync(IOrchestrationAgentSession session, string prompt, CancellationToken ct, string? transcriptTurnId = null)
     {
         Interlocked.Exchange(ref _turnStartedUtcTicks, DateTimeOffset.UtcNow.Ticks);
         Interlocked.Exchange(ref _turnStartedTimestamp, Stopwatch.GetTimestamp());
+        var effectiveTranscriptTurnId = transcriptTurnId ?? NewTranscriptTurnId();
+        BeginTranscriptTurn(effectiveTranscriptTurnId);
         CancellationTokenSource? turnCancellation = null;
+        CancellationTokenSource? livePersistenceCancellation = null;
         Task? sendTask = null;
+        Task? livePersistenceTask = null;
         try
         {
             turnCancellation = CancellationTokenSource.CreateLinkedTokenSource(ct);
             turnCancellation.CancelAfter(_turnTimeout);
+            livePersistenceCancellation = new CancellationTokenSource();
             sendTask = session.SendPromptAndWaitTurnEndAsync(prompt, turnCancellation.Token);
+            livePersistenceTask = PersistAgentUpdatesContinuouslyAsync(session, livePersistenceCancellation.Token);
             try
             {
                 await sendTask.WaitAsync(_turnTimeout, ct).ConfigureAwait(false);
@@ -1444,6 +1471,27 @@ public sealed class ProjectOrchestrationSessionHost : IAsyncDisposable
         }
         finally
         {
+            if (livePersistenceCancellation is not null)
+            {
+                livePersistenceCancellation.Cancel();
+                if (livePersistenceTask is not null)
+                    await livePersistenceTask.ConfigureAwait(false);
+                livePersistenceCancellation.Dispose();
+            }
+
+            try
+            {
+                // Der finale Drain bleibt bewusst im selben Turn-Wrapper: Dadurch hängt die
+                // fachliche Quittierung weiterhin daran, dass der bis dahin beobachtete Verlauf
+                // durable ist, aber bereits während des Turns sichtbare Teilkarten wurden längst
+                // an derselben persistenten Zeile fortgeschrieben.
+                await PersistAgentUpdatesAsync(session).ConfigureAwait(false);
+            }
+            finally
+            {
+                EndTranscriptTurn();
+            }
+
             if (turnCancellation is not null)
                 ReleaseCancellationSourceAfterTaskCompletion(sendTask, turnCancellation);
             Interlocked.Exchange(ref _turnStartedUtcTicks, 0L);
@@ -1512,54 +1560,289 @@ public sealed class ProjectOrchestrationSessionHost : IAsyncDisposable
             TaskScheduler.Default);
     }
 
-    /// <summary>Persistiert die seit dem letzten Turn eingetroffenen ACP-Updates durable in
-    /// kuratierter Form. Die Updates werden bewusst erst nach dem quittierten Turn-Ende gelesen;
-    /// dadurch ist ihre zeitliche Anzeige an denselben abgeschlossenen Orchestrierungsschritt
-    /// gebunden wie die fachliche Wirkung des Turns.</summary>
+    private static string NewTranscriptTurnId() => "turn-" + Guid.NewGuid().ToString("N");
+
+    /// <summary>Beginnt den durable korrelierbaren Verlaufskontext eines Agenten-Turns. Die Id ist
+    /// bewusst keine fachliche Agenten- oder Werkzeugkorrelation, sondern eine hostseitig vergebene
+    /// stabile Gruppierung genau dieses Zustell-/Antwortrahmens.</summary>
+    private void BeginTranscriptTurn(string turnId)
+    {
+        var buffer = new ProjectOrchestrationTranscriptTurnBuffer(turnId);
+        lock (_transcriptTurnsSync)
+        {
+            _transcriptTurnBuffers.Add(buffer);
+            _activeTranscriptTurn = buffer;
+        }
+    }
+
+    /// <summary>Beendet den aktiven turngebundenen Aufnahmekontext erst nach dem finalen Drain.
+    /// Bereits geöffnete Textgruppen werden dabei fachlich geschlossen; ihre durable Zeile bleibt
+    /// unverändert dieselbe und wird nicht kopiert.</summary>
+    private void EndTranscriptTurn()
+    {
+        lock (_transcriptTurnsSync)
+        {
+            if (_activeTranscriptTurn is not null)
+            {
+                _activeTranscriptTurn.CloseOpenGroups();
+                _activeTranscriptTurn = null;
+            }
+        }
+    }
+
+    /// <summary>Best-effort-Hintergrundentnahme während eines laufenden Turns. Fehler werden nicht
+    /// verschluckt: Sie bleiben im Puffer wiederholbar und werden zusätzlich protokolliert; der
+    /// finale Drain am Turn-Ende übernimmt denselben Bestand erneut und macht einen dauerhaften
+    /// Persistenzfehler an der Zustellung sichtbar.</summary>
+    private async Task PersistAgentUpdatesContinuouslyAsync(IOrchestrationAgentSession session, CancellationToken ct)
+    {
+        while (!ct.IsCancellationRequested)
+        {
+            try
+            {
+                await PersistAgentUpdatesAsync(session).ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning("Die laufende Transkriptpersistenz für Projekt {ProjektId} ist fehlgeschlagen und wird mit dem unveränderten Puffer erneut versucht. Fehler: {Fehler}", _projectId, DescribeExceptionSecretFree(ex));
+            }
+
+            try
+            {
+                await Task.Delay(LiveTranscriptPersistenceInterval, ct).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                break;
+            }
+        }
+    }
+
+    /// <summary>Persistiert neu eingetroffene ACP-Updates durable in konsolidierter Form. Der
+    /// destruktive Drain des Backends wird zuerst in einen turngebundenen Puffer übernommen; erst
+    /// nach erfolgreichem SaveChanges gilt dieser Teilbestand als persistent. Dadurch können die
+    /// Schreibversuche während des Turns wiederholt werden, ohne bei einem Fehler Fragmente zu
+    /// verlieren oder bereits geschriebene Texte erneut anzuhängen.</summary>
     private async Task PersistAgentUpdatesAsync(IOrchestrationAgentSession session)
     {
-        var updates = session.DrainUpdates();
-        if (updates.Count == 0)
+        var drained = session.DrainUpdates();
+        List<ProjectOrchestrationTranscriptTurnBuffer> buffers;
+        lock (_transcriptTurnsSync)
+        {
+            if (drained.Count > 0)
+            {
+                // Verspätete Nachläufer nach dem formalen Turn-Ende gehören fachlich weiterhin zum
+                // zuletzt aktiven Turn. Sie werden dort als neue Gruppe persistiert statt ohne
+                // Turnbezug oder fälschlich in einem bereits folgenden Turn zu landen.
+                var target = _activeTranscriptTurn ?? _transcriptTurnBuffers.LastOrDefault();
+                if (target is null)
+                {
+                    target = new ProjectOrchestrationTranscriptTurnBuffer(null);
+                    _transcriptTurnBuffers.Add(target);
+                }
+
+                target.AddUpdates(drained);
+            }
+
+            buffers = _transcriptTurnBuffers.Where(x => x.HasPendingUpdates).ToList();
+        }
+
+        if (buffers.Count == 0)
             return;
 
+        await _transcriptPersistenceGate.WaitAsync(CancellationToken.None).ConfigureAwait(false);
+        try
+        {
+            foreach (var buffer in buffers)
+            {
+                while (true)
+                {
+                    var snapshot = buffer.CreateWriteSnapshot();
+                    if (snapshot is null)
+                        break;
+
+                    snapshot.ProcessUpdates();
+                    if (snapshot.HasChanges)
+                        await PersistTranscriptSnapshotAsync(snapshot).ConfigureAwait(false);
+                    buffer.CommitWrite(snapshot);
+                }
+            }
+
+            lock (_transcriptTurnsSync)
+            {
+                _transcriptTurnBuffers.RemoveAll(x => !ReferenceEquals(x, _activeTranscriptTurn) && !x.HasPendingUpdates);
+            }
+        }
+        finally
+        {
+            _transcriptPersistenceGate.Release();
+        }
+    }
+
+    /// <summary>Schreibt eine Arbeitskopie konsolidierter Zeilen in genau einer SaveChanges-Einheit.
+    /// Neue Zeilen erhalten eine projektbezogene, streng anwachsende Sequence; bereits durable
+    /// Zeilen werden an derselben Id fortgeschrieben und behalten dadurch ihre stabile Position im
+    /// Verlauf.</summary>
+    private async Task PersistTranscriptSnapshotAsync(ProjectOrchestrationTranscriptTurnBuffer.WriteSnapshot snapshot)
+    {
         using var scope = _scopeFactory.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<SoftwareschmiedeDbContext>();
-        foreach (var update in updates)
+        var maxSequence = await db.ProjectOrchestrationTranscriptEntries
+            .Where(x => x.ProjectId == _projectId)
+            .Select(x => x.Sequence)
+            .MaxAsync(CancellationToken.None)
+            .ConfigureAwait(false);
+        var nextSequence = (maxSequence ?? 0L) + 1L;
+        foreach (var row in snapshot.MutationsInFirstUseOrder)
         {
-            var mapped = ProjectOrchestrationTranscriptMapper.Map(update);
-            if (mapped is null)
-                continue;
+            if (row.Persisted)
+            {
+                var existing = await db.ProjectOrchestrationTranscriptEntries
+                    .FirstOrDefaultAsync(x => x.ProjectId == _projectId && x.Id == row.RowId, CancellationToken.None)
+                    .ConfigureAwait(false);
+                if (existing is null)
+                {
+                    throw new InvalidOperationException($"Die durable konsolidierte Transkriptzeile {row.RowId:N} ist nicht mehr vorhanden; die Fortschreibung wird nicht an einer Ersatzzeile erfunden.");
+                }
 
+                existing.Text = row.Text;
+                continue;
+            }
+
+            row.Sequence ??= nextSequence++;
             db.ProjectOrchestrationTranscriptEntries.Add(new ProjectOrchestrationTranscriptEntry
             {
+                Id = row.RowId,
                 ProjectId = _projectId,
-                EntryType = mapped.Value.EntryType,
-                Text = mapped.Value.Text,
-                SessionId = update.SessionId ?? _sessionKey,
-                TimestampUtc = update.TimestampUtc,
+                EntryType = row.EntryType,
+                Text = row.Text,
+                SessionId = row.SessionId ?? _sessionKey,
+                TimestampUtc = row.TimestampUtc,
+                TurnId = snapshot.TurnId,
+                Sequence = row.Sequence,
+                GroupId = row.GroupId,
+                CorrelationId = row.CorrelationId,
             });
         }
 
         await db.SaveChangesAsync(CancellationToken.None).ConfigureAwait(false);
+        snapshot.MarkPersistedRows();
     }
 
     /// <summary>Schreibt einen orchestrierungsseitigen Verlaufseintrag (Initial-, Batch- oder
     /// Fehlerabschnitt) durable. Der Text wurde zuvor durch die Composer/Mapper-Verantwortlichen
-    /// kuratiert; Tokenmaterial wird hier niemals ergänzt.</summary>
-    private async Task RecordTranscriptAsync(string entryType, string text, Guid? batchId, string? sessionId)
+    /// kuratiert; Tokenmaterial wird hier niemals ergänzt. Trägt der Eintrag eine fachliche
+    /// Korrelationsidentität (z. B. die durable Zwischenprompt-Id), ist das Schreiben idempotent:
+    /// Eine bereits durable vorhandene Zeile derselben fachlichen Identität wird nicht erneut
+    /// angelegt, damit Transport-Wiederholungen niemals als sichtbare Duplikate erscheinen. Die
+    /// Prüfung-vor-dem-Schreiben läuft innerhalb der hostweiten Schreibserialisierung
+    /// (<see cref="_transcriptPersistenceGate"/>); der Host ist die einzige Schreibquelle dieser
+    /// Zeilen je Projekt.</summary>
+    private async Task RecordTranscriptAsync(string entryType, string text, Guid? batchId, string? sessionId, string? turnId = null, string? correlationId = null)
     {
-        using var scope = _scopeFactory.CreateScope();
-        var db = scope.ServiceProvider.GetRequiredService<SoftwareschmiedeDbContext>();
-        db.ProjectOrchestrationTranscriptEntries.Add(new ProjectOrchestrationTranscriptEntry
+        await _transcriptPersistenceGate.WaitAsync(CancellationToken.None).ConfigureAwait(false);
+        try
         {
-            ProjectId = _projectId,
-            EntryType = entryType,
-            Text = text,
-            SessionId = sessionId ?? _sessionKey,
-            BatchId = batchId,
-            TimestampUtc = DateTimeOffset.UtcNow,
-        });
-        await db.SaveChangesAsync(CancellationToken.None).ConfigureAwait(false);
+            using var scope = _scopeFactory.CreateScope();
+            var db = scope.ServiceProvider.GetRequiredService<SoftwareschmiedeDbContext>();
+            if (correlationId is not null
+                && await db.ProjectOrchestrationTranscriptEntries
+                    .AnyAsync(x => x.ProjectId == _projectId && x.EntryType == entryType && x.CorrelationId == correlationId, CancellationToken.None)
+                    .ConfigureAwait(false))
+            {
+                return;
+            }
+
+            var maxSequence = await db.ProjectOrchestrationTranscriptEntries
+                .Where(x => x.ProjectId == _projectId)
+                .Select(x => x.Sequence)
+                .MaxAsync(CancellationToken.None)
+                .ConfigureAwait(false);
+            db.ProjectOrchestrationTranscriptEntries.Add(new ProjectOrchestrationTranscriptEntry
+            {
+                ProjectId = _projectId,
+                EntryType = entryType,
+                Text = text,
+                SessionId = sessionId ?? _sessionKey,
+                BatchId = batchId,
+                TimestampUtc = DateTimeOffset.UtcNow,
+                TurnId = turnId,
+                Sequence = (maxSequence ?? 0L) + 1L,
+                CorrelationId = correlationId,
+            });
+            await db.SaveChangesAsync(CancellationToken.None).ConfigureAwait(false);
+        }
+        finally
+        {
+            _transcriptPersistenceGate.Release();
+        }
+    }
+
+    /// <summary>Schreibt die nutzerseitigen kuratierten Ereigniszeilen eines zugestellten Batches
+    /// in einer einzigen durable Einheit. Jedes Ereignis erhält eine eigene Zeile und seine
+    /// EventKey-Korrelation; der gemeinsame Batch bleibt zusätzlich über BatchId und Gruppenmarke
+    /// nachvollziehbar. Der technische Prompttext wird hier bewusst nicht persistiert. Das
+    /// Schreiben ist über die fachliche Ereignisidentität (der durable, projektweit eindeutige
+    /// EventKey als CorrelationId) idempotent: Wird derselbe fachliche Ereignisbestand nach einem
+    /// nicht quittierten Zustellversuch erneut vorgehalten — auch unter einer neuen BatchId, weil
+    /// die Rückstellung die Batchzuordnung löst — entsteht keine sichtbare Duplikatkarte. Die
+    /// BatchId ist hierfür bewusst nicht die Dedupe-Identität, denn sie ist reine
+    /// Transportgruppierung und wechselt bei jeder Wiederzustellung. Die Prüfung-vor-dem-Schreiben
+    /// läuft innerhalb der hostweiten Schreibserialisierung (<see cref="_transcriptPersistenceGate"/>);
+    /// der Host ist die einzige Schreibquelle dieser Zeilen je Projekt. Bereits durable Zeilen
+    /// bleiben unverändert an ihrer stabilen Verlaufsposition — sie werden weder verschoben noch
+    /// dem neueren Batch umgruppiert.</summary>
+    private async Task RecordEventTranscriptsAsync(IReadOnlyList<ProjectOrchestrationEvent> events, Guid batchId, string? sessionId, string turnId)
+    {
+        await _transcriptPersistenceGate.WaitAsync(CancellationToken.None).ConfigureAwait(false);
+        try
+        {
+            using var scope = _scopeFactory.CreateScope();
+            var db = scope.ServiceProvider.GetRequiredService<SoftwareschmiedeDbContext>();
+            var eventKeys = events.Select(x => x.EventKey).Distinct(StringComparer.Ordinal).ToArray();
+            var alreadyPersistedKeys = (await db.ProjectOrchestrationTranscriptEntries
+                .Where(x => x.ProjectId == _projectId
+                    && x.EntryType == "event"
+                    && x.CorrelationId != null
+                    && eventKeys.Contains(x.CorrelationId))
+                .Select(x => x.CorrelationId)
+                .ToListAsync(CancellationToken.None)
+                .ConfigureAwait(false))
+                .ToHashSet(StringComparer.Ordinal);
+            var maxSequence = await db.ProjectOrchestrationTranscriptEntries
+                .Where(x => x.ProjectId == _projectId)
+                .Select(x => x.Sequence)
+                .MaxAsync(CancellationToken.None)
+                .ConfigureAwait(false);
+            var nextSequence = (maxSequence ?? 0L) + 1L;
+            var writtenUtc = DateTimeOffset.UtcNow;
+            var groupId = "batch:" + batchId.ToString("N");
+            foreach (var orchestrationEvent in events)
+            {
+                if (!alreadyPersistedKeys.Add(orchestrationEvent.EventKey))
+                    continue;
+
+                db.ProjectOrchestrationTranscriptEntries.Add(new ProjectOrchestrationTranscriptEntry
+                {
+                    ProjectId = _projectId,
+                    EntryType = "event",
+                    Text = ProjectOrchestrationEventTranscriptCurator.Curate(orchestrationEvent),
+                    SessionId = sessionId ?? _sessionKey,
+                    BatchId = batchId,
+                    TimestampUtc = writtenUtc,
+                    TurnId = turnId,
+                    Sequence = nextSequence++,
+                    GroupId = groupId,
+                    CorrelationId = orchestrationEvent.EventKey,
+                });
+            }
+
+            await db.SaveChangesAsync(CancellationToken.None).ConfigureAwait(false);
+        }
+        finally
+        {
+            _transcriptPersistenceGate.Release();
+        }
     }
 
     /// <summary>Harte Serienbedingung jedes Ersatzstarts: Solange auch nur ein früherer Agent
@@ -1966,8 +2249,20 @@ public sealed class ProjectOrchestrationSessionHost : IAsyncDisposable
                 globalPrompt,
                 projectPrompt,
                 userPromptOnly: userPromptOnlySession);
-            await RecordTranscriptAsync("system", initialPrompt, null, sessionKey).ConfigureAwait(false);
-            await SendPromptWithTurnTimeoutAsync(session, initialPrompt, ct).ConfigureAwait(false);
+            var initialTurnId = NewTranscriptTurnId();
+            // Der Initialprompt ist ein technischer Steuerungsvertrag gegenüber dem Agenten und
+            // kann Regelwerk, interne Anweisungen sowie sehr große Textblöcke enthalten. Im Verlauf
+            // bleibt deshalb nur der fachlich relevante Lifecycle-Umstand als kuratierter Hinweis
+            // sichtbar; der unveränderte Prompt selbst wird weiterhin an den Agenten gesendet.
+            var initialTranscriptText = rebuilt
+                ? "Orchestrierungs-Session kontrolliert neu aufgebaut. Der durable Verarbeitungsstand wurde dem Agenten zur Fortsetzung übergeben."
+                : restarted
+                    ? "Orchestrierungs-Session wiederaufgenommen. Der durable Verarbeitungsstand wurde der geladenen Session zur Fortsetzung übergeben."
+                    : userPromptOnlySession
+                        ? "Orchestrierungs-Session für ausdrückliche Zwischenprompts gestartet."
+                        : "Orchestrierungs-Session gestartet.";
+            await RecordTranscriptAsync("system", initialTranscriptText, null, sessionKey, initialTurnId).ConfigureAwait(false);
+            await SendPromptWithTurnTimeoutAsync(session, initialPrompt, ct, initialTurnId).ConfigureAwait(false);
             await PersistAgentUpdatesAsync(session).ConfigureAwait(false);
         }
         catch

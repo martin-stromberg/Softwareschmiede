@@ -432,7 +432,76 @@ public sealed class ProjectOrchestrationSessionHostTests
             backend2.Prompts.Where(p => IsBatchPrompt(p.Prompt))
                 .Should().NotContain(p => p.Prompt.Contains("ev-abgeschlossen"),
                     "abgeschlossene Ereignisse werden niemals erneut zugestellt");
+
+            // AK 3: Die Wiederzustellung desselben fachlichen Ereignisses darf keine sichtbare
+            // Duplikatkarte im Verlauf erzeugen — die kuratierte Ereigniszeile ist über ihre
+            // fachliche Ereignisidentität (EventKey) idempotent, nicht über Zeitnähe.
+            using var transcriptScope = harness.Provider.CreateScope();
+            var transcriptDb = transcriptScope.ServiceProvider.GetRequiredService<SoftwareschmiedeDbContext>();
+            var eventRows = await transcriptDb.ProjectOrchestrationTranscriptEntries.AsNoTracking()
+                .Where(x => x.ProjectId == harness.ProjectId && x.EntryType == "event" && x.CorrelationId == "ev-unfertig")
+                .ToListAsync(TestContext.Current.CancellationToken);
+            eventRows.Should().HaveCount(1,
+                "die wiederholte Zustellung desselben Ereignisses (fehlgeschlagener erster Versuch plus Recovery) darf keine sichtbare Duplikatkarte erzeugen");
         }
+    }
+
+    /// <summary>AK 3: Ein nach nicht quittiertem Versuch wieder zugestellter Benutzer-Zwischenprompt
+    /// erscheint im durable Verlauf genau einmal — die Nutzerkarte ist über die durable Prompt-Identität
+    /// idempotent persistiert, statt bei jedem Zustellversuch erneut als sichtbare Duplikatzeile zu
+    /// entstehen.</summary>
+    [Fact]
+    public async Task Session_ShouldNotDuplicateUserPromptTranscript_WhenRedeliveredAfterFailure()
+    {
+        await using var harness = new OrchestrationSessionHarness();
+        await harness.EnableSmartOrchestrationAsync();
+        await harness.IngestEventAsync("ev-userprompt-sessionstart");
+        await harness.Manager.NotifyEventIngestedAsync(harness.ProjectId, TestContext.Current.CancellationToken);
+        await OrchestrationSessionHarness.WaitForAsync(
+            async () => (await harness.GetProcessingStateAsync()).GetValueOrDefault(ProjectOrchestrationEventStatus.Completed) == 1,
+            "aktive Session nach der ersten Ereigniszustellung");
+
+        var failArmed = true;
+        harness.Backend.PromptHandler = context =>
+        {
+            if (failArmed && context.Prompt.Contains("ZWISCHENPROMPT-WIEDERZUSTELLUNG", StringComparison.Ordinal))
+                throw new System.Net.Http.HttpRequestException("simulierter Verbindungsabbruch mitten im Zwischenprompt-Turn");
+            return Task.CompletedTask;
+        };
+        var promptId = await harness.IngestUserPromptAsync("ZWISCHENPROMPT-WIEDERZUSTELLUNG");
+        await OrchestrationSessionHarness.WaitForAsync(
+            () => harness.Backend.Prompts.Any(p => p.Prompt.Contains("ZWISCHENPROMPT-WIEDERZUSTELLUNG", StringComparison.Ordinal)),
+            "erster (fehlschlagender) Zustellversuch des Zwischenprompts");
+        await OrchestrationSessionHarness.WaitForAsync(
+            async () =>
+            {
+                using var waitScope = harness.Provider.CreateScope();
+                var waitDb = waitScope.ServiceProvider.GetRequiredService<SoftwareschmiedeDbContext>();
+                var row = await waitDb.ProjectOrchestrationUserPrompts.AsNoTracking()
+                    .SingleAsync(x => x.Id == promptId, TestContext.Current.CancellationToken);
+                return row.Status == ProjectOrchestrationUserPromptStatus.Pending && row.DeliveryError != null;
+            },
+            "Rückstellung des nicht quittierten Zwischenprompts");
+
+        failArmed = false;
+        await OrchestrationSessionHarness.WaitForAsync(
+            async () =>
+            {
+                using var waitScope = harness.Provider.CreateScope();
+                var waitDb = waitScope.ServiceProvider.GetRequiredService<SoftwareschmiedeDbContext>();
+                return await waitDb.ProjectOrchestrationUserPrompts.AsNoTracking()
+                    .AnyAsync(x => x.Id == promptId && x.Status == ProjectOrchestrationUserPromptStatus.Completed,
+                        TestContext.Current.CancellationToken);
+            },
+            "Abschluss des wieder zugestellten Zwischenprompts", timeoutMilliseconds: 30000);
+
+        using var verifyScope = harness.Provider.CreateScope();
+        var verifyDb = verifyScope.ServiceProvider.GetRequiredService<SoftwareschmiedeDbContext>();
+        var userRows = await verifyDb.ProjectOrchestrationTranscriptEntries.AsNoTracking()
+            .Where(x => x.ProjectId == harness.ProjectId && x.EntryType == "user" && x.Text.Contains("ZWISCHENPROMPT-WIEDERZUSTELLUNG"))
+            .ToListAsync(TestContext.Current.CancellationToken);
+        userRows.Should().HaveCount(1,
+            "die Wiederzustellung desselben Zwischenprompts darf keine sichtbare Duplikatkarte erzeugen");
     }
 
     /// <summary>Vertragskontext-Bindung: Wurde das Regelwerk nach dem Persistieren der Session
@@ -949,8 +1018,8 @@ public sealed class ProjectOrchestrationSessionHostTests
             "der Anwenderbeitrag wird im Session-Verlauf sichtbar");
         transcript.Should().Contain(x => x.EntryType == "agent" && x.Text.Contains("Test-Agent"),
             "synthetische Agentenantworten werden kuratiert durable persistiert");
-        transcript.Should().Contain(x => x.EntryType == "event-batch" && x.BatchId != null,
-            "Ereignisbatch-Einträge bleiben batchkorreliert");
+        transcript.Should().Contain(x => x.EntryType == "event" && x.BatchId != null,
+            "kuratierte Ereigniseinträge bleiben batchkorreliert");
     }
 
     /// <summary>Die projektbezogene Pause hält auch Benutzer-Zwischenprompts zurück; nach dem

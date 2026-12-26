@@ -61,6 +61,22 @@ internal sealed class FakeOrchestrationAgentBackend : IOrchestrationAgentBackend
     /// als beobachtetes ACP-Update erzeugt (für Verlaufs-/UI-Tests).</summary>
     public bool EmitAgentResponseUpdates { get; set; }
 
+    /// <summary>Reiht ein synthetisches Text-Update in die beobachtete ACP-Updatefolge ein.
+    /// PromptHandler können damit mehrere Fragmente bereits während eines gehaltenen Turns erzeugen.</summary>
+    public void EnqueueTextUpdate(string sessionId, string kind, string text, bool isReplay = false)
+    {
+        using var document = JsonDocument.Parse("{\"sessionUpdate\":" + JsonSerializer.Serialize(kind) + ",\"content\":{\"type\":\"text\",\"text\":" + JsonSerializer.Serialize(text) + "}}");
+        _updates.Enqueue(new OrchestratedAcpUpdateObservation(sessionId, kind, document.RootElement.Clone(), isReplay, DateTimeOffset.UtcNow));
+    }
+
+    /// <summary>Reiht ein synthetisches JSON-Update (z. B. tool_call/tool_call_update) in die
+    /// beobachtete ACP-Updatefolge ein.</summary>
+    public void EnqueueJsonUpdate(string sessionId, string kind, string rawJson)
+    {
+        using var document = JsonDocument.Parse(rawJson);
+        _updates.Enqueue(new OrchestratedAcpUpdateObservation(sessionId, kind, document.RootElement.Clone(), IsReplay: false, DateTimeOffset.UtcNow));
+    }
+
     /// <summary>Anzahl der nächsten session/new-Aufrufe, die nach Zählererhöhung gezielt
     /// fehlschlagen (z. B. simulierte verbindliche Mode-Fehler beim frischen Neuaufbau).</summary>
     public int FailNewSessionCount { get; set; }

@@ -29,6 +29,8 @@ public static class UiStrings
     public static string TranscriptKindSystem => Get(nameof(TranscriptKindSystem));
     /// <summary>Lokalisierter UI-Text (Schlüssel TranscriptKindUser).</summary>
     public static string TranscriptKindUser => Get(nameof(TranscriptKindUser));
+    /// <summary>Lokalisierter UI-Text (Schlüssel TranscriptKindEvent).</summary>
+    public static string TranscriptKindEvent => Get(nameof(TranscriptKindEvent));
     /// <summary>Lokalisierter UI-Text (Schlüssel TranscriptKindEventBatch).</summary>
     public static string TranscriptKindEventBatch => Get(nameof(TranscriptKindEventBatch));
     /// <summary>Lokalisierter UI-Text (Schlüssel TranscriptKindError).</summary>

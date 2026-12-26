@@ -29,6 +29,8 @@ public sealed class ProjectOrchestrationTranscriptMapperTests
         mapped.Should().NotBeNull();
         mapped!.Value.EntryType.Should().Be("notice");
         mapped.Value.Text.Should().Be("Berechtigung automatisch erteilt: exit_plan_mode — Einmal erlauben.");
+        ProjectOrchestrationTranscriptMapper.MapDetailed(update)!.CorrelationId.Should().Be("tool-1",
+            "die Berechtigungsnotice bleibt mit demselben Werkzeugvorgang korrelierbar");
     }
 
     /// <summary>Der fail-closed Abbruch ohne Allow-Option muss ebenfalls auditierbar sein,
@@ -79,6 +81,56 @@ public sealed class ProjectOrchestrationTranscriptMapperTests
         }, isHostGenerated: false);
 
         ProjectOrchestrationTranscriptMapper.Map(update).Should().BeNull();
+    }
+
+    /// <summary>ToolCall und Update liefern dieselbe fachliche Korrelations-ID sowie die für den
+    /// Persistenzpfad notwendige Unterscheidung von Beginn und Fortschreibung.</summary>
+    [Fact]
+    public void MapDetailed_ToolCallAndUpdate_ExposeCorrelationAndOperationKind()
+    {
+        var call = new OrchestratedAcpUpdateObservation(
+            "session-1",
+            "tool_call",
+            JsonSerializer.SerializeToElement(new { title = "Datei lesen", toolCallId = "tool-9", status = "in_progress" }),
+            IsReplay: false,
+            DateTimeOffset.UtcNow);
+        var update = new OrchestratedAcpUpdateObservation(
+            "session-1",
+            "tool_call_update",
+            JsonSerializer.SerializeToElement(new { title = "Datei lesen", toolCallId = "tool-9", status = "completed" }),
+            IsReplay: false,
+            DateTimeOffset.UtcNow);
+
+        var mappedCall = ProjectOrchestrationTranscriptMapper.MapDetailed(call);
+        var mappedUpdate = ProjectOrchestrationTranscriptMapper.MapDetailed(update);
+
+        mappedCall.Should().NotBeNull();
+        mappedCall!.CorrelationId.Should().Be("tool-9");
+        mappedCall.IsToolOperation.Should().BeTrue();
+        mappedCall.IsToolUpdate.Should().BeFalse();
+        mappedUpdate.Should().NotBeNull();
+        mappedUpdate!.CorrelationId.Should().Be("tool-9");
+        mappedUpdate.IsToolOperation.Should().BeTrue();
+        mappedUpdate.IsToolUpdate.Should().BeTrue();
+    }
+
+    /// <summary>Whitespace am Fragmentrand ist Teil des Transportstroms und darf vor der
+    /// Konsolidierung nicht abgeschnitten werden — sonst gingen Wort- und Zeilengrenzen verloren.</summary>
+    [Fact]
+    public void MapDetailed_TextChunk_PreservesBoundaryWhitespace()
+    {
+        var update = new OrchestratedAcpUpdateObservation(
+            "session-1",
+            "agent_message_chunk",
+            JsonSerializer.SerializeToElement(new { content = new { type = "text", text = " Wort " } }),
+            IsReplay: false,
+            DateTimeOffset.UtcNow);
+
+        var mapped = ProjectOrchestrationTranscriptMapper.MapDetailed(update);
+
+        mapped.Should().NotBeNull();
+        mapped!.Text.Should().Be(" Wort ");
+        mapped.IsStreamingChunk.Should().BeTrue();
     }
 
     private static OrchestratedAcpUpdateObservation CreatePermissionUpdate(object payload, bool isHostGenerated = true)

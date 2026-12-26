@@ -22,8 +22,11 @@ public sealed record OrchestrationAgentProcessLaunch(
     string SessionRootPath,
     bool UserPromptOnly = false);
 
-/// <summary>Eine laufende, isolierte Orchestrierungs-Agenten-Session. Die Implementierung
-/// serialisiert nicht: Der aufrufende Host garantiert die sequenzielle Nutzung.</summary>
+/// <summary>Eine laufende, isolierte Orchestrierungs-Agenten-Session. Prompt- und
+/// Lebenszyklusmethoden werden vom aufrufenden Host sequenziell genutzt; die reine Entnahme
+/// beobachteter Updates über <see cref="IOrchestrationAgentSession.DrainUpdates"/> ist dagegen
+/// ausdrücklich thread-sicher zu implementieren, damit der Host während eines laufenden Turns
+/// zeitnah durable Verlaufsteile persistieren kann.</summary>
 public interface IOrchestrationAgentSession : IAsyncDisposable
 {
     /// <summary>Die aktuelle ACP-SessionId; <see langword="null"/> vor dem ersten session/new.</summary>
@@ -51,7 +54,8 @@ public interface IOrchestrationAgentSession : IAsyncDisposable
     Task CancelActiveTurnAsync(CancellationToken ct);
 
     /// <summary>Entnimmt alle seit der letzten Entnahme beobachteten ACP-Session-Updates.
-    /// Die methode ist bewusst destruktiv lesend: Der Orchestrierungshost persistiert die
+    /// Implementierungen müssen diese Entnahme gegenüber dem gleichzeitigen Eintreffen neuer
+    /// Updates thread-sicher machen. Die Methode ist bewusst destruktiv lesend: Der Orchestrierungshost persistiert die
     /// kuratierten Updates durable und verhindert so sowohl Verlust als auch doppelte
     /// Verlaufsübernahme. Updates aus einem <c>session/load</c>-Replay tragen ihre Markierung.</summary>
     IReadOnlyList<OrchestratedAcpUpdateObservation> DrainUpdates();
