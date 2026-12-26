@@ -127,6 +127,11 @@ public sealed class ProjectOrchestrationInsightService(
             .ThenByDescending(x => x.Sequence)
             .Take(rawLimit)
             .ToListAsync(ct).ConfigureAwait(false);
+        // Der Id-Tiebreak ist reine Stabilisierung der Sortierung und trägt keine fachliche
+        // Reihenfolgeaussage: Bei gleichen Zeitstempeln ohne durable Sequence (Legacy-Fragmente)
+        // bleibt die echte Schreibreihenfolge unbekannt; die Kompatibilitätsschicht behandelt
+        // solche Gleichstände deshalb als nicht beweisbar geordnet und verzichtet auf eine
+        // wörtliche Zusammenführung.
         var chronological = newest
             .OrderBy(x => x.TimestampUtc)
             .ThenBy(x => x.Sequence ?? long.MaxValue)

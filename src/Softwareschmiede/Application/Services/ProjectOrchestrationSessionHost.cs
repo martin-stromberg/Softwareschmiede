@@ -1292,7 +1292,10 @@ public sealed class ProjectOrchestrationSessionHost : IAsyncDisposable
                     sessionKey,
                     transcriptTurnId).ConfigureAwait(false);
             }
-            await RecordTranscriptAsync("user", promptText, null, sessionKey, transcriptTurnId).ConfigureAwait(false);
+            // Die Nutzerkarte ist über die durable Prompt-Identität idempotent: Wird derselbe
+            // Zwischenprompt nach einem nicht quittierten Versuch erneut zugestellt, entsteht
+            // keine sichtbare Duplikatzeile — der Transportversuch ist kein neuer Anwenderbeitrag.
+            await RecordTranscriptAsync("user", promptText, null, sessionKey, transcriptTurnId, "userprompt:" + promptId.ToString("N")).ConfigureAwait(false);
             await SendPromptWithTurnTimeoutAsync(session, prompt, ct, transcriptTurnId).ConfigureAwait(false);
             await PersistAgentUpdatesAsync(session).ConfigureAwait(false);
             MarkDeliverySucceeded();
@@ -1728,14 +1731,28 @@ public sealed class ProjectOrchestrationSessionHost : IAsyncDisposable
 
     /// <summary>Schreibt einen orchestrierungsseitigen Verlaufseintrag (Initial-, Batch- oder
     /// Fehlerabschnitt) durable. Der Text wurde zuvor durch die Composer/Mapper-Verantwortlichen
-    /// kuratiert; Tokenmaterial wird hier niemals ergänzt.</summary>
-    private async Task RecordTranscriptAsync(string entryType, string text, Guid? batchId, string? sessionId, string? turnId = null)
+    /// kuratiert; Tokenmaterial wird hier niemals ergänzt. Trägt der Eintrag eine fachliche
+    /// Korrelationsidentität (z. B. die durable Zwischenprompt-Id), ist das Schreiben idempotent:
+    /// Eine bereits durable vorhandene Zeile derselben fachlichen Identität wird nicht erneut
+    /// angelegt, damit Transport-Wiederholungen niemals als sichtbare Duplikate erscheinen. Die
+    /// Prüfung-vor-dem-Schreiben läuft innerhalb der hostweiten Schreibserialisierung
+    /// (<see cref="_transcriptPersistenceGate"/>); der Host ist die einzige Schreibquelle dieser
+    /// Zeilen je Projekt.</summary>
+    private async Task RecordTranscriptAsync(string entryType, string text, Guid? batchId, string? sessionId, string? turnId = null, string? correlationId = null)
     {
         await _transcriptPersistenceGate.WaitAsync(CancellationToken.None).ConfigureAwait(false);
         try
         {
             using var scope = _scopeFactory.CreateScope();
             var db = scope.ServiceProvider.GetRequiredService<SoftwareschmiedeDbContext>();
+            if (correlationId is not null
+                && await db.ProjectOrchestrationTranscriptEntries
+                    .AnyAsync(x => x.ProjectId == _projectId && x.EntryType == entryType && x.CorrelationId == correlationId, CancellationToken.None)
+                    .ConfigureAwait(false))
+            {
+                return;
+            }
+
             var maxSequence = await db.ProjectOrchestrationTranscriptEntries
                 .Where(x => x.ProjectId == _projectId)
                 .Select(x => x.Sequence)
@@ -1751,6 +1768,7 @@ public sealed class ProjectOrchestrationSessionHost : IAsyncDisposable
                 TimestampUtc = DateTimeOffset.UtcNow,
                 TurnId = turnId,
                 Sequence = (maxSequence ?? 0L) + 1L,
+                CorrelationId = correlationId,
             });
             await db.SaveChangesAsync(CancellationToken.None).ConfigureAwait(false);
         }
@@ -1763,7 +1781,17 @@ public sealed class ProjectOrchestrationSessionHost : IAsyncDisposable
     /// <summary>Schreibt die nutzerseitigen kuratierten Ereigniszeilen eines zugestellten Batches
     /// in einer einzigen durable Einheit. Jedes Ereignis erhält eine eigene Zeile und seine
     /// EventKey-Korrelation; der gemeinsame Batch bleibt zusätzlich über BatchId und Gruppenmarke
-    /// nachvollziehbar. Der technische Prompttext wird hier bewusst nicht persistiert.</summary>
+    /// nachvollziehbar. Der technische Prompttext wird hier bewusst nicht persistiert. Das
+    /// Schreiben ist über die fachliche Ereignisidentität (der durable, projektweit eindeutige
+    /// EventKey als CorrelationId) idempotent: Wird derselbe fachliche Ereignisbestand nach einem
+    /// nicht quittierten Zustellversuch erneut vorgehalten — auch unter einer neuen BatchId, weil
+    /// die Rückstellung die Batchzuordnung löst — entsteht keine sichtbare Duplikatkarte. Die
+    /// BatchId ist hierfür bewusst nicht die Dedupe-Identität, denn sie ist reine
+    /// Transportgruppierung und wechselt bei jeder Wiederzustellung. Die Prüfung-vor-dem-Schreiben
+    /// läuft innerhalb der hostweiten Schreibserialisierung (<see cref="_transcriptPersistenceGate"/>);
+    /// der Host ist die einzige Schreibquelle dieser Zeilen je Projekt. Bereits durable Zeilen
+    /// bleiben unverändert an ihrer stabilen Verlaufsposition — sie werden weder verschoben noch
+    /// dem neueren Batch umgruppiert.</summary>
     private async Task RecordEventTranscriptsAsync(IReadOnlyList<ProjectOrchestrationEvent> events, Guid batchId, string? sessionId, string turnId)
     {
         await _transcriptPersistenceGate.WaitAsync(CancellationToken.None).ConfigureAwait(false);
@@ -1771,6 +1799,16 @@ public sealed class ProjectOrchestrationSessionHost : IAsyncDisposable
         {
             using var scope = _scopeFactory.CreateScope();
             var db = scope.ServiceProvider.GetRequiredService<SoftwareschmiedeDbContext>();
+            var eventKeys = events.Select(x => x.EventKey).Distinct(StringComparer.Ordinal).ToArray();
+            var alreadyPersistedKeys = (await db.ProjectOrchestrationTranscriptEntries
+                .Where(x => x.ProjectId == _projectId
+                    && x.EntryType == "event"
+                    && x.CorrelationId != null
+                    && eventKeys.Contains(x.CorrelationId))
+                .Select(x => x.CorrelationId)
+                .ToListAsync(CancellationToken.None)
+                .ConfigureAwait(false))
+                .ToHashSet(StringComparer.Ordinal);
             var maxSequence = await db.ProjectOrchestrationTranscriptEntries
                 .Where(x => x.ProjectId == _projectId)
                 .Select(x => x.Sequence)
@@ -1781,6 +1819,9 @@ public sealed class ProjectOrchestrationSessionHost : IAsyncDisposable
             var groupId = "batch:" + batchId.ToString("N");
             foreach (var orchestrationEvent in events)
             {
+                if (!alreadyPersistedKeys.Add(orchestrationEvent.EventKey))
+                    continue;
+
                 db.ProjectOrchestrationTranscriptEntries.Add(new ProjectOrchestrationTranscriptEntry
                 {
                     ProjectId = _projectId,

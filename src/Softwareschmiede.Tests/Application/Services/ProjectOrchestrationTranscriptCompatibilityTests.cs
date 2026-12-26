@@ -110,6 +110,49 @@ public sealed class ProjectOrchestrationTranscriptCompatibilityTests
         prepared[0].Text.Should().NotContain("Verstärkung des Systemprompts");
     }
 
+    /// <summary>Gleichstand der Millisekunden-Zeitstempel: Tokenweise ACP-Fragmente können
+    /// innerhalb derselben gespeicherten Millisekunde in beliebiger Reihenfolge durable liegen.
+    /// Ohne eine durable Sequence ist ihre Reihenfolge dann nicht beweisbar — die Kompatibilitätsschicht
+    /// darf sie deshalb niemals wörtlich konkatenieren, sondern muss die dokumentierte unsichere
+    /// Zusammenfassung als ältere Aufzeichnung kennzeichnen.</summary>
+    [Fact]
+    public void PrepareForDisplay_LegacyChunksWithIdenticalTimestamps_DoesNotConcatenateVerbatim()
+    {
+        var projectId = Guid.NewGuid();
+        var sameMillisecond = DateTimeOffset.Parse("2026-01-01T10:00:00Z");
+        var first = Entry(projectId, "agent", "EDE_", timestamp: sameMillisecond);
+        var second = Entry(projectId, "agent", "DEVIN_OR", timestamp: sameMillisecond);
+        var third = Entry(projectId, "agent", "CHESTRATOR", timestamp: sameMillisecond);
+
+        var prepared = ProjectOrchestrationTranscriptCompatibility.PrepareForDisplay(
+            [first, second, third],
+            new Dictionary<Guid, IReadOnlyList<ProjectOrchestrationEvent>>());
+
+        prepared.Should().HaveCount(1);
+        prepared[0].Text.Should().StartWith("Ältere Aufzeichnung",
+            "bei identischen Zeitstempeln ohne durable Sequence ist die Fragmentreihenfolge nicht beweisbar — keine wörtliche Konkatenation");
+    }
+
+    /// <summary>Auch ein einzelner Gleichstand innerhalb eines sonst zeitlich gestaffelten Laufs
+    /// entwertet die Zusammengehörigkeit: Die betroffene Teilmenge ist nicht mehr beweisbar geordnet,
+    /// also wird der gesamte Lauf konservativ als unsichere ältere Aufzeichnung gekennzeichnet.</summary>
+    [Fact]
+    public void PrepareForDisplay_LegacyRunWithPartialTimestampTie_DoesNotConcatenateVerbatim()
+    {
+        var projectId = Guid.NewGuid();
+        var first = Entry(projectId, "agent", "EDE_", timestamp: DateTimeOffset.Parse("2026-01-01T10:00:00Z"));
+        var second = Entry(projectId, "agent", "DEVIN_OR", timestamp: DateTimeOffset.Parse("2026-01-01T10:00:00.500Z"));
+        var third = Entry(projectId, "agent", "CHESTRATOR", timestamp: DateTimeOffset.Parse("2026-01-01T10:00:00.500Z"));
+
+        var prepared = ProjectOrchestrationTranscriptCompatibility.PrepareForDisplay(
+            [first, second, third],
+            new Dictionary<Guid, IReadOnlyList<ProjectOrchestrationEvent>>());
+
+        prepared.Should().HaveCount(1);
+        prepared[0].Text.Should().StartWith("Ältere Aufzeichnung",
+            "der partielle Gleichstand macht die Reihenfolge des Laufs unbeweisbar");
+    }
+
     /// <summary>Neue konsolidierte Zeilen bleiben unverändert, selbst wenn ihr Text zufällig wie
     /// ein früheres Fragment aussieht. Die Kompatibilitätsschicht darf neue durable Gruppierungen
     /// nicht erneut ratend verändern.</summary>

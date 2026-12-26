@@ -108,10 +108,20 @@ public static class ProjectOrchestrationTranscriptCompatibility
             return Clone(first);
 
         var joined = string.Concat(run.Select(x => x.Text));
+        // Wörtlich zusammengeführt wird nur bei beweisbar sicherer Zusammengehörigkeit: alle
+        // Abstände müssen echt positiv und klein sein. Ein Gleichstand (Abstand Null) bedeutet
+        // identische Millisekunden-Zeitstempel — tokenweise ACP-Fragmente können innerhalb
+        // derselben gespeicherten Millisekunde in beliebiger Reihenfolge durable liegen, und
+        // Legacy-Zeilen besitzen per Definition keine durable Sequence als Tiebreaker. Die
+        // Speicherreihenfolge (SQLite-rowid) steht dieser lesenden Projektion nicht zur Verfügung
+        // und wird bewusst nicht als Ordnungsbeweis behandelt: Die Sortierung der Eingabefolge
+        // bricht Gleichstände über die zufällige GUID-Id, trägt also keine fachliche
+        // Reihenfolgeaussage. In diesem Fall gilt die Reihenfolge als unbekannt und der Lauf wird
+        // als unsichere ältere Aufzeichnung gekennzeichnet statt wörtlich konkateniert.
         var conservative = run.Count > 1 && run
             .Skip(1)
             .Select((entry, index) => entry.TimestampUtc - run[index].TimestampUtc)
-            .All(gap => gap >= TimeSpan.Zero && gap <= ConservativeChunkGap);
+            .All(gap => gap > TimeSpan.Zero && gap <= ConservativeChunkGap);
         if (conservative)
             return Clone(first, text: joined);
 
