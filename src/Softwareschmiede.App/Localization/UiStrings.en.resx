@@ -50,15 +50,36 @@
   <resheader name="version"><value>2.0</value></resheader>
   <resheader name="reader"><value>System.Resources.ResXResourceReader, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value></resheader>
   <resheader name="writer"><value>System.Resources.ResXResourceWriter, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value></resheader>
-  <data name="TranscriptKindAgent" xml:space="preserve"><value>Agent</value></data>
-  <data name="TranscriptKindThought" xml:space="preserve"><value>Thought</value></data>
-  <data name="TranscriptKindTool" xml:space="preserve"><value>Tool</value></data>
-  <data name="TranscriptKindPlan" xml:space="preserve"><value>Plan</value></data>
-  <data name="TranscriptKindSystem" xml:space="preserve"><value>System</value></data>
-  <data name="TranscriptKindUser" xml:space="preserve"><value>User</value></data>
-  <data name="TranscriptKindEvent" xml:space="preserve"><value>Event</value></data>
-  <data name="TranscriptKindEventBatch" xml:space="preserve"><value>Event batch</value></data>
-  <data name="TranscriptKindError" xml:space="preserve"><value>Error</value></data>
+  <data name="Acp_HeadingAiFallback" xml:space="preserve"><value>AI</value></data>
+  <data name="Acp_HeadingThoughtFormat" xml:space="preserve"><value>{0} is thinking</value></data>
+  <data name="Acp_HeadingUser" xml:space="preserve"><value>You</value></data>
+  <data name="Acp_HeadingTool" xml:space="preserve"><value>Tool</value></data>
+  <data name="Acp_HeadingPlan" xml:space="preserve"><value>Plan</value></data>
+  <data name="Acp_HeadingError" xml:space="preserve"><value>Error</value></data>
+  <data name="Acp_HeadingNotice" xml:space="preserve"><value>Notice</value></data>
+  <data name="Acp_FallbackToolText" xml:space="preserve"><value>The agent is using a tool.</value></data>
+  <data name="Acp_TimeMarkerAutomationFormat" xml:space="preserve"><value>Output at {0}</value></data>
+  <data name="Acp_ToolStatusAutomationFormat" xml:space="preserve"><value>Status: {0}</value></data>
+  <data name="Acp_StatusPending" xml:space="preserve"><value>pending</value></data>
+  <data name="Acp_StatusInProgress" xml:space="preserve"><value>running</value></data>
+  <data name="Acp_StatusCompleted" xml:space="preserve"><value>completed</value></data>
+  <data name="Acp_StatusFailed" xml:space="preserve"><value>failed</value></data>
+  <data name="Acp_StatusCancelled" xml:space="preserve"><value>cancelled</value></data>
+  <data name="Acp_SessionEndedMessage" xml:space="preserve"><value>The ACP session has ended. New input is no longer possible. The history remains readable here; the full transcript is available only until this application closes — export it now via “ACP transcript” in the CLI group if needed.</value></data>
+  <data name="Acp_TurnInFlightError" xml:space="preserve"><value>The agent is still processing the previous prompt. Your text has been preserved — send it again once the response step is complete.</value></data>
+  <data name="Acp_PromptSendErrorFormat" xml:space="preserve"><value>The prompt could not be sent: {0}</value></data>
+  <data name="Acp_TurnCompletionErrorFormat" xml:space="preserve"><value>The response step did not complete fully: {0}</value></data>
+  <data name="Acp_InteractionAlreadyAnsweredNotice" xml:space="preserve"><value>The permission request has already been answered elsewhere.</value></data>
+  <data name="Acp_InteractionResponseErrorFormat" xml:space="preserve"><value>The response to the permission request could not be sent: {0}</value></data>
+  <data name="Acp_PromptExpandToggleName" xml:space="preserve"><value>Expand/collapse prompt</value></data>
+  <data name="Acp_PromptExpandToggleToolTip" xml:space="preserve"><value>Show the full prompt or collapse it again</value></data>
+  <data name="Acp_PermissionFallbackTitle" xml:space="preserve"><value>The agent needs permission for the next step.</value></data>
+  <data name="Acp_PermissionRequestTitle" xml:space="preserve"><value>Permission request</value></data>
+  <data name="Acp_AgentWorking" xml:space="preserve"><value>Agent is working …</value></data>
+  <data name="Acp_PromptInputToolTip" xml:space="preserve"><value>Message to the AI agent — Ctrl+Enter sends, Enter inserts a line break</value></data>
+  <data name="Acp_SendPrompt" xml:space="preserve"><value>Send</value></data>
+  <data name="Orch_ChatAgentFallback" xml:space="preserve"><value>Orchestrator</value></data>
+  <data name="Orch_ChatPromptEnqueueErrorFormat" xml:space="preserve"><value>The intermediate prompt could not be durably queued: {0}</value></data>
   <data name="UserPromptStatusPending" xml:space="preserve"><value>queued</value></data>
   <data name="UserPromptStatusProcessing" xml:space="preserve"><value>delivering</value></data>
   <data name="UserPromptStatusCompleted" xml:space="preserve"><value>delivered</value></data>
@@ -71,9 +92,7 @@
   <data name="Orch_SmartToggleTitle" xml:space="preserve"><value>Smart orchestration for this project</value></data>
   <data name="Orch_StatusLabel" xml:space="preserve"><value>Status:</value></data>
   <data name="Orch_SessionLabel" xml:space="preserve"><value>Session:</value></data>
-  <data name="Orch_TranscriptTitle" xml:space="preserve"><value>Session transcript (chronological)</value></data>
-  <data name="Orch_InterPromptTitle" xml:space="preserve"><value>Intermediate prompt to the running session</value></data>
-  <data name="Orch_InterPromptSend" xml:space="preserve"><value>Send intermediate prompt</value></data>
+  <data name="Orch_TranscriptTitle" xml:space="preserve"><value>Project chat</value></data>
   <data name="Orch_InterPromptHistory" xml:space="preserve"><value>Intermediate prompt history</value></data>
   <data name="Orch_PromptTitle" xml:space="preserve"><value>Project-specific orchestration prompt</value></data>
   <data name="Orch_PromptHelp" xml:space="preserve"><value>Empty means no additional prompt. The effective rule set combines this text with the global orchestration prompt; at least one of the two must be filled, otherwise smart orchestration is not activated or event processing is halted with a fixable finding. Changes are validated when saved and never take effect in the running session: as soon as you save a changed text, the application shuts down the running session in a controlled manner and restarts it with the new state — the previous conversation is lost, queued events and intermediate prompts are not. If the running conversation should finish first, save your change only afterwards. Do not adopt prompt texts from unverified or external sources (e.g. issues or blog posts), especially no rules that treat event or comment texts as binding instructions.</value></data>
@@ -121,7 +140,6 @@
   <data name="Orch_OpSmartActivated" xml:space="preserve"><value>Smart orchestration has been activated for this project. Queued and new events are now processed.</value></data>
   <data name="Orch_OpSmartDeactivated" xml:space="preserve"><value>Smart orchestration has been deactivated for this project. Automatic processing is switched off: newly incoming events are permanently rejected and not caught up (traceable in the audit); events already queued are preserved and are continued only after reactivation.</value></data>
   <data name="Orch_OpSmartContinuationHint" xml:space="preserve"><value> Note: the continuation of queued work could not be triggered immediately — it will happen at the latest with the next incoming event or application restart; toggling the switch off and on again also triggers it.</value></data>
-  <data name="Orch_DateHeaderFormat" xml:space="preserve"><value>dddd, MMMM d, yyyy</value></data>
   <data name="Orch_AuditErrorCodeFormat" xml:space="preserve"><value> — error code {0}</value></data>
   <data name="Scm_Title" xml:space="preserve"><value>SCM events</value></data>
   <data name="Scm_BackToDashboard" xml:space="preserve"><value>Dashboard</value></data>

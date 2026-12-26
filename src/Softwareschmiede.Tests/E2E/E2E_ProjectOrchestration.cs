@@ -1,4 +1,6 @@
 using FlaUI.Core.AutomationElements;
+using FlaUI.Core.Input;
+using FlaUI.Core.WindowsAPI;
 using Microsoft.EntityFrameworkCore;
 using Softwareschmiede.Application.Services;
 using Softwareschmiede.Domain.Entities;
@@ -68,6 +70,14 @@ public partial class End2EndTest
 
             var section = WaitForElement(mainWindow, cf => cf.ByName("OrchestrationSection"), Medium);
             AssertWithinWindow(mainWindow, section, "Orchestrierungsbereich im smarten Modus");
+            CaptureEvidence(mainWindow, "orch-02-before-project-chat.png");
+            var chatContainer = WaitForElement(mainWindow, cf => cf.ByAutomationId("AcpSessionPanel"), Medium);
+            ScrollElementIntoWindow(mainWindow, chatContainer);
+            AssertWithinWindow(mainWindow, chatContainer, "Projektchat-Container");
+            var entriesViewport = WaitForElement(mainWindow, cf => cf.ByAutomationId("AcpEntriesViewport"), Medium);
+            var promptInputGeometry = WaitForElement(mainWindow, cf => cf.ByAutomationId("AcpPromptInput"), Medium);
+            Assert.True(promptInputGeometry.BoundingRectangle.Top >= entriesViewport.BoundingRectangle.Bottom - 1,
+                "Das Projektchat-Eingabefeld liegt unterhalb des Gesprächsstroms.");
 
             // Projektschalter: Der deaktivierte sichere Default ist sichtbar und verständlich
             // beschriftet; die Aktivierung erfolgt als bewusster Opt-in über die UI und wird
@@ -89,8 +99,8 @@ public partial class End2EndTest
             Assert.Equal("Aktiv", WaitForTextValue(mainWindow, "OrchestrationStatus", "Aktiv"));
             Assert.Contains("e2e-", ReadElementText(mainWindow, "OrchestrationSessionId"), StringComparison.Ordinal);
             Assert.Contains("vorgehaltene Ereignisse", ReadElementText(mainWindow, "OrchestrationActivity"), StringComparison.Ordinal);
-            Assert.Contains("Test-Agent", WaitForListTextAsync(mainWindow, "OrchestrationTranscript", "Test-Agent"), StringComparison.Ordinal);
-            var initialTranscriptText = ReadListText(mainWindow, "OrchestrationTranscript");
+            Assert.Contains("Test-Agent", WaitForChatTextAsync(mainWindow, "Test-Agent"), StringComparison.Ordinal);
+            var initialTranscriptText = ReadChatText(mainWindow);
             Assert.Contains("Issue erstellt", initialTranscriptText, StringComparison.Ordinal);
             Assert.DoesNotContain("BEGIN_UNTRUSTED_EVENT_DATA_", initialTranscriptText, StringComparison.Ordinal);
             var recording = await File.ReadAllTextAsync(recordingPath, TestContext.Current.CancellationToken);
@@ -101,8 +111,11 @@ public partial class End2EndTest
             // Zwischenprompt: durable FIFO-Annahme über die UI, asynchrone Zustellung an denselben
             // aufzeichnenden Agenten und anschließend sichtbarer Anwender-/Agentenverlauf.
             var userPrompt = "ZWISCHENPROMPT-E2E-" + Guid.NewGuid().ToString("N")[..6];
-            WaitForElement(mainWindow, cf => cf.ByName("IntermediatePromptInput"), Short).AsTextBox().Text = userPrompt;
-            WaitForElement(mainWindow, cf => cf.ByName("SendIntermediatePrompt"), Short).AsButton().ClickInForeground();
+            var chatPromptInput = WaitForElement(mainWindow, cf => cf.ByAutomationId("AcpPromptInput"), Short).AsTextBox();
+            chatPromptInput.Text = userPrompt;
+            chatPromptInput.ClickInForeground();
+            chatPromptInput.Focus();
+            Keyboard.TypeSimultaneously(VirtualKeyShort.CONTROL, VirtualKeyShort.RETURN);
             await WaitForFileTextAsync(recordingPath, userPrompt);
             await WaitForUserPromptCompletedAsync(projectId, userPrompt);
             recording = await File.ReadAllTextAsync(recordingPath, TestContext.Current.CancellationToken);
@@ -110,16 +123,16 @@ public partial class End2EndTest
             Assert.True(recording.IndexOf("e2e-event-initial", StringComparison.Ordinal) < recording.IndexOf(userPrompt, StringComparison.Ordinal),
                 "Der Zwischenprompt wird erst nach dem initialen Ereignis-Turn zugestellt.");
             ClickButton(mainWindow, "RefreshOrchestration");
-            Assert.Contains(userPrompt, WaitForListTextAsync(mainWindow, "OrchestrationTranscript", userPrompt), StringComparison.Ordinal);
+            Assert.Contains(userPrompt, WaitForChatTextAsync(mainWindow, userPrompt), StringComparison.Ordinal);
             Assert.Contains("zugestellt", WaitForListTextAsync(mainWindow, "IntermediatePromptList", "zugestellt"), StringComparison.Ordinal);
             CaptureEvidence(mainWindow, "orch-03-intermediate-prompt.png");
 
             // Größenablehnung am Zwischenprompt selbst: Überschreitung der 64-KiB-Grenze wird
             // verständlich abgelehnt, es entsteht kein (trunkierter) Warteschlangeneintrag.
             var oversizedUserPrompt = new string('x', OrchestrationPromptValidator.MaximumUtf8Bytes + 1);
-            WaitForElement(mainWindow, cf => cf.ByName("IntermediatePromptInput"), Short).AsTextBox().Text = oversizedUserPrompt;
-            ClickButton(mainWindow, "SendIntermediatePrompt");
-            Assert.Contains("64 KiB", WaitForTextValue(mainWindow, "OrchestrationOperationMessage", "64 KiB"), StringComparison.Ordinal);
+            WaitForElement(mainWindow, cf => cf.ByAutomationId("AcpPromptInput"), Short).AsTextBox().Text = oversizedUserPrompt;
+            WaitForElement(mainWindow, cf => cf.ByAutomationId("AcpSendPromptButton"), Short).AsButton().ClickInForeground();
+            Assert.Contains("64 KiB", WaitForTextBoxValue(mainWindow, "AcpErrorMessage", "64 KiB"), StringComparison.Ordinal);
             await using (var verifyDb = OpenTestDbContext())
             {
                 var promptCount = await verifyDb.ProjectOrchestrationUserPrompts.CountAsync(x => x.ProjectId == projectId, TestContext.Current.CancellationToken);
@@ -130,7 +143,7 @@ public partial class End2EndTest
             }
 
             // Das Eingabefeld wird für die Folgeschritte wieder geleert; die Ablehnung hat den Text nicht verworfen.
-            WaitForElement(mainWindow, cf => cf.ByName("IntermediatePromptInput"), Short).AsTextBox().Text = string.Empty;
+            WaitForElement(mainWindow, cf => cf.ByAutomationId("AcpPromptInput"), Short).AsTextBox().Text = string.Empty;
 
             // Projektbezogener Prompt: Speichern und Persistenz, verständliche 64-KiB-Ablehnung
             // ohne Trunkierung, danach Zurücksetzen auf „kein Prompt“.
@@ -185,7 +198,7 @@ public partial class End2EndTest
             var batchEnd = recording.IndexOf("--- prompt end", pauseA, StringComparison.Ordinal);
             Assert.True(batchStart >= 0 && pauseB < batchEnd, "beide Pausenereignisse liegen in einem gemeinsamen Batch-Prompt");
             ClickButton(mainWindow, "RefreshOrchestration");
-            Assert.Contains("e2e-event-pause-a", WaitForListTextAsync(mainWindow, "OrchestrationTranscript", "e2e-event-pause-a"), StringComparison.Ordinal);
+            Assert.Contains("e2e-event-pause-a", WaitForChatTextAsync(mainWindow, "e2e-event-pause-a"), StringComparison.Ordinal);
             CaptureEvidence(mainWindow, "orch-06-resumed-batch.png");
 
             // Audit: chronologische Sicht mit Repository-/Batch-Korrelation und wirksamer Freitextfilter.
@@ -582,17 +595,62 @@ public partial class End2EndTest
         throw new TimeoutException($"'{automationName}' enthielt '{expected}' nicht rechtzeitig. Zuletzt: {text}");
     }
 
+
+    /// <summary>Liest alle im Projektchat sichtbaren Text- und Edit-Nachkommen. Der Chat verwendet
+    /// bewusst dieselbe ItemsControl-/TextBox-Struktur wie der Aufgaben-Chat statt einer ListBox.</summary>
+    private static string ReadChatText(Window mainWindow)
+    {
+        var chat = WaitForElement(mainWindow, cf => cf.ByAutomationId("AcpEntriesList"), Short);
+        var texts = chat.FindAllDescendants(cf => cf.ByControlType(FlaUI.Core.Definitions.ControlType.Text))
+            .Select(x => x.Name)
+            .Concat(chat.FindAllDescendants(cf => cf.ByControlType(FlaUI.Core.Definitions.ControlType.Edit))
+                .Select(x => x.Name))
+            .Where(x => !string.IsNullOrWhiteSpace(x));
+        return string.Join("\n---\n", texts);
+    }
+
+    private static string WaitForChatTextAsync(Window mainWindow, string expected)
+    {
+        var deadline = DateTime.UtcNow + Medium;
+        var text = string.Empty;
+        while (DateTime.UtcNow < deadline)
+        {
+            text = ReadChatText(mainWindow);
+            if (text.Contains(expected, StringComparison.Ordinal))
+                return text;
+            Thread.Sleep(180);
+        }
+
+        throw new TimeoutException($"Der Projektchat enthielt '{expected}' nicht rechtzeitig. Zuletzt: {text}");
+    }
+
+
+    private static string WaitForTextBoxValue(Window mainWindow, string automationId, string expected)
+    {
+        var deadline = DateTime.UtcNow + Medium;
+        var text = string.Empty;
+        while (DateTime.UtcNow < deadline)
+        {
+            text = WaitForElement(mainWindow, cf => cf.ByAutomationId(automationId), Short).AsTextBox().Text;
+            if (text.Contains(expected, StringComparison.Ordinal))
+                return text;
+            Thread.Sleep(150);
+        }
+
+        throw new TimeoutException($"'{automationId}' enthielt '{expected}' nicht rechtzeitig. Zuletzt: {text}");
+    }
+
     private static string ReadListText(Window mainWindow, string automationName)
     {
         var list = WaitForElement(mainWindow, cf => cf.ByName(automationName), Short).AsListBox();
         return string.Join("\n---\n", list.Items.Select(ReadItemText));
     }
 
-    /// <summary>Liest den vollständigen sichtbaren Text eines Listeneintrags. Seit dem
-    /// Timeline-Redesign sind die Einträge komponierte visuelle Bäume (Badge, Kopfzeile,
-    /// umbrechender Beitragstext); der aggregierte UIA-Name des Eintrags enthält dann nur
-    /// einen Ausschnitt. Die Abnahme liest deshalb alle enthaltenen Textelemente — sie prüft
-    /// denselben sichtbaren Inhalt, den die Anwenderin tatsächlich sieht.</summary>
+    /// <summary>Liest den vollständigen sichtbaren Text eines Listeneintrags. Die Einträge
+    /// sind komponierte visuelle Bäume (Badge, Kopfzeile, umbrechender Beitragstext); der
+    /// aggregierte UIA-Name des Eintrags enthält dann nur einen Ausschnitt. Die Abnahme liest
+    /// deshalb alle enthaltenen Textelemente — sie prüft denselben sichtbaren Inhalt, den die
+    /// Anwenderin tatsächlich sieht.</summary>
     private static string ReadItemText(ListBoxItem item)
     {
         var texts = item.FindAllDescendants(cf => cf.ByControlType(FlaUI.Core.Definitions.ControlType.Text))
@@ -617,4 +675,28 @@ public partial class End2EndTest
 
         throw new TimeoutException($"'{automationName}' enthielt '{expected}' nicht rechtzeitig. Zuletzt: {text}");
     }
+    /// <summary>Scrollt den Projekt-Detailbereich in kleinen, benutzerentsprechenden Schritten,
+    /// bis ein Element vollständig im sichtbaren Fensterausschnitt liegt. Damit prüft die
+    /// geometrische Abnahme denselben sichtbaren Zustand, den ein Anwender nach dem Scrollen sieht,
+    /// statt scrollbare Inhalte fälschlich als Überlauf zu werten.</summary>
+    private void ScrollElementIntoWindow(Window mainWindow, AutomationElement element)
+    {
+        var scrollViewer = WaitForElement(mainWindow, cf => cf.ByAutomationId("ProjectDetailScrollViewer"), Medium);
+        var scrollPattern = scrollViewer.Patterns.Scroll.Pattern;
+        for (var attempt = 0; attempt < 24; attempt++)
+        {
+            var bounds = element.BoundingRectangle;
+            var windowBounds = mainWindow.BoundingRectangle;
+            if (bounds.Top >= windowBounds.Top && bounds.Bottom <= windowBounds.Bottom)
+                return;
+
+            scrollPattern.Scroll(
+                FlaUI.Core.Definitions.ScrollAmount.NoAmount,
+                bounds.Bottom > windowBounds.Bottom
+                    ? FlaUI.Core.Definitions.ScrollAmount.SmallIncrement
+                    : FlaUI.Core.Definitions.ScrollAmount.SmallDecrement);
+            Thread.Sleep(150);
+        }
+    }
+
 }

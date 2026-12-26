@@ -1,4 +1,4 @@
-﻿using System.Collections.ObjectModel;
+using System.Collections.ObjectModel;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
@@ -80,9 +80,7 @@ public sealed class ProjectDetailViewModel : ViewModelBase, IDisposable
     private bool _orchestrationErrorIsConfigurationBlocker;
     private string _orchestrationPromptText = string.Empty;
     private string _orchestrationPromptOriginalText = string.Empty;
-    private bool _intermediatePromptDeliverable;
     private string? _intermediatePromptAvailabilityText;
-    private string _intermediatePromptText = string.Empty;
     private bool _isOrchestrationPaused;
     private bool _isSmartOrchestrationEnabled;
     private readonly DispatcherTimer _orchestrationRefreshTimer;
@@ -345,20 +343,6 @@ public sealed class ProjectDetailViewModel : ViewModelBase, IDisposable
     public string OrchestrationPromptSizeText
         => $"{Encoding.UTF8.GetByteCount(OrchestrationPromptText ?? string.Empty)} / {OrchestrationPromptValidator.MaximumUtf8Bytes} Bytes";
 
-    /// <summary>Eingabe eines asynchron zuzustellenden Zwischenprompts.</summary>
-    public string IntermediatePromptText
-    {
-        get => _intermediatePromptText;
-        set
-        {
-            if (SetProperty(ref _intermediatePromptText, value))
-                OnPropertyChanged(nameof(IntermediatePromptSizeText));
-        }
-    }
-
-    /// <summary>Aktuelle UTF-8-Größe des Zwischenprompts gegenüber der verbindlichen 64-KiB-Grenze.</summary>
-    public string IntermediatePromptSizeText
-        => $"{Encoding.UTF8.GetByteCount(IntermediatePromptText ?? string.Empty)} / {OrchestrationPromptValidator.MaximumUtf8Bytes} Bytes";
 
     /// <summary>Verständlicher Grund, warum ein Zwischenprompt derzeit nicht angenommen werden
     /// kann; <see langword="null"/>, solange die Zustellung verfügbar ist.</summary>
@@ -434,9 +418,10 @@ public sealed class ProjectDetailViewModel : ViewModelBase, IDisposable
         private set => SetProperty(ref _orchestrationOperationMessage, value);
     }
 
-    /// <summary>Chronologisch aufbereitete, typisierte Verlaufsbeiträge der Timeline-Darstellung
-    /// (mit gliedernden Zeitabschnitt- und Datums-Headern statt Zeitstempel-Wiederholung je Zeile).</summary>
-    public ObservableCollection<OrchestrationTranscriptDisplayItem> OrchestrationTranscriptItems { get; } = new();
+    /// <summary>Projektchat über der durable konsolidierten Orchestrierungs-Transkriptquelle.
+    /// Das eingebettete Control ist dasselbe wie in der Aufgabenansicht; dieses Modell ist dagegen
+    /// ausdrücklich keine Live-ACP-Session, sondern die datenquellen-neutrale durable Anbindung.</summary>
+    public ProjectOrchestrationChatViewModel OrchestrationChat { get; }
 
     /// <summary>Typisierte Einträge der durable Zwischenprompt-Warteschlange mit FIFO-Zuständen.</summary>
     public ObservableCollection<OrchestrationUserPromptDisplayItem> OrchestrationUserPromptItems { get; } = new();
@@ -450,8 +435,6 @@ public sealed class ProjectDetailViewModel : ViewModelBase, IDisposable
     /// <summary>Setzt den projektbezogenen Orchestrierungs-Prompt auf leer („kein Prompt“) zurück.</summary>
     public ICommand ResetOrchestrationPromptCommand { get; private set; } = null!;
 
-    /// <summary>Reiht den eingegebenen Zwischenprompt durable zur asynchronen Zustellung ein.</summary>
-    public ICommand SendIntermediatePromptCommand { get; private set; } = null!;
 
     /// <summary>Startet oder beendet die projektbezogene unbefristete Orchestrierungspause.</summary>
     public ICommand ToggleOrchestrationPauseCommand { get; private set; } = null!;
@@ -601,6 +584,7 @@ public sealed class ProjectDetailViewModel : ViewModelBase, IDisposable
 
         InitializationScriptSuggestionsView = (CollectionView)CollectionViewSource.GetDefaultView(InitializationScriptSuggestions);
         InitializationScriptSuggestionsView.Filter = FilterInitializationScriptSuggestion;
+        OrchestrationChat = new ProjectOrchestrationChatViewModel(EnqueueIntermediatePromptAsync);
 
         LoadCommand = new AsyncRelayCommand(LoadAsync);
         CreateWorkItemCommand = new AsyncRelayCommand(
@@ -627,8 +611,6 @@ public sealed class ProjectDetailViewModel : ViewModelBase, IDisposable
         CreateWorkItemFromIssueCommand = new AsyncRelayCommand<Issue>(CreateWorkItemFromIssueAsync);
         SaveOrchestrationPromptCommand = new AsyncRelayCommand(SaveOrchestrationPromptAsync, () => IsOrchestrationSectionVisible);
         ResetOrchestrationPromptCommand = new AsyncRelayCommand(ResetOrchestrationPromptAsync, () => IsOrchestrationSectionVisible);
-        SendIntermediatePromptCommand = new AsyncRelayCommand(SendIntermediatePromptAsync,
-            () => IsOrchestrationSectionVisible && !string.IsNullOrWhiteSpace(IntermediatePromptText) && _intermediatePromptDeliverable);
         ToggleOrchestrationPauseCommand = new AsyncRelayCommand(ToggleOrchestrationPauseAsync, () => IsOrchestrationSectionVisible);
         ToggleSmartOrchestrationEnabledCommand = new AsyncRelayCommand(ToggleSmartOrchestrationEnabledAsync, () => IsOrchestrationSectionVisible);
         RefreshOrchestrationCommand = new AsyncRelayCommand(RefreshOrchestrationAsync, () => IsOrchestrationSectionVisible);
@@ -757,7 +739,7 @@ public sealed class ProjectDetailViewModel : ViewModelBase, IDisposable
     {
         if (!IsOrchestrationSectionVisible || _projectId == Guid.Empty)
         {
-            OrchestrationTranscriptItems.Clear();
+            OrchestrationChat.UpdateTranscript([], null);
             OrchestrationUserPromptItems.Clear();
             OrchestrationAuditItems.Clear();
             return;
@@ -774,7 +756,7 @@ public sealed class ProjectDetailViewModel : ViewModelBase, IDisposable
             var audit = await insightService.ListAuditAsync(_projectId, OrchestrationAuditFilterText, ct: ct);
 
             ApplyOrchestrationInsight(insight);
-            DisplayListSync.SyncItems(OrchestrationTranscriptItems, OrchestrationTranscriptDisplayItem.BuildList(transcript));
+            OrchestrationChat.UpdateTranscript(transcript, insight.ActivePluginDisplayName);
             DisplayListSync.SyncItems(OrchestrationUserPromptItems, userPrompts.Select(OrchestrationUserPromptDisplayItem.FromDomain).ToList());
             DisplayListSync.SyncItems(OrchestrationAuditItems, audit.Select(OrchestrationAuditDisplayItem.FromDomain).ToList());
         }
@@ -842,11 +824,6 @@ public sealed class ProjectDetailViewModel : ViewModelBase, IDisposable
         var promptDeliverable = !quarantined
             && !insight.ControlledCompletionRequested
             && hasSession;
-        if (_intermediatePromptDeliverable != promptDeliverable)
-        {
-            _intermediatePromptDeliverable = promptDeliverable;
-            RelayCommand.Refresh();
-        }
         IntermediatePromptAvailabilityText = BuildIntermediatePromptAvailabilityText(
             promptDeliverable,
             quarantined,
@@ -877,6 +854,11 @@ public sealed class ProjectDetailViewModel : ViewModelBase, IDisposable
             OrchestrationPromptText = insight.OrchestrationPrompt;
             _orchestrationPromptOriginalText = insight.OrchestrationPrompt;
         }
+
+        // Die Arbeitsanzeige folgt einem strukturierten Host-Fakt statt einem lokalisierten
+        // Aktivitätstext: Nur ein tatsächlich laufender, noch nicht quittierter Turn ist die
+        // für die Schritt-9-Erprobung relevante Stall-/Arbeitsanzeige.
+        OrchestrationChat.UpdateAvailability(promptDeliverable, insight.IsTurnInProgress);
     }
 
     internal static string? BuildIntermediatePromptAvailabilityText(bool deliverable, bool quarantined, bool controlledCompletionRequested)
@@ -971,26 +953,17 @@ public sealed class ProjectDetailViewModel : ViewModelBase, IDisposable
             OrchestrationOperationMessage = UiStrings.Get("Orch_OpPromptReset");
     }
 
-    private async Task SendIntermediatePromptAsync(CancellationToken ct)
+
+    /// <summary>Einziger UI-seitiger Zustellweg für Zwischenprompts: durable FIFO-Aufnahme.
+    /// Es wird bewusst niemals eine Live-ACP-Session gesucht oder ein session/prompt-Frame
+    /// direkt aus der Ansicht geschrieben.</summary>
+    private async Task EnqueueIntermediatePromptAsync(string prompt, CancellationToken ct)
     {
-        try
-        {
-            using var scope = _serviceProvider.CreateScope();
-            var service = scope.ServiceProvider.GetRequiredService<ProjectOrchestrationUserPromptService>();
-            await service.EnqueueAsync(_projectId, IntermediatePromptText, ct);
-            IntermediatePromptText = string.Empty;
-            OrchestrationOperationMessage = UiStrings.Get("Orch_OpInterPromptEnqueued");
-            await LoadOrchestrationDataAsync(ct);
-        }
-        catch (OperationCanceledException)
-        {
-            throw;
-        }
-        catch (Exception ex)
-        {
-            _logger.LogWarning(ex, "Zwischenprompt für Projekt {ProjektId} konnte nicht vorgehalten werden.", _projectId);
-            OrchestrationOperationMessage = ex.Message;
-        }
+        using var scope = _serviceProvider.CreateScope();
+        var service = scope.ServiceProvider.GetRequiredService<ProjectOrchestrationUserPromptService>();
+        await service.EnqueueAsync(_projectId, prompt, ct);
+        OrchestrationOperationMessage = UiStrings.Get("Orch_OpInterPromptEnqueued");
+        await LoadOrchestrationDataAsync(ct);
     }
 
     private async Task ToggleOrchestrationPauseAsync(CancellationToken ct)

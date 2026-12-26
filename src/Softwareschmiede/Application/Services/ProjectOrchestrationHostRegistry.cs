@@ -163,7 +163,8 @@ internal sealed class ProjectOrchestrationHostRegistry
                 host.ActivePluginId,
                 host.ActivePluginDisplayName,
                 host.BoundSessionPluginId,
-                host.PluginRuntimeState);
+                host.PluginRuntimeState,
+                host.IsTurnInProgress);
         }
     }
 

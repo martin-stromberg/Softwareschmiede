@@ -28,6 +28,9 @@ public sealed class AcpSessionViewModelTests
         var toolEntries = viewModel.Entries.Where(e => e.Kind == AcpSessionEntryKind.ToolCall && e.ToolCallId == "tool-1").ToArray();
         toolEntries.Should().ContainSingle("tool_call_update muss den vorhandenen Tool-Eintrag aktualisieren statt ihn zu duplizieren");
         toolEntries[0].Status.Should().Be("completed");
+        viewModel.Entries.Where(x => x.Kind != AcpSessionEntryKind.TimeMarker).Should().OnlyContain(
+            x => x.SessionId == "fake-acp-session",
+            "auch die Live-Aufgabenansicht trägt den Sessionbezug mehr-session-fest in denselben gerenderten Einträgen");
     }
 
     /// <summary>Gestreamte Chunks derselben Nachricht werden als eine wachsende, lesbare Karte

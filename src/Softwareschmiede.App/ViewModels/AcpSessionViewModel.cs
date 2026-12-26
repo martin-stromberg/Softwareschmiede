@@ -1,6 +1,6 @@
 using System.Collections.ObjectModel;
-using System.Globalization;
 using System.Windows.Input;
+using Softwareschmiede.App.Localization;
 using Softwareschmiede.App.Services;
 using Softwareschmiede.Application.Services;
 using Softwareschmiede.Infrastructure;
@@ -59,6 +59,10 @@ public sealed record AcpSessionEntry
     /// <summary>Korrelations-ID eines Tool-Aufrufs.</summary>
     public string? ToolCallId { get; init; }
 
+    /// <summary>Fachliche Session-Bezugskennung des Eintrags, soweit die Datenquelle sie kennt.
+    /// Die Chat-Struktur trägt sie mehr-session-fest weiter, ohne sie zwingend anzuzeigen.</summary>
+    public string? SessionId { get; init; }
+
     /// <summary>Endanwender-verständliche Überschrift bzw. Sprecherangabe des Eintrags.</summary>
     public string Heading { get; init; } = string.Empty;
 
@@ -81,21 +85,59 @@ public sealed record AcpSessionEntry
     public string? CollapsedText { get; init; }
 }
 
+/// <summary>Datenquellen-neutraler Präsentationsvertrag des wiederverwendeten ACP-Chat-Controls.
+/// Live-Aufgaben-Sessions und durable Projektchats implementieren ihn jeweils eigennützig; das
+/// Control selbst kennt keine der beiden Datenquellen.</summary>
+public interface IAcpSessionControlViewModel
+{
+    /// <summary>Gerenderte Verlaufseinträge.</summary>
+    ObservableCollection<AcpSessionEntry> Entries { get; }
+
+    /// <summary>Aktueller Eingabetext.</summary>
+    string PromptInput { get; set; }
+
+    /// <summary>Fehlermeldung der Eingabe-/Interaktionsaktionen.</summary>
+    string? ErrorMessage { get; }
+
+    /// <summary>Aktuell ausstehende interaktive Berechtigungsanfrage, falls die Datenquelle eine solche kennt.</summary>
+    AcpPendingInteraction? PendingInteraction { get; }
+
+    /// <summary>Endanwender-verständlicher Titel der ausstehenden Berechtigungsanfrage.</summary>
+    string? PendingInteractionDisplayTitle { get; }
+
+    /// <summary>Ob eine Berechtigungskarte angezeigt werden soll.</summary>
+    bool HasPendingInteraction { get; }
+
+    /// <summary>Klartext-Hinweis zum Datenquellen-/Sitzungszustand, falls vorhanden.</summary>
+    string? SessionStatusMessage { get; }
+
+    /// <summary>Ob die Eingabezeile editierbar ist.</summary>
+    bool IsInputEnabled { get; }
+
+    /// <summary>Ob die Eingabe gesendet werden kann.</summary>
+    bool CanSendPrompt { get; }
+
+    /// <summary>Ob der Agent gerade sichtbar arbeitet.</summary>
+    bool IsAgentWorking { get; }
+
+    /// <summary>Übergibt den Eingabetext an den jeweiligen fachlichen Zustellweg.</summary>
+    ICommand SendPromptCommand { get; }
+
+    /// <summary>Beantwortet eine interaktive Berechtigungsanfrage, sofern vorhanden.</summary>
+    ICommand RespondToInteractionCommand { get; }
+}
+
 /// <summary>ViewModel einer laufenden ACP-Session. Hydratisiert den Verlauf aus dem geordneten
 /// Session-Eventlog und hält ihn anschließend über Live-Events ohne Duplikate aktuell.</summary>
-public sealed class AcpSessionViewModel : ViewModelBase, IDisposable
+public sealed class AcpSessionViewModel : ViewModelBase, IAcpSessionControlViewModel, IDisposable
 {
     private readonly IAcpSession _session;
+    private readonly AcpSessionTranscriptRenderer _transcriptRenderer;
     private readonly Action<Action> _dispatcherInvoke;
     private readonly IWorkItemActivityRecorder? _activityRecorder;
     private readonly Guid _workItemId;
-    private readonly TimeProvider _timeProvider;
     private readonly Queue<AcpPendingInteraction> _interactionQueue = new();
     private readonly object _interactionSync = new();
-    private readonly HashSet<long> _seenSequences = [];
-    private readonly HashSet<DateTimeOffset> _markedLocalMinutes = [];
-    private DateOnly? _lastTimeMarkerDate;
-    private const string FallbackToolText = "Der Agent verwendet ein Werkzeug.";
     private bool _disposed;
     private bool _sessionEnded;
     private bool _isAgentWorking;
@@ -117,7 +159,7 @@ public sealed class AcpSessionViewModel : ViewModelBase, IDisposable
         _dispatcherInvoke = DispatcherInvokeFactory.CreateNonBlocking(dispatcherInvoke);
         _activityRecorder = activityRecorder;
         _workItemId = workItemId;
-        _timeProvider = timeProvider ?? TimeProvider.System;
+        _transcriptRenderer = new AcpSessionTranscriptRenderer(() => _session.AgentName, timeProvider);
 
         SendPromptCommand = new AsyncRelayCommand(SendPromptAsync, () => CanSendPrompt);
         RespondToInteractionCommand = new AsyncRelayCommand<string>(RespondToInteractionAsync, optionId => PendingInteraction is not null && !string.IsNullOrWhiteSpace(optionId));
@@ -138,8 +180,9 @@ public sealed class AcpSessionViewModel : ViewModelBase, IDisposable
             EnqueueInteraction(interaction);
     }
 
-    /// <summary>Gerenderte Verlaufseinträge in Protokollreihenfolge.</summary>
-    public ObservableCollection<AcpSessionEntry> Entries { get; } = [];
+    /// <summary>Gerenderte Verlaufseinträge in Protokollreihenfolge. Die Aufbereitung liegt
+    /// vollständig im datenquellen-neutralen <see cref="AcpSessionTranscriptRenderer"/>.</summary>
+    public ObservableCollection<AcpSessionEntry> Entries => _transcriptRenderer.Entries;
 
     /// <summary>Aktueller Text der Prompt-Eingabezeile.</summary>
     public string PromptInput
@@ -162,9 +205,20 @@ public sealed class AcpSessionViewModel : ViewModelBase, IDisposable
         private set
         {
             if (SetProperty(ref _pendingInteraction, value))
+            {
                 OnPropertyChanged(nameof(HasPendingInteraction));
+                OnPropertyChanged(nameof(PendingInteractionDisplayTitle));
+            }
         }
     }
+
+    /// <summary>Endanwender-verständlicher Titel der ausstehenden Berechtigungsanfrage mit
+    /// lokalisiertem Fallback bei fehlender Agentenangabe.</summary>
+    public string? PendingInteractionDisplayTitle => PendingInteraction is null
+        ? null
+        : string.IsNullOrWhiteSpace(PendingInteraction.Title)
+            ? UiStrings.Get("Acp_PermissionFallbackTitle")
+            : PendingInteraction.Title;
 
     /// <summary>Gibt an, ob eine Berechtigungskarte angezeigt werden soll.</summary>
     public bool HasPendingInteraction => PendingInteraction is not null;
@@ -194,9 +248,7 @@ public sealed class AcpSessionViewModel : ViewModelBase, IDisposable
 
     /// <summary>Klartext-Hinweis zum Endzustand der Sitzung, falls beendet.</summary>
     public string? SessionStatusMessage => IsSessionEnded
-        ? "Die ACP-Sitzung wurde beendet. Neue Eingaben sind nicht mehr möglich. "
-          + "Der Verlauf bleibt hier lesbar; der vollständige Mitschnitt ist nur bis zum Ende dieser Anwendung verfügbar — "
-          + "exportieren Sie ihn bei Bedarf jetzt über „ACP-Transkript“ in der CLI-Gruppe."
+        ? UiStrings.Get("Acp_SessionEndedMessage")
         : null;
 
     /// <summary>Gibt an, ob die Eingabezeile selbst noch editierbar ist.</summary>
@@ -230,7 +282,7 @@ public sealed class AcpSessionViewModel : ViewModelBase, IDisposable
         // unten ebenfalls als nicht bestätigte Übergabe behandelt.
         if (_session.IsTurnInFlight)
         {
-            ErrorMessage = "Der Agent verarbeitet noch den vorherigen Prompt. Ihr Text bleibt erhalten — senden Sie ihn erneut, sobald der Antwortschritt abgeschlossen ist.";
+            ErrorMessage = UiStrings.Get("Acp_TurnInFlightError");
             return;
         }
 
@@ -249,7 +301,7 @@ public sealed class AcpSessionViewModel : ViewModelBase, IDisposable
             // Nicht bestätigte Übergabe (Schreibfehler, verworfene Session oder vertragsseitige
             // Busy-Ablehnung): Der Eingabetext bleibt bewusst erhalten, damit eine fehlgeschlagene
             // Zustellung den formulierten Prompt nicht zerstört.
-            _dispatcherInvoke(() => ErrorMessage = $"Der Prompt konnte nicht gesendet werden: {ex.Message}");
+            _dispatcherInvoke(() => ErrorMessage = string.Format(UiStrings.Get("Acp_PromptSendErrorFormat"), ex.Message));
             return;
         }
 
@@ -284,7 +336,7 @@ public sealed class AcpSessionViewModel : ViewModelBase, IDisposable
             _dispatcherInvoke(() =>
             {
                 if (!_disposed)
-                    ErrorMessage = $"Der Antwortschritt wurde nicht vollständig abgeschlossen: {ex.Message}";
+                    ErrorMessage = string.Format(UiStrings.Get("Acp_TurnCompletionErrorFormat"), ex.Message);
             });
         }
     }
@@ -309,19 +361,14 @@ public sealed class AcpSessionViewModel : ViewModelBase, IDisposable
             _dispatcherInvoke(() =>
             {
                 ShowNextPendingInteraction();
-                Entries.Add(new AcpSessionEntry
-                {
-                    Kind = AcpSessionEntryKind.Notice,
-                    TimestampUtc = _timeProvider.GetUtcNow(),
-                    Heading = "Hinweis",
-                    Text = "Die Berechtigungsanfrage wurde bereits anderweitig beantwortet.",
-                });
+                _transcriptRenderer.AddLocalNotice(
+                    UiStrings.Get("Acp_InteractionAlreadyAnsweredNotice"));
             });
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             // Die Berechtigungskarte bleibt geöffnet, damit die Anwenderin eine andere/erneute Option wählen kann.
-            _dispatcherInvoke(() => ErrorMessage = $"Die Antwort auf die Berechtigungsanfrage konnte nicht gesendet werden: {ex.Message}");
+            _dispatcherInvoke(() => ErrorMessage = string.Format(UiStrings.Get("Acp_InteractionResponseErrorFormat"), ex.Message));
         }
     }
 
@@ -380,228 +427,7 @@ public sealed class AcpSessionViewModel : ViewModelBase, IDisposable
     }
 
     private void AppendEvent(AcpSessionEvent sessionEvent)
-    {
-        // Die Deduplizierung ist bewusst von der gerenderten Liste entkoppelt: Das Chunk-Merging
-        // überschreibt die Sequenznummer einer wachsenden Karte mit der des jeweils letzten Chunks,
-        // wodurch die eingeschmolzenen Zwischensequenzen in Entries nicht mehr existieren. Träfe
-        // eine solche Sequenz über das Hydratisierungs-Überlappungsfenster (erst abonnieren, dann
-        // EventLog-Snapshot) erneut ein, würde sie ohne dieses HashSet als doppelte Teil-Karte erscheinen.
-        // Sequenz 0 ist der Initialwert manuell erzeugter Testereignisse ohne echte Protokollsequenz
-        // und wird deshalb nie als Duplikat gewertet.
-        if (sessionEvent.Sequence > 0 && !_seenSequences.Add(sessionEvent.Sequence))
-            return;
-
-        var entry = Map(sessionEvent);
-        if (entry is null)
-            return;
-
-        // Jede sichtbare Ausgabe läuft zuerst durch dieselbe ereigniszeitpunktbasierte
-        // Zeitmarken-Ableitung — live wie hydratisiert. Die Marke wird höchstens einmal je
-        // lokaler Minuten-Belegung eingefügt und danach niemals verändert oder entfernt.
-        EnsureTimeMarker(sessionEvent);
-
-        if (entry.Kind == AcpSessionEntryKind.ToolCall && !string.IsNullOrWhiteSpace(entry.ToolCallId))
-        {
-            var existingIndex = -1;
-            for (var i = Entries.Count - 1; i >= 0; i--)
-            {
-                if (Entries[i].Kind == AcpSessionEntryKind.ToolCall && Entries[i].ToolCallId == entry.ToolCallId)
-                {
-                    existingIndex = i;
-                    break;
-                }
-            }
-            if (existingIndex >= 0)
-            {
-                // tool_call_update trägt typischerweise nur das Status-Delta und lässt Titel/Text weg.
-                // Ohne Zusammenführung würde der Update-Eintrag den ursprünglichen Aufruf verdrängen
-                // und Titel sowie Inhalt aus der Ansicht löschen. Die einmalige fortgeschriebene Karte
-                // wird danach verbindlich ans aktuelle Verlaufsende verschoben: So bleibt ihre Position
-                // eine reine Funktion der Ereignissequenz und bei Hydratisierung exakt reproduzierbar.
-                var existing = Entries[existingIndex];
-                var mergedTitle = entry.Title ?? existing.Title;
-                var mergedText = string.IsNullOrWhiteSpace(entry.Text)
-                    || string.Equals(entry.Text, entry.ToolCallId, StringComparison.Ordinal)
-                    || string.Equals(entry.Text, FallbackToolText, StringComparison.Ordinal)
-                    ? existing.Text
-                    : entry.Text;
-                var merged = entry with
-                {
-                    Title = mergedTitle,
-                    Text = mergedText,
-                    ToolLine = BuildToolLine(mergedTitle, mergedText),
-                };
-                Entries.RemoveAt(existingIndex);
-                Entries.Add(merged);
-                return;
-            }
-        }
-
-        if (IsTextEntryKind(entry.Kind) && Entries.Count > 0)
-        {
-            var lastIndex = Entries.Count - 1;
-            var last = Entries[lastIndex];
-            if (last.Kind == entry.Kind
-                && entry.Sequence == last.Sequence + 1
-                && GetLocalMinute(last.TimestampUtc) == GetLocalMinute(entry.TimestampUtc))
-            {
-                // agent_*_chunk ist ein Transport-Stück einer Nachricht, keine eigene Chat-Antwort.
-                // Ununterbrochen aufeinanderfolgende Chunks derselben Sprecherart werden daher als
-                // eine wachsende, lesbare Karte gerendert statt als viele kleine Einzelkarten. Das
-                // Merging endet ausdrücklich an jeder Minutengrenze, damit die Zeitmarke der neuen
-                // Minute an ihrer chronologisch korrekten Position zwischen beiden Textteilen steht.
-                Entries[lastIndex] = last with
-                {
-                    Sequence = entry.Sequence,
-                    TimestampUtc = entry.TimestampUtc,
-                    Text = last.Text + entry.Text,
-                };
-                return;
-            }
-        }
-
-        Entries.Add(entry);
-    }
-
-    /// <summary>Fügt bei der ersten sichtbaren Ausgabe einer lokalen Minute genau eine unveränderliche
-    /// Zeitmarke am aktuellen Verlaufsende ein. Die Entscheidung nutzt ausschließlich den im Ereignis
-    /// mitgeführten UTC-Zeitpunkt und die konfigurierte lokale Benutzerzeitzone — niemals den Render-
-    /// oder Öffnungszeitpunkt. Bereits markierte Minuten bleiben markiert, auch wenn eine Tool-Karte
-    /// später an das Ende verschoben wird; dies ist die verbindlich akzeptierte Voraussetzung für den
-    /// dokumentierten Randfall einer verwaisten Marke.</summary>
-    private void EnsureTimeMarker(AcpSessionEvent sessionEvent)
-    {
-        var minute = GetLocalMinute(sessionEvent.TimestampUtc);
-        if (!_markedLocalMinutes.Add(minute))
-            return;
-
-        var date = DateOnly.FromDateTime(minute.DateTime);
-        var includeDate = _lastTimeMarkerDate is null || _lastTimeMarkerDate.Value != date;
-        _lastTimeMarkerDate = date;
-        var timeText = minute.ToString("HH:mm", CultureInfo.InvariantCulture);
-        Entries.Add(new AcpSessionEntry
-        {
-            Sequence = sessionEvent.Sequence,
-            Kind = AcpSessionEntryKind.TimeMarker,
-            TimestampUtc = sessionEvent.TimestampUtc,
-            Text = includeDate
-                ? minute.ToString("dd.MM.yyyy HH:mm", CultureInfo.InvariantCulture)
-                : timeText,
-            AutomationName = $"Ausgaben um {timeText}",
-        });
-    }
-
-    private DateTimeOffset GetLocalMinute(DateTimeOffset timestampUtc)
-    {
-        var local = TimeZoneInfo.ConvertTime(timestampUtc, _timeProvider.LocalTimeZone);
-        return new DateTimeOffset(
-            local.Year,
-            local.Month,
-            local.Day,
-            local.Hour,
-            local.Minute,
-            0,
-            local.Offset);
-    }
-
-    private static bool IsTextEntryKind(AcpSessionEntryKind kind)
-        => kind is AcpSessionEntryKind.AgentMessage or AcpSessionEntryKind.Thought or AcpSessionEntryKind.UserMessage;
-
-    private AcpSessionEntry? Map(AcpSessionEvent sessionEvent)
-    {
-        var kind = sessionEvent.Kind switch
-        {
-            AcpSessionEventKind.AgentMessage => AcpSessionEntryKind.AgentMessage,
-            AcpSessionEventKind.Thought => AcpSessionEntryKind.Thought,
-            AcpSessionEventKind.UserMessage => AcpSessionEntryKind.UserMessage,
-            AcpSessionEventKind.ToolCall => AcpSessionEntryKind.ToolCall,
-            AcpSessionEventKind.Plan => AcpSessionEntryKind.Plan,
-            AcpSessionEventKind.Error => AcpSessionEntryKind.Error,
-            _ => AcpSessionEntryKind.Notice,
-        };
-
-        var agentDisplayName = string.IsNullOrWhiteSpace(_session.AgentName) ? "KI" : _session.AgentName!;
-        var heading = kind switch
-        {
-            AcpSessionEntryKind.AgentMessage => agentDisplayName,
-            AcpSessionEntryKind.Thought => $"{agentDisplayName} denkt",
-            AcpSessionEntryKind.UserMessage => "Du",
-            AcpSessionEntryKind.ToolCall => "Werkzeug",
-            AcpSessionEntryKind.Plan => "Plan",
-            AcpSessionEntryKind.Error => "Fehler",
-            _ => "Hinweis",
-        };
-
-        var text = sessionEvent.Text ?? string.Empty;
-        if (sessionEvent.Kind == AcpSessionEventKind.Plan && sessionEvent.PlanEntries is not null)
-            text = string.Join(Environment.NewLine, sessionEvent.PlanEntries.Select((entry, index) => $"{index + 1}. {entry.Content}"));
-
-        if (string.IsNullOrWhiteSpace(text) && sessionEvent.Kind == AcpSessionEventKind.ToolCall)
-            text = sessionEvent.Title ?? FallbackToolText;
-
-        var statusText = TranslateStatus(sessionEvent.Status);
-        var isCollapsible = kind == AcpSessionEntryKind.UserMessage && IsCollapsibleText(text);
-
-        return new AcpSessionEntry
-        {
-            Sequence = sessionEvent.Sequence,
-            Kind = kind,
-            TimestampUtc = sessionEvent.TimestampUtc,
-            Text = text,
-            Title = sessionEvent.Title,
-            Status = sessionEvent.Status,
-            StatusText = statusText,
-            ToolCallId = sessionEvent.ToolCallId,
-            Heading = heading,
-            ToolLine = kind == AcpSessionEntryKind.ToolCall ? BuildToolLine(sessionEvent.Title, text) : null,
-            StatusGlyph = kind == AcpSessionEntryKind.ToolCall ? StatusToGlyph(sessionEvent.Status) : null,
-            StatusAutomationText = kind == AcpSessionEntryKind.ToolCall && statusText is not null ? $"Status: {statusText}" : null,
-            IsCollapsible = isCollapsible,
-            CollapsedText = isCollapsible ? BuildCollapsedText(text) : null,
-        };
-    }
-
-    /// <summary>Ein Prompt gilt als aufklappbar, wenn er mehrere Zeilen umfasst oder eine einzelne
-    /// Zeile deutlich über das hinausgeht, was im kompakten Verlauf ohnehin sichtbar wäre.</summary>
-    private static bool IsCollapsibleText(string text)
-        => text.Contains('\n', StringComparison.Ordinal) || text.Length > CollapsibleLengthThreshold;
-
-    private const int CollapsibleLengthThreshold = 140;
-    private const int CollapsedPreviewLength = 100;
-
-    private static string BuildCollapsedText(string text)
-    {
-        var firstLine = text.Split('\n')[0].TrimEnd('\r');
-        return firstLine.Length <= CollapsedPreviewLength
-            ? firstLine + " …"
-            : string.Concat(firstLine.AsSpan(0, CollapsedPreviewLength), " …");
-    }
-
-    private static string BuildToolLine(string? title, string text)
-    {
-        var source = !string.IsNullOrWhiteSpace(title) ? title! : text;
-        var firstLine = source.Split('\n')[0].TrimEnd('\r');
-        return firstLine.Trim();
-    }
-
-    private static string StatusToGlyph(string? status) => status switch
-    {
-        "completed" => "✓",
-        "failed" => "✗",
-        "cancelled" or "canceled" => "⊘",
-        _ => "⟳",
-    };
-
-    private static string? TranslateStatus(string? status) => status switch
-    {
-        null or "" => null,
-        "pending" => "wartet",
-        "in_progress" => "läuft",
-        "completed" => "abgeschlossen",
-        "failed" => "fehlgeschlagen",
-        "cancelled" or "canceled" => "abgebrochen",
-        _ => status,
-    };
+        => _transcriptRenderer.AppendEvent(sessionEvent);
 
     /// <inheritdoc/>
     public void Dispose()
