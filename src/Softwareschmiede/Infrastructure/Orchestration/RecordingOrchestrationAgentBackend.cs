@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Softwareschmiede.Application.Services;
 
 namespace Softwareschmiede.Infrastructure.Orchestration;
 
@@ -20,6 +21,7 @@ public sealed class RecordingOrchestrationAgentBackend : IOrchestrationAgentBack
     private readonly string? _controlFilePath;
     private readonly object _sync;
     private readonly RecordingOrchestrationTestControlState _controlState;
+    private readonly IOrchestrationMcpServer? _mcpServer;
 
     /// <summary>Geteilter prozessinterner Verbrauchszustand der einmaligen Fault-Controls.
     /// Die Factory übergibt dieselbe Instanz an alle je Sessionstart neu erzeugten Backends,
@@ -49,20 +51,22 @@ public sealed class RecordingOrchestrationAgentBackend : IOrchestrationAgentBack
         string? pluginId = null,
         object? sharedSync = null,
         string? controlFilePath = null,
-        RecordingOrchestrationTestControlState? controlState = null)
+        RecordingOrchestrationTestControlState? controlState = null,
+        IOrchestrationMcpServer? mcpServer = null)
     {
         _recordingFilePath = recordingFilePath;
         PluginId = string.IsNullOrWhiteSpace(pluginId) ? "e2e-recording" : pluginId.Trim();
         _sync = sharedSync ?? new object();
         _controlFilePath = controlFilePath;
         _controlState = controlState ?? new RecordingOrchestrationTestControlState();
+        _mcpServer = mcpServer;
     }
 
     /// <inheritdoc/>
     public string PluginId { get; }
 
     /// <inheritdoc/>
-    public Task<IOrchestrationAgentSession> StartAsync(OrchestrationAgentProcessLaunch launch, CancellationToken ct)
+    public async Task<IOrchestrationAgentSession> StartAsync(OrchestrationAgentProcessLaunch launch, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(launch);
         ct.ThrowIfCancellationRequested();
@@ -73,7 +77,34 @@ public sealed class RecordingOrchestrationAgentBackend : IOrchestrationAgentBack
                 $"--- session-start project={launch.ProjectId} key={launch.SessionKey} plugin={PluginId} ---{Environment.NewLine}");
         }
 
-        return Task.FromResult<IOrchestrationAgentSession>(new Session(_recordingFilePath, launch, _sync, PluginId, _controlFilePath, _controlState));
+        if (_mcpServer is not null)
+        {
+            // Test-only MCP-Zugangsnaht: Die produktiven Backends erzeugen denselben sessionbezogenen
+            // Zugang und reichen ihn in den Agentenprozess; hier entsteht kein Prozess, deshalb wird der
+            // Zugang atomar in eine Datei neben dem Aufzeichnungslog gelegt, damit der Test selbst als
+            // Orchestrierer echte tools/call-Anfragen an den laufenden Server stellen kann. Die Datei
+            // liegt ausschließlich im temporären Fixture-Verzeichnis des instrumentierten Testlaufs.
+            var access = await _mcpServer.StartSessionAsync(launch.ProjectId, launch.SessionKey, ct, launch.UserPromptOnly).ConfigureAwait(false);
+            var accessPath = _recordingFilePath + ".mcp-access.json";
+            var temporary = accessPath + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            var json = JsonSerializer.Serialize(new
+            {
+                endpointUrl = access.EndpointUrl,
+                bearerToken = access.BearerToken,
+                projectId = access.ProjectId,
+                sessionKey = launch.SessionKey,
+                createdUtc = DateTimeOffset.UtcNow,
+            });
+            lock (_sync)
+            {
+                File.WriteAllText(temporary, json);
+                File.Move(temporary, accessPath, true);
+                File.AppendAllText(_recordingFilePath,
+                    $"mcp-access-published project={launch.ProjectId} key={launch.SessionKey} plugin={PluginId}{Environment.NewLine}");
+            }
+        }
+
+        return new Session(_recordingFilePath, launch, _sync, PluginId, _controlFilePath, _controlState);
     }
 
     private sealed class Session(

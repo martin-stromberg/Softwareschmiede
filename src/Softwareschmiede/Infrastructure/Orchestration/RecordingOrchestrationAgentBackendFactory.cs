@@ -13,7 +13,8 @@ namespace Softwareschmiede.Infrastructure.Orchestration;
 public sealed class RecordingOrchestrationAgentBackendFactory(
     IServiceScopeFactory scopeFactory,
     string recordingFilePath,
-    string? controlFilePath = null) : IOrchestrationAgentBackendFactory
+    string? controlFilePath = null,
+    IOrchestrationMcpServer? mcpServer = null) : IOrchestrationAgentBackendFactory
 {
     private readonly object _sharedSync = new();
     // Geteilte Verbrauchsverfolgung der einmaligen Fault-Controls über alle je Sessionstart
@@ -33,6 +34,6 @@ public sealed class RecordingOrchestrationAgentBackendFactory(
         // Anders als die produktive Factory ist die Aufzeichnung bewusst nicht fail-closed:
         // Sie bildet die angeforderte Auswahl — auch eine unbekannte — als Kontext ab, damit
         // Tests genau diese Fälle im produktiven Pfad darüber beobachten können.
-        return new RecordingOrchestrationAgentBackend(recordingFilePath, pluginId, _sharedSync, controlFilePath, _controlState);
+        return new RecordingOrchestrationAgentBackend(recordingFilePath, pluginId, _sharedSync, controlFilePath, _controlState, mcpServer);
     }
 }
