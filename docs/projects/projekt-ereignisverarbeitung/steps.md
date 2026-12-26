@@ -19,7 +19,7 @@ Branch: `projekt-ereignisverarbeitung`
 | 12 | Unbeaufsichtigte ACP-Sessions: Auto-Response-Pfad für Permission-Requests statt Verhungern (Issue #598) | 6 | `projekt-ereignisverarbeitung-schritt-12-permission-autoresponse` | Abgeschlossen | Abgenommen + Residuen behoben; gemergt über PR #599 in staging, in rc.21 enthalten und installiert |
 | 13 | Konsolidierte Transkript- und Ereignisdatenquelle für den Projektchat | 7, 12 | `projekt-ereignisverarbeitung-schritt-13-transkript-konsolidierung` | Abgeschlossen | Abgenommen in 2 Runden (`acceptance-schritt-13.md` + `.1.md`); reguläre Lane selbst ausgeführt 3976/3976 grün |
 | 14 | Projektchat in der Projektansicht — wiederverwendete Chat-Oberfläche ersetzt die Timeline | 13 | `projekt-ereignisverarbeitung-schritt-14-projektchat` | Abgeschlossen | geprüft |
-| 15 | Chatartige Warteschlangen für Zwischenprompts und vorgehaltene Ereignisse | 13, 14 | `projekt-ereignisverarbeitung-schritt-15-warteschlangen` | In Arbeit | ungeprüft |
+| 15 | Chatartige Warteschlangen für Zwischenprompts und vorgehaltene Ereignisse | 13, 14 | `projekt-ereignisverarbeitung-schritt-15-warteschlangen` | Abgeschlossen | geprüft |
 | 16 | Audit-Einsicht über das Menü — volle Funktion ohne Dauerpräsenz in der Projektansicht | 14 | `projekt-ereignisverarbeitung-schritt-16-audit-menue` | In Arbeit | ungeprüft |
 | 17 | Einheitliche Aufgabenliste und unveränderte Aufgabenfunktionsweise — Verifikation und Feinschliff | 6 | `projekt-ereignisverarbeitung-schritt-17-aufgabenliste` | Offen | ungeprüft |
 | 18 | Endanwender-Abnahme der Orchestrierungs-Chat-Oberfläche | 14, 15, 16, 17 | `projekt-ereignisverarbeitung-schritt-18-endanwender-abnahme` | Offen | ungeprüft |
