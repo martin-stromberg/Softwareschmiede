@@ -86,6 +86,20 @@
   <data name="AuditTechnicalDetailBatch" xml:space="preserve"><value>Technische Kennungen: Batch {0} — Vorgang {1}</value></data>
   <data name="AuditTechnicalDetailCorrelation" xml:space="preserve"><value>Technische Kennung: Vorgang {0}</value></data>
   <data name="UserPromptAttemptsFormat" xml:space="preserve"><value>Versuche: {0}</value></data>
+  <data name="Orch_QueueTitle" xml:space="preserve"><value>Warteschlange</value></data>
+  <data name="Orch_QueueHint" xml:space="preserve"><value>Zwischenprompts und Ereignisse — nur wartende Prompts sind entfernbar</value></data>
+  <data name="Orch_QueueKindUserPrompt" xml:space="preserve"><value>Zwischenprompt</value></data>
+  <data name="Orch_QueueKindEvent" xml:space="preserve"><value>Ereignis</value></data>
+  <data name="Orch_QueueStatusWaiting" xml:space="preserve"><value>wartend</value></data>
+  <data name="Orch_QueueStatusDelivering" xml:space="preserve"><value>in Zustellung</value></data>
+  <data name="Orch_QueueStatusProcessing" xml:space="preserve"><value>in Verarbeitung</value></data>
+  <data name="Orch_QueueStatusRetryPending" xml:space="preserve"><value>erneut anstehend</value></data>
+  <data name="Orch_QueueStatusFailed" xml:space="preserve"><value>fehlerhaft</value></data>
+  <data name="Orch_QueueEventRedeliveryHint" xml:space="preserve"><value>Wird nach einem nicht eindeutig quittierten Versuch erneut zugestellt; Sie müssen nichts wiederholen.</value></data>
+  <data name="Orch_QueueDeletePrompt" xml:space="preserve"><value>Entfernen</value></data>
+  <data name="Orch_OpQueuedPromptDeleted" xml:space="preserve"><value>Der wartende Zwischenprompt wurde entfernt und wird nicht zugestellt.</value></data>
+  <data name="Orch_OpQueuedPromptDeleteRace" xml:space="preserve"><value>Der Zwischenprompt konnte nicht entfernt werden, weil seine Zustellung bereits begonnen oder abgeschlossen ist. Die Anzeige wurde aktualisiert.</value></data>
+  <data name="Orch_OpQueuedPromptDeleteErrorFormat" xml:space="preserve"><value>Der wartende Zwischenprompt konnte nicht entfernt werden: {0}</value></data>
   <data name="Orch_Title" xml:space="preserve"><value>Orchestrierung</value></data>
   <data name="Orch_Subtitle" xml:space="preserve"><value>Sessionzustand, Verlauf, Zwischenprompts, projektbezogener Prompt, Pause und Audit der smarten Orchestrierung.</value></data>
   <data name="Common_Refresh" xml:space="preserve"><value>Aktualisieren</value></data>

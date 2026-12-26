@@ -141,6 +141,23 @@ public sealed class ProjectOrchestrationEventStore(SoftwareschmiedeDbContext db,
             .Select(x => (long?)x.LocalSequence)
             .MaxAsync(ct) ?? 0;
 
+    /// <summary>Listet rein lesend die für eine Warteschlangenansicht relevanten Ereignisse eines
+    /// Projekts: den aktuell zugestellten oder verarbeiteten Batch sowie die noch vorgehaltenen
+    /// Ereignisse. Aktive Einträge stehen vor wartenden, innerhalb beider Gruppen bleibt die lokale
+    /// Zustellsequenz die fachliche Ordnung. Die Abfrage verändert weder Batch-Lifecycle noch
+    /// Dedupe oder Zustellreihenfolge.</summary>
+    public async Task<IReadOnlyList<ProjectOrchestrationEvent>> ListQueueVisibleAsync(
+        Guid projectId, int maxCount = 100, CancellationToken ct = default)
+        => await db.ProjectOrchestrationEvents.AsNoTracking()
+            .Where(x => x.ProjectId == projectId
+                && (x.Status == ProjectOrchestrationEventStatus.Pending
+                    || x.Status == ProjectOrchestrationEventStatus.Delivered
+                    || x.Status == ProjectOrchestrationEventStatus.Processing))
+            .OrderBy(x => x.Status == ProjectOrchestrationEventStatus.Pending ? 1 : 0)
+            .ThenBy(x => x.LocalSequence)
+            .Take(maxCount)
+            .ToListAsync(ct);
+
     /// <summary>Verbindliche maximale Anzahl von Ereignissen je Zustell-Batch.</summary>
     public const int MaximumBatchEvents = 32;
 

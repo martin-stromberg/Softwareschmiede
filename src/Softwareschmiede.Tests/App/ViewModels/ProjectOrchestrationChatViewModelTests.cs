@@ -1,6 +1,8 @@
 using FluentAssertions;
+using Softwareschmiede.App.Localization;
 using Softwareschmiede.App.ViewModels;
 using Softwareschmiede.Domain.Entities;
+using Softwareschmiede.Domain.Enums;
 
 namespace Softwareschmiede.Tests.App.ViewModels;
 
@@ -136,6 +138,121 @@ public sealed class ProjectOrchestrationChatViewModelTests
         sut.PendingInteraction.Should().BeNull();
         sut.RespondToInteractionCommand.CanExecute("allow").Should().BeFalse();
     }
+
+    /// <summary>Die Warteschlange sammelt fachlich getrennte durable Zustände in einer
+    /// chatnahen Reihenfolge: zuerst aktuell laufende Benutzerzustellung, dann aktive
+    /// Ereignisverarbeitung, dann fehlerhafte/erneut wartende Prompts, dann FIFO-Wartung
+    /// und schließlich wartende Ereignisse in ihrer lokalen Sequenz. Nur echte
+    /// Pending-Prompts sind entfernbar; Ereignisse bleiben unveränderliche Dokumentation.</summary>
+    [Fact]
+    public void UpdateQueue_GroupsPromptsAndEventsInUserFacingOrder()
+    {
+        var now = DateTimeOffset.UtcNow;
+        var activePrompt = Prompt(Guid.Parse("11111111-1111-1111-1111-111111111111"), ProjectOrchestrationUserPromptStatus.Processing, now.AddMinutes(-8), "aktiver prompt");
+        var failedPrompt = Prompt(Guid.Parse("22222222-2222-2222-2222-222222222222"), ProjectOrchestrationUserPromptStatus.Pending, now.AddMinutes(-7), "erneut wartend", deliveryError: "nicht eindeutig quittiert");
+        var waitingPrompt = Prompt(Guid.Parse("33333333-3333-3333-3333-333333333333"), ProjectOrchestrationUserPromptStatus.Pending, now.AddMinutes(-6), "wartender prompt");
+        var processingEvent = Event(1, ProjectOrchestrationEventStatus.Processing, now.AddMinutes(-5));
+        var deliveredEvent = Event(2, ProjectOrchestrationEventStatus.Delivered, now.AddMinutes(-4));
+        var pendingEvent = Event(3, ProjectOrchestrationEventStatus.Pending, now.AddMinutes(-3));
+        var vm = new ProjectOrchestrationChatViewModel((_, _) => Task.CompletedTask, action => action());
+
+        vm.UpdateQueue([waitingPrompt, failedPrompt, activePrompt], [pendingEvent, deliveredEvent, processingEvent]);
+
+        vm.HasQueueItems.Should().BeTrue();
+        vm.QueueItems.Select(x => (x.Kind, x.PromptId, x.Text)).Should().Equal(
+            (OrchestrationQueueEntryKind.UserPrompt, (Guid?)activePrompt.Id, "aktiver prompt"),
+            (OrchestrationQueueEntryKind.Event, null, "Issue erstellt: Issue #41 „Titel“ in owner/repo — 01.02.2026 12:00:00 UTC — ausgelöst von alice"),
+            (OrchestrationQueueEntryKind.Event, null, "Issue erstellt: Issue #41 „Titel“ in owner/repo — 01.02.2026 12:00:00 UTC — ausgelöst von alice"),
+            (OrchestrationQueueEntryKind.UserPrompt, (Guid?)failedPrompt.Id, "erneut wartend"),
+            (OrchestrationQueueEntryKind.UserPrompt, (Guid?)waitingPrompt.Id, "wartender prompt"),
+            (OrchestrationQueueEntryKind.Event, null, "Issue erstellt: Issue #41 „Titel“ in owner/repo — 01.02.2026 12:00:00 UTC — ausgelöst von alice"));
+        vm.QueueItems[0].StatusLabel.Should().Be(UiStrings.Get("Orch_QueueStatusDelivering"));
+        vm.QueueItems[1].StatusLabel.Should().Be(UiStrings.Get("Orch_QueueStatusProcessing"));
+        vm.QueueItems[2].StatusLabel.Should().Be(UiStrings.Get("Orch_QueueStatusDelivering"));
+        vm.QueueItems[3].StatusLabel.Should().Be(UiStrings.Get("Orch_QueueStatusRetryPending"));
+        vm.QueueItems[4].StatusLabel.Should().Be(UiStrings.Get("Orch_QueueStatusWaiting"));
+        vm.QueueItems[5].StatusLabel.Should().Be(UiStrings.Get("Orch_QueueStatusWaiting"));
+        // Bereits laufende Zustellungen dürfen nicht entfernt werden; durable wartende Prompts bleiben
+        // dagegen auch nach einem unklar quittierten Versuch ehrlich entfernbar.
+        vm.QueueItems.Where(x => x.Kind == OrchestrationQueueEntryKind.UserPrompt).Select(x => x.CanDelete).Should().Equal(false, true, true);
+        vm.QueueItems.Where(x => x.Kind == OrchestrationQueueEntryKind.Event).Should().OnlyContain(x => !x.CanDelete,
+            "Ereignisse sind Teil des batchsequenzierten durable Verarbeitungsstands und keine frei editierbare UI-Liste");
+    }
+
+    /// <summary>Die Ereignisdarstellung bleibt strikt kuratiert: Selbst wenn Rohpayload,
+    /// technische Begrenzungsmarker oder Geheimnis-ähnliche Zeichenfolgen im durable Datensatz
+    /// vorhanden sind, erreichen sie die Chat-Warteschlange nicht. Die Anzeige besteht aus der
+    /// zentralen Transkriptkuratierung plus gegebenenfalls einem ehrlichen Wiederherstellungshinweis.</summary>
+    [Fact]
+    public void UpdateQueue_UsesOnlyCuratedSecretFreeEventText()
+    {
+        var secret = "ghp_geheim_123456789";
+        var marker = "--- BEGIN SECRET HOST PROMPT ---";
+        var orchestrationEvent = Event(7, ProjectOrchestrationEventStatus.Pending, DateTimeOffset.UtcNow);
+        orchestrationEvent.RawPayload = secret + "\n" + marker;
+        orchestrationEvent.ProcessingError = "Uncertain ack with internals";
+        var vm = new ProjectOrchestrationChatViewModel((_, _) => Task.CompletedTask, action => action());
+
+        vm.UpdateQueue([], [orchestrationEvent]);
+
+        var item = vm.QueueItems.Should().ContainSingle().Which;
+        item.Kind.Should().Be(OrchestrationQueueEntryKind.Event);
+        item.Text.Should().Be("Issue erstellt: Issue #41 „Titel“ in owner/repo — 01.02.2026 12:00:00 UTC — ausgelöst von alice");
+        item.Text.Should().NotContain(secret).And.NotContain(marker).And.NotContain("NormalizedPayload").And.NotContain("RawPayload");
+        item.ErrorText.Should().Be(UiStrings.Get("Orch_QueueEventRedeliveryHint"));
+        item.ErrorText.Should().NotContain("Uncertain").And.NotContain("internals");
+    }
+
+    /// <summary>Regression der realen FlaUI-Abnahme: WPF ruft CanExecute beim erstmaligen
+    /// Aktivieren/Aufräumen einer Vorlage auch mit null auf, bevor CommandParameter an eine konkrete
+    /// Prompt-ID gebunden ist. Der Löschcommand muss diesen normalen UI-Zwischenzustand als nicht
+    /// ausführbar behandeln statt eine Ausnahme im UI-Thread auszulösen.</summary>
+    [Fact]
+    public async Task DeletePromptCommand_NullParameterIsSafeAndValidIdUsesInjectedDurablePath()
+    {
+        Guid? deleted = null;
+        var validId = Guid.NewGuid();
+        var vm = new ProjectOrchestrationChatViewModel(
+            (_, _) => Task.CompletedTask,
+            action => action(),
+            (id, _) =>
+            {
+                deleted = id;
+                return Task.CompletedTask;
+            });
+
+        vm.DeletePromptCommand.CanExecute(null).Should().BeFalse();
+        vm.DeletePromptCommand.CanExecute(validId).Should().BeTrue();
+        await ((AsyncRelayCommand<Guid?>)vm.DeletePromptCommand).ExecuteAsync(validId);
+
+        deleted.Should().Be(validId);
+    }
+
+    private static ProjectOrchestrationUserPrompt Prompt(Guid id, ProjectOrchestrationUserPromptStatus status, DateTimeOffset createdUtc, string text, string? deliveryError = null)
+        => new()
+        {
+            Id = id,
+            ProjectId = Guid.NewGuid(),
+            PromptText = text,
+            CreatedUtc = createdUtc,
+            Status = status,
+            DeliveryError = deliveryError,
+        };
+
+    private static ProjectOrchestrationEvent Event(long sequence, ProjectOrchestrationEventStatus status, DateTimeOffset ingestedUtc)
+        => new()
+        {
+            Id = Guid.NewGuid(),
+            ProjectId = Guid.NewGuid(),
+            LocalSequence = sequence,
+            EventKey = "key-" + sequence,
+            EventType = "issues.opened",
+            Kind = "issueOpened",
+            NormalizedPayload = """{"Reference":{"Kind":"Issue","Number":41,"TitleOrName":"Titel"},"Repository":{"FullName":"owner/repo"},"Sender":{"Login":"alice"}}""",
+            OccurredUtc = new DateTimeOffset(2026, 2, 1, 12, 0, 0, TimeSpan.Zero),
+            IngestedUtc = ingestedUtc,
+            Status = status,
+        };
 
     private static ProjectOrchestrationTranscriptEntry Entry(
         Guid projectId,

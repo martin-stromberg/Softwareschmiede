@@ -86,6 +86,20 @@
   <data name="AuditTechnicalDetailBatch" xml:space="preserve"><value>Technical IDs: batch {0} — operation {1}</value></data>
   <data name="AuditTechnicalDetailCorrelation" xml:space="preserve"><value>Technical ID: operation {0}</value></data>
   <data name="UserPromptAttemptsFormat" xml:space="preserve"><value>attempts: {0}</value></data>
+  <data name="Orch_QueueTitle" xml:space="preserve"><value>Queue</value></data>
+  <data name="Orch_QueueHint" xml:space="preserve"><value>Intermediate prompts and events — only waiting prompts can be removed</value></data>
+  <data name="Orch_QueueKindUserPrompt" xml:space="preserve"><value>Intermediate prompt</value></data>
+  <data name="Orch_QueueKindEvent" xml:space="preserve"><value>Event</value></data>
+  <data name="Orch_QueueStatusWaiting" xml:space="preserve"><value>waiting</value></data>
+  <data name="Orch_QueueStatusDelivering" xml:space="preserve"><value>being delivered</value></data>
+  <data name="Orch_QueueStatusProcessing" xml:space="preserve"><value>processing</value></data>
+  <data name="Orch_QueueStatusRetryPending" xml:space="preserve"><value>queued again</value></data>
+  <data name="Orch_QueueStatusFailed" xml:space="preserve"><value>failed</value></data>
+  <data name="Orch_QueueEventRedeliveryHint" xml:space="preserve"><value>Will be delivered again after a delivery attempt was not clearly acknowledged; you do not need to repeat anything.</value></data>
+  <data name="Orch_QueueDeletePrompt" xml:space="preserve"><value>Remove</value></data>
+  <data name="Orch_OpQueuedPromptDeleted" xml:space="preserve"><value>The waiting intermediate prompt was removed and will not be delivered.</value></data>
+  <data name="Orch_OpQueuedPromptDeleteRace" xml:space="preserve"><value>The intermediate prompt could not be removed because its delivery has already started or finished. The display has been refreshed.</value></data>
+  <data name="Orch_OpQueuedPromptDeleteErrorFormat" xml:space="preserve"><value>The waiting intermediate prompt could not be removed: {0}</value></data>
   <data name="Orch_Title" xml:space="preserve"><value>Orchestration</value></data>
   <data name="Orch_Subtitle" xml:space="preserve"><value>Session state, transcript, intermediate prompts, project prompt, pause and audit of smart orchestration.</value></data>
   <data name="Common_Refresh" xml:space="preserve"><value>Refresh</value></data>

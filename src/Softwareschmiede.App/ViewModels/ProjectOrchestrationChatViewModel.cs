@@ -3,6 +3,7 @@ using System.Windows.Input;
 using Softwareschmiede.App.Localization;
 using Softwareschmiede.App.Services;
 using Softwareschmiede.Domain.Entities;
+using Softwareschmiede.Domain.Enums;
 using Softwareschmiede.Infrastructure.Acp;
 
 namespace Softwareschmiede.App.ViewModels;
@@ -17,27 +18,47 @@ public sealed class ProjectOrchestrationChatViewModel : ViewModelBase, IAcpSessi
     private const long RenderSequenceStride = 16;
     private const long LegacyRenderSequenceOffset = 1_000_000_000;
     private readonly Func<string, CancellationToken, Task> _enqueuePromptAsync;
+    private readonly Func<Guid, CancellationToken, Task>? _deletePromptAsync;
     private readonly Action<Action> _dispatcherInvoke;
     private string _promptInput = string.Empty;
     private string? _errorMessage;
     private bool _isInputEnabled;
     private bool _isAgentWorking;
+    private bool _hasQueueItems;
 
     /// <summary>Erstellt das Projektchat-Modell.</summary>
     /// <param name="enqueuePromptAsync">Fachlicher durable FIFO-Aufnahmepfad; kein Live-session/prompt.</param>
     /// <param name="dispatcherInvoke">Optionaler UI-Thread-Marshaller für Tests.</param>
+    /// <param name="deletePromptAsync">Optionaler fachlicher Löschpfad für noch wartende Prompts.</param>
     public ProjectOrchestrationChatViewModel(
         Func<string, CancellationToken, Task> enqueuePromptAsync,
-        Action<Action>? dispatcherInvoke = null)
+        Action<Action>? dispatcherInvoke = null,
+        Func<Guid, CancellationToken, Task>? deletePromptAsync = null)
     {
         _enqueuePromptAsync = enqueuePromptAsync;
+        _deletePromptAsync = deletePromptAsync;
         _dispatcherInvoke = DispatcherInvokeFactory.CreateNonBlocking(dispatcherInvoke);
         SendPromptCommand = new AsyncRelayCommand(SendPromptAsync, () => CanSendPrompt);
         RespondToInteractionCommand = new RelayCommand<string>(_ => { }, _ => false);
+        // Guid? statt Guid ist hier bewusst erforderlich: WPF ruft CanExecute beim
+        // erstmaligen Aktivieren/Aufräumen der Vorlage auch mit null auf, bevor bzw. nachdem
+        // CommandParameter an ein konkretes Element gebunden ist. Ein generischer nicht-nullbarer
+        // Guid-Command würde diesen UI-Nullparameter bereits beim Cast unbehandelt unboxen.
+        DeletePromptCommand = new AsyncRelayCommand<Guid?>(DeletePromptAsync, id => _deletePromptAsync is not null && id is not null && id.Value != Guid.Empty);
     }
 
     /// <summary>Gerenderte Verlaufseinträge in derselben Form wie im Aufgaben-Chat.</summary>
     public ObservableCollection<AcpSessionEntry> Entries { get; } = [];
+
+    /// <summary>Chatartig dargestellte, noch nicht abgeschlossene Zwischenprompts und Ereignisse.</summary>
+    public ObservableCollection<OrchestrationQueueDisplayItem> QueueItems { get; } = [];
+
+    /// <summary>Gibt an, ob aktuell Warteschlangeneinträge sichtbar sind.</summary>
+    public bool HasQueueItems
+    {
+        get => _hasQueueItems;
+        private set => SetProperty(ref _hasQueueItems, value);
+    }
 
     /// <summary>Aktueller Text der Prompt-Eingabezeile.</summary>
     public string PromptInput
@@ -100,6 +121,9 @@ public sealed class ProjectOrchestrationChatViewModel : ViewModelBase, IAcpSessi
     /// <summary>Nimmt den Eingabetext ausschließlich in die durable FIFO auf.</summary>
     public ICommand SendPromptCommand { get; }
 
+    /// <summary>Löscht einen noch wartenden Zwischenprompt über den injizierten fachlichen Pfad.</summary>
+    public ICommand DeletePromptCommand { get; }
+
     /// <summary>Nie ausführbarer Platzhalter, damit das wiederverwendete Control keine
     /// Live-Interaktionssemantik am Projektchat annimmt.</summary>
     public ICommand RespondToInteractionCommand { get; }
@@ -110,6 +134,56 @@ public sealed class ProjectOrchestrationChatViewModel : ViewModelBase, IAcpSessi
     {
         IsInputEnabled = inputEnabled;
         IsAgentWorking = isAgentWorking;
+    }
+
+    /// <summary>Aktualisiert die kombinierte Warteschlange aus den beiden durable Quellen. Die
+    /// Darstellung gruppiert aktuell zugestellte/verarbeitete Arbeit vor noch wartender Arbeit;
+    /// innerhalb der wartenden Arbeit behalten Zwischenprompts ihre FIFO- und Ereignisse ihre
+    /// lokale Sequenzordnung. Abgeschlossene Einträge verschwinden aus der Warteschlange, weil sie
+    /// ab dann im Gesprächsstrom nachvollziehbar sind. Diese Methode verändert keine durable
+    /// Reihenfolge und keinen Zustellzustand.</summary>
+    public void UpdateQueue(
+        IReadOnlyList<ProjectOrchestrationUserPrompt> userPrompts,
+        IReadOnlyList<ProjectOrchestrationEvent> events)
+    {
+        var activePrompts = userPrompts
+            .Where(x => x.Status == ProjectOrchestrationUserPromptStatus.Processing)
+            .OrderBy(x => x.StartedUtc ?? x.CreatedUtc)
+            .ThenBy(x => x.Id)
+            .Select(OrchestrationQueueDisplayItem.FromUserPrompt);
+        var activeEvents = events
+            .Where(x => x.Status is ProjectOrchestrationEventStatus.Delivered or ProjectOrchestrationEventStatus.Processing)
+            .OrderBy(x => x.LocalSequence)
+            .Select(OrchestrationQueueDisplayItem.FromEvent);
+        var failedPrompts = userPrompts
+            .Where(x => x.Status == ProjectOrchestrationUserPromptStatus.Failed)
+            .OrderBy(x => x.CreatedUtc)
+            .ThenBy(x => x.Id)
+            .Select(OrchestrationQueueDisplayItem.FromUserPrompt);
+        var pendingPrompts = userPrompts
+            .Where(x => x.Status == ProjectOrchestrationUserPromptStatus.Pending)
+            .OrderBy(x => x.CreatedUtc)
+            .ThenBy(x => x.Id)
+            .Select(OrchestrationQueueDisplayItem.FromUserPrompt);
+        var pendingEvents = events
+            .Where(x => x.Status == ProjectOrchestrationEventStatus.Pending)
+            .OrderBy(x => x.LocalSequence)
+            .Select(OrchestrationQueueDisplayItem.FromEvent);
+        var items = activePrompts
+            .Concat(activeEvents)
+            .Concat(failedPrompts)
+            .Concat(pendingPrompts)
+            .Concat(pendingEvents)
+            .ToArray();
+        DisplayListSync.SyncItems(QueueItems, items);
+        HasQueueItems = QueueItems.Count != 0;
+    }
+
+    private async Task DeletePromptAsync(Guid? promptId, CancellationToken ct)
+    {
+        if (_deletePromptAsync is null || promptId is null || promptId.Value == Guid.Empty)
+            return;
+        await _deletePromptAsync(promptId.Value, ct).ConfigureAwait(false);
     }
 
     /// <summary>Überführt die bereits kuratierte durable Transkriptlesung in denselben

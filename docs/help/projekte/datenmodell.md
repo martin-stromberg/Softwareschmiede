@@ -56,6 +56,10 @@
 
 Durabler projektbezogener Ereignisspeicher: `EventKey` (deduplizierend je Projekt), `LocalSequence` (je Projekt strikt monoton/lückenlos, zusammengesetzter Eindeutigkeitsindex), `ServerSequence` (Herkunfts-/Korrelationsfeld), `NormalizedPayload`/`RawPayload` mit `RawPayloadTruncated` und `RawPayloadSha256` (Hash der vollständigen Originalpayload vor der 256-KiB-Trunkierung), `Status` (Batch-Lifecycle) mit `BatchId` und Zeitstempeln. Details: [Repository-Eindeutigkeit](repository-eindeutigkeit.md).
 
+### `ProjectOrchestrationUserPrompt`
+
+Durable FIFO-Warteschlange ausdrücklicher Benutzer-Zwischenprompts je Projekt. Zentrale Felder sind `CreatedUtc` für die FIFO-Reihenfolge, `Status` (`Pending`/`Processing`/`Completed`/`Failed`), `AttemptCount`, `StartedUtc`/`CompletedUtc`, `SessionId` und die geheimnisfreie `DeliveryError`-Diagnose; `PromptText` ist fachlich auf 64 KiB UTF-8 begrenzt und wird niemals trunkiert. Der Übergang `Pending`→`Processing` und die vom Anwender auslösbare Pending-only-Löschung sind jeweils atomar statusbedingt. Ein erfolgreich gelöschter wartender Prompt wird physisch entfernt und nicht zugestellt; bereits beanspruchte oder abgeschlossene Zustellungen bleiben nachvollziehbar bestehen.
+
 ### `ProjectOrchestrationAuditEntry`
 
 Projektbezogener Audit-Eintrag orchestrierter Werkzeugaufrufe und deterministischer Eingangsablehnungen der smarten Ingestion. Pflichtfelder sind `ProjectId`, `CanonicalRepositoryAddress` (indiziert), `ToolName`, `Outcome`, `CorrelationId` und `TimestampUtc`; optional sind unter anderem `RepositoryNodeId`, `SessionId`, `CliRunId`, `BatchId`, `EventId`, `RequestId` (Kennungen max. 128 Zeichen), `ErrorCode` (max. 100 Zeichen) und redigierte Parameter. Eingangsablehnungen besitzen bewusst keinen Session- oder Batch-Bezug. Audit-Einträge werden 90 Tage aufbewahrt.
