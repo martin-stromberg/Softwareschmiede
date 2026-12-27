@@ -17,9 +17,9 @@
 
 - Never trust sub-agent completion or test-pass reports at face value. Independently verify build cleanliness and test results (e.g., confirm files were actually created, code was actually removed) before reporting success to the user.
 
-## Self-Hosting-Risiko: NIEMALS Softwareschmiede.App.exe beenden
+## Self-Hosting-Risiko: NIEMALS Softwareschmiede.exe / Softwareschmiede.App.exe beenden
 
-Dieses Projekt wird mit sich selbst weiterentwickelt: Die laufende Claude-Code-Session (du) wird typischerweise **innerhalb** einer laufenden `Softwareschmiede.App.exe`-Instanz gehostet/gestartet (Desktop-Installation, z. B. `C:\Users\<user>\Desktop\Softwareschmiede\Softwareschmiede.App.exe`, nicht das Build-Ausgabeverzeichnis im Repo). Das bedeutet: **jede** laufende `Softwareschmiede.App.exe`, die du oder ein Sub-Agent auf dem System findest, könnte genau der Prozess sein, der dich gerade ausführt.
+Dieses Projekt wird mit sich selbst weiterentwickelt: Die laufende Agenten-Session (du) wird typischerweise **innerhalb** einer laufenden Desktop-Instanz der Softwareschmiede gehostet/gestartet. Achtung Exe-Namen: Im **Deployment** heißt die Exe `Softwareschmiede.exe` (im Deployment umbenannt, z. B. `Desktop\Softwareschmiede-Projektleiter\Softwareschmiede.exe`), im **Build-Ausgabeverzeichnis** dagegen `Softwareschmiede.App.exe`. Das bedeutet: **jede** laufende Instanz unter beiden Namen, die du oder ein Sub-Agent auf dem System findest, könnte genau der Prozess sein, der dich gerade ausführt.
 
 **Konkret bereits passiert:** Ein Sub-Agent stieß beim `dotnet build` auf einen Datei-Lock durch eine laufende `Softwareschmiede.App.exe` (MSB3027-Fehler beim Kopieren der DLL) und versuchte vermutlich, den blockierenden Prozess zu beenden, um den Lock aufzulösen. Dabei wurde die Instanz beendet, die die Haupt-Session hostete — die Session wurde dadurch unbewusst neu gestartet, der laufende Hintergrund-Task verwaist (`status: stopped`, Notification erst nach manueller Wiederaufnahme).
 
