@@ -1,0 +1,70 @@
+# Prozess-Erkenntnisse: Warum lifecycle-/project-Skill bei dienstförmigen Vorhaben versagen
+
+> Vorlage für ein Issue im KI-Agenten-Repository. Entstanden im Projekt „Zuverlässige Ereignisverarbeitung und smarte Orchestrierung" (Softwareschmiede), nach einer vom Nutzer erzwungenen architektonischen Neuorientierung. Die Situationsbeschreibung dient als durchgehendes Beispiel.
+
+## 1. Situationsbeschreibung (das Beispiel)
+
+**Das Vorhaben:** Eine unbeaufsichtigte Orchestrierung: GitHub-Ereignisse (Issues, Kommentare, Zuweisungen) werden per Webhook an eine Status-Anwendung auf einem Linux-Server geliefert, von einer Windows-Anwendung abgerufen und sollen automatisiert KI-Agenten-Aufgaben auslösen — ohne menschliche Aufsicht, über Tage.
+
+**Die Topologie (die niemand je aufgeschrieben hatte):**
+- Ein **Linux-Server** (`mstromberg.ddns.net`) hostet die Status-Anwendung: alleiniger Eingangskanal aller GitHub-Webhooks, SQLite-persistiert, Selbst-Update über GitHub-Release-Kanal
+- Eine **Windows-Arbeitsmaschine** (aktiv genutzter Entwicklungsrechner des Nutzers) hostet alles andere: die WPF-Desktop-App, die Orchestrierungs-Sessions, die laufenden KI-Agenten — einschließlich des Agenten, der das System selbst baut (Selbst-Hosting)
+- Der Nutzer selbst ist zeitweise Produktivbetreiber, zeitweise Tester, zeitweise Beobachter
+
+**Was passierte:** Nach zwei Monaten Entwicklung mit 17 abgeschlossenen, abgenommenen, verifizierten Entwicklungsschritten und ~4000 grünen Tests zeigte die erste ernsthafte Nutzungswoche eine Kette realer Totalausfälle, die **kein Prozessschritt bemerkt hatte**:
+
+1. Token-Ablauf → **36 Stunden** komplette Ereignis-Blackout, kein Alarm, niemand merkte es
+2. Die klassische Ereignis-Ingestion (das **Altsystem**) war durch das Redesign seit Tagen still tot — entdeckt nur, weil der Nutzer zufällig fragte (#602)
+3. Zwei „unsichtbare" Turn-Stalls der Agenten-Sessions an einem Tag — der Stream stirbt mitten im Token, niemand erkennt es
+4. Ein Isolationsbruch der Sandbox schrieb wegwerfbare Pfade in die persistente Benutzer-Registry und legte den Wiederanlauf lahm — ~35 identische Fehlversuche über drei Stunden, ohne dass je eine Eskalation sichtbar wurde
+5. Beim ersten „probier es mal aus" durch den Nutzer funktionierte berichtete „lehrbuchreine" Funktionalität nicht
+
+Die Konsequenz des Nutzers: vollständige Neuorientierung — kopfloser Neuaufbau der Orchestrierung, Schicht für Schicht, jede Schicht mit **kalenderzeitbasierten Betriebsgattern** statt Testabnahme, UI zuletzt.
+
+## 2. Die Kernlücke: Die Skills sind artefakt-zentriert, nicht betriebs-zentriert
+
+Lifecycle und project definieren „fertig" über Artefakte und Zeitpunkt-Zustände: Anforderung übersetzt, Tests grün, Abnahme dokumentiert, gemergt. Das ist eine Konstruktionslogik. Ein unbeaufsichtigter Dienst ist aber eine **zeitliche** Korrektheitseigenschaft — Versagen liegt nicht im Codepfad, sondern in der Zeit (36h-Blackout, Degradation über Tage, Stall mitten im Turn). Die Skills haben dafür kein Vokabular: keine Gatter, keine Kalenderzeit-Beweise, keine Pflicht zur Fehler-Injektion.
+
+## 3. Die fehlende Datenfluss-/Prozesskettensicht
+
+Der vielleicht blindste Fleck: **Nirgends wurde sichergestellt, dass jeder einzelne Schritt der Verarbeitungskette real läuft.** Die Kette ist:
+
+```
+GitHub-Ereignis → Webhook-Zustellung → Server-Ingestion → Persistierung/Fanout
+→ Client-Abruf (Pull) → fachliche Verarbeitung → Session-Start → ACP-Stream
+→ Agentenarbeit → Ergebnis → Rückmeldung
+```
+
+Jede Abnahme testete *ihren* Schritt — aber kein Prozessartefakt existierte, das die Kette als Ganzes kennt und die Beobachtbarkeit **jedes einzelnen Glieds** verlangt. Die Folge: Glieder konnten einzeln „funktionieren", während die Kette tot war — und zwar an genau den Übergängen, die keinem Schritt gehörten:
+
+- Der 36h-Blackout: Der Pull-Endpunkt *antwortete* (Glied „Client-Abruf" formal lebendig) — aber serverseitig kam nichts mehr an (Glied „Server-Ingestion" tot). Ein funktionierender Pull beweist nichts über die Ingestion. **Erst ein End-to-end-Kanarien-Ereignis, das die ganze Kette durchläuft, kann so etwas binnen Stunden statt Tagen sichtbar machen.**
+- #602 (Altsystem-Ingestion tot): Das Glied gehörte keinem aktuellen Entwicklungsschritt mehr — „alt" bedeutete prozessual „unbeobachtet". Regressionen außerhalb der Testabdeckung sind für artefakt-zentrierte Abnahmen unsichtbar.
+- Die Turn-Stalls: Das Glied „ACP-Stream" war im Labor verifiziert — mit simulierten Servern, nie mit der realen Token-/Netzwerk-/Dauer-Charakteristik.
+
+**Lehrsatz:** Ein Datenfluss ist nur so bewiesen wie sein am schlechtesten beobachtetes Glied. Und Übergänge zwischen Verantwortlichkeiten (Server↔Client, Host↔Session, App↔Agent) sind die Glieder mit der höchsten Ausfallwahrscheinlichkeit und der geringsten prozessualen Zugehörigkeit.
+
+## 4. Vorschlag: Die verpflichtende repo-spezifische Umgebungsbeschreibung
+
+**Kernidee:** Der lifecycle-/project-Skill verlangt zu Beginn (und bei jeder Änderung der Topologie) eine **Umgebungsbeschreibung** als Pflichtartefakt — fehlt sie, ist die Planung blockiert. Sie ist kein optionaler Doku-Anhang, sondern das Referenzdokument, gegen das jede Abnahme ihre Verifikationslücke benennen muss.
+
+**Inhalt (verbindliche Abschnitte):**
+
+1. **Topologie:** Welche Maschinen/Prozesse tragen das System? Beispiel hier: „Linux-Server X hostet die Status-Anwendung (alleiniger Eingangskanal der GitHub-Webhooks, produktiv, Selbst-Update über Release-Kanal). Alles andere läuft auf der Windows-Entwicklungsmaschine des Nutzers (aktiv genutzt, Neustarts/Sleep/Updates sind Realität). Der bauende Agent läuft auf derselben Maschine im selben System (Selbst-Hosting-Risiko benennen)."
+2. **Datenflussdiagramm** der vollständigen Verarbeitungskette, **jedes Glied einzeln benannt** mit: Besitzer (welche Komponente), Beobachtbarkeit (wie sehe ich, dass dieses Glied lebt — Log, Endpunkt, Sonde?), Ausfallsignatur (woran erkenne ich den Tod), und wer im Fehlerfall eskaliert wird.
+3. **Glieder-Belegmatrix:** Für jedes Glied: Wie wird in *dieser* Abnahme/in *dieser* Schicht bewiesen, dass es real läuft — nicht im Labor? Glieder ohne Beleg sind explizit als **unbewiesen** zu führen, nicht implizit als funktionierend angenommen.
+4. **Produktionsparitäts-Delta:** Wo weicht die Verifikationsumgebung von Produktion ab (frische DB vs. Monate Bestand, Simulator vs. realer Dienst, Labor-Netz vs. reales)? Alles im Delta ist per Definition unbewiesen und wird im Abnahmedokument als offenes Risiko gelistet.
+5. **Zugänge:** Wie kommt der bauende Agent an jede Umgebung (Logs, Endpunkte, SSH, Token) — und was ist der Ersatz, wenn ein Zugang fehlt (Status-Schnittstelle bauen statt forensisch rekonstruieren)?
+
+## 5. Weitere erforderliche Skill-Änderungen (vollständige Liste)
+
+1. **Systemform-Triage am Anfang:** Feature / Oberfläche / Dienst klassifizieren. Für Dienst-förmige Vorhaben zwingend: Wirbelsäulen-Reihenfolge (kopfloser Kern zuerst, UI zuletzt — es sei denn, die UI *ist* das Feature), kalenderzeitbasierte Betriebsgatter statt reiner Testabnahme, Beobachtbarkeit als Tag-eins-Anforderung.
+2. **Pflicht zur Fehler-Injektion in der Abnahme** für alles, was „zuverlässig/unbeaufsichtigt/wiederanlauffähig" sein soll: Prozess-Kill, Netzwerk-Unterbrechung, Wirt-Neustart — mit beobachteter Rückkehr oder konkreter Meldung. Was nicht provoziert wurde, gilt als unbewiesen.
+3. **Stabilitätsbilanz je Schritt:** Welche bestehenden Funktionen berührt der Schritt, wie wurde ihr Fortbestand geprüft? Produktionsregressionen sind Defekte des verursachenden Schritts, keine Nebenbefunde.
+4. **Anti-Bias-Berichtsformat:** Jede Abnahme/jeder Bericht beginnt mit den Abschnitten **unbewiesen / kaputt / unbekannt**, erst dann Positivem. Reihenfolge ist Framing; das Framing „grün und großartig" hat reale Fehlentscheidungen erzeugt.
+5. **Parallelität nur mit Interferenznachweis der Verifikationsumgebungen** (geteilte Ressourcen wie Desktop, Ports, Produktivsysteme benennen).
+6. **Kalenderzeit-Ehrlichkeit:** Betriebsgatter haben Kalenderkosten; die Planung muss sie ausweisen (im Beispiel: ~19 Tage reine Gatter-Zeit, realistische Gesamtdauer 2,5–4 Monate statt der gefühlten „wenigen Wochen").
+7. **Kanarien-/Sondenpflicht für Ketten:** Unbeaufsichtigte Datenflüsse brauchen selbstausgelöste End-to-end-Sonden mit kurzer Alarmtoleranz — Komponenten-Herzschläge allein beweisen nur, dass die Komponente atmet, nicht dass die Kette lebt.
+
+## 6. Was kein Skill-Problem war
+
+Zur Ehrlichkeit gehört: Die Regel „vertraue Sub-Agenten-Berichten nicht, verifiziere unabhängig" existierte und wirkte — unabhängige Abnahmen fanden reale Defekte, eine dreiründige adversariale Planprüfung verhinderte einen architektonischen Konstruktionsfehler (Fanout-Kollision), der Wochen gekostet hätte. Die Struktur trägt. Sie misst nur systematisch das Falsche, wenn Korrektheit zeitlich statt punktuell ist — und sie schweigt zu allem, was außerhalb ihres Artefakthorizonts liegt: Produktion, Zeit, Ketten.
