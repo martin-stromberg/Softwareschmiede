@@ -47,6 +47,12 @@ Jede Abnahme testete *ihren* Schritt — aber kein Prozessartefakt existierte, d
 
 **Kernidee:** Der lifecycle-/project-Skill verlangt zu Beginn (und bei jeder Änderung der Topologie) eine **Umgebungsbeschreibung** als Pflichtartefakt — fehlt sie, ist die Planung blockiert. Sie ist kein optionaler Doku-Anhang, sondern das Referenzdokument, gegen das jede Abnahme ihre Verifikationslücke benennen muss.
 
+**Drei verbindliche Eigenschaften:**
+
+1. **Aufgabenunabhängig:** Die Beschreibung beschreibt die Welt, in der an diesem Repository entwickelt wird — nicht das aktuelle Vorhaben. Sie gilt für jede Weiterentwicklung und ändert sich nur bei echten Topologie-Änderungen, nicht pro Projekt.
+2. **Maschinenlokal, nicht im Repository:** Bei öffentlichen Repositories ist das zwingend — Infrastrukturdetails, Zugänge und Topologie gehören nicht in öffentliche Artefakte. Aber selbst bei privaten Repositories gilt: Nicht jeder Entwickler hat dieselbe Umgebung. Der Skill erwartet die Beschreibung an einem definierten maschinennahen Ort (z. B. benutzerbezogenes Konfigurationsverzeichnis des Agenten, schlüsselbar am Repository-Namen) und **verlangt ihre Erstellung interaktiv, wenn sie fehlt** — er geht nicht still ohne sie weiter. Konsequenz: Repository-Artefakte dürfen die Umgebungsbeschreibung referenzieren („laut Umgebungsbeschreibung der Entwicklungsmaschine"), aber niemals ihren Inhalt kopieren.
+3. **Lebendig:** Bei jeder Feststellung, dass die Wirklichkeit von der Beschreibung abweicht (neuer Zugang, geänderter Server, neue Gefahrenklasse), wird sie sofort fortgeschrieben — sie ist selbst ein Betriebsartefakt, keine Projektphase.
+
 **Inhalt (verbindliche Abschnitte):**
 
 1. **Topologie:** Welche Maschinen/Prozesse tragen das System? Beispiel hier: „Linux-Server X hostet die Status-Anwendung (alleiniger Eingangskanal der GitHub-Webhooks, produktiv, Selbst-Update über Release-Kanal). Alles andere läuft auf der Windows-Entwicklungsmaschine des Nutzers (aktiv genutzt, Neustarts/Sleep/Updates sind Realität). Der bauende Agent läuft auf derselben Maschine im selben System (Selbst-Hosting-Risiko benennen)."
