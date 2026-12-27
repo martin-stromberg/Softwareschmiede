@@ -1,0 +1,48 @@
+{
+  "action": "created",
+  "installation": {
+    "id": 55500001,
+    "account": {
+      "login": "simulations-inhaber",
+      "id": 91000001,
+      "node_id": "MDQ6VXNlcjkxMDAwMDAx",
+      "type": "User",
+      "html_url": "https://github.com/simulations-inhaber"
+    },
+    "app_id": 123456,
+    "target_type": "User",
+    "repository_selection": "selected"
+  },
+  "repositories": [
+    {
+      "id": 100000001,
+      "node_id": "R_kgDOAAABcd",
+      "name": "simulations-repo",
+      "full_name": "simulations-inhaber/simulations-repo",
+      "private": true
+    }
+  ],
+  "repository": {
+    "id": 100000001,
+    "node_id": "R_kgDOAAABcd",
+    "name": "simulations-repo",
+    "full_name": "simulations-inhaber/simulations-repo",
+    "private": true,
+    "owner": {
+      "login": "simulations-inhaber",
+      "id": 91000001,
+      "node_id": "MDQ6VXNlcjkxMDAwMDAx",
+      "type": "User",
+      "html_url": "https://github.com/simulations-inhaber"
+    },
+    "html_url": "https://github.com/simulations-inhaber/simulations-repo",
+    "default_branch": "main"
+  },
+  "sender": {
+    "login": "simulations-benutzer",
+    "id": 91000002,
+    "node_id": "MDQ6VXNlcjkxMDAwMDAy",
+    "type": "User",
+    "html_url": "https://github.com/simulations-benutzer"
+  }
+}

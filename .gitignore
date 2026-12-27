@@ -388,3 +388,6 @@ docs/token-usage-log.csv
 /.devin/skills/*
 publish-statusserver/
 statusserver-linux-x64.zip
+
+# Lokale Simulationsinstanzen (Schritt 0b): Instanz-Datenbanken, Secrets und Logs
+tools/local-instance/localinstance-data/
