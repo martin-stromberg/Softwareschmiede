@@ -311,6 +311,26 @@ public sealed class IngestionStore
         return (long)(command.ExecuteScalar() ?? 0L);
     }
 
+    /// <summary>Die Identitäten aller durable angenommenen Orders für den Wahrheitsabgleich.</summary>
+    public sealed record OrderIdentities(HashSet<string> OrderIds, HashSet<string> EventKeys);
+
+    /// <summary>Lädt alle Order-Ids und EventKeys des eigenen Speichers (für den Vollabgleich).</summary>
+    public OrderIdentities GetAllOrderIdentities()
+    {
+        var orderIds = new HashSet<string>();
+        var eventKeys = new HashSet<string>();
+        using var connection = Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = "SELECT order_id, event_key FROM work_orders";
+        using var reader = command.ExecuteReader();
+        while (reader.Read())
+        {
+            orderIds.Add(reader.GetString(0));
+            eventKeys.Add(reader.GetString(1));
+        }
+        return new OrderIdentities(orderIds, eventKeys);
+    }
+
     /// <summary>Zählt die durable angenommenen Orders (Betriebsnachweise).</summary>
     public long CountStoredOrders()
     {
