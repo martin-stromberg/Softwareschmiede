@@ -57,12 +57,14 @@ if (Test-Path $instanceFile) {
     $adminToken = $instance.adminToken
     $masterKey = $instance.masterKey
 } else {
+    $rng = [System.Security.Cryptography.RandomNumberGenerator]::Create()
     $tokenBytes = New-Object byte[] 32
-    [System.Security.Cryptography.RandomNumberGenerator]::Fill($tokenBytes)
+    $rng.GetBytes($tokenBytes)
     $adminToken = [Convert]::ToBase64String($tokenBytes)
     $keyBytes = New-Object byte[] 32
-    [System.Security.Cryptography.RandomNumberGenerator]::Fill($keyBytes)
+    $rng.GetBytes($keyBytes)
     $masterKey = [Convert]::ToBase64String($keyBytes)
+    $rng.Dispose()
 }
 
 $databasePath = Join-Path $dataDir "statusserver.db"
