@@ -46,6 +46,11 @@ if ($Uninstall) {
     return
 }
 
+# Laufende alte Instanz ZUERST beenden: sie sperrt das Publish-Verzeichnis, in das
+# gleich geschrieben wird — die Erstinstallation tarnte diesen Zusammenhang, weil das
+# Verzeichnis damals noch leer war (Update-Pfad erstmals am 2026-12-28 real getestet).
+Stop-OrchestratorProcesses
+
 Write-Host "Veroeffentliche nach '$PublishDir' (self-contained, single-file, win-x64) ..."
 dotnet publish $Project -c Release -r win-x64 --self-contained true `
     -p:PublishSingleFile=true `
@@ -53,9 +58,6 @@ dotnet publish $Project -c Release -r win-x64 --self-contained true `
 if ($LASTEXITCODE -ne 0) { throw "dotnet publish fehlgeschlagen (Exit $LASTEXITCODE)." }
 
 if (-not (Test-Path $ExePath)) { throw "Veroeffentlichte exe nicht gefunden: $ExePath" }
-
-# Laufende alte Instanz beenden, damit die neue Version sauber startet.
-Stop-OrchestratorProcesses
 
 Write-Host "Registriere Aufgabe '$TaskName' (Start bei Anmeldung von $env:USERNAME) ..."
 $action = New-ScheduledTaskAction -Execute $ExePath -WorkingDirectory $PublishDir

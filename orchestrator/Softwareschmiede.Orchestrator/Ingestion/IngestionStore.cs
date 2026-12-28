@@ -1,0 +1,230 @@
+using Microsoft.Data.Sqlite;
+using Softwareschmiede.StatusContracts;
+
+namespace Softwareschmiede.Orchestrator.Ingestion;
+
+/// <summary>
+/// Durable Annahme des Orchestrators: eigene SQLite-Datenbank (bewusst getrennt von der
+/// EF-Datenbank der WPF-App) mit Dedupe-Grenze über dem fachlichen Ereignisschlüssel und
+/// Sequenzwache je Ereignisstrom. Die Sequenzwache meldet Lücken als Befund statt sie
+/// still zu tolerieren — „lückenlos" ist nur dann behauptbar, wenn eine Lücke auffallen würde.
+///
+/// Portabilitätsvermerk (Plan L6): Integrationsrelevant sind die Order-Rohdatensätze
+/// (OrderId, EventKey, EventJson, Zeitpunkte) und die Stream-Sequenzen; entbehrlich sind
+/// rein lokale Zustände. Die Übersetzung in die EF-Welt der Schicht i ist eine direkte
+/// Tabellen-Übernahme ohne Modellbruch.
+/// </summary>
+public sealed class IngestionStore
+{
+    private static readonly string DataDirectory = Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+        "Softwareschmiede.Orchestrator",
+        "data");
+    private static readonly string DatabasePath = Path.Combine(DataDirectory, "ingestion.db");
+
+    private readonly string _connectionString;
+
+    public IngestionStore(string? databasePath = null)
+    {
+        var path = databasePath ?? DatabasePath;
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        _connectionString = new SqliteConnectionStringBuilder
+        {
+            DataSource = path,
+            Mode = SqliteOpenMode.ReadWriteCreate,
+        }.ToString();
+        Initialize();
+    }
+
+    private void Initialize()
+    {
+        using var connection = Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = """
+            PRAGMA journal_mode=WAL;
+            CREATE TABLE IF NOT EXISTS work_orders (
+                order_id TEXT PRIMARY KEY,
+                event_key TEXT NOT NULL,
+                event_stream_key TEXT NOT NULL,
+                server_sequence INTEGER NOT NULL,
+                consumer_kind TEXT NOT NULL,
+                event_type TEXT NOT NULL,
+                reference_url TEXT,
+                event_timestamp_utc TEXT NOT NULL,
+                received_utc TEXT NOT NULL,
+                event_json TEXT NOT NULL
+            );
+            CREATE UNIQUE INDEX IF NOT EXISTS ux_work_orders_eventkey_consumer
+                ON work_orders(event_key, consumer_kind);
+            CREATE TABLE IF NOT EXISTS stream_sequences (
+                stream_key TEXT PRIMARY KEY,
+                last_sequence INTEGER NOT NULL,
+                updated_utc TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS sequence_gaps (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                stream_key TEXT NOT NULL,
+                expected_sequence INTEGER NOT NULL,
+                received_sequence INTEGER NOT NULL,
+                detected_utc TEXT NOT NULL
+            );
+            """;
+        command.ExecuteNonQuery();
+    }
+
+    private SqliteConnection Open()
+    {
+        var connection = new SqliteConnection(_connectionString);
+        connection.Open();
+        return connection;
+    }
+
+    /// <summary>Ergebnis der Annahme einer Order.</summary>
+    public sealed record StoreResult(
+        bool IsDuplicate,
+        long? SequenceGapExpected,
+        long? SequenceGapReceived);
+
+    /// <summary>
+    /// Nimmt eine Order durable an. Dedupe über (EventKey, ConsumerKind): Eine bereits
+    /// bekannte Ereignisidentität wird nicht doppelt gespeichert — sie ist der erwartete
+    /// Wiederzustellungsfall nach Absturz zwischen Claim und Completion. Die Sequenzwache
+    /// erkennt Lücken im serverseitigen Strom und belegt sie in sequence_gaps.
+    /// </summary>
+    public StoreResult Store(ScmWorkOrderDto order)
+    {
+        ArgumentNullException.ThrowIfNull(order);
+        var streamKey = CreateEventStreamKey(order);
+        var nowUtc = DateTimeOffset.UtcNow.ToString("O");
+        var eventJson = System.Text.Json.JsonSerializer.Serialize(order.Event);
+
+        using var connection = Open();
+        using var transaction = connection.BeginTransaction();
+
+        // Dedupe-Prüfung: fachliche Ereignisidentität bereits bekannt?
+        long? gapExpected = null;
+        long? gapReceived = null;
+        bool isDuplicate;
+        using (var check = connection.CreateCommand())
+        {
+            check.Transaction = transaction;
+            check.CommandText = "SELECT COUNT(*) FROM work_orders WHERE event_key = $ek AND consumer_kind = $ck";
+            check.Parameters.AddWithValue("$ek", order.Event.EventKey ?? string.Empty);
+            check.Parameters.AddWithValue("$ck", order.ConsumerKind.ToString());
+            isDuplicate = (long)(check.ExecuteScalar() ?? 0L) > 0;
+        }
+
+        if (!isDuplicate)
+        {
+            using var insert = connection.CreateCommand();
+            insert.Transaction = transaction;
+            insert.CommandText = """
+                INSERT INTO work_orders
+                    (order_id, event_key, event_stream_key, server_sequence, consumer_kind,
+                     event_type, reference_url, event_timestamp_utc, received_utc, event_json)
+                VALUES
+                    ($oid, $ek, $sk, $seq, $ck, $et, $url, $ets, $rts, $json)
+                """;
+            insert.Parameters.AddWithValue("$oid", order.OrderId.ToString("D"));
+            insert.Parameters.AddWithValue("$ek", order.Event.EventKey ?? string.Empty);
+            insert.Parameters.AddWithValue("$sk", streamKey);
+            insert.Parameters.AddWithValue("$seq", order.ServerSequence);
+            insert.Parameters.AddWithValue("$ck", order.ConsumerKind.ToString());
+            insert.Parameters.AddWithValue("$et", order.EventType ?? string.Empty);
+            insert.Parameters.AddWithValue("$url", (object?)order.ReferenceUrl ?? DBNull.Value);
+            insert.Parameters.AddWithValue("$ets", order.EventTimestampUtc.ToString("O"));
+            insert.Parameters.AddWithValue("$rts", nowUtc);
+            insert.Parameters.AddWithValue("$json", eventJson);
+            insert.ExecuteNonQuery();
+        }
+
+        // Sequenzwache: unabhängig von der Dedupe — auch eine Duplikatlieferung trägt
+        // Sequenzinformation. Erwartet ist last+1; alles andere ist ein Befund.
+        long? lastSequence = null;
+        using (var seqQuery = connection.CreateCommand())
+        {
+            seqQuery.Transaction = transaction;
+            seqQuery.CommandText = "SELECT last_sequence FROM stream_sequences WHERE stream_key = $sk";
+            seqQuery.Parameters.AddWithValue("$sk", streamKey);
+            var result = seqQuery.ExecuteScalar();
+            if (result is long value)
+                lastSequence = value;
+        }
+
+        if (order.ServerSequence > 0)
+        {
+            if (lastSequence is null)
+            {
+                // Erstkontakt mit dem Strom: keine Lücke — die Vorgeschichte des Stroms
+                // ist dem Consumer unbekannt (Backfill-Horizont ab Registrierung).
+                UpsertSequence(connection, transaction, streamKey, order.ServerSequence, nowUtc);
+            }
+            else if (order.ServerSequence == lastSequence.Value + 1)
+            {
+                UpsertSequence(connection, transaction, streamKey, order.ServerSequence, nowUtc);
+            }
+            else if (order.ServerSequence > lastSequence.Value + 1)
+            {
+                gapExpected = lastSequence.Value + 1;
+                gapReceived = order.ServerSequence;
+                using var gap = connection.CreateCommand();
+                gap.Transaction = transaction;
+                gap.CommandText = """
+                    INSERT INTO sequence_gaps (stream_key, expected_sequence, received_sequence, detected_utc)
+                    VALUES ($sk, $exp, $rec, $ts)
+                    """;
+                gap.Parameters.AddWithValue("$sk", streamKey);
+                gap.Parameters.AddWithValue("$exp", gapExpected.Value);
+                gap.Parameters.AddWithValue("$rec", gapReceived.Value);
+                gap.Parameters.AddWithValue("$ts", nowUtc);
+                gap.ExecuteNonQuery();
+                UpsertSequence(connection, transaction, streamKey, order.ServerSequence, nowUtc);
+            }
+            // serverSequence <= lastSequence: verspätete/duplizierte Zustellung — kein Befund.
+        }
+
+        transaction.Commit();
+        return new StoreResult(isDuplicate, gapExpected, gapReceived);
+    }
+
+    private static void UpsertSequence(SqliteConnection connection, SqliteTransaction transaction, string streamKey, long sequence, string nowUtc)
+    {
+        using var upsert = connection.CreateCommand();
+        upsert.Transaction = transaction;
+        upsert.CommandText = """
+            INSERT INTO stream_sequences (stream_key, last_sequence, updated_utc)
+            VALUES ($sk, $seq, $ts)
+            ON CONFLICT(stream_key) DO UPDATE SET last_sequence = $seq, updated_utc = $ts
+            """;
+        upsert.Parameters.AddWithValue("$sk", streamKey);
+        upsert.Parameters.AddWithValue("$seq", sequence);
+        upsert.Parameters.AddWithValue("$ts", nowUtc);
+        upsert.ExecuteNonQuery();
+    }
+
+    /// <summary>
+    /// Bildet den Streamschlüssel spiegelbildlich zur Server-Logik
+    /// (ScmWorkOrderStore.CreateEventStreamKey): ConsumerArt/Installation/Host/RepositoryId,
+    /// URI-escaped und kleingeschrieben beim Host.
+    /// </summary>
+    public static string CreateEventStreamKey(ScmWorkOrderDto order)
+    {
+        var repository = order.Event.Reference.Repository;
+        return string.Join('/', new[]
+        {
+            order.ConsumerKind.ToString(),
+            order.ProviderInstallationKey.Trim(),
+            repository.Host.ToLowerInvariant(),
+            repository.RepositoryId,
+        }.Select(Uri.EscapeDataString));
+    }
+
+    /// <summary>Zählt die durable angenommenen Orders (Betriebsnachweise).</summary>
+    public long CountStoredOrders()
+    {
+        using var connection = Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = "SELECT COUNT(*) FROM work_orders";
+        return (long)(command.ExecuteScalar() ?? 0L);
+    }
+}
