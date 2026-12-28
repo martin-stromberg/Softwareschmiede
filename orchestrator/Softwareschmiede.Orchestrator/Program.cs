@@ -13,6 +13,7 @@ builder.Services.AddHostedService<PullBackgroundService>();
 builder.Services.AddHostedService<CanaryBackgroundService>();
 builder.Services.AddHostedService<TruthReconciliationBackgroundService>();
 builder.Services.AddHostedService<DiaryAlertForwarderService>();
+builder.Services.AddHostedService<GateOperationsBackgroundService>();
 
 var host = builder.Build();
 host.Run();

@@ -61,6 +61,10 @@ public sealed class IngestionStore
                 last_sequence INTEGER NOT NULL,
                 updated_utc TEXT NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS service_state (
+                key TEXT PRIMARY KEY,
+                value TEXT NOT NULL
+            );
             CREATE TABLE IF NOT EXISTS canary_posts (
                 lauf INTEGER PRIMARY KEY,
                 posted_utc TEXT NOT NULL,
@@ -329,6 +333,74 @@ public sealed class IngestionStore
             eventKeys.Add(reader.GetString(1));
         }
         return new OrderIdentities(orderIds, eventKeys);
+    }
+
+    /// <summary>Kanarien-Statistik für den Gatter-Bericht.</summary>
+    public sealed record CanaryStatistics(int Gesamt, int Zurueckgekehrt, int Offen, double MinSekunden, double MittelSekunden, double MaxSekunden);
+
+    /// <summary>Liest die Kanarien-Messwerte aggregiert für den Gatter-Bericht.</summary>
+    public CanaryStatistics GetCanaryStatistics()
+    {
+        using var connection = Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT COUNT(*),
+                   COALESCE(SUM(CASE WHEN returned_utc IS NOT NULL THEN 1 ELSE 0 END), 0),
+                   COALESCE(MIN(roundtrip_seconds), 0),
+                   COALESCE(AVG(roundtrip_seconds), 0),
+                   COALESCE(MAX(roundtrip_seconds), 0)
+            FROM canary_posts
+            """;
+        using var reader = command.ExecuteReader();
+        if (!reader.Read())
+            return new CanaryStatistics(0, 0, 0, 0, 0, 0);
+        var gesamt = reader.GetInt32(0);
+        var zurueck = reader.GetInt32(1);
+        return new CanaryStatistics(gesamt, zurueck, gesamt - zurueck,
+            reader.GetDouble(2), reader.GetDouble(3), reader.GetDouble(4));
+    }
+
+    /// <summary>Ereignisart-Zählung für den Gatter-Bericht.</summary>
+    public IReadOnlyList<(string Typ, int Anzahl)> GetEventTypeStatistics()
+    {
+        var result = new List<(string, int)>();
+        using var connection = Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = "SELECT event_type, COUNT(*) FROM work_orders GROUP BY event_type ORDER BY COUNT(*) DESC";
+        using var reader = command.ExecuteReader();
+        while (reader.Read())
+            result.Add((reader.GetString(0), reader.GetInt32(1)));
+        return result;
+    }
+
+    /// <summary>Anzahl der belegten Sequenzlücken (Soll: 0; jede einzelne ist ein Befund).</summary>
+    public long CountSequenceGaps()
+    {
+        using var connection = Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = "SELECT COUNT(*) FROM sequence_gaps";
+        return (long)(command.ExecuteScalar() ?? 0L);
+    }
+
+    /// <summary>Liest einen service-weiten Zustandsmarker (null wenn nicht gesetzt).</summary>
+    public string? GetServiceState(string key)
+    {
+        using var connection = Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = "SELECT value FROM service_state WHERE key = $k";
+        command.Parameters.AddWithValue("$k", key);
+        return command.ExecuteScalar() as string;
+    }
+
+    /// <summary>Setzt einen service-weiten Zustandsmarker idempotent.</summary>
+    public void SetServiceState(string key, string value)
+    {
+        using var connection = Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = "INSERT OR REPLACE INTO service_state (key, value) VALUES ($k, $v)";
+        command.Parameters.AddWithValue("$k", key);
+        command.Parameters.AddWithValue("$v", value);
+        command.ExecuteNonQuery();
     }
 
     /// <summary>Zählt die durable angenommenen Orders (Betriebsnachweise).</summary>
