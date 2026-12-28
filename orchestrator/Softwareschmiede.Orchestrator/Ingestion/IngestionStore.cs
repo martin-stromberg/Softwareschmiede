@@ -61,6 +61,13 @@ public sealed class IngestionStore
                 last_sequence INTEGER NOT NULL,
                 updated_utc TEXT NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS canary_posts (
+                lauf INTEGER PRIMARY KEY,
+                posted_utc TEXT NOT NULL,
+                returned_utc TEXT,
+                roundtrip_seconds REAL,
+                order_id TEXT
+            );
             CREATE TABLE IF NOT EXISTS sequence_gaps (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 stream_key TEXT NOT NULL,
@@ -217,6 +224,91 @@ public sealed class IngestionStore
             repository.Host.ToLowerInvariant(),
             repository.RepositoryId,
         }.Select(Uri.EscapeDataString));
+    }
+
+    /// <summary>Registriert den Absendungszeitpunkt einer Kanarien-Sonde.</summary>
+    public void RecordCanaryPost(long lauf, DateTimeOffset postedUtc)
+    {
+        using var connection = Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = "INSERT OR REPLACE INTO canary_posts (lauf, posted_utc) VALUES ($l, $ts)";
+        command.Parameters.AddWithValue("$l", lauf);
+        command.Parameters.AddWithValue("$ts", postedUtc.ToString("O"));
+        command.ExecuteNonQuery();
+    }
+
+    /// <summary>
+    /// Prüft für jede offene Sonde, ob ihr Muster inzwischen in einer angenommenen Order
+    /// auftaucht, und vervollständigt die Messung. Rückgabe: die Nummern neu
+    /// vervollständigter Sonden (für Tagebuch-Einträge).
+    /// </summary>
+    public IReadOnlyList<(long Lauf, double RoundtripSeconds)> CompleteReturnedCanaries()
+    {
+        var completed = new List<(long, double)>();
+        using var connection = Open();
+        var open = new List<(long Lauf, string PostedUtc)>();
+        using (var query = connection.CreateCommand())
+        {
+            query.CommandText = "SELECT lauf, posted_utc FROM canary_posts WHERE returned_utc IS NULL";
+            using var reader = query.ExecuteReader();
+            while (reader.Read())
+                open.Add((reader.GetInt64(0), reader.GetString(1)));
+        }
+
+        foreach (var (lauf, postedUtc) in open)
+        {
+            var needle = $"[kanarien-sonde] lauf={lauf} ";
+            using var find = connection.CreateCommand();
+            find.CommandText = """
+                SELECT order_id, received_utc FROM work_orders
+                WHERE event_json LIKE $pattern LIMIT 1
+                """;
+            // Das feste Sondenmuster enthält weder % noch _ — in SQLite-LIKE die einzigen Sonderzeichen.
+            find.Parameters.AddWithValue("$pattern", "%" + needle + "%");
+            using var found = find.ExecuteReader();
+            if (!found.Read())
+                continue;
+            var orderId = found.GetString(0);
+            var receivedUtc = found.GetString(1);
+            var roundtrip = (DateTimeOffset.Parse(receivedUtc) - DateTimeOffset.Parse(postedUtc)).TotalSeconds;
+            using var update = connection.CreateCommand();
+            update.CommandText = "UPDATE canary_posts SET returned_utc = $r, roundtrip_seconds = $rt, order_id = $oid WHERE lauf = $l";
+            update.Parameters.AddWithValue("$r", receivedUtc);
+            update.Parameters.AddWithValue("$rt", roundtrip);
+            update.Parameters.AddWithValue("$oid", orderId);
+            update.Parameters.AddWithValue("$l", lauf);
+            update.ExecuteNonQuery();
+            completed.Add((lauf, roundtrip));
+        }
+        return completed;
+    }
+
+    /// <summary>Nummern und Alter offener Sonden, die älter als die angegebene Toleranz sind.</summary>
+    public IReadOnlyList<(long Lauf, TimeSpan Alter)> GetOverdueCanaries(TimeSpan toleranz)
+    {
+        var result = new List<(long, TimeSpan)>();
+        using var connection = Open();
+        using var query = connection.CreateCommand();
+        query.CommandText = "SELECT lauf, posted_utc FROM canary_posts WHERE returned_utc IS NULL";
+        using var reader = query.ExecuteReader();
+        var now = DateTimeOffset.UtcNow;
+        while (reader.Read())
+        {
+            var posted = DateTimeOffset.Parse(reader.GetString(1));
+            var alter = now - posted;
+            if (alter > toleranz)
+                result.Add((reader.GetInt64(0), alter));
+        }
+        return result;
+    }
+
+    /// <summary>Die höchste bisher vergebene Sonden-Laufnummer; 0 wenn noch keine existiert.</summary>
+    public long GetLatestCanaryLauf()
+    {
+        using var connection = Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = "SELECT COALESCE(MAX(lauf), 0) FROM canary_posts";
+        return (long)(command.ExecuteScalar() ?? 0L);
     }
 
     /// <summary>Zählt die durable angenommenen Orders (Betriebsnachweise).</summary>
