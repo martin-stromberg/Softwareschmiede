@@ -12,6 +12,7 @@ builder.Services.AddHostedService<StatusHttpServer>();
 builder.Services.AddHostedService<PullBackgroundService>();
 builder.Services.AddHostedService<CanaryBackgroundService>();
 builder.Services.AddHostedService<TruthReconciliationBackgroundService>();
+builder.Services.AddHostedService<DiaryAlertForwarderService>();
 
 var host = builder.Build();
 host.Run();
