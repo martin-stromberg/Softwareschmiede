@@ -1,0 +1,4 @@
+﻿{"timestampUtc":"2026-12-29T22:26:43.8493484Z","data":{"zielIp":"93.206.200.136","regel":"Softwareschmiede-GateProbe-NetzwerkBlockade"},"event":"blockade-eingerichtet"}
+{"timestampUtc":"2026-12-29T22:26:56.7103089Z","data":{"regel":"Softwareschmiede-GateProbe-NetzwerkBlockade"},"event":"blockade-entfernt"}
+{"timestampUtc":"2026-12-29T22:27:32.7075874Z","data":{"zielIp":"93.206.200.136","regel":"Softwareschmiede-GateProbe-NetzwerkBlockade"},"event":"blockade-eingerichtet"}
+{"timestampUtc":"2026-12-29T22:27:38.9977839Z","data":{"regel":"Softwareschmiede-GateProbe-NetzwerkBlockade"},"event":"blockade-entfernt"}
