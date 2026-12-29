@@ -75,6 +75,18 @@ public sealed class GateOperationsBackgroundService(
             }
         }
 
+        // Offene Testausgaben aus der GitHub-Wahrheit rekonstruieren — der Prozessspeicher
+        // ist fluechtig, nach einem Neustart waeren die offenen Lastgenerator-Issues sonst
+        // Leichen (Befund aus dem Wirt-Neustart 2026-12-29).
+        try
+        {
+            await RekonstruiereOffeneTestausgabenAsync(gitHubToken, stoppingToken).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            WriteDiary("error", "gatterbetrieb", "rekonstruktion-fehlgeschlagen", new { fehler = ex.Message });
+        }
+
         var naechsteLast = DateTimeOffset.UtcNow; // erste Last sofort — Verifikationswert
 
         while (!stoppingToken.IsCancellationRequested)
@@ -125,6 +137,27 @@ public sealed class GateOperationsBackgroundService(
         WriteDiary("info", "gatterbetrieb", "wartezeit-ansage-abgesetzt", new { gatterEnde });
     }
 
+    private async Task RekonstruiereOffeneTestausgabenAsync(string gitHubToken, CancellationToken cancellationToken)
+    {
+        var offen = await GitHubAsync(gitHubToken, HttpMethod.Get,
+            $"repos/{Repository}/issues?state=open&per_page=100", null, cancellationToken).ConfigureAwait(false);
+        offeneTestausgaben.Clear();
+        if (offen.ValueKind == JsonValueKind.Array)
+        {
+            var nummern = new List<int>();
+            foreach (var issue in offen.EnumerateArray())
+            {
+                if (issue.TryGetProperty("title", out var t) && t.GetString()?.StartsWith("[lastgenerator]") == true
+                    && issue.TryGetProperty("number", out var n))
+                    nummern.Add(n.GetInt32());
+            }
+            nummern.Sort();
+            offeneTestausgaben.AddRange(nummern);
+        }
+        WriteDiary("info", "gatterbetrieb", "offene-testausgaben-rekonstruiert",
+            new { anzahl = offeneTestausgaben.Count, nummern = offeneTestausgaben.ToArray() });
+    }
+
     private async Task ErzeugeLastzyklusAsync(string gitHubToken, CancellationToken cancellationToken)
     {
         var lauf = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
@@ -143,15 +176,31 @@ public sealed class GateOperationsBackgroundService(
         if (offeneTestausgaben.Count >= 1)
         {
             zugewiesen = offeneTestausgaben[^1];
-            await GitHubAsync(gitHubToken, HttpMethod.Post,
-                $"repos/{Repository}/issues/{zugewiesen}/assignees", new { assignees = new[] { AssigneeLogin } }, cancellationToken).ConfigureAwait(false);
+            try
+            {
+                await GitHubAsync(gitHubToken, HttpMethod.Post,
+                    $"repos/{Repository}/issues/{zugewiesen}/assignees", new { assignees = new[] { AssigneeLogin } }, cancellationToken).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                WriteDiary("error", "gatterbetrieb", "zuweisung-fehlgeschlagen", new { ausgabe = zugewiesen, fehler = ex.Message });
+                zugewiesen = null;
+            }
         }
         if (offeneTestausgaben.Count >= 2)
         {
             geschlossen = offeneTestausgaben[0];
-            await GitHubAsync(gitHubToken, new HttpMethod("PATCH"),
-                $"repos/{Repository}/issues/{geschlossen}", new { state = "closed" }, cancellationToken).ConfigureAwait(false);
-            offeneTestausgaben.RemoveAt(0);
+            try
+            {
+                await GitHubAsync(gitHubToken, new HttpMethod("PATCH"),
+                    $"repos/{Repository}/issues/{geschlossen}", new { state = "closed" }, cancellationToken).ConfigureAwait(false);
+                offeneTestausgaben.RemoveAt(0);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                WriteDiary("error", "gatterbetrieb", "schliessung-fehlgeschlagen", new { ausgabe = geschlossen, fehler = ex.Message });
+                geschlossen = null;
+            }
         }
         if (neueNummer is not null)
             offeneTestausgaben.Add(neueNummer.Value);
@@ -159,8 +208,30 @@ public sealed class GateOperationsBackgroundService(
         WriteDiary("info", "gatterbetrieb", "last-zyklus", new { eroeffnet = neueNummer, zugewiesen, geschlossen });
     }
 
+    private async Task RaeumeTestausgabenAufAsync(string gitHubToken, CancellationToken cancellationToken)
+    {
+        await RekonstruiereOffeneTestausgabenAsync(gitHubToken, cancellationToken).ConfigureAwait(false);
+        foreach (var nummer in offeneTestausgaben.ToArray())
+        {
+            try
+            {
+                await GitHubAsync(gitHubToken, new HttpMethod("PATCH"),
+                    $"repos/{Repository}/issues/{nummer}", new { state = "closed" }, cancellationToken).ConfigureAwait(false);
+                WriteDiary("info", "gatterbetrieb", "testausgabe-aufgeraeumt", new { ausgabe = nummer });
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                WriteDiary("error", "gatterbetrieb", "aufraeumung-fehlgeschlagen", new { ausgabe = nummer, fehler = ex.Message });
+            }
+        }
+        offeneTestausgaben.Clear();
+    }
+
     private async Task VeroeffentlicheGatterBerichtAsync(string gitHubToken, CancellationToken cancellationToken)
     {
+        // Testausgaben des Gatters schliessen — nach dem Berichtszeitpunkt bleibt nichts offen.
+        await RaeumeTestausgabenAufAsync(gitHubToken, cancellationToken).ConfigureAwait(false);
+
         var kanarien = store.GetCanaryStatistics();
         var ereignisse = store.GetEventTypeStatistics();
         var luecken = store.CountSequenceGaps();
