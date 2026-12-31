@@ -48,10 +48,10 @@ oder jederzeit, wenn er selbst etwas sieht.
 
 ## Offene Nutzerentscheidungen
 
-1. **EF-Core-Umstellung (R10 im uebertragungsregister.md):** Der Speicher nutzt entgegen
-   V1 rohes SQL statt EF-Core. Entscheiden: (a) Umstellung bei nächster Schema-Erweiterung
-   — Empfehlung des Agenten, spätestens Schicht (c); oder (b) als Integrationsaufgabe
-   nach Schicht (i) akzeptieren. Fällig spätestens vor Schicht (c).
+1. **EF-Core-Umstellung — ENTSCHIEDEN 2026-12-31:** Option (a), Umstellung bei nächster
+   Schema-Erweiterung. Konsequenz für jede Session: Die nächste fällige Schema-Änderung
+   am Orchestrator-Speicher ist zugleich die EF-Core-Migration des Bestands — kein neues
+   handgeschriebenes SQL mehr.
 
 ## Regeln für jede Session
 
