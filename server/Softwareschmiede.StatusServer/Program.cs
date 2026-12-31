@@ -323,7 +323,24 @@ app.MapAuthEndpoints();
 app.MapAdminEndpoints();
 app.MapGitHubAppAdminEndpoints();
 app.MapGitHubWebhookEndpoints();
+// Verwaltete Fehlerinjektion (Gatter-Proben): bei aktivem scm-503-Schalter antworten die
+// SCM-Arbeitsauftrags-Endpunkte mit echtem HTTP 503 — der Pull-Client muss das als
+// Fehlerklasse server klassifizieren. Nur schaltbar über das Admin-Maschinentoken.
+app.UseWhen(
+    context => context.Request.Path.StartsWithSegments("/api/scm/work-orders"),
+    branch => branch.Use(async (context, next) =>
+    {
+        if (Softwareschmiede.StatusServer.Endpoints.FaultInjectionEndpoints.Scm503IstAktiv)
+        {
+            context.Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
+            context.Response.Headers.RetryAfter = "30";
+            await context.Response.WriteAsJsonAsync(new { error = "verwaltete fehlerinjektion: scm-503 aktiv" });
+            return;
+        }
+        await next();
+    }));
 app.MapScmWorkOrderEndpoints();
+app.MapFaultInjectionEndpoints();
 app.MapRepositoryStatisticsEndpoints();
 app.MapMcp("/mcp");
 
