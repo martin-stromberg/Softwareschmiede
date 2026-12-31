@@ -14,7 +14,7 @@ namespace Softwareschmiede.Orchestrator.Ingestion;
 /// rein lokale Zustände. Die Übersetzung in die EF-Welt der Schicht i ist eine direkte
 /// Tabellen-Übernahme ohne Modellbruch.
 /// </summary>
-public sealed class IngestionStore
+public sealed partial class IngestionStore
 {
     private static readonly string DataDirectory = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
@@ -64,6 +64,32 @@ public sealed class IngestionStore
             CREATE TABLE IF NOT EXISTS service_state (
                 key TEXT PRIMARY KEY,
                 value TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS session_intents (
+                intent_id TEXT PRIMARY KEY,
+                zweck TEXT NOT NULL,
+                projekt TEXT NOT NULL,
+                backend_art TEXT NOT NULL,
+                zustand TEXT NOT NULL,
+                erstellt_utc TEXT NOT NULL,
+                zustand_seit_utc TEXT NOT NULL,
+                prozess_id INTEGER,
+                ausgang TEXT,
+                ausgang_utc TEXT,
+                fehlergrund TEXT
+            );
+            CREATE INDEX IF NOT EXISTS idx_session_intents_zustand ON session_intents(zustand);
+            CREATE TABLE IF NOT EXISTS session_liveness (
+                intent_id TEXT PRIMARY KEY,
+                letzte_aktivitaet_utc TEXT,
+                stall_erkannt_utc TEXT,
+                stall_anzahl INTEGER NOT NULL DEFAULT 0
+            );
+            CREATE TABLE IF NOT EXISTS start_budgets (
+                zweck TEXT PRIMARY KEY,
+                fehlschlaege INTEGER NOT NULL DEFAULT 0,
+                naechster_versuch_utc TEXT,
+                erschoepft INTEGER NOT NULL DEFAULT 0
             );
             CREATE TABLE IF NOT EXISTS canary_posts (
                 lauf INTEGER PRIMARY KEY,
