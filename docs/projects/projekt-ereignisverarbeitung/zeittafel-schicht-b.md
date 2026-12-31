@@ -62,3 +62,9 @@ oder jederzeit, wenn er selbst etwas sieht.
    ist das einzige Gedächtnis über Session-Grenzen hinweg.
 4. Der Nutzer muss nie gefragt werden „ob weitergemacht werden soll" — die Tabelle
    sagt, was fällig ist.
+
+## Nachtrag Rückruf 1 (31.12., 22:00 lokal) — Befunde
+
+1. **Stall-Defekt gefunden und behoben (commit 22677d3d):** Der erste Stall-Zyklus (15:38 UTC) zeigte einen echten Defekt statt eines Nachweises — Ping-Timeout-OCE umging die Stall-Erkennung (Catch-Filter) und zerriss den Tick; belegt durch fünf tick-Brüche im 3min20s-Raster. Fix deployed (PID 53864). **Echte Verifikation: Zyklus 3 heute Nacht ~23:10 UTC** — Erwartung: stall erkannt ≤ ~10 min nach Stall-Beginn, Ausgang fehlgeschlagen: stall, kein tick-Bruch.
+2. **PR #605 blockiert durch Review-Pflicht:** Alle Checks grün, aber Branch-Schutz verlangt REVIEW_REQUIRED — der Nutzer muss approven (oder admin-merge freigeben). Danach: Promotion staging→main, Release, MCP-Update, 503-Probe.
+3. **Zähler-Manipulation registriert:** zykluszaehler wurde manuell auf 2 gesetzt, erwischte den laufenden Zyklus aber nicht mehr — Zyklus 2 läuft als happy, Zyklus 3 um ~23:10 UTC wird stall.
