@@ -63,3 +63,14 @@ Ereignis-Filterung/Batching (Schicht c), fachliche Aufgaben für Sessions (Schic
 - Nutzt Schicht (a): durable eingehende Ereignisse als rohe Startauslöser, Betriebstagebuch/Alarmweg/Status-HTTP unverändert
 - Der Wächter (Prozess-Existenz) bleibt unverändert zuständig für den Orchestrator-Prozess selbst; Session-Prozesse sind **nicht** seine Domäne — sie gehören der Zustandsmaschine B1/B4
 - Kanarien/Lastgenerator des a-Gatters enden nicht — Schicht-(a)-Betrieb ist Dauerbetrieb
+
+## Präzisierung der Session-Konzeption (Nutzer, 2026-12-31 — verbindlich für alle folgenden Schichten)
+
+Pro Repository existiert genau **eine** Orchestrierungssession. Die durable gespeicherte
+letzte Session-Kennung wird bei Bedarf per `session/load` geladen; ist sie nicht mehr
+verfügbar, wird transparent eine neue Session gestartet und deren Kennung ersetzend
+gespeichert. Es gibt **keine Session-Auswahl und keine Benennung** — die Adresse der
+Session ist das Repository selbst. Die in der Schicht-(b)-Implementierung verwendeten
+Zweck-Kennungen (`generator-zyklus-N`) sind **Simulator-Lastmarken** der Gatter-Probe,
+kein Konzept der Zielarchitektur: In der Produktivkonzeption hängt die Session am Repo,
+nicht an einem benannten Zweck.
