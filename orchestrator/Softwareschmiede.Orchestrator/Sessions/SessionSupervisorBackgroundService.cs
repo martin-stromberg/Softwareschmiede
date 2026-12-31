@@ -31,6 +31,7 @@ internal sealed class SessionSupervisorBackgroundService : BackgroundService
     private readonly OperationsDiary _diary;
     private readonly ILogger<SessionSupervisorBackgroundService> _logger;
     private readonly SimulatedBackendFactory _backendFactory;
+    private readonly ExecutableIntegrityCheck _integrityCheck;
 
     /// <summary>Laufende Hosts der verwalteten Sessions (prozessflüchtig — die durable Wahrheit liegt im Store).</summary>
     private readonly Dictionary<string, AcpSessionHost> _hosts = new(StringComparer.Ordinal);
@@ -44,6 +45,7 @@ internal sealed class SessionSupervisorBackgroundService : BackgroundService
         _store = store;
         _diary = diary;
         _backendFactory = backendFactory;
+        _integrityCheck = new ExecutableIntegrityCheck(store);
         _logger = logger;
     }
 
@@ -179,6 +181,8 @@ internal sealed class SessionSupervisorBackgroundService : BackgroundService
         try
         {
             var spec = _backendFactory.CreateLaunchSpec(intent.IntentId);
+            // B3: Isolations-/Integritätsprüfung vor jedem Start (fail-closed)
+            _integrityCheck.PruefeVorStart(spec.FileName);
             var host = await AcpSessionHost.StartAsync(
                 spec,
                 requiresAuthentication: _backendFactory.RequiresAuthentication(intent.IntentId),
