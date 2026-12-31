@@ -47,6 +47,47 @@ Begründung: In der Kopflos-Phase ist die WPF-Orchestrierung ohnehin deaktiviert
 2. **Jedes neue Datenmodell** (z. B. Betriebstagebuch, eigene Projektkonfiguration) dokumentiert zum Zeitpunkt seiner Einführung seine Integrations-/Migrationsfähigkeit: Welche Felder sind integrationsrelevant, welche migrationstechnisch entbehrlich, welche Übersetzung in die EF-Welt der Softwareschmiede ist vorgesehen. Diese Dokumentation ist **Reviewkriterium jeder Schicht** — ein Datenmodell ohne Migrationsvermerk gilt als nicht fertig.
 3. Keine sqlite-spezifischen Sonderwege ohne dokumentierte Abstraktionsannahme — wo SQLite-Eigenheiten genutzt werden (z. B. Transaktionsverhalten), wird das im Datenmodell-Vermerk benannt.
 
+### V1a. Übertragbarkeitsvertrag (Nachschärfung 2026-12-31, Nutzeranweisung)
+
+V1 bleibt unverändert in Kraft. Weil sich in der Praxis gezeigt hat, dass ein Gebot ohne
+Übertragungsobjekt und Prüfpraxis unterlaufen wird, gilt zusätzlich verbindlich:
+
+**Grundsatz (Nutzerformulierung, wörtlich übernommen):** Alles, was in der kopflosen
+Anwendung entsteht, ist **Vorbereitung für die Umsetzung in der Softwareschmiede**. Der
+Stand-alone-Orchestrator ist Versuchsanordnung, nicht Produkt. Das Produkt ist die
+Softwareschmiede, die ihre Orchestrierung irgendwann in sich trägt.
+
+1. **Bewiesen werden Muster, nicht die Anwendung.** Jedes Gatter beweist ein
+   Zuverlässigkeitskonzept (durable Zustandsmaschine, Startbudget, Liveness/Stall,
+   Waisen-Erkennung, Fehlerklassen-Disziplin). Die Anwendung selbst darf
+   Übergangsmerkmale tragen (Aufgabenplanung statt Dienst, Prozesskrücken) — die
+   Muster nicht.
+2. **Übertragungsobjekt-Register.** Jede Schicht benennt in ihrem Entwurf explizit,
+   welche ihrer Artefakte in die Softwareschmiede wandern müssen (Konzept, Code,
+   Schema) und welche bewusst verworfen werden. Ein Artefakt ohne Register-Eintrag
+   gilt als nicht übertragbar und muss begründet verworfen sein.
+3. **Keine orchestrator-spezifischen Annahmen in Kernkonzepten.** Wo ein Konzept von
+   der Übergangsumgebung abhängt (Aufgabenplanung, PowerShell-Probes, Dateipfade der
+   Installation), ist die Abhängigkeit an der Konzeptgrenze zu kapseln und als
+   Integrationsvermerk zu dokumentieren.
+4. **Schicht-(i)-Budgetierungsregel.** Der Integrationsaufwand je Artefakt wird zum
+   Zeitpunkt seiner Entstehung grob veranschlagt und im Register akkumuliert — die
+   Zusammenführungsentscheidung in Schicht (i) trifft man dann mit sichtbarem Preis
+   statt mit einer Überraschung.
+
+**Registrierte Abweichung (Befund vom 2026-12-31, bei der Vertragsaufstellung entdeckt):**
+Der Speicher der kopflosen Anwendung (`IngestionStore` und alle Schicht-(b)-Tabellen)
+nutzt rohes `Microsoft.Data.Sqlite` mit handgeschriebenem SQL statt des in V1
+verbindlich geforderten EF-Core mit den übernommenen Entity-Modellen. Das ist ein
+Verstoß gegen V1, der bei Einführung nicht bemerkt wurde. Konsequenz: Der Verstoß wird
+nicht rückwirkend kaschiert, sondern als Integrationsposten registriert —
+siehe `uebertragungsregister.md`. **Die Verschärfung gilt ab sofort:** Neue
+Datenmodelle werden ab dieser Feststellung nur noch auf EF-Core-Basis bzw. mit
+explizitem, begründetem Abweichungsvermerk eingeführt. Die Entscheidung, ob der
+Bestand vor Schicht (i) auf EF-Core umgestellt wird oder die Übersetzung als
+Integrationsaufgabe akzeptiert wird, ist eine Nutzerentscheidung und wird in der
+Zeittafel als offener Punkt geführt.
+
 ### V2. Gleiches Monorepo, eigene Solution-Sparte, maximale Wiederverwendung
 
 Die neue Anwendung entsteht im selben Repository (Nutzer-Vorgabe) als eigene, eigenständige Projektsparte. Die als „direkt übernehmbar" eingestuften Bausteine — allen voran die **ACP-Client-Seite** (`AcpSession`/`AcpSessionService`/Permission-Policy, der sauberste Baustein des Bestands), der Pull-Client mit Fehlerklassifizierung, EventStore/Watermarks/Dedupe/Batching, Skill-Brücke — werden als Bibliotheksreferenzen genutzt, wo nötig entkoppelt. Der mutierende MCP-Werkzeugapparat wird **neu gebaut** — mit übertragenen Vertragsmustern (Vertragsform, Idempotenz über stabile requestIds, Confirmation-Fluss, Fehlercodes), weil die heutigen Implementierungen unlösbar im klassischen WorkItem-/DevelopmentProcess-/Plugin-Lebenszyklus verwoben sind (#587-Blindheitsmuster).

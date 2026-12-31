@@ -46,6 +46,13 @@ oder jederzeit, wenn er selbst etwas sieht.
 - Gatter-Bericht-Erweiterung der Maschine um Session-Statistik (N4 aus dem Entwurf)
 - Defekt 1 oben (durable Zykluszählung)
 
+## Offene Nutzerentscheidungen
+
+1. **EF-Core-Umstellung (R10 im uebertragungsregister.md):** Der Speicher nutzt entgegen
+   V1 rohes SQL statt EF-Core. Entscheiden: (a) Umstellung bei nächster Schema-Erweiterung
+   — Empfehlung des Agenten, spätestens Schicht (c); oder (b) als Integrationsaufgabe
+   nach Schicht (i) akzeptieren. Fällig spätestens vor Schicht (c).
+
 ## Regeln für jede Session
 
 1. Diese Datei zuerst lesen; fällige/überfällige Zeilen sofort abarbeiten.
