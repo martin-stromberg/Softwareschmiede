@@ -8,3 +8,5 @@
 {"timestampUtc":"2026-12-30T08:01:07.0506889Z","data":{"art":"Stop-Process -Force","pid":30300},"event":"prozess-kill-ausgefuehrt"}
 {"timestampUtc":"2026-12-30T08:05:19.1158530Z","data":{"art":"Stop-Process -Force","pid":33916,"probe":"waechter-test"},"event":"prozess-kill-ausgefuehrt"}
 {"timestampUtc":"2026-12-30T08:07:11.3052596Z","data":{"grund":"prozess nicht vorhanden"},"event":"waechter-neustart"}
+{"timestampUtc":"2026-12-31T18:09:34.4289451Z","data":{"datei":"C:\\Users\\Martin\\AppData\\Local\\Softwareschmiede.Orchestrator\\secrets\\v2-relay-token.txt"},"event":"token-verfaelscht"}
+{"timestampUtc":"2026-12-31T18:11:05.0807566Z","data":{"datei":"C:\\Users\\Martin\\AppData\\Local\\Softwareschmiede.Orchestrator\\secrets\\v2-relay-token.txt"},"event":"token-wiederhergestellt"}

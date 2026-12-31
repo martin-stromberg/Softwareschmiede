@@ -55,6 +55,9 @@ public sealed class PullBackgroundService(
             return;
         }
 
+        // Das Token wird zu Beginn jedes Zyklus gelesen statt einmalig beim Dienststart:
+        // Eine serverseitige Token-Rotation muss ohne Orchestrierer-Neustart greifen koennen,
+        // und die Gatter-Probe der Fehlerklasse authentifizierung wirkt nur bei Laufzeitlektuere.
         string relayToken;
         try
         {
@@ -77,6 +80,16 @@ public sealed class PullBackgroundService(
         {
             try
             {
+                try
+                {
+                    relayToken = (await File.ReadAllTextAsync(tokenFilePath, stoppingToken).ConfigureAwait(false)).Trim();
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    WriteDiary("error", "pull", "token-unlesbar", new { datei = tokenFilePath, fehler = ex.Message });
+                    await Task.Delay(TimeSpan.FromSeconds(30), stoppingToken).ConfigureAwait(false);
+                    continue;
+                }
                 var response = await client.GetPendingAsync(
                     apiBase, relayToken, pageSize, ScmWorkOrderConsumerKind.SmartOrchestrationV2, stoppingToken).ConfigureAwait(false);
 
