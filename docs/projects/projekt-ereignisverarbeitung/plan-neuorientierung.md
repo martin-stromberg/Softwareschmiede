@@ -433,3 +433,10 @@ Der Vorlauf ist in drei heterogene Teilwerke mit eigenen Mini-Abnahmen geglieder
 | 8 / Schicht (h) | Eigenständiges Arbeiten, realer End-to-End; vorher: alte Orchestrierung deaktiviert | 7 | 72 h Realbetrieb; Aufgabe bis PR mit Pre-Release; provozierter echter Stall; Vollständigkeit real |
 | 9 / Schicht (i) | Überführung — Persistenz-/Integrationsentscheidung, Entfernung der alten Welt | 8 | 72 h vereinigter Betrieb; Gatter h integriert wiederholt; Migration ohne Verlust/Doppelung |
 | 10 / Schicht (j) | UI zuletzt: FA-8, FA-10–17, Zwecksession-Darstellung — mit Endanwender | 9 | Endanwender-Abnahme; AK-9–15/AK-7; Produktivbetrieb; klassische Automatismen endgültig entfernt |
+
+---
+
+## Nutzerentscheidungen am Gatter-Übergang a→b (2026-12-31)
+
+- **Gatter-Kalibrierung:** 48 h für kleinere Schichten, 72 h nur bei Schichten mit neuer Datenfluss-Hauptkette (Schicht b behält wegen der neuen Session-Kette die planmäßigen 72 h simuliert + 48 h echt). Auflage aus dem a-Gatter: im nächsten Gatter die Fehlerklassen `authentifizierung` und `server` gezielt provozieren.
+- **ACU-Kostenfrage (vor Schicht g entschieden):** Der Nutzer hat eine Flatrate — die verwendeten Modelle sind unbegrenzt verfügbar, nur mit geringerer Performance. Konsequenz: ACU-Kosten sind **keine** Begrenzungsgröße bei der Ausführungsdichte; Performance-/Qualitätsaspekte der Modellwahl bleiben als einziges Kriterium. Die Ventil-/Drosselungsplanung orientiert sich damit allein an fachlicher Steuerbarkeit, nicht an Kostendeckeln.
