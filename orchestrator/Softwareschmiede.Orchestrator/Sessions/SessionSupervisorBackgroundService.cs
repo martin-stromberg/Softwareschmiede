@@ -198,8 +198,14 @@ internal sealed class SessionSupervisorBackgroundService : BackgroundService
             _store.ResetStartBudget(intent.Zweck);
             _diary.Append("info", "session-supervisor", $"absicht {intent.IntentId} lebend (pid {host.ProcessId}, session {host.SessionId})");
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
+            throw; // echte Supervisor-Cancellation — kein Startfehlschlag
+        }
+        catch (Exception ex)
+        {
+            // Auch das Handshake-Timeout (OperationCanceledException ohne externe Cancellation)
+            // ist ein Startfehlschlag und gehoert ins Budget.
             _store.RecordStartFehlschlag(intent.Zweck, MaxStartFehlschlaege, BackoffBasis);
             _store.CompleteSessionIntent(intent.IntentId, "fehlgeschlagen", $"start fehlgeschlagen: {ex.GetType().Name}: {ex.Message}");
             _diary.Append("error", "session-supervisor", $"absicht {intent.IntentId} start fehlgeschlagen: {ex.GetType().Name}: {ex.Message}");
@@ -243,9 +249,15 @@ internal sealed class SessionSupervisorBackgroundService : BackgroundService
             _store.TouchSessionLiveness(intentId);
             _diary.Append("info", "session-host", $"{intentId}: liveness-ping beantwortet in {dauer.TotalSeconds:F1}s");
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
-            // Stall-Erkennung (B5): Roundtrip scheitert oder Aktivität zu alt
+            throw; // echte Supervisor-Cancellation (Host-Shutdown) — keine Stall-Situation
+        }
+        catch (Exception ex)
+        {
+            // Stall-Erkennung (B5): Roundtrip scheitert oder Aktivität zu alt.
+            // Achtung: der Ping-Roundtrip-Timeout meldet sich als OperationCanceledException —
+            // er gehoert genau hierher und darf den Tick nicht zerreissen.
             var livenessNow = _store.GetSessionLiveness().FirstOrDefault(l => l.IntentId == intentId);
             var zuAlt = livenessNow.LetzteAktivitaet is null
                 || DateTimeOffset.UtcNow - DateTimeOffset.Parse(livenessNow.LetzteAktivitaet) > StallSchwelle;
