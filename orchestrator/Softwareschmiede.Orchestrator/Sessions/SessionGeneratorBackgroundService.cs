@@ -27,7 +27,7 @@ internal sealed class SessionGeneratorBackgroundService : BackgroundService
     private readonly OperationsDiary _diary;
     private readonly SessionSupervisorBackgroundService _supervisor;
     private readonly ILogger<SessionGeneratorBackgroundService> _logger;
-    private int _zyklusZaehler;
+    private const string ZyklusZaehlerKey = "session-generator:zykluszaehler";
 
     public SessionGeneratorBackgroundService(
         IngestionStore store,
@@ -85,15 +85,20 @@ internal sealed class SessionGeneratorBackgroundService : BackgroundService
             return;
         }
 
-        _zyklusZaehler++;
+        // Der Zähler ist durable persistiert (service_state): Nach Redeploys und Neustarts
+        // muss die Injektions-Rotation nahtlos weiterlaufen statt von vorn zu beginnen —
+        // sonst verrutschen die geplanten Fehlerarten über das Gatter.
+        var zaehlerText = _store.GetServiceState(ZyklusZaehlerKey);
+        var zyklus = (int.TryParse(zaehlerText, out var bisher) ? bisher : 0) + 1;
+        _store.SetServiceState(ZyklusZaehlerKey, zyklus.ToString());
         var szenario = Injektionsplan
-            .Where(p => _zyklusZaehler % p.Modulo == 0)
+            .Where(p => zyklus % p.Modulo == 0)
             .Select(p => (string?)p.Szenario)
             .FirstOrDefault();
-        var zweck = $"generator-zyklus-{_zyklusZaehler}";
+        var zweck = $"generator-zyklus-{zyklus}";
 
         var intentId = _supervisor.BeginneSimulierteAbsicht(zweck, szenario);
-        _diary.Append("info", "session-generator", $"zyklus {_zyklusZaehler} begonnen: absicht {intentId} (szenario {szenario ?? "happy"})");
+        _diary.Append("info", "session-generator", $"zyklus {zyklus} begonnen: absicht {intentId} (szenario {szenario ?? "happy"})");
 
         // Fehlerszenarien, die schon im Start scheitern, brauchen keine Lebensdauer-Wartezeit —
         // der Supervisor korreliert sie von selbst. Nur erfolgreiche Starts idle halten.
@@ -113,7 +118,7 @@ internal sealed class SessionGeneratorBackgroundService : BackgroundService
         if (nochOffen is not null)
         {
             await _supervisor.EndSessionAsync(intentId, "beendet: lebenszyklus regulär abgeschlossen", ct).ConfigureAwait(false);
-            _diary.Append("info", "session-generator", $"zyklus {_zyklusZaehler} regulär beendet: absicht {intentId}");
+            _diary.Append("info", "session-generator", $"zyklus {zyklus} regulär beendet: absicht {intentId}");
         }
     }
 }
