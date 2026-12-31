@@ -55,6 +55,7 @@ oder jederzeit, wenn er selbst etwas sieht.
 
 ## Regeln für jede Session
 
+0. **Zuerst `zielverfassung.md` lesen** — vor dieser Zeittafel, vor jedem Plan. Die Verfassung ist die verbindliche Spitze; bei Konflikt gewinnt sie.
 1. Diese Datei zuerst lesen; fällige/überfällige Zeilen sofort abarbeiten.
 2. Nach jeder Aktion die Zeile als erledigt markieren (Häkchen + Beleg-Link/Zeit).
 3. Neue fällige Zeitpunkte werden beim Auftreten sofort hier ergänzt — die Zeittafel

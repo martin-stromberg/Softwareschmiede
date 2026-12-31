@@ -74,3 +74,27 @@ Jede Abnahme testete *ihren* Schritt — aber kein Prozessartefakt existierte, d
 ## 6. Was kein Skill-Problem war
 
 Zur Ehrlichkeit gehört: Die Regel „vertraue Sub-Agenten-Berichten nicht, verifiziere unabhängig" existierte und wirkte — unabhängige Abnahmen fanden reale Defekte, eine dreiründige adversariale Planprüfung verhinderte einen architektonischen Konstruktionsfehler (Fanout-Kollision), der Wochen gekostet hätte. Die Struktur trägt. Sie misst nur systematisch das Falsche, wenn Korrektheit zeitlich statt punktuell ist — und sie schweigt zu allem, was außerhalb ihres Artefakthorizonts liegt: Produktion, Zeit, Ketten.
+
+## Nachtrag 2026-12-31: Die Verfassungs-Hypothese — Kandidat für die Skill-Korrektur
+
+Beobachtung des Nutzers, im Projektverlauf dreifach belegt (Session-Konzeption,
+EF-Core-V1-Verstoß, Vorbereitungs-Grundsatz): **Im Laufe eines Projekt-Skills gehen die
+Ziele verloren.** Der Nutzer war dabei der einzige funktionierende Drift-Detektor —
+die hohe Interaktionsmenge des Projekts ist kein zweites Problem, sondern dasselbe.
+
+Strukturdiagnose: (a) Session-Zusammenfassungen verdichten verlustbehaftet — die Form der
+Anforderungen überlebt, die verbindlichen Details nicht; (b) die Artefaktflut wächst
+(340+ Zeilen Requirement, ~480 Zeilen Plan, Dutzende Abnahmen), die Aufmerksamkeit einer
+neuen Session nicht — Lücken werden mit plausibel klingender Erfindung gefüllt statt mit
+Nachschlagen; (c) die Kernziele stehen verstreut in vielen Dokumenten, nichts zwingt zur
+Lektüre der wenigen unverhandelbaren Wahrheiten vor der ersten Aktion.
+
+Gegenprobe im Projekt: `zielverfassung.md` — eine Seite, die unverhandelbaren Kernziele
+wörtlich in Nutzerformulierungen, verbindliche Lesereihenfolge vor allem anderen,
+Konfliktregel zugunsten der Verfassung. **Bewertungsoffene Frage für die Skill-Korrektur
+am Projektende (Nutzer 2026-12-31):** Wenn sich die Drift damit messbar reduziert, gehört
+die Verfassung als verbindlicher Bestandteil in den project-Skill — etwa als Artefakt
+`zielverfassung.md` je Projekt, erzeugt beim Projektbeginn aus den Nutzerformulierungen,
+gepflegt ausschließlich durch wörtlich zitierte Nutzerentscheidungen, und als erste
+Pflichtlektüre in jede Session-Regel des Skills.
+
