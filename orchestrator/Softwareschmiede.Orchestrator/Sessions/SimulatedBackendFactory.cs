@@ -62,7 +62,10 @@ internal sealed class SimulatedBackendFactory
         if (!File.Exists(_testServerExe))
             throw new InvalidOperationException($"ACP-Testserver nicht gefunden: {_testServerExe}");
 
-        var szenario = _szenarien.TryGetValue(intentId, out var s) ? s : "happy";
+        var injektion = _szenarien.TryGetValue(intentId, out var s) ? s : "happy";
+        // 'stall' ist kein Server-Szenario, sondern eine reine Umgebungs-Injektion auf
+        // happy-Basis: der Hang entsteht ausschließlich über HANG_PROMPT_MARKER/RELEASE_FILE.
+        var szenario = string.Equals(injektion, "stall", StringComparison.OrdinalIgnoreCase) ? "happy" : injektion;
         var arbeitsdir = Path.Combine(_arbeitsverzeichnis, intentId);
         Directory.CreateDirectory(arbeitsdir);
 
@@ -72,6 +75,15 @@ internal sealed class SimulatedBackendFactory
         };
         if (RequiresAuthentication(intentId))
             umgebung["ACP_TEST_EXPECTED_API_KEY"] = AuthApiKey(intentId)!;
+
+        // Stall-Injektion (B5-Nachweis): der Marker trifft jeden Liveness-Ping, und die
+        // Freigabedatei wird bewusst nie angelegt — der Turn haengt dauerhaft, und die
+        // Stall-Erkennung des Supervisors muss greifen.
+        if (string.Equals(injektion, "stall", StringComparison.OrdinalIgnoreCase))
+        {
+            umgebung["ACP_TEST_HANG_PROMPT_MARKER"] = "ping";
+            umgebung["ACP_TEST_HANG_RELEASE_FILE"] = Path.Combine(arbeitsdir, "nie-anlegen.release");
+        }
 
         return new OrchestrationLaunchSpec(
             FileName: _testServerExe,

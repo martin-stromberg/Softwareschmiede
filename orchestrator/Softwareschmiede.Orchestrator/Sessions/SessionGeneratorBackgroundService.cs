@@ -20,6 +20,7 @@ internal sealed class SessionGeneratorBackgroundService : BackgroundService
         (5, "handshake-error"),   // jeder 5. Zyklus: Handshake bricht → Startbudget greift
         (7, "exit"),              // jeder 7. Zyklus: Prozess steigt sofort aus → unerwartetes Ende
         (11, "auth-required"),    // jeder 11. Zyklus: Authentifizierungspfad (Auflage authentifizierung)
+        (3, "stall"),             // jeder 3. Zyklus: haengender Turn — Stall-Erkennung + Neustart muessen greifen
     };
 
     private readonly IngestionStore _store;
