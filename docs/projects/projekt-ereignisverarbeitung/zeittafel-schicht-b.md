@@ -117,3 +117,8 @@ Der Release-Build auf v1.86.0-rc.3 scheiterte zunächst am Test `ProjectOrchestr
 ## Out-of-Scope-Befund 2: Release-Workflow-Timeout marginal (01.01.)
 
 Der Re-Run des rc.3-Release wurde nicht vom Nutzer abgebrochen, sondern vom Job-Timeout (45 min) — exakt bei 45:00 abgewürgt. Der erfolgreiche rc.2-Build vom 27.12. brauchte 39 min: nur 6 min Headroom, Runner-Varianz entscheidet über Erfolg. Gehört in die Hauptschmiede (timeout-minutes anheben oder Testsuiten verschlanken), nicht in dieses Projekt — aber als Ungereimtheit für das Skill-Regelwerk registriert: Timeout-Marginalität ist eine eigene Ungereimtheits-Klasse („Knappheit sieht wie Abbruch aus").
+
+
+## Flake-Muster bestätigt (01.01., Abend)
+
+Der zweite Re-Run scheiterte nach 15 min an einem ANDEREN Test derselben Familie: `ProjectOrchestrationSessionHostTests.Session_ShouldCollectEventsArrivingDuringWindow_IntoSingleBatchPrompt`. Zwei Läufe, zwei verschiedene timing-sensitive Orchestrierungs-Tests — das ist ein Muster: Die ProjectOrchestration-Testsuite der Hauptschmiede ist auf CI-Runnern instabil. Erhebliche Projektrelevanz in zwei Richtungen: (1) Sie blockiert jeden Release-Versuch stochastisch; (2) sie betrifft ausgerechnet die bereits vorhandenen Orchestrierungs-Konzepte der Hauptschmiede — also genau den Codebestand, den dieses Projekt härtbar machen soll. Gehört als Eigenbefund in die Übertragungsbetrachtung von Schicht (i).
