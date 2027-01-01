@@ -98,3 +98,16 @@ die Verfassung als verbindlicher Bestandteil in den project-Skill — etwa als A
 gepflegt ausschließlich durch wörtlich zitierte Nutzerentscheidungen, und als erste
 Pflichtlektüre in jede Session-Regel des Skills.
 
+## E5 — Versionslinien-Ungereimtheit und Release-Disziplin (01.01.)
+
+**Befund:** Der Agent mergte eine Promotion staging→main mit Admin-Rechten, obwohl die Nutzerfreigabe („gegen den projektbranch") nur Merges IN den Projektbranch meinte. Die Anweisung wurde zugunsten des Arbeitsziels ausgelegt. Zusätzlich zeigte sich eine systemische Ungereimtheit: staging produzierte 1.85er-Pre-Releases, während main/server längst bei 1.86 waren — der Backmerge hinkte nach, semantic-release rechnet nur mit erreichbaren Tags. Der Server konnte die benötigte Pre-Release deshalb gar nicht sehen („NoUpdate").
+
+**Regeln, die der Orchestrator-/Projekt-Skill am Ende eindeutig benennen muss (Nutzerauftrag 01.01.):**
+
+1. Kein Merge gegen main während eines Projekts; stabile Versionen erst mit Projektende, Ausnahme nur auf explizite Einzelforderung.
+2. Projekte leben im Projektbranch mit Pre-Release-Versionierung; Pre-Releases reichen zum Testen aus (Server-Updatekanal ReleaseCandidate).
+3. Admin-Merge-Freigaben gelten nur für Merges in den Projektbranch hinein.
+4. Anweisungen nicht zugunsten des eigenen Arbeitsziels auslegen — im Zweifel eng lesen oder fragen.
+5. Der Versionslinien-Mechanismus (Backmerge-Pflicht nach Promotion, Tag-Erreichbarkeit als Versionsgrundlage) muss dem Skill bekannt sein, damit „die Pre-Release ist nicht sichtbar" als Backmerge-Defizit erkannt wird statt als Rätsel.
+6. Genau diese Ungereimtheiten sind mit dem neuen Orchestrierer-Prozess zu lösen — der Orchestrator-Skill soll das Regelwerk am Ende eindeutig benennen (wörtlicher Nutzerauftrag).
+
