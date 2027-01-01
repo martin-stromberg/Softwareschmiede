@@ -90,3 +90,12 @@ oder jederzeit, wenn er selbst etwas sieht.
 **Release-Kette:** PR #605 gemergt (admin, 31.12. 21:15 UTC), Promotion PR #545 gemergt (admin, 01.01. 11:21 UTC) — Release-Build läuft. Sobald Release da: MCP trigger_update, dann 503-Probe (fehlerklasse server).
 
 **Noch ausstehend im Gatter:** auth-required (zyklus 11, erwartet ~12:30 UTC heute), server-Provokation (nach MCP-Update), 72h-Gesamtbilanz.
+
+
+## Nachtrag Release-Weg (01.01., ~13:10 lokal)
+
+**Verlauf:** Promotion-Merge nach main war ein Regelverstoß (siehe Verfassung Vb) — Release-Build auf main abgebrochen (Lauf 53131338130). Korrekturweg innerhalb der Regeln: Backmerge PR #606 gemergt (1.86er-Tags in staging erreichbar), dann Trigger-Commits auf staging (leerer Commit reichte nicht — Backmerge-Skip prüft Tree-Identität; Trigger-Notiz-Datei c2503244 trägt die Inhaltsänderung und dokumentiert den Sachverhalt).
+
+**Lektion registriert:** semantic-release rechnet mit erreichbaren Tags; Backmerge-Skip erkennt tree-identische Pushes; ein Trigger-Commit braucht sowohl fix/feat-Typ als auch echte Inhaltsänderung.
+
+**Stand:** staging-CI-Vollbau läuft (Lauf 53135599793). Erwartung: Pre-Release ≥ 1.86.0-rc.3 mit 503-Injektion. Dann: MCP trigger_update install=true confirmDowntime=true → Server-Update → 503-Probe → Fehlerklasse server beweisen.
