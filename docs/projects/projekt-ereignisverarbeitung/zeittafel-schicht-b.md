@@ -112,3 +112,8 @@ oder jederzeit, wenn er selbst etwas sieht.
 ## Out-of-Scope-Befund: Flaky Test im Release-Gate (01.01.)
 
 Der Release-Build auf v1.86.0-rc.3 scheiterte zunächst am Test `ProjectOrchestrationSmartEnabledTests.DisabledProject_ShouldNotRestoreOrRescan_AfterRestart_ButResumeOnReactivation` — timing-sensitiv: derselbe Test bestand am selben Tag (12:06 UTC) auf dem nahezu identischen staging-Baum (Laufzeit dort 3 s, im Fehlerlauf 1 s). Keine Regression durch die Injektion. Re-Run angestoßen; der Test selbst gehört in die Hauptschmiede-Qualitätssicherung, nicht in dieses Projekt — registriert als Befund für spätere Flake-Härtung.
+
+
+## Out-of-Scope-Befund 2: Release-Workflow-Timeout marginal (01.01.)
+
+Der Re-Run des rc.3-Release wurde nicht vom Nutzer abgebrochen, sondern vom Job-Timeout (45 min) — exakt bei 45:00 abgewürgt. Der erfolgreiche rc.2-Build vom 27.12. brauchte 39 min: nur 6 min Headroom, Runner-Varianz entscheidet über Erfolg. Gehört in die Hauptschmiede (timeout-minutes anheben oder Testsuiten verschlanken), nicht in dieses Projekt — aber als Ungereimtheit für das Skill-Regelwerk registriert: Timeout-Marginalität ist eine eigene Ungereimtheits-Klasse („Knappheit sieht wie Abbruch aus").
