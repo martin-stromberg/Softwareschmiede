@@ -107,3 +107,8 @@ oder jederzeit, wenn er selbst etwas sieht.
 - **Versionslinien-Befund präzisiert:** v1.86.0-rc.2 war ein manuell getaggter Release aus dem Projektbranch (27.12.), nicht als Pre-Release markiert, dadurch „Latest" und vom Server gezogen. staging-Linie kann ihn nicht einholen (Tag dort nie erreichbar).
 - **Nutzerentscheidung:** Tag v1.86.0-rc.3 auf main-Spitze (Injektion dort enthalten) → Release-Workflow baut. Danach: MCP trigger_update install=true → Server-Neustart → 503-Probe im selben Zug.
 - **Registriert für später:** manuell getaggte rc-Releases werden nicht als Pre-Release markiert (prerelease-flag false) — Prozessdefekt für die Skill-/Orchestrierer-Regeln.
+
+
+## Out-of-Scope-Befund: Flaky Test im Release-Gate (01.01.)
+
+Der Release-Build auf v1.86.0-rc.3 scheiterte zunächst am Test `ProjectOrchestrationSmartEnabledTests.DisabledProject_ShouldNotRestoreOrRescan_AfterRestart_ButResumeOnReactivation` — timing-sensitiv: derselbe Test bestand am selben Tag (12:06 UTC) auf dem nahezu identischen staging-Baum (Laufzeit dort 3 s, im Fehlerlauf 1 s). Keine Regression durch die Injektion. Re-Run angestoßen; der Test selbst gehört in die Hauptschmiede-Qualitätssicherung, nicht in dieses Projekt — registriert als Befund für spätere Flake-Härtung.
