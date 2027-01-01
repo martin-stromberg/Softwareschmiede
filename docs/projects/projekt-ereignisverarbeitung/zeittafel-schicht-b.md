@@ -99,3 +99,11 @@ oder jederzeit, wenn er selbst etwas sieht.
 **Lektion registriert:** semantic-release rechnet mit erreichbaren Tags; Backmerge-Skip erkennt tree-identische Pushes; ein Trigger-Commit braucht sowohl fix/feat-Typ als auch echte Inhaltsänderung.
 
 **Stand:** staging-CI-Vollbau läuft (Lauf 53135599793). Erwartung: Pre-Release ≥ 1.86.0-rc.3 mit 503-Injektion. Dann: MCP trigger_update install=true confirmDowntime=true → Server-Update → 503-Probe → Fehlerklasse server beweisen.
+
+
+## Nachtrag (01.01., ~20:30 lokal) — alle Injektionsarten produktiv bewiesen
+
+- **auth-required (zyklus 11, 16:39 UTC):** authenticate vor session/new im produktiven Lauf — die letzte offene Injektionsart ist damit bewiesen. Vollständig jetzt: stall (zyklen 3/6/9/12), handshake-error (5/10), exit (7), auth-required (11), happy mehrfach.
+- **Versionslinien-Befund präzisiert:** v1.86.0-rc.2 war ein manuell getaggter Release aus dem Projektbranch (27.12.), nicht als Pre-Release markiert, dadurch „Latest" und vom Server gezogen. staging-Linie kann ihn nicht einholen (Tag dort nie erreichbar).
+- **Nutzerentscheidung:** Tag v1.86.0-rc.3 auf main-Spitze (Injektion dort enthalten) → Release-Workflow baut. Danach: MCP trigger_update install=true → Server-Neustart → 503-Probe im selben Zug.
+- **Registriert für später:** manuell getaggte rc-Releases werden nicht als Pre-Release markiert (prerelease-flag false) — Prozessdefekt für die Skill-/Orchestrierer-Regeln.
