@@ -26,7 +26,12 @@ jobs:
     # 26-30 Minuten Gesamtdauer - direkt am vorherigen Limit von 30 Minuten, ohne Puffer fuer
     # normale Varianz. Lief am 2026-11-27 deshalb in einen Timeout (Run 46054203050), obwohl
     # alle Steps bis dahin erfolgreich waren.
-    timeout-minutes: 45
+    # Erneut erschoepft am 2027-01-01: erfolgreicher Build rc.2 brauchte 39 min (Headroom 6 min),
+    # zwei Release-Versuche rc.3 starben exakt bei 45:00 im Timeout (Runs 53188382702).
+    # Die Testsuite waechst schneller als das Limit mitgezogen wird — 90 min als struktureller
+    # Puffer; die eigentliche Schuld (Suite-Laufzeit, timing-flaky Orchestration-Tests)
+    # ist dort zu loesen, nicht hier.
+    timeout-minutes: 90
 
     steps:
       - name: Checkout
