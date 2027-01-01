@@ -51,6 +51,81 @@ public sealed class ScmEventWireCompatibilityTests
         Assert.Equal(ScmAccountMode.UserAccount, repository.Account);
     }
 
+    /// <summary>Alte serverseitige Beobachtungen ohne eingebettetes NormalizedEvent bleiben
+    /// für neue Apps deserialisierbar; das additive Feld ist dann einfach nicht belegt.</summary>
+    [Fact]
+    public void Observation_LegacyJsonWithoutNormalizedEvent_Deserializes()
+    {
+        const string json = """
+            {"reference":{"repository":{"providerPrefix":"test","host":"host","repositoryId":"R_1","owner":"owner","name":"repo","ownerId":"42","viewerId":"v","viewerLogin":"login","canWrite":true,"konto":0},"kind":0,"number":7},
+             "contentKind":0,"remoteNodeId":"I_7","remoteCommentId":null,"createdAt":"2026-12-05T10:15:30+00:00","updatedAt":"2026-12-05T10:15:30+00:00","lastEditedAt":null,
+             "authorId":"U_1","authorLogin":"author","editorId":null,"editorLogin":null,"body":"Text","url":"https://example.test/7","observedAt":"2026-12-05T10:15:31+00:00","viewerReactions":null,"trigger":null}
+            """;
+
+        var observation = JsonSerializer.Deserialize<ScmEventObservation>(json, ScmEventStore.JsonOptions);
+
+        Assert.NotNull(observation);
+        Assert.Null(observation!.NormalizedEvent);
+        Assert.Equal("Text", observation.Body);
+    }
+
+    /// <summary>Die alte Beobachtungsform ignoriert das additive NormalizedEvent einer neuen
+    /// Serverantwort. Zusammen mit der serverseitigen Vertragsfilterung ist der Mischstand damit
+    /// in beide Richtungen fehlerfrei.</summary>
+    [Fact]
+    public void Observation_LegacyShape_IgnoresAdditiveNormalizedEvent()
+    {
+        var now = new DateTimeOffset(2026, 12, 5, 10, 15, 30, TimeSpan.Zero);
+        var repository = new ScmEventRepository("test", "host", "R_1", "owner", "repo", "42", "v", "login", true);
+        var reference = new ScmEventReference(repository, ScmReferenceKind.Issue, 7);
+        var normalizedRepository = new ScmNormalizedRepository("R_1", "1", "owner/repo", "main", new ScmEventActor("O_1", "42", "owner", "User"));
+        var normalized = new ScmNormalizedEvent(
+            ScmNormalizedEventContractVersion.Current,
+            "event-key",
+            null,
+            "delivery",
+            "issues.opened",
+            ScmNormalizedEventKinds.IssueOpened,
+            null,
+            null,
+            null,
+            null,
+            null,
+            normalizedRepository,
+            "1",
+            new ScmEventActor("U_1", "1", "author", "User"),
+            new ScmNormalizedReference("Issue", 7, "I_7", "https://example.test/7", "Titel"),
+            now,
+            null,
+            null,
+            null,
+            null,
+            null,
+            "Text",
+            "{}",
+            false,
+            new string('0', 64),
+            null,
+            null,
+            null);
+        var observation = new ScmEventObservation(reference, ScmContentKind.Description, "I_7", null, now, now,
+            null, "U_1", "author", null, null, "Text", "https://example.test/7", now, NormalizedEvent: normalized);
+        var json = JsonSerializer.Serialize(observation, ScmEventStore.JsonOptions);
+        Assert.Contains("normalizedEvent", json);
+
+        var legacy = JsonSerializer.Deserialize<LegacyObservationShape>(json, ScmEventStore.JsonOptions);
+
+        Assert.NotNull(legacy);
+        Assert.Equal("Text", legacy!.Body);
+        Assert.Equal("I_7", legacy.RemoteNodeId);
+    }
+
+    private sealed record LegacyObservationShape(ScmEventReference Reference, ScmContentKind ContentKind,
+        string RemoteNodeId, string? RemoteCommentId, DateTimeOffset CreatedAt, DateTimeOffset UpdatedAt,
+        DateTimeOffset? LastEditedAt, string? AuthorId, string? AuthorLogin, string? EditorId, string? EditorLogin,
+        string Body, string Url, DateTimeOffset ObservedAt, IReadOnlyList<string>? ViewerReactions = null,
+        ScmEventTrigger? Trigger = null);
+
     /// <summary>Der Serialisierungsvertrag von <c>error.json</c> (<see cref="ScmExchangeErrorReport"/>
     /// mit <see cref="ScmExchangeFileError"/>) ist Teil des Kanalprotokolls: Korrelationsfelder,
     /// das errors-Array je Datei (file/kind/error/path?/line?/bytePositionInLine?), round und

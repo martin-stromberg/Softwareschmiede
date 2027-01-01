@@ -25,31 +25,62 @@ internal static class AppStartupLogInspector
     }
 
     /// <summary>
-    /// Liest den seit <paramref name="snapshot"/> angehängten Inhalt der neuesten Log-Datei in
-    /// <paramref name="logDirectory"/>. Die Datei wird mit <see cref="FileShare.ReadWrite"/> geöffnet,
-    /// da Serilog sie während des App-Laufs offen hält. Ist die zum Auswertungszeitpunkt neueste Datei
-    /// eine andere als beim Snapshot (Log-Rollover), wird der Offset ignoriert und ab Dateianfang gelesen,
-    /// da der Offset der alten Datei für die neue Datei keine Aussagekraft hat.
+    /// Liest den seit <paramref name="snapshot"/> angehängten Inhalt der Log-Dateien in
+    /// <paramref name="logDirectory"/>. Die Dateien werden mit <see cref="FileShare.ReadWrite"/> geöffnet,
+    /// da Serilog sie während des App-Laufs offen hält. Existiert die Snapshot-Datei noch, wird zunächst
+    /// deren Rest ab dem Snapshot-Offset gelesen und danach der vollständige Inhalt aller chronologisch
+    /// später entstandenen Log-Dateien angehängt — damit gehen bei einer größenbedingten Rollierung nach
+    /// dem Snapshot keine Zeilen verloren, die noch in die alte Datei geschrieben wurden, bevor die
+    /// Sequenzdatei entstand. Ein leerer Snapshot (zum Snapshot-Zeitpunkt existierte keine Log-Datei)
+    /// bedeutet, dass alle vorhandenen Log-Dateien neue Daten sind — sie werden vollständig in
+    /// chronologischer Reihenfolge gelesen. Existiert dagegen eine ursprünglich vorhandene Snapshot-Datei
+    /// nicht mehr (etwa weil sie von der Retention gelöscht wurde), wird die zuletzt geänderte Datei ab
+    /// Dateianfang gelesen, da der Offset einer anderen Datei keine Aussagekraft hat und die verbleibenden
+    /// Dateien teilweise älter als der Snapshot sein können.
     /// </summary>
     /// <param name="logDirectory">Verzeichnis mit den App-Log-Dateien.</param>
     /// <param name="snapshot">Der zuvor per <see cref="Snapshot"/> erstellte Snapshot.</param>
     /// <returns>Seit dem Snapshot angehängter Inhalt, oder ein leerer String, falls keine Log-Datei existiert oder kein neuer Inhalt vorliegt.</returns>
     internal static string GetNewEntries(string logDirectory, LogSnapshot snapshot)
     {
-        var latestLogFile = FindLatestLogFile(logDirectory);
-        if (latestLogFile is null)
+        if (!Directory.Exists(logDirectory))
             return string.Empty;
 
-        var offset = string.Equals(latestLogFile.FullName, snapshot.FilePath, StringComparison.OrdinalIgnoreCase)
-            ? snapshot.Offset
-            : 0;
+        var logFiles = new DirectoryInfo(logDirectory)
+            .GetFiles(LogFileSearchPattern)
+            .ToList();
+        if (logFiles.Count == 0)
+            return string.Empty;
 
-        using var stream = new FileStream(latestLogFile.FullName, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
-        var seekOffset = offset >= 0 && offset <= stream.Length ? offset : 0;
-        stream.Seek(seekOffset, SeekOrigin.Begin);
+        logFiles.Sort((first, second) => CompareLogFileNamesChronologically(first.Name, second.Name));
 
-        using var reader = new StreamReader(stream);
-        return reader.ReadToEnd();
+        if (snapshot.FilePath is null)
+        {
+            var allNewContent = new System.Text.StringBuilder();
+            foreach (var logFile in logFiles)
+            {
+                allNewContent.Append(ReadFileFromOffset(logFile.FullName, offset: 0));
+            }
+
+            return allNewContent.ToString();
+        }
+
+        var snapshotIndex = logFiles.FindIndex(file => string.Equals(file.FullName, snapshot.FilePath, StringComparison.OrdinalIgnoreCase));
+
+        if (snapshotIndex < 0)
+        {
+            var latestLogFile = logFiles.OrderByDescending(file => file.LastWriteTimeUtc).First();
+            return ReadFileFromOffset(latestLogFile.FullName, offset: 0);
+        }
+
+        var content = new System.Text.StringBuilder();
+        content.Append(ReadFileFromOffset(logFiles[snapshotIndex].FullName, snapshot.Offset));
+        for (var index = snapshotIndex + 1; index < logFiles.Count; index++)
+        {
+            content.Append(ReadFileFromOffset(logFiles[index].FullName, offset: 0));
+        }
+
+        return content.ToString();
     }
 
     /// <summary>
@@ -80,6 +111,52 @@ internal static class AppStartupLogInspector
             .GetFiles(LogFileSearchPattern)
             .OrderByDescending(f => f.LastWriteTimeUtc)
             .FirstOrDefault();
+    }
+
+    private static string ReadFileFromOffset(string filePath, long offset)
+    {
+        using var stream = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+        var seekOffset = offset >= 0 && offset <= stream.Length ? offset : 0;
+        stream.Seek(seekOffset, SeekOrigin.Begin);
+
+        using var reader = new StreamReader(stream);
+        return reader.ReadToEnd();
+    }
+
+    /// <summary>
+    /// Ordnet Serilog-Dateinamen der Form <c>softwareschmiede-YYYYMMDD[_NNN].log</c> chronologisch:
+    /// zuerst nach dem Datum, dann nach der größenbedingten Sequenznummer. Die Basisdatei eines Tages
+    /// (ohne Sequenznummer) entsteht vor ihren Sequenzdateien und sortiert daher vor ihnen.
+    /// Nicht dem Muster entsprechende Dateien sortieren vor allen Serilog-Dateien, untereinander ordinal.
+    /// </summary>
+    private static int CompareLogFileNamesChronologically(string firstName, string secondName)
+    {
+        var firstKey = GetChronologicalKey(firstName);
+        var secondKey = GetChronologicalKey(secondName);
+
+        var dateComparison = string.CompareOrdinal(firstKey.Date, secondKey.Date);
+        if (dateComparison != 0)
+            return dateComparison;
+
+        var sequenceComparison = firstKey.Sequence.CompareTo(secondKey.Sequence);
+        return sequenceComparison != 0
+            ? sequenceComparison
+            : string.CompareOrdinal(firstName, secondName);
+    }
+
+    private static (string Date, long Sequence) GetChronologicalKey(string fileName)
+    {
+        var match = System.Text.RegularExpressions.Regex.Match(
+            fileName,
+            @"^softwareschmiede-(\d{8})(?:_(\d+))?\.log$",
+            System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+        if (!match.Success)
+            return (string.Empty, -1);
+
+        var sequence = match.Groups[2].Success
+            ? long.Parse(match.Groups[2].Value, System.Globalization.CultureInfo.InvariantCulture)
+            : 0;
+        return (match.Groups[1].Value, sequence);
     }
 }
 

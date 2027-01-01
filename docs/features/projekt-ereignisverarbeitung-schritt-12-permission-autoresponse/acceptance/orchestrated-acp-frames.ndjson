@@ -1,0 +1,4 @@
+{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1,"clientCapabilities":{},"clientInfo":{"name":"Softwareschmiede","version":"1.0.0"}}}
+{"jsonrpc":"2.0","id":2,"method":"session/new","params":{"cwd":"C:\\Users\\Martin\\AppData\\Local\\Temp\\sws-permission-acceptance-1b2cd9955c234eac84cb0a44a7106879\\work","mcpServers":[]}}
+{"jsonrpc":"2.0","id":3,"method":"session/prompt","params":{"sessionId":"acp-test-session-1","prompt":[{"type":"text","text":"bitte eine berechtigungspflichtige Aktion ausf\u00FChren"}]}}
+{"jsonrpc":"2.0","id":9000,"result":{"outcome":{"outcome":"selected","optionId":"allow_once"}}}

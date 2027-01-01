@@ -1,0 +1,76 @@
+=== #587 [OPEN] Orchestrierung startet Aufgaben mit aktivierungs- und projektblindem Plugin-Fallback — deaktivierter Copilot statt Projekt-Default Devin ===
+## Kurzfassung
+
+Die smarte Orchestrierung startet automatisch angelegte Aufgaben über einen aktivierungs- und projektblinden Plugin-Fallback. Dadurch wurde eine automatisch angelegte Aufgabe (FinanceManager #713) mit dem KI-Plugin **GitHubCopilot** ausgeführt, obwohl
+
+- das Plugin in dieser Installation **deaktiviert** ist (`plugins.enabled.Softwareschmiede.GitHubCopilot = False`), und
+- für das Projekt explizit `plugins.default.project.<projekt-id>.DevelopmentAutomation = Softwareschmiede.Devin` konfiguriert ist.
+
+Das MCP-Vertragswerkzeug enthält bewusst keine Plugin-Angabe; die Plugin-Auswahl ist daher Host-Verantwortung und muss die konfigurierten Aktivierungs- und Projektregeln verbindlich durchsetzen.
+
+## Ist-Verhalten / Nachweis der Entscheidungskette
+
+1. Der Orchestrierungs-Agent ruft `start_issue_task` auf. Die protokollierten Parameter (`ProjectOrchestrationAuditEntries.RedactedParameters`) enthalten keine Plugin-Angabe.
+2. `OrchestrationMcpToolService.StartIssueTaskAsync` ruft `WorkItemService.CreateFromIssueEventAsync` ohne `aiPluginPrefix` auf; `WorkItem.AiPluginPrefix` bleibt daher zunächst `null`.
+3. `TryStartExecutionAsync` nutzt `OrchestrationExecutionGateway.StartOrRestartAsync`. Der Gateway ruft `DevelopmentProcessService.StartProcessAndCliAsync` bzw. bei vorhandenem Klon `RestartCliAsync` jeweils mit dem nullbaren Aufgaben-Prefix und ohne `strictPluginSelection` auf (Default: `false`).
+4. Der Nicht-Strict-Pfad verwendet `PluginSelectionService.ResolveDevelopmentAutomationPluginAsync`. Diese Auflösung
+   - konsultiert `PluginActivationService` nicht und kann daher deaktivierte Plugins auswählen,
+   - berücksichtigt keine projektbezogenen Standards (`plugins.default.project.<id>.DevelopmentAutomation`), sondern nur den globalen `plugins.default.DevelopmentAutomation`-Schlüssel,
+   - nutzt anschließend eine anbieterbezogene Fallback-Sortierung.
+5. Ohne gesetzten globalen Default sortiert `GetAiFallbackSortKey` Plugins mit `ProviderFilePrefix == "copilot"` explizit vor allen anderen. Im beobachteten Fall gewann daher das deaktivierte Copilot-Plugin.
+6. Die so gewählte CLI wird anschließend als `WorkItem.AiPluginPrefix` persistiert. Die Fehlentscheidung kann dadurch für spätere Starts der Aufgabe kleben bleiben, statt nur ein einmaliger Fallback zu sein.
+7. Der gleiche Gateway-Pfad wird auch von den anderen orchestrierten Startwerkzeugen verwendet (`start_pull_request_task`, `start_security_issue_task`, `start_cli`). Die Fehlerklasse ist deshalb nicht auf Issue-Neuanlagen beschränkt, auch wenn der Realbefund eine Issue-Aufgabe betraf.
+
+## Mängel
+
+1. **Aktivierungsblindheit:** Ein deaktiviertes Plugin kann zur automatischen Ausführung ausgewählt werden. Die Aktivierung begrenzt damit die tatsächlich ausführbare Plugin-Menge nicht deterministisch.
+2. **Projektblindheit:** Die sichtbar konfigurierte Projekt-Standard-CLI gilt in diesem automatischen Ausführungspfad nicht. Projektbezogene Defaults werden bislang überwiegend in UI-/App-Layer-Pfaden sowie im bereits korrigierten klassischen SCM-Orchestrierungspfad ausgewertet.
+3. **Copilot-Sonderstellung im Fallback:** Die hartcodierte Bevorzugung eines bestimmten Anbieters war mutmaßlich für interaktive Ersteinrichtungs-Szenarien gedacht, wirkt aber auch in automatischen Pfaden. Dort ist eine anbieterbezogene Präferenz nicht legitim.
+4. **Inkonsistente Strict-Nutzung:** Die klassische SCM-Zustellung löst bereits aktivierungs- und projektbewusst auf und startet anschließend mit `strictPluginSelection: true`. Die smarte Orchestrierung nutzt dieses Muster nicht, obwohl sie besonders stark auf unbeaufsichtigte, deterministische Automatisierung angewiesen ist.
+5. **Unzureichende Fehlerunterscheidung beim Start:** `OrchestrationMcpToolService.TryStartExecutionAsync` fängt jede `InvalidOperationException` und bildet sie auf `ALREADY_ACTIVE` ab. Selbst ein künftig korrekt erkannter Plugin-Konfigurationsfehler dürfte deshalb nicht als solcher verschwinden oder falsch gemeldet werden; er benötigt einen eigenen, diagnostizierbaren Ergebniszustand.
+
+## Erwartetes Verhalten
+
+Für automatische, insbesondere orchestrierte Starts wird das Ausführungsplugin fail-closed und einheitlich über die aktivierungs- und projektbewusste Kette aufgelöst:
+
+1. explizit an der Aufgabe hinterlegtes Plugin,
+2. Projekt-Default,
+3. globaler Default,
+4. konfigurierte Standard-CLI (`ki.plugin.default` bzw. deren aufgelöster Plugin-Prefix).
+
+Jede Stufe gilt nur, wenn das zugeordnete Plugin installiert, ladbar **und aktiviert** ist. Nicht ausführbare konfigurierte Zuordnungen werden ignoriert und nachvollziehbar protokolliert bzw. gemeldet. Anschließend wird der exakt aufgelöste Prefix strict an den Prozessstart weitergereicht, damit keine erneute Ersatzwahl stattfindet.
+
+Wenn keine ausführbare Zuordnung gefunden wird, darf kein beliebiges oder deaktiviertes Plugin gestartet werden. Der Start ist dann ein expliziter Konfigurations-/Ausführungsfehler, der für Anwender und Orchestrierung von „bereits aktiv“ und von transienten Startfehlern unterscheidbar ist.
+
+Die klassische SCM-Zustellung implementiert dieses Muster bereits weitgehend (`ResolveEnabledDevelopmentAutomationPluginWithProjectScopeAsync` plus Strict-Start) und kann als Referenz dienen. Für manuelle interaktive Starts ist gesondert zu entscheiden, ob dort weiterhin ein komfortabler Auswahl- oder Fallback-Dialog gewünscht ist; diese Entscheidung darf die automatische Fail-closed-Semantik nicht aufweichen.
+
+## Akzeptanzkriterien
+
+- Eine orchestriert gestartete Aufgabe verwendet bei aktiviertem Projekt-Default diesen Projekt-Default, auch wenn ein anderes Plugin global oder in der Fallback-Sortierung bevorzugt wäre.
+- Ein deaktiviertes Plugin wird in keinem automatischen Startpfad ausgewählt — unabhängig davon, ob es als Aufgaben-, Projekt- oder Global-Default konfiguriert ist oder durch die Fallback-Sortierung gewinnen würde.
+- Die Prioritäten Aufgaben-Plugin → Projekt-Default → Global-Default → konfigurierte Standard-CLI werden durch Tests abgesichert.
+- Der erste Start (`StartProcessAndCliAsync`) und der Neustart im vorhandenen Klon (`RestartCliAsync`) zeigen dasselbe aktivierungs- und projektbewusste Verhalten.
+- `start_issue_task`, `start_pull_request_task`, `start_security_issue_task` und `start_cli` verwenden für orchestrierte Starts keine aktivierungs- oder projektblinde Ersatzwahl mehr.
+- Wird keine aktivierte passende CLI gefunden, entsteht kein stiller Fallback. Der Fehler wird im MCP-Ergebnis, im Aufgaben-/Orchestrierungsprotokoll oder einem klar definierten Wartezustand eindeutig als Plugin-Konfigurationsproblem ausgewiesen und nicht als `ALREADY_ACTIVE` maskiert.
+- Ignorierte, weil nicht installierte oder deaktivierte konfigurierte Plugin-Zuordnungen werden nachvollziehbar benannt.
+- Regressionstests verhindern, dass die Copilot-Fallback-Sortierung automatische Ausführungspfade erneut beeinflusst.
+- Das Verhalten manueller interaktiver Starts ist entweder unverändert oder eine bewusst dokumentierte Produktentscheidung.
+
+## Offene Punkte / zu treffende Entscheidungen
+
+- **Implementierungsort:** Soll die Auflösung wie im klassischen SCM-Pfad vor dem Strict-Start im Orchestrierungs-Gateway/MCP-Service erfolgen, oder soll `DevelopmentProcessService` einen eigenen projekt- und aktivierungsbewussten automatischen Startmodus erhalten?
+- **Fehleroberfläche:** Wie genau wird „keine ausführbare CLI konfiguriert“ der Orchestrierung und dem Anwender gemeldet (MCP-Fehlercode, Wartezustand, Audit-/Logeintrag, Kommentar oder Aufgabenstatus)?
+- **Bestandsaufgaben:** Wie wird mit Aufgaben umgegangen, bei denen bereits ein falsches oder inzwischen deaktiviertes Plugin als `WorkItem.AiPluginPrefix` persistiert wurde — ignorieren und neu auflösen, einmalig korrigieren oder dem Anwender zur Klärung vorlegen?
+- **Fallback-Produktsemantik:** Soll die Copilot-Bevorzugung nur aus automatischen Pfaden entfernt werden oder generell? Welche Komfort-Fallbacks sind für manuelle Starts weiterhin erwünscht?
+- **Race-Begrenzung:** Zwischen Auflösung, Zulassungsprüfung, Health-Check und Prozessstart kann ein Plugin deaktiviert werden. Der Strict-Start minimiert das Risiko; ob eine zusätzliche unmittelbare Aktivierungsprüfung erforderlich ist, ist zu entscheiden.
+
+## Begleitbefund (separat zu verfolgen)
+
+Während derselben Orchestrierungs-Session stürzte diese um 16:53:55 mit `SQLite Error 5: 'database is locked'` ab (INSERT in `ProjectOrchestrationAuditEntries` nach 30.036 ms). Zur selben Zeit lief eine externe read-only Backup-Leseverbindung auf die Datenbank (Monitoring). Ein ursächlicher Zusammenhang ist nicht bewiesen, aber nicht ausschließbar. Schreibkonflikte zwischen Orchestrierung, Monitoring und Ingestion auf dem eingebetteten SQLite sind eine eigene Stabilitätsklasse und sollten separat untersucht werden; sie sind nicht Teil des hier beschriebenen Plugin-Auswahlfehlers.
+
+## Einordnung
+
+Der Befund gehört zur Erprobung #584: Er ist der zweite dokumentierte Realbefund innerhalb eines Tages — nach dem Token/Consumer-Art-Problem (#586) zeigt er, dass selbst erfolgreiche Automatisierung operative Vorgaben wie Plugin-Wahl und Aktivierung derzeit nicht zuverlässig durchsetzt.
+
+<!-- softwareschmiede:action:7e2ad4c1-9533-4c74-a22f-42f888e42d01 -->
+

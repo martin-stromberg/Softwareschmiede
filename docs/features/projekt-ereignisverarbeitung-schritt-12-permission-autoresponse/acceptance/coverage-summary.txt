@@ -1,0 +1,25 @@
+Coverage-Auswertung des stabilen Laufs mit XPlat Code Coverage
+
+Quelle: C:\Users\Martin\AppData\Local\Temp\sws-coverage-schritt12\d31e4a92-4461-4d13-a685-0b1b19a64745\coverage.cobertura.xml
+Erzeugt am: 2026-12-23
+Auswertung: XML mit Python xml.etree.ElementTree; verschachtelte Compilerzustandsklassen wurden dateiweise über maximale Hits je Zeile aggregiert.
+
+Gesamt laut Cobertura-Root:
+- line-rate: 0.8899 (88,99 %)
+- branch-rate: 0.6353 (63,53 %)
+- lines-covered: 115670
+- lines-valid: 129979
+
+Geänderte Produktivdateien (Zeilenabdeckung, aggregiert):
+- src/Softwareschmiede/Application/Services/OrchestrationPromptComposer.cs: 306/310 = 98,71 %
+- src/Softwareschmiede/Application/Services/ProjectOrchestrationTranscriptMapper.cs: 82/89 = 92,13 %
+- src/Softwareschmiede/Infrastructure/Acp/AcpPermissionRequestPolicy.cs: 37/37 = 100,00 %
+- src/Softwareschmiede/Infrastructure/Acp/AcpSession.cs: 485/599 = 80,97 %
+- src/Softwareschmiede/Infrastructure/Orchestration/CopilotOrchestrationCertifier.cs: 80/636 = 12,58 %
+- src/Softwareschmiede/Infrastructure/Orchestration/DevinOrchestrationCertifier.cs: 693/746 = 92,90 %
+- src/Softwareschmiede/Infrastructure/Orchestration/OrchestratedAcpSession.cs: 459/596 = 77,01 %
+- src/Softwareschmiede/Infrastructure/Orchestration/OrchestrationModels.cs: 66/71 = 92,96 %
+- src/Softwareschmiede/Infrastructure/Orchestration/OrchestrationRealServerCertifier.cs: 0/374 = 0,00 % (realer Zertifizierungslauf ist bewusst Umgebungs-/opt-in-gebunden und lief in der stabilen Lane nicht)
+- src/Softwareschmiede.AcpTestServer/Program.cs: 513/700 = 73,29 % (Testwerkzeug, kein Produktivcode)
+
+Hinweis: Der Coverage-Lauf selbst endete mit 3950/3954 bestanden, 3 übersprungen und einem nicht featurebezogenen Clipboard-Testfehler; derselbe Test wurde anschließend fokussiert ohne Coverage bestanden, und die nicht instrumentierte stabile Gesamtlane war vollständig grün. Details stehen in ../test-results.md.

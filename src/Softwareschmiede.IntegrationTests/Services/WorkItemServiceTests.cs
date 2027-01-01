@@ -356,12 +356,12 @@ public sealed class WorkItemServiceTests
 
     /// <summary>
     /// Testet, dass GetAktiveAufgabenAsync gegen eine echte SQLite-Datenbank absteigend nach
-    /// LastCliStartUtc (Fallback ErstellungsDatum) sortiert. Regressionstest für die
+    /// LastActivityUtc (Fallback ErstellungsDatum) sortiert. Regressionstest für die
     /// COALESCE-basierte Sortierung, die bei der reinen InMemory-Provider-Testabdeckung
     /// nicht gegen die tatsächliche SQL-Übersetzung geprüft wird.
     /// </summary>
     [Fact]
-    public async Task GetActiveWorkItemsAsync_ShouldSortByLastCliStartDescThenByCreationDate_WhenUsingSqlite()
+    public async Task GetActiveWorkItemsAsync_ShouldSortByLastActivityDescThenByCreationDate_WhenUsingSqlite()
     {
         // Arrange
         await using var db = await DatabaseFixture.CreateAsync(TestContext.Current.CancellationToken);
@@ -370,45 +370,50 @@ public sealed class WorkItemServiceTests
 
         var now = DateTimeOffset.UtcNow;
 
-        var withOldStart = new Softwareschmiede.Domain.Entities.WorkItem
+        // Die CLI-Startzeitpunkte widersprechen der Aktivitätsreihenfolge bewusst:
+        // die SQL-Übersetzung muss allein der fachlichen Aktivität folgen.
+        var withOldActivity = new Softwareschmiede.Domain.Entities.WorkItem
         {
             Id = Guid.NewGuid(),
             ProjectId = projectId,
-            Title = "Alter Start",
+            Title = "Ältere Aktivität",
             Status = WorkItemStatus.Started,
             CreatedAt = now.AddHours(-3),
             LastHeartbeatUtc = now,
-            LastCliStartUtc = now.AddMinutes(-10)
+            LastCliStartUtc = now.AddMinutes(-1),
+            LastActivityUtc = now.AddMinutes(-10)
         };
-        var withNewStart = new Softwareschmiede.Domain.Entities.WorkItem
+        var withNewActivity = new Softwareschmiede.Domain.Entities.WorkItem
         {
             Id = Guid.NewGuid(),
             ProjectId = projectId,
-            Title = "Neuer Start",
+            Title = "Neuere Aktivität",
             Status = WorkItemStatus.Waiting,
             CreatedAt = now.AddHours(-2),
             LastHeartbeatUtc = now.AddHours(-1),
-            LastCliStartUtc = now.AddMinutes(-1)
+            LastCliStartUtc = now.AddMinutes(-10),
+            LastActivityUtc = now.AddMinutes(-1)
         };
-        var withoutStart = new Softwareschmiede.Domain.Entities.WorkItem
+        var withoutActivity = new Softwareschmiede.Domain.Entities.WorkItem
         {
             Id = Guid.NewGuid(),
             ProjectId = projectId,
-            Title = "Ohne Start",
+            Title = "Ohne Aktivität",
             Status = WorkItemStatus.Started,
             CreatedAt = now.AddMinutes(-5),
             LastHeartbeatUtc = null,
-            LastCliStartUtc = null
+            LastCliStartUtc = now,
+            LastActivityUtc = null
         };
 
-        db.Context.WorkItems.AddRange(withOldStart, withNewStart, withoutStart);
+        db.Context.WorkItems.AddRange(withOldActivity, withNewActivity, withoutActivity);
         await db.Context.SaveChangesAsync(TestContext.Current.CancellationToken);
 
         // Act
         var result = await service.GetActiveWorkItemsAsync(TestContext.Current.CancellationToken);
 
         // Assert
-        result.Select(a => a.Id).Should().ContainInOrder(withNewStart.Id, withoutStart.Id, withOldStart.Id);
+        result.Select(a => a.Id).Should().ContainInOrder(withNewActivity.Id, withoutActivity.Id, withOldActivity.Id);
     }
 
     /// <summary>

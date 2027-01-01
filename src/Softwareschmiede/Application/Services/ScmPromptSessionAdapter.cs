@@ -252,7 +252,7 @@ public sealed class ScmPromptSessionAdapter : IScmPromptSessionAdapter, IDisposa
     {
         MarkInputStarted();
         // Vor dem Nachweis wird kein Ereignistext, keine Ereignisbestätigung und keine externe Aktion gesendet.
-        await _session.WritePromptAsync(ScmEventExchangeProtocol.BuildAccessProbePrompt(_accessProbe!, _sessionName), ct).ConfigureAwait(false);
+        await _session.WritePromptAsync(ScmEventExchangeProtocol.BuildAccessProbePrompt(_accessProbe!, _sessionName), ct).Handover.WaitAsync(ct).ConfigureAwait(false);
         _accessProbeSends++;
         _accessProbeSentUtc = _time.GetUtcNow();
     }
@@ -298,7 +298,9 @@ public sealed class ScmPromptSessionAdapter : IScmPromptSessionAdapter, IDisposa
             if (!IsAlive || ReadyStatus != ScmPromptReadyStatus.Ready)
                 throw new InvalidOperationException("CLI ist nicht mehr am bestätigten Eingabeprompt.");
             MarkInputStarted();
-            await _session.WritePromptAsync(prompt, ct).ConfigureAwait(false);
+            // Die SCM-Zustelllogik ist an die bestätigte Übergabe gekoppelt (im Konsolenpfad fällt
+            // sie mit dem abgeschlossenen Schreibvorgang zusammen), nicht an ein späteres Turn-Ende.
+            await _session.WritePromptAsync(prompt, ct).Handover.WaitAsync(ct).ConfigureAwait(false);
         }, ct);
 
     private void OnOutput(object? sender, TerminalOutputChunkEventArgs args)

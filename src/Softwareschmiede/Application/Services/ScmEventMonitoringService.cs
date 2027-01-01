@@ -52,6 +52,15 @@ public sealed class ScmEventMonitoringService(
             logger.LogDebug("SCM-Ereignisüberwachung ist deaktiviert; Durchlauf wird übersprungen.");
             return;
         }
+        if (await settings.GetScmProcessingModeAsync(ct) == ScmProcessingMode.SmartOrchestration)
+        {
+            // Harter produktiver Modus-Ausschluss: Im smarten Modus gibt es weder klassischen
+            // Inbox-/Pull-Abruf noch klassische Dispatch-Nachverarbeitung. Insbesondere reaktiviert
+            // ein Serverausfall oder eine nicht bestätigte GitHub-App-Einrichtung diesen Pfad nicht.
+            logger.LogDebug("Der Verarbeitungsmodus „Smarte Orchestrierung“ ist aktiv; der klassische SCM-Beobachtungs-/Pull-Durchlauf wird hart übersprungen.");
+            return;
+        }
+        var classicResumeWatermarkUtcMs = await settings.GetScmClassicResumeWatermarkUtcAsync(ct);
         var triggerKeyword = await settings.GetScmTriggerKeywordAsync(ct);
         var delayKeyword = await settings.GetScmDelayKeywordAsync(ct);
         var accountMode = await settings.GetScmAccountModeAsync(ct);
@@ -64,7 +73,7 @@ public sealed class ScmEventMonitoringService(
             .Include(x => x.PullRequests).Where(x => x.GitRepository != null && x.GitRepository.Active
                 && (x.Purpose == null || x.Purpose == ScmIssuePreparationService.Purpose)).ToListAsync(ct);
         var repositories = await db.GitRepositories.AsNoTracking().Where(x => x.Active).ToListAsync(ct);
-        var plugins = scope.ServiceProvider.GetRequiredService<IPluginManager>().GetSourceCodeManagementPlugins();
+        var plugins = await scope.ServiceProvider.GetRequiredService<PluginActivationService>().GetEnabledSourceCodeManagementPluginsAsync(ct);
         var pendingInboxCommits = new List<(string Key, DateTimeOffset Now, string Diagnostic)>();
         var linked = new List<LinkedReference>();
         foreach (var task in tasks)
@@ -76,10 +85,21 @@ public sealed class ScmEventMonitoringService(
                 foreach (var reference in task.PullRequests)
                     linked.Add(new(task.Id, repository, ScmReferenceKind.PullRequest, reference.PullRequestNumber, reference.RepositoryId, task.Purpose));
         }
+        var observationMode = scope.ServiceProvider.GetRequiredService<ScmObservationModeService>();
         foreach (var plugin in plugins)
         {
             if (plugin is not IScmEventSource source)
                 continue;
+            // Modusauswahl (Einstellungen → GitHub-App): Ist der GitHub-App-Weg für diesen
+            // Provider bestätigt wirksam, ruht der gesamte Inbox-/Pull-Abruf des Providers —
+            // verknüpfte Referenzen, repository-weite Enumeration und Notifications-Inbox
+            // gleichermaßen. Die Keyword-basierte Auslösung im Ereigniskern bleibt davon
+            // unberührt; ohne Bestätigung bleibt der Abruf aktiv, damit nichts verloren geht.
+            if (await observationMode.IsInboxPullReplacedAsync(plugin.PluginPrefix, ct))
+            {
+                logger.LogDebug("Der Inbox-/Pull-Abruf für Provider {Provider} ruht: Die GitHub-App-Beobachtung ist bestätigt wirksam.", plugin.PluginPrefix);
+                continue;
+            }
             var resolved = new List<ResolvedReference>();
             var repositoriesForEnumeration = new List<ScmEventRepository>();
             var localRepositories = new Dictionary<ScmEventRepository, List<GitRepository>>();
@@ -159,7 +179,7 @@ public sealed class ScmEventMonitoringService(
                     using var inboxScope = scopes.CreateScope();
                     await EnumerateNotificationsAsync(notificationSource, plugin, host,
                         inboxScope.ServiceProvider.GetRequiredService<SoftwareschmiedeDbContext>(),
-                        resolved, repositoriesForEnumeration, pendingInboxCommits, cycle, ct);
+                        resolved, repositoriesForEnumeration, pendingInboxCommits, cycle, classicResumeWatermarkUtcMs, ct);
                 }
             }
             else
@@ -169,7 +189,7 @@ public sealed class ScmEventMonitoringService(
                 {
                     if (!await ScmCheckpointSupport.EnumerateRepositoryAsync(
                             scopes, _time, options.Value.PollInterval, source, repository,
-                            "enumeration", enumerated,
+                            "enumeration", enumerated, classicResumeWatermarkUtcMs,
                             (discovered, _) =>
                             {
                                 resolved.AddRange(discovered.Select(x => new ResolvedReference(null, x, null)));
@@ -207,12 +227,14 @@ public sealed class ScmEventMonitoringService(
                     if (checkpoint?.NextAttemptUtc > now.ToUnixTimeMilliseconds()) continue;
                     try
                     {
-                        var request = new ScmEventReadRequest(reference, kind,
-                            checkpoint?.WatermarkUtc is long watermark ? DateTimeOffset.FromUnixTimeMilliseconds(watermark) - options.Value.PollInterval * 2 : null, now);
+                        var sinceUtc = ApplyClassicResumeWatermarkFloor(
+                            checkpoint?.WatermarkUtc is long watermark ? DateTimeOffset.FromUnixTimeMilliseconds(watermark) - options.Value.PollInterval * 2 : null,
+                            classicResumeWatermarkUtcMs);
+                        var request = new ScmEventReadRequest(reference, kind, sinceUtc, now);
                         if (await batchDb.ScmContentSnapshots.AnyAsync(x => x.ContentKey.StartsWith(sourceKey + "/")
                             && (!x.IdentityResolved || x.Diagnostic == ScmEventStore.AmbiguousAssignmentDiagnostic
                                 || x.Diagnostic == ScmEventStore.UnassignedDiagnostic), ct))
-                            request = request with { SinceUtc = null };
+                            request = request with { SinceUtc = ApplyClassicResumeWatermarkFloor(null, classicResumeWatermarkUtcMs) };
                         var batch = await source.ReadEventsAsync(request, ct);
                         if (assignNotification && kind == ScmContentKind.Description)
                         {
@@ -354,7 +376,7 @@ public sealed class ScmEventMonitoringService(
         SoftwareschmiedeDbContext db,
         List<ResolvedReference> resolved, IReadOnlyList<ScmEventRepository> repositories,
         List<(string Key, DateTimeOffset Now, string Diagnostic)> pendingInboxCommits,
-        CycleState cycle, CancellationToken ct)
+        CycleState cycle, long? classicResumeWatermarkUtcMs, CancellationToken ct)
     {
         var inboxKey = string.Join('/', new[] { "notifications", plugin.PluginPrefix.ToLowerInvariant(), host.ToLowerInvariant() }.Select(Uri.EscapeDataString));
         var checkpoint = await db.ScmObservationCheckpoints.FindAsync([inboxKey], ct);
@@ -362,9 +384,11 @@ public sealed class ScmEventMonitoringService(
         if (checkpoint?.NextAttemptUtc > now.ToUnixTimeMilliseconds()) return;
         try
         {
-            var sinceUtc = checkpoint?.WatermarkUtc is long watermark
-                ? DateTimeOffset.FromUnixTimeMilliseconds(watermark) - options.Value.PollInterval * 2
-                : (DateTimeOffset?)null;
+            var sinceUtc = ApplyClassicResumeWatermarkFloor(
+                checkpoint?.WatermarkUtc is long watermark
+                    ? DateTimeOffset.FromUnixTimeMilliseconds(watermark) - options.Value.PollInterval * 2
+                    : (DateTimeOffset?)null,
+                classicResumeWatermarkUtcMs);
             var notifications = await source.EnumerateNotificationsAsync(host, sinceUtc, ct);
             // Node-IDs sind instanzlokal: eine Notification darf nur Repositories desselben Hosts
             // matchen — sonst zeigt die abgeleitete Referenz auf ein fremdes Repository.
@@ -400,6 +424,17 @@ public sealed class ScmEventMonitoringService(
             cycle.HadFailure = true;
             await ScmCheckpointSupport.RecordFailureAsync(scopes, _time, inboxKey, ex, ct);
         }
+    }
+
+    /// <summary>Wendet den globalen Umschalt-Watermark des smarten Verarbeitungszeitraums auf
+    /// einen klassischen timestamp-basierten Startpunkt an. Fehlende oder ältere Einzelmarks
+    /// dürfen nach einem smart→klassisch-Wechsel niemals vor den Umschaltzeitpunkt zurückfallen.</summary>
+    private static DateTimeOffset? ApplyClassicResumeWatermarkFloor(DateTimeOffset? sinceUtc, long? classicResumeWatermarkUtcMs)
+    {
+        if (classicResumeWatermarkUtcMs is not long floorMs)
+            return sinceUtc;
+        var floor = DateTimeOffset.FromUnixTimeMilliseconds(floorMs);
+        return sinceUtc is null || sinceUtc.Value < floor ? floor : sinceUtc;
     }
 
     /// <summary>Kennzeichnet Fehlerarten, bei denen das Repository für das Konto schlicht nicht

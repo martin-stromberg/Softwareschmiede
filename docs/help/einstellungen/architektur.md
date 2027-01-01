@@ -10,7 +10,11 @@
 | `SettingsViewModel` | ViewModel (MVVM) | Geschäftslogik; lädt Plugin-Listen, verwaltet Einstellungswerte, validiert und speichert |
 | `IPluginManager` | Service-Interface | Liefert verfügbare SCM- und KI-Plugins zur Laufzeit |
 | `PluginSettingsService` | Service | CRUD-Zugriff auf Plugin-Einstellungswerte im Windows Credential Store |
-| `AppSettingService` | Service | Speichert Anwendungseinstellungen (Standard-Plugins, Design-Modus, etc.) in SQLite |
+| `AppSettingService` | Service | Speichert Anwendungseinstellungen (Standard-Plugins, Design-Modus, Verarbeitungsmodus, etc.) in SQLite |
+| `ScmProcessingModeService` | Service | Einzige produktive Schreibstelle des globalen SCM-Verarbeitungsmodus; sammelt smarte Gate-Verweigerungen, persistiert Watermark/Modus und startet den kontrollierten Orchestrierungsabschluss |
+| `OrchestrationPluginCertificationService` | Service | Fail-closed Prüfung des v1-Orchestrierungskatalogs: versionsfeste Copilot-Zertifizierung (native CLI 1.0.125) und kompatibilitätsbasierte Devin-Aktivierungsprobe |
+| `SmartOrchestrationRuntimeStatus` | Singleton | Thread-sicherer sichtbarer offener Fehlerzustand des smarten Pull-/Verbindungspfads; niemals Modus- oder Fallback-Steuerung |
+| `OrchestrationPromptService` | Service | Persistiert den globalen Orchestrierungs-Prompt als eigene Entität mit bytegenauer 64-KiB-UTF-8-Validierung |
 | `DarkModeService` | Service | Wechselt WPF-Theme zwischen `DarkTheme.xaml` und `LightTheme.xaml` |
 | `WorkingDirectorySettingsService` | Service | Verwaltet das lokale Arbeitsverzeichnis für Repository-Klone |
 | `IPlugin` / `IGitPlugin` / `IKiPlugin` | Interfaces | Abstraktion für alle Plugins; jedes Plugin definiert `GetSettingGroups()` |
@@ -20,6 +24,13 @@
 | `PluginSettingEntry` | Hilfsklasse | XAML-Bindungs-gerechtes Wrapper-Objekt für `PluginSettingField` mit aktuellem Wert |
 | `PluginSettingFieldTemplateSelector` | WPF ContentTemplateSelector | Wählt basierend auf `PluginSettingFieldType` die richtige DataTemplate aus |
 | `DarkTheme.xaml` / `LightTheme.xaml` | ResourceDictionaries | Theme-Definitionen mit Dark-Mode-Farben und Styles für alle Eingabekomponenten |
+| `DatabasePathConfigurationStore` | Statischer Gateway | Liest/schreibt die installationsbezogene JSON-Bootstrap-Konfiguration des Datenbankpfads atomar (vor dem Host-Aufbau nutzbar) |
+| `DatabasePathResolver` | Statische Auflösung | Ermittelt synchron den wirksamen Datenbankpfad (Priorität: Test-Override → `Custom`-Pfad → automatische Trennung nach Release-Art) |
+| `DatabasePathConfigurationService` (`IDatabasePathConfigurationService`) | Service | Injizierbarer UI-Zugriff auf den Bootstrap-Store inkl. `GetEffectiveDatabasePath` für die Anzeige „Wirksamer Pfad:" |
+| `DatabasePathSwitchService` (`IDatabasePathSwitchService`) | Service | Orchestriert den Wechsel: Zielvalidierung, Drei-Wege-Abfrage, atomares Speichern inkl. `PendingDatabaseCopy`-Eintrag |
+| `PendingDatabaseCopyProcessor` | Statischer Prozessor | Führt ausstehende Kopien beim Start vor jedem DbContext aus (SQLite-Backup-API, atomarer Move, Rollback bei jedem Fehlschlag) |
+| `DatabaseCopyDecisionDialog` | WPF-Dialog | Drei-Wege-Abfrage „Datenbankübernahme" (Übernehmen/Frisch starten/Abbrechen) via `WpfDialogService.ShowDatabaseCopyDecisionDialog` |
+| `WpfApplicationRestartService` (`IApplicationRestartService`) | Service | Selbst-Neustart: startet neue Instanz der eigenen exe und beendet die laufende geordnet |
 
 ## Abhängigkeiten
 

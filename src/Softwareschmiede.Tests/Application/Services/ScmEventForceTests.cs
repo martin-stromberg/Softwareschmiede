@@ -9,6 +9,7 @@ using Softwareschmiede.Domain.Interfaces;
 using Softwareschmiede.Domain.ValueObjects;
 using Softwareschmiede.Infrastructure.Data;
 using Softwareschmiede.TestSupport;
+using Softwareschmiede.Tests.Helpers;
 
 namespace Softwareschmiede.Tests.Application.Services;
 
@@ -547,11 +548,13 @@ public sealed class ScmEventForceTests
     [Fact]
     public async Task Force_BusySession_StillWaits_ThenDeliversRegularly()
     {
-        await using var fixture = new ScmDispatchFixture();
+        var activityRecorder = new FakeWorkItemActivityRecorder();
+        await using var fixture = new ScmDispatchFixture(activityRecorder: activityRecorder);
         await fixture.InitializeAsync();
         var (taskId, firstId) = await fixture.AddAsync(configured: true);
         await fixture.DispatchAsync(firstId);
         Assert.Equal("Zugestellt", (await fixture.EventAsync(firstId)).Status);
+        Assert.Equal(1, activityRecorder.Count);
         fixture.SetPrompt(taskId, "SCM_BUSY_V1");
         var secondId = await AddEventAsync(fixture, taskId);
 
@@ -563,6 +566,7 @@ public sealed class ScmEventForceTests
         Assert.Null(item.ForceRequestedUtc);
         Assert.Null(item.DeliveryAttemptId);
         Assert.Single(fixture.Prompts);
+        Assert.Equal(1, activityRecorder.Count);
 
         fixture.SetPrompt(taskId, fixture.Prompt);
         await fixture.SetEventStatusAsync(firstId, ScmIncomingEventStatus.Verarbeitet);
@@ -571,6 +575,7 @@ public sealed class ScmEventForceTests
         item = await fixture.EventAsync(secondId);
         Assert.Equal("Zugestellt", item.Status);
         Assert.Equal(2, fixture.Prompts.Count);
+        Assert.Equal(2, activityRecorder.Count);
     }
 
     /// <summary>Die Dateitool-Kanalprobe ist eine physikalische Vorbedingung: Solange ihr

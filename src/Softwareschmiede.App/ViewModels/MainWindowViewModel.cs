@@ -542,7 +542,7 @@ public sealed class MainWindowViewModel : ViewModelBase, IDisposable
                 ? string.Empty
                 : kindGroupName,
             Priority = priority,
-            SortTimestamp = workItem.LastCliStartUtc ?? workItem.CreatedAt,
+            SortTimestamp = workItem.LastActivityUtc ?? workItem.CreatedAt,
             Status = workItem.Status,
             ExecutionStatus = workItem.ExecutionStatus,
             ActiveRunId = workItem.ActiveRunId,

@@ -55,7 +55,10 @@ public sealed class StatusServerUserFlowTests
         // Klartext erscheint auf der ?created=-Zielseite).
         await admin.RefreshAntiforgeryAsync("/admin/tokens", ct);
         var created = await admin.PostFormAsync("/admin/tokens",
-            [new KeyValuePair<string, string>("label", "Martin-PC")], cancellationToken: ct);
+            [
+                new KeyValuePair<string, string>("label", "Martin-PC"),
+                new KeyValuePair<string, string>("consumerKind", "Classic"),
+            ], cancellationToken: ct);
         created.StatusCode.Should().Be(HttpStatusCode.Redirect);
         var createdHtml = await admin.FollowRedirectAsync(created, ct);
         var plaintext = ExtractPlaintextToken(createdHtml);

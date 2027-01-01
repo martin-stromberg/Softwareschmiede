@@ -1,0 +1,31 @@
+# Plan-Prüfung: Schritt 2 — Serverseitige Ereignisbereitstellung
+
+**Status: Plan vollständig**
+
+Geprüft am: 2026-12-21 (codeverifiziert gegen Branch-Stand)
+Abweichung dokumentiert: Prüfung durch den Orchestrator selbst — die Umgebung kann keine weiteren Subagenten starten (SKILL.md-Ausnahmeregel).
+
+## Kreuzverhör einzelner Planbehauptungen gegen den Code
+
+1. **„Transformer ist im Backfill wiederverwendbar"** — verifiziert: `GitHubWebhookEventTransformer.TransformAsync` (`GitHubWebhookEventTransformer.cs:45-85`) braucht connectionId, eventType, rawPayload, sourceDeliveryKey — alles in `GitHubWebhookDeliveries` vorhanden. **Aber:** der Transformer *wirft* bei unzugeordneten Installationen (`GitHubWebhookTransformationException`, Z. 80) — der Backfill muss daher pro Beleg einzeln try/catch isolieren (wie die Reconciliation pro Kandidat). Plan enthält das nicht explizit → als Implementierungsauflage ergänzt (siehe unten).
+2. **„`GitHubReconciliationCandidate` trägt einen Zeitstempel"** — verifiziert: `GitHubReconciliationApiClient.cs:834-838` — `CreatedAtUtc` vorhanden, der Kandidaten-Watermark-Filter ist umsetzbar.
+3. **„Initial-Baseline-Floor statt pauschalem Scanfenster-Floor"** — geprüft gegen `GitHubWorkOrderReconciliationService.cs:71-73`: Ein pauschaler Floor auf `max(baseline, watermark)` bei *vorhandenem* `LastScanUtc` würde die klassische Aufholjagd über die Bereitstellungsgrenze hinweg abbrechen (Regression für die produktive klassische Nutzung, die der Projektplan ausdrücklich schützt). Die Planfassung (Floor nur beim `null`-Checkpoint + Kandidatenfilter) ist korrekt und massenanlagesicher: Ein bestehender Checkpoint kann nie weiter zurückliegen als die eigene Scanhistorie; die 6h-Kadenz mit 5-min-Überlappung ist per Konstruktion kein Massenpfad. **Nachgetragene Präzisierung:** Bei einem *jahrealten, aber vorhandenen* Checkpoint nach langem Serverstillstand könnte das Fenster theoretisch groß werden — der Kandidaten-Watermark-Filter (Ereigniszeit ≥ Art-Watermark) schließt genau diese Restlücke consumer-art-scharf. Damit ist AK2 zweifach abgedeckt.
+4. **„Effektiver Watermark ohne Zeile = Bereitstellungs-Watermark"** — konsistent mit AK1 („nach dem ersten Smart-Token **bzw. nach Bereitstellung**"): Für Bestands-Classic-Tokens ohne je registrierte Watermark-Zeile gilt der Bereitstellungszeitpunkt; Ereignisse davor sind per Nutzerentscheidung nicht nachrüstungswürdig. Kein Widerspruch.
+5. **„MCP SDK kompatibel"** — verifiziert: `ModelContextProtocol.AspNetCore` 2.5.0 (2026-12-18) targetet net11.0, Server ist net11.0, EF/Extensions bereits 11.0.1 — kein NU1605-Downgrade erwartet, muss beim Restore verifiziert werden (Fallback: 2.4.x mit netstandard-Assets — **Abhängigkeitsrisiko, bei Implementierung zu verifizieren**). Lizenz MIT — in `license-check.md` zu belegen.
+6. **„Bearer-Filter als bestehende Admin-Auth-Anbindung"** — verifiziert am Muster `GitHubAppAdminEndpoints.cs:19-34`. AK7 verlangt „bestehende Admin-Authentifizierung/Autorisierung **oder gleichwertig stark**" — das Relay-Token-Verfahren ist die bestehende *maschinelle* Admin-Auth des Servers (256-bit Zufall, SHA-256-Hash-Persistenz, Konstantzeitvergleich, Widerruf). Die Bedrohungsbetrachtung muss diese Gleichwertigkeit begründen — im Plan als Schritt 17 verankert. **Auflage:** MCP-Endpunkt darf kein Query-Token akzeptieren und muss 401 mit `WWW-Authenticate` liefern.
+7. **„Retention-Änderung gefährdet nicht AK9"** — verifiziert: `ScmWorkOrderStoreTests` prüfen Retention; die Teständerung (Failed bleibt) ist eine *beabsichtigte* Verhaltensänderung, kein Rückschritt der erhaltenen Bausteine (Ingestion/Lease/Trennung unberührt). AK9 verlangt Grün der bestehenden Tests — wo ein bestehender Test die alte Löschung von Failed explizit assertiert, ist er als Spezifikationsänderung anzupassen und das im Testbericht auszuweisen.
+8. **„Dedupe macht Backfill idempotent"** — verifiziert: `TryAddPendingIfAbsentAsync` prüft `DeduplicationKey` + `EventVersionKey`, beide consumer-spezifisch (`ScmWorkOrderStore.cs:227-258`). Gleichzeitiger Webhook-Fanout desselben Ereignisses für dieselbe Art kann nicht doppelt anlegen.
+9. **„Payload-geleerte Belege"** — verifiziert: `GitHubWebhookDeliveryRetentionService` leert `RawPayload` nach 30 Tagen. Der Horizont (max. Alter = Laufzeit des neuen Stands) überlappt die 30-Tage-Frist erst nach einem Monat Betrieb — Belege, die dann payload-leer sind, lägen zum Zeitpunkt ihrer Leerung 30 Tage zurück; ein Smart-Token, das *nach* der Leerung erst registriert wird, hat eine Watermark *nach* dem Empfangszeitpunkt dieser Belege → sie sind ohnehin außerhalb des Horizonts. Residualfall: Token registriert *vor* der Leerung, aber Backfill-Lauf erst nach ihr — dann ist der Beleg im Horizont, aber nicht rekonstruierbar. **Das ist ein echter, wenn auch schmaler Restverlust** — Auflage: solche Belege werden im Backfill-Ergebnis als `nicht-rekonstruierbar` **gezählt und geloggt** (kein lautloser Verlust, aber kein neuer Auftrag). Dokumentiert als bewusste Grenze.
+10. **Testabdeckung der Akzeptanzszenarien** — T1–T10 decken AK1–AK9 vollständig ab; AK10 ist extern und wird durch pending-verification vorbereitet. E2E-Szenarien für UI: server-gerenderte Admin-Seiten werden über echte HTTP-HTML-Assertions abgenommen (kein FlaUI im Server vorhanden — verifiziert, `server/Softwareschmiede.StatusServer.Tests` enthält keine FlaUI-Referenz).
+11. **Abhängigkeiten von Schritt 1** — verifiziert gemergt (`git log` zeigt `be27fefe merge: schritt 1`); keine Client-Berührung in diesem Schritt nötig.
+
+## Implementierungsauflagen aus der Prüfung
+
+- Backfill: pro Beleg isolierte Fehlerbehandlung (Transformation kann werfen), Zählung `nicht-rekonstruierbar` inkl. payload-leer, Log-Zeile je Backfill-Lauf.
+- MCP: kein Query-Token; Restore-Kompatibilität von ModelContextProtocol.AspNetCore 2.5.0 verifizieren, sonst auf 2.4.1 ausweichen und dokumentieren.
+- Retention-Spezifikationsänderung in betroffenen bestehenden Tests ausweisen.
+- Watermark-Generationslogik muss *in derselben Transaktion* wie Token-Anlage/-Umhängung erfolgen (Konsistenz).
+
+## Fazit
+
+Der Plan deckt alle zehn Akzeptanzkriterien mit prüfbaren Szenarien ab; die gefundenen Lücken sind als Auflagen präzisiert und klein genug für die Implementierung. **Plan vollständig.**

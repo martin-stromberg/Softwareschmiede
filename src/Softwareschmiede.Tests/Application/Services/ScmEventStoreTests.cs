@@ -1,6 +1,8 @@
 using FluentAssertions;
+using Microsoft.EntityFrameworkCore;
 using Softwareschmiede.Application.Services;
 using Softwareschmiede.Domain.Entities;
+using Softwareschmiede.Domain.ValueObjects;
 using Softwareschmiede.Tests.Helpers;
 
 namespace Softwareschmiede.Tests.Application.Services;
@@ -81,6 +83,72 @@ public sealed class ScmEventStoreTests : IDisposable
         var result = await _sut.GetWorkItemIdsNeedingClarificationAsync([], TestContext.Current.CancellationToken);
 
         result.Should().BeEmpty();
+    }
+
+    /// <summary>Der Push-Eingang erzeugt ein normales persistentes Kernereignis, ohne einen Pull-Checkpoint zu schreiben.</summary>
+    [Fact]
+    public async Task AcceptPushedObservationAsync_ShouldCreateCoreEvent_WithoutCheckpoint()
+    {
+        var workItemId = Guid.NewGuid();
+        var observation = CreateObservation("$Softwareschmiede bitte prüfen");
+
+        using var db = CreateSqliteDb(out var sut);
+        var eventId = await sut.AcceptPushedObservationAsync(workItemId, observation, ct: TestContext.Current.CancellationToken);
+
+        eventId.Should().NotBeNull();
+        var item = await db.ScmIncomingEvents.SingleAsync(x => x.EventKey == observation.EventKey, TestContext.Current.CancellationToken);
+        item.WorkItemId.Should().Be(workItemId);
+        item.Status.Should().Be(ScmIncomingEventStatus.Aufgenommen);
+        (await db.ScmObservationCheckpoints.CountAsync(TestContext.Current.CancellationToken)).Should().Be(0);
+    }
+
+    /// <summary>Der Push-Eingang dedupliziert über denselben EventKey wie der Pull-Eingang.</summary>
+    [Fact]
+    public async Task AcceptPushedObservationAsync_ShouldDeduplicateSameEventKey()
+    {
+        var workItemId = Guid.NewGuid();
+        var observation = CreateObservation("$Softwareschmiede bitte prüfen");
+        using var db = CreateSqliteDb(out var sut);
+        var first = await sut.AcceptPushedObservationAsync(workItemId, observation, ct: TestContext.Current.CancellationToken);
+
+        var second = await sut.AcceptPushedObservationAsync(workItemId, observation, ct: TestContext.Current.CancellationToken);
+
+        second.Should().Be(first);
+        (await db.ScmIncomingEvents.CountAsync(x => x.EventKey == observation.EventKey, TestContext.Current.CancellationToken)).Should().Be(1);
+    }
+
+    /// <summary>Eine nicht triggernde Beobachtung bleibt eine validierte Verwerfung des Kerns und erzeugt keinen Parallelweg.</summary>
+    [Fact]
+    public async Task AcceptPushedObservationAsync_ShouldReturnNull_WhenTriggerValidationRejects()
+    {
+        var observation = CreateObservation("ohne auslösendes keyword");
+
+        using var db = CreateSqliteDb(out var sut);
+        var eventId = await sut.AcceptPushedObservationAsync(Guid.NewGuid(), observation, ct: TestContext.Current.CancellationToken);
+
+        eventId.Should().BeNull();
+        (await db.ScmIncomingEvents.CountAsync(TestContext.Current.CancellationToken)).Should().Be(0);
+        (await db.ScmContentSnapshots.CountAsync(x => x.ContentKey == observation.ContentKey, TestContext.Current.CancellationToken)).Should().Be(1);
+        (await db.ScmObservationCheckpoints.CountAsync(TestContext.Current.CancellationToken)).Should().Be(0);
+    }
+
+
+    private static Softwareschmiede.Infrastructure.Data.SoftwareschmiedeDbContext CreateSqliteDb(out ScmEventStore store)
+    {
+        var path = Path.Combine(Path.GetTempPath(), "scm-event-store-" + Guid.NewGuid().ToString("N") + ".db");
+        var db = TestDbContextFactory.CreateSqlite($"Data Source={path};Pooling=False");
+        db.Database.EnsureCreated();
+        store = new ScmEventStore(db, new ScmEventChangeNotifier(), TimeProvider.System);
+        return db;
+    }
+
+    private static ScmEventObservation CreateObservation(string body)
+    {
+        var repository = new ScmEventRepository("test-scm", "github.com", "R_1", "owner", "repo", "U_1", "U_1", "owner", true);
+        var now = DateTimeOffset.UtcNow;
+        return new ScmEventObservation(new ScmEventReference(repository, ScmReferenceKind.Issue, 7),
+            ScmContentKind.IssueComment, "C_1", "42", now, now, null, "U_1", "owner", null, null,
+            body, "https://github.com/owner/repo/issues/7#issuecomment-1", now);
     }
 
     private void AddEvent(Guid workItemId, string status, long? nextAttemptUtc = null)

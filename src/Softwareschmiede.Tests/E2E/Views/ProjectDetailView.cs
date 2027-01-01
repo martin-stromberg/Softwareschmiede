@@ -126,6 +126,38 @@ public sealed class ProjectDetailView : BaseWindowView
     }
 
 
+    /// <summary>Wartet, bis die Konflikt-Warnkachel (unaufgelöste Mehrfachzuordnung aus Altbeständen)
+    /// sichtbar ist, und liefert ihren verständlichen Hinweistext.</summary>
+    /// <returns>Der Hinweistext der Konflikt-Warnung.</returns>
+    public string WaitForRepositoryConflictWarning()
+    {
+        var element = WaitForElement(Window, cf => cf.ByAutomationId("RepositoryConflictWarningText"), Medium);
+        return element.Name;
+    }
+
+    /// <returns><c>true</c>, wenn die Konflikt-Warnkachel aktuell sichtbar ist.</returns>
+    public bool HasRepositoryConflictWarning()
+        => ElementExists(Window, cf => cf.ByAutomationId("RepositoryConflictWarningText"));
+
+    /// <summary>Wartet, bis die Konflikt-Warnkachel verschwunden ist (Konflikt aufgelöst).</summary>
+    /// <returns>Diese Instanz.</returns>
+    public ProjectDetailView WaitForRepositoryConflictWarningGone()
+    {
+        WaitUntilGone(Window, cf => cf.ByAutomationId("RepositoryConflictWarningText"), Medium);
+        return this;
+    }
+
+    /// <summary>Entfernt die Zuordnung des aktuell ausgewählten Repositories über den Ribbon-Button
+    /// "Zuordnung entfernen" und bestätigt die native Ja/Nein-Rückfrage (Auflösungsweg für
+    /// Mehrfachzuordnungs-Konflikte).</summary>
+    /// <returns>Diese Instanz.</returns>
+    public ProjectDetailView RemoveRepositoryAssignment()
+    {
+        WaitForElement(Window, cf => cf.ByName("RemoveRepositoryAssignment"), Short).AsButton().ClickInForeground();
+        new RemoveAssignmentConfirmationDialogView(Window).Confirm();
+        return this;
+    }
+
     /// <summary>Ersetzt den Projektnamen und prüft den vollständigen Feldwert vor dem Speichern.</summary>
     /// <param name="name">Der neue Projektname.</param>
     public void SetProjectName(string name)

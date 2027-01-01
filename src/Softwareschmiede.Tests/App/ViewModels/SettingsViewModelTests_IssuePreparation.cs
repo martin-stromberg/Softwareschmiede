@@ -71,7 +71,10 @@ public sealed class SettingsViewModelTests_IssuePreparation : IDisposable
             new Mock<IDialogService>().Object,
             new Mock<IServiceProvider>().Object,
             new RemoteStatusConnectionInfo(),
-            new InMemoryCredentialStoreForSettings());
+            new InMemoryCredentialStoreForSettings(),
+            DatabasePathSettingsTestMocks.CreateConfigurationService(),
+            DatabasePathSettingsTestMocks.CreateSwitchService(),
+            Mock.Of<IApplicationRestartService>());
 
     private static IAiPlugin CreateAiPlugin()
     {

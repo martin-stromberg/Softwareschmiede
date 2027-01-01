@@ -110,12 +110,14 @@ internal static class ScmCheckpointSupport
     /// <param name="enumerated">Bereits in diesem Lauf enumerierte Checkpoint-Schlüssel (Dedup).</param>
     /// <param name="handle">Verarbeitung der enumerierten Referenzen; läuft innerhalb des
     /// Watermark-Commits — Fehler verhindern den Commit und gelten als Enumerationsfehler.</param>
+    /// <param name="watermarkFloorUtcMs">Optionale Untergrenze (Unix-ms), unter die der Watermark
+    /// niemals zurückfallen darf; <see langword="null"/> ohne Untergrenze.</param>
     /// <param name="ct">Abbruchtoken.</param>
     /// <returns><see langword="false"/>, wenn die Enumeration fehlschlug (Fehler wurde aufgezeichnet).</returns>
     internal static async Task<bool> EnumerateRepositoryAsync(
         IServiceScopeFactory scopes, TimeProvider time, TimeSpan pollInterval,
         IScmEventSource source, ScmEventRepository repository, string checkpointKeyPrefix,
-        HashSet<string> enumerated,
+        HashSet<string> enumerated, long? watermarkFloorUtcMs,
         Func<IReadOnlyList<ScmEventReference>, CancellationToken, Task> handle,
         CancellationToken ct)
     {
@@ -132,6 +134,15 @@ internal static class ScmCheckpointSupport
             var sinceUtc = checkpoint?.WatermarkUtc is long watermark
                 ? DateTimeOffset.FromUnixTimeMilliseconds(watermark) - pollInterval * 2
                 : (DateTimeOffset?)null;
+            if (watermarkFloorUtcMs is long floorMs)
+            {
+                // Nach einem smart→klassisch-Moduswechsel darf keine pull-/timestamp-basierte
+                // Quelle vor den Umschaltzeitpunkt zurückfallen — auch nicht bei einem noch
+                // fehlenden Einzel-Checkpoint (sonst Vollhistorie und Neuverarbeitung).
+                var floor = DateTimeOffset.FromUnixTimeMilliseconds(floorMs);
+                if (sinceUtc is null || sinceUtc.Value < floor)
+                    sinceUtc = floor;
+            }
             var discovered = await source.EnumerateReferencesAsync(repository, sinceUtc, ct);
             await handle(discovered, ct);
             if (checkpoint is null)

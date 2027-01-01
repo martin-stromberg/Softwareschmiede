@@ -137,11 +137,19 @@ public sealed partial class ScmEventCliExchangeAccessTests
             session.Object.Process.Id.Should().NotBe(process.Id, "the CLI parent is distinct from the restricted tool child");
             ScmRestrictedProcessAccess.Capture(session.Object.Process).Should().BeEmpty("the normal parent cannot prove the tool token");
             session.Setup(value => value.WritePromptAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
-                .Returns(async (string prompt, CancellationToken token) =>
+                .Returns((string prompt, CancellationToken token) =>
                 {
-                    var promptPath = Path.Combine(workspace, "probe-prompt.json");
-                    await File.WriteAllTextAsync(promptPath + ".tmp", prompt, token);
-                    File.Move(promptPath + ".tmp", promptPath);
+                    // Im Konsolen-Modus fallen Übergabe und Turn zusammen: Die Dateiablage
+                    // des Probe-Prompts ist zugleich beide Phasen des Versandergebnisses.
+                    var write = WriteProbePromptAsync(prompt, token);
+                    return new Softwareschmiede.Infrastructure.CliPromptSubmission(write, write);
+
+                    async Task WriteProbePromptAsync(string text, CancellationToken ct)
+                    {
+                        var promptPath = Path.Combine(workspace, "probe-prompt.json");
+                        await File.WriteAllTextAsync(promptPath + ".tmp", text, ct);
+                        File.Move(promptPath + ".tmp", promptPath);
+                    }
                 });
             using var adapter = new ScmPromptSessionAdapter(request.WorkItemId, request.CliRunId, prefix, spec, session.Object, [], () => !process.HasExited);
             var access = await adapter.CheckExchangeAccessAsync(directory, TestContext.Current.CancellationToken);

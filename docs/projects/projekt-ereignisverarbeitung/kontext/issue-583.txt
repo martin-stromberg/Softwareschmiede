@@ -1,0 +1,209 @@
+=== #583 [OPEN] Vision: Neubeginn der Anwendung — ACP-zentrisch, orchestriert, radikal vereinfacht ===
+## Zweck und Status dieses Issues
+
+Dieses Issue ist eine **Vision-, Entscheidungs- und Sequenzierungsgrundlage**, noch kein direkt umsetzbares Implementierungsticket. Es konsolidiert die besprochene Zielrichtung, bereits getroffene Design-Entscheidungen und die vorgeschlagene Reihenfolge für einen möglichen Neubeginn der Anwendung.
+
+Die entscheidende Frage lautet nicht, ob dieselbe Anwendung ein zweites Mal gebaut werden soll, sondern ob eine **radikal kleinere, ACP-zentrische und orchestrierte Anwendung** die bessere Zukunftsarchitektur ist. Ergebnis dieses Issues soll ein belastbar geprüftes Konzept sowie eine dokumentierte Go-/No-Go-Entscheidung für die Umsetzung sein — nicht ein Big-Bang-Rewrite ohne vorherigen Praxisnachweis.
+
+## Ausgangslage
+
+Aufbauend auf den Erkenntnissen aus #575 (Smarte Orchestrierung mit Devin), #581 (Zertifizierungs-Defekte) und der Architekturüberlegung #582 (Prozess-Isolation) stellt sich die strategische Frage, ob die Anwendung von Grund auf neu begonnen werden sollte.
+
+**Leitmotiv des Neubeginns:** nicht dieselbe Anwendung nochmals bauen, sondern eine radikal kleinere. Der Komplexitätsträger der aktuellen Version — fest verdrahtete Lifecycle-Zustandsmaschinen, Plugin-Vielfalt, Terminal-/ConPTY-Modi und Polling-Infrastruktur — soll zugunsten agentengetriebener Flexibilität entfallen.
+
+Architektonisches Grundprinzip: **Rewrite the shell, port the jewels**. Die neue Hülle und das schlanke Domänenmodell werden neu gebaut; bewährte Bausteine werden dagegen gezielt übernommen, insbesondere:
+
+- Orchestrierungs-Zertifizierung,
+- MCP-Vertragsserver,
+- ACP-Infrastruktur,
+- Isolations-Layouts und Prozess-/Job-Object-Wissen,
+- Diagnose-, Update- und Persistenzkonzepte, soweit sie im neuen Modell weiterhin tragfähig sind.
+
+## Verbindliche Leitplanken der Vision
+
+Die folgenden Punkte gelten als bereits gesetzte Richtung. Details dürfen im Konzept präzisiert werden, aber nicht stillschweigend in die alte Architektur zurückfallen:
+
+1. **Nur noch ACP** als Ausführungsweg für KI-Agenten. ConPTY-/Terminal-Modi und die bisherige CLI-Plugin-Vielfalt entfallen als Kernarchitektur.
+2. **Nur noch smarte Orchestrierung** als Steuerungsmodell. Fest verdrahtete Lifecycle-Schrittfolgen werden nicht in die neue Anwendung übernommen.
+3. **Events sind Trigger, keine Wahrheit.** Der fachlich maßgebliche Zustand wird bei Start und vor relevanten Entscheidungen frisch beim SCM abgefragt.
+4. **Sicherheitsrelevante Grenzen bleiben deterministisch.** Unumkehrbare oder schwer umkehrbare Aktionen dürfen nicht allein von LLM-Auslegung abhängen.
+5. **Prozess-Isolation ist Entwurfsprinzip von Tag 1 an**, nicht ein späterer Retrofit.
+6. **Die bestehende Anwendung bleibt während des Übergangs betriebsfähig.** Der Neubeginn erfolgt stranglerartig und ersetzt die bestehende Anwendung erst, wenn er die tägliche Arbeit zuverlässig trägt.
+
+## Zielbild
+
+### Ausführungsmodell
+
+- KI-Agenten werden ausschließlich über **ACP** gestartet und gesteuert.
+- Es gibt keinen ConPTY-/Terminal-Ausführungsmodus und keine heterogene CLI-Plugin-Landschaft mehr.
+- Zulässig sind grundsätzlich mehrere ACP-fähige Agenten, sofern sie über denselben Zertifizierungs- und Sicherheitsstandard verfügen. **[offen]** Der konkrete Katalog der initial unterstützten Agenten ist noch festzulegen.
+- Der klassische, fest verdrahtete Verarbeitungsmodus wird nicht migriert. Migration bedeutet hier nicht Feature-Klonen, sondern gezielte Übernahme fachlich weiterhin notwendiger Fähigkeiten.
+
+### Domänenmodell
+
+- **Projekte heißen Repositories**, weil sie tatsächlich Git-Repositories abbilden.
+- Jedes Repository besitzt einen **Orchestrierungs-Chat**, der SCM-Ereignisse empfangen kann und Anweisungen des Anwenders entgegennimmt.
+- **Aufgaben sind radikal vereinfacht:** Es gibt nur noch **Starten**.
+  - Das Starten klont das Git-Repository und öffnet den zugehörigen ACP-Chat.
+  - Das Starten kann automatisiert durch die Orchestrierung oder manuell durch den Anwender erfolgen.
+- Daneben kann der Anwender **weitere Chats nur für sich** starten, also ohne Orchestrierungsanbindung.
+- **Schließen des Hauptchats beendet die Aufgabe und löscht den Klon.** Die Aufgabe kann danach erneut gestartet werden.
+- **Pausieren entfällt** als eigenständiger Aufgabenzustand und wird durch **zeitgesteuerte Ereignisse** ersetzt, über die später ein Prompt abgesetzt werden kann.
+
+#### Begriffe, die im Konzept eindeutig zu definieren sind **[offen]**
+
+Damit das radikal vereinfachte Modell nicht neue Mehrdeutigkeiten schafft, müssen mindestens folgende Begriffe präzise festgelegt werden:
+
+- Was genau ist eine **Aufgabe**: ein SCM-Bezug, ein Arbeitszweig, ein Klon, ein Hauptchat oder die Kombination daraus?
+- Was ist der **Hauptchat** im Verhältnis zum Orchestrierungs-Chat und zu zusätzlichen freien Chats?
+- Welcher Aufgabenzustand ist **persistiert**, welcher nur flüchtig im ACP-Agenten vorhanden?
+- Was bedeutet „Aufgabe erneut starten“ fachlich: frischer Klon mit neuem Chat, Wiederaufnahme gespeicherter Gesprächskontexte oder Fortsetzung aus SCM-/Git-Zustand?
+- Welche Lebensdauer und Nachverfolgbarkeit haben **zeitgesteuerte Ereignisse**, insbesondere bei ausgeschalteter Anwendung, Zeitzone, Sommerzeit und mehrfachem Catch-up?
+
+### Umgang mit uncommitteter und unveröffentlichter Arbeit
+
+Weil das Schließen des Hauptchats den Klon löscht, muss das Konzept den Datenverlustpfad explizit und benutzerverständlich regeln. Dies ist eine sicherheits- und vertrauensrelevante Kernanforderung, kein UI-Detail.
+
+Mindestens zu klären ist **[offen]**:
+
+- ob Schließen bei uncommitteten Änderungen blockiert, warnt oder eine explizite Auswahl anbietet;
+- ob uncommittete oder unpushte Arbeit automatisch in einen Rettungs-Branch, einen Patch, ein Artefakt oder einen anderen persistierten Zustand überführt wird;
+- wie unveröffentlichte lokale Commits behandelt werden;
+- ob und wie der Anwender „bewusst verwerfen“ bestätigen muss;
+- welche Reste nach dem Löschen des Klons bestehen bleiben (Chatverlauf, Prompts, SCM-Resultate, Diagnose, Git-Referenzen).
+
+Die Leitlinie bleibt: Alles Wertvolle liegt entweder im Git-Remote oder im persistierten Aufgabenzustand. Die konkrete Schutzsemantik ist jedoch erst dann ausreichend definiert, wenn Datenverlust weder versehentlich noch unbemerkt eintreten kann.
+
+### Automatisierungsgrad per Systemprompt — mit deterministischen Gates
+
+- Ob ein Repository vollautomatisch bearbeitet wird oder nur durch Einzelprompts des Anwenders, entscheidet der Orchestrierer anhand des **in den Einstellungen vorgegebenen Systemprompts**.
+- Der Systemprompt trifft die *fachliche* Entscheidung; die Anwendung erzwingt die *sicherheitsrelevanten* Grenzen.
+- Für unumkehrbare oder schwer umkehrbare Aktionen bleiben **deterministische Gates** in der Anwendung bestehen. Beispiele sind Merges, Push auf geschützte Branches, Löschoperationen, Veröffentlichung potenziell sensibler Inhalte oder das Ausführen von Aktionen außerhalb des vorgesehenen Repository-/Aufgabenkontexts.
+- Diese Gates sind notwendig, weil eingehende Events und deren Inhalte per Definition unvertrauenswürdig sind und Prompt-Injection-Angriffsfläche darstellen.
+
+Im Konzept verbindlich zu klären ist **[offen]**:
+
+- die vollständige Taxonomie riskanter Aktionen;
+- welche Gates automatisch, benutzerbestätigt oder niemals passierbar sind;
+- wie Repositories oder Benutzer Gates bewusst konfigurieren können, ohne Prompt-Injection zur Rechteausweitung zu ermöglichen;
+- wie Gate-Entscheidungen auditierbar protokolliert werden;
+- wie der Systemprompt versioniert, getestet und pro Repository überschrieben werden kann.
+
+### SCM-Ereignisse als optionale Plugin-Fähigkeit
+
+- **Events sind eine optionale Capability des SCM-Plugins, keine Voraussetzung.** Der Kern aus Repository, Orchestrierungs-Chat und Aufgaben-Chats funktioniert auch rein mit manuellen Prompts.
+- Unterstützt ein Plugin keine Events, erfolgt die Bearbeitung vollständig manuell. Das muss in der UI als normaler Betriebsmodus sichtbar sein („ereignisgesteuert“ vs. „manuell“), nicht als Fehlerzustand.
+- **GitHub:** Ereignisse kommen ausschließlich über die **GitHub App** herein, nicht über dauerhaftes Kern-Polling. Die Webhook-Erreichbarkeit erfolgt über den Relay-Pfad der Statusserver-Infrastruktur inklusive Signaturprüfung.
+- **Bitbucket bleibt über Webhooks erhalten:**
+  - *Bitbucket Data Center/Server (self-hosted):* direkte Zustellung an einen lokal lauschenden Endpunkt der Anwendung, sofern die Instanz im eigenen Netz erreichbar ist; ein Relay ist dann nicht erforderlich.
+  - *Bitbucket Cloud:* Zustellung über denselben Relay-Pfad wie bei GitHub.
+- **Zentrales Designprinzip: Events sind Trigger, keine Wahrheit.** Webhooks besitzen keine garantierte Zustellung an eine nicht dauerhaft erreichbare Desktop-Anwendung. Der Orchestrierungs-Chat muss daher bei Start und vor relevanten Entscheidungen den Ist-Zustand beim SCM frisch abfragen, vorzugsweise über die Vertragswerkzeuge des internen MCP-Servers.
+- Ein verlorenes Webhook darf bestenfalls zu einem späteren Start führen, niemals zu einem falschen fachlichen Zustand.
+- SCM-Polling entfällt als Kernmechanismus. Ein optionaler Polling-Fallback als zusätzlicher Trigger ist zulässig, solange er nicht zur Wahrheitsquelle wird und das Event-/Security-Modell nicht unterläuft.
+
+Noch zu klären ist **[offen]**:
+
+- Capabilities und minimale Verträge der SCM-Plugins;
+- Webhook-Retry-, Entzerrungs- und Deduplikationsstrategie;
+- Verhalten bei offline/unerreichbarer Desktop-Anwendung;
+- Sicherheitsmodell für Relay, lokale Endpunkte und Signaturprüfung;
+- Umgang mit mehreren gleichzeitig laufenden Installationen derselben Anwendung;
+- erforderliche API-Rechte und deren Minimierung;
+- ob und wie Event-Backfills nach längerer Offline-Zeit erfolgen.
+
+### Prozessarchitektur von Tag 1 an
+
+- Das Prozess-Isolationsmodell aus #582 wird **nicht** in die bestehende Anwendung retrofittet, sondern von Anfang an in die neue Architektur eingebaut.
+- Stabilität ist der treibende Schmerz: Die aktuelle Anwendung hängt wiederholt, weil UI, Orchestrierung, Persistenz und Agentensteuerung zu eng im selben Prozess verbunden sind.
+- #582 bleibt als Referenz für die Anforderungen bestehen, verliert aber als eigenständiges Retrofit-Projekt seine Berechtigung, sofern der Neubeginn beschlossen wird.
+- Übernommen werden die Design-Entscheidungen aus der #582-Diskussion: **unterbrechbar statt unterbrechungsfrei**.
+  - kein versionierter IPC-Vertrag zwischen gleichzeitig laufenden unterschiedlichen Host-/Worker-Versionen,
+  - keine Schattenkopien der Worker-Executables,
+  - dafür persistenzbasierte Wiederaufnehmbarkeit jeder Aufgabe zu jedem Zeitpunkt,
+  - Drain-/Checkpoint-Pfad beim Update und hartes Beenden nur nach definiertem Timeout.
+
+Im Konzept zu berücksichtigen sind insbesondere **[offen]**:
+
+- Host-/Worker-Verantwortlichkeiten und Datenbankhoheit;
+- Versionierung und Migration persistierter Orchestrierungsformate über Updates hinweg;
+- Idempotenz externer Aktionen nach Crash oder Wiederaufnahme;
+- Lease-/Ownership-Modell bei Worker-Neustarts;
+- Race Conditions zwischen SCM-Events, Checkpointing und Worker-Lebenszyklus;
+- Ressourcenlimits, verwaiste Prozesse, Backpressure und Diagnose.
+
+## Vorgeschlagene Sequenzierung
+
+Die gesamte Vision steht auf einer tragenden Säule: **ACP plus smarte Orchestrierung muss in der Praxis funktionieren.** Diese Säule ist heute noch nicht ein einziges Mal produktiv gelaufen. Daher gilt: zuerst in der jetzigen Version erproben, dann den Neubeginn konkretisieren und erst danach umsetzen.
+
+1. **#581 — Zertifizierungs-Defekte beheben** (blockiert die Aktivierung vollständig):
+   - `mcp-contract-toolset-conformant` an den modernen `server/discover`-Flow der aktuellen Devin CLI anpassen; die CLI sendet nachweislich nie `tools/list`,
+   - den Auswertungszeitpunkt der MCP-Vertragsnachweise hinter den Probe-Prompt-Turn verschieben,
+   - optional blanke Kommandonamen im `DevinNativeExecutableResolver` über PATH auflösen beziehungsweise den Anwendertext präzisieren.
+2. **Neu anzulegendes Erprobungs-Issue: „ACP-Orchestrierung produktiv beweisen“**
+   - Nach dem #581-Fix mindestens ein reales Issue vollständig über die smarte Orchestrierung abarbeiten.
+   - Beobachten und dokumentieren: Aktivierung, Ausführung, Fehlerbilder, Session-Wiederaufbau, Prompt-Führung, Wiederaufnahme, Rate-Limits, Modellfehler, Kosten-/Laufzeitverhalten und Realverhalten des Orchestrierungs-Chats über einen repräsentativen Zeitraum.
+   - **[offen]** Das Erprobungs-Issue muss vor Start messbare Abbruch- und Erfolgskriterien definieren, damit „produktiv bewiesen“ nicht interpretierbar bleibt.
+3. **Konzept für den Neubeginn unter `docs/projects/` ausarbeiten**
+   - Domänenmodell: Repository, Orchestrierungs-Chat, Aufgabe, Hauptchat, freie Chats, zeitgesteuertes Ereignis;
+   - Prozessmodell und Persistenz-/Recovery-Modell;
+   - Event-Infrastruktur: GitHub App, Bitbucket-Webhooks, Relay, Signaturprüfung, Offline-Verhalten;
+   - Migration und Übergang per Strangler-Ansatz;
+   - Umgang mit uncommitteter/unveröffentlichter Arbeit;
+   - deterministische Sicherheitsgates;
+   - Diagnose, Self-Update, Lokalisierung, Benachrichtigungen und Ressourcenverbrauch;
+   - anschließendes plan-review mit dokumentierter Behandlung der gefundenen Einwände.
+4. **#582 in angepasster Form in den Neubeginn integrieren**
+   - Prozess-Isolation ist dort von Tag 1 an Entwurfsprinzip.
+   - Die aus #582 übernommenen Anforderungen müssen im neuen Domänenmodell neu bewertet statt mechanisch kopiert werden.
+5. **Erst danach: Umsetzung des Neubeginns** als Projekt im Lifecycle-Prozess
+   - mit dünnen vertikalen Schritten;
+   - erster Meilenstein: ein Repository mit Orchestrierungs-Chat, manuellem Prompt sowie Aufgabe starten/aufsetzen/beenden — ohne jede Automatisierung.
+
+## Bewusst gestrichen / nicht Ziel des Neubeginns
+
+- ConPTY-/Terminal-Ausführungsmodi und deren Härtungswissen; sie entfallen ersatzlos.
+- Plugin-Vielfalt bei nicht-ACP-fähigen KI-CLIs.
+- SCM-Polling als Kernmechanismus oder Wahrheitsquelle.
+- Fest verdrahtete Lifecycle-Schrittfolgen.
+- Pausieren als eigenständiger Aufgabenzustand.
+- Vollständige Feature-Parität mit der bestehenden Anwendung um jeden Preis. Nicht migrierte Fähigkeiten müssen explizit als entfallen, ersetzt oder später nachgezogen entschieden werden.
+
+## Unverzichtbare Altlasten und Querschnittsfähigkeiten
+
+Die folgenden Themen dürfen nicht als implizite Nebensache untergehen, sondern müssen im Konzept und in den vertikalen Umsetzungsschritten von Anfang an mitgedacht werden:
+
+- Self-Update-Pipeline inklusive Drain-/Checkpoint-Verhalten;
+- Diagnose und Logging, gerade weil Stabilität der zentrale Treiber ist;
+- Migration bestehender Benutzereinstellungen und Repositories;
+- mehrsprachige UI;
+- Benachrichtigungen;
+- Credential- und Secret-Handling;
+- Ressourcenverbrauch durch mehrere Chats, Klone und Worker;
+- Wiederherstellung nach Absturz, Reboot und Update;
+- nachvollziehbare Auditspur für sicherheitsrelevante oder extern wirksame Aktionen.
+
+## Wesentliche Risiken und Zielkonflikte
+
+- **Rewrite-Risiko:** Ein Neubeginn kann vorhandenes, implizites Produktwissen verlieren und während einer langen Übergangszeit zwei Systeme gleichzeitig pflegen müssen.
+- **Unbewiesene Kernannahme:** ACP plus smarte Orchestrierung ist noch nicht produktiv validiert. Ohne belastbare Erprobung wäre der Neubeginn eine Architekturentscheidung auf Hypothesenbasis.
+- **Radikale Vereinfachung vs. benötigte Altlasten:** Self-Update, Migration, Diagnose, Lokalisierung und Benachrichtigungen können zusammen erneut erhebliche Komplexität erzeugen.
+- **Agentenflexibilität vs. Sicherheit:** Je mehr Entscheidungsfreiheit der Orchestrierer erhält, desto wichtiger werden harte Gates, Auditing und Prompt-Injection-Schutz.
+- **Klon löschen vs. Datenvermeidung:** Das einfache Betriebsmodell darf nicht zu silent data loss führen.
+- **Kein Polling als Kernmechanismus vs. Zustellgarantie:** Webhooks sind unzuverlässig; Frischabfragen erhöhen API-Last und benötigen Rate-Limit-/Caching-Strategien.
+- **Prozess-Isolation vs. Betriebskomplexität:** Mehr Prozesse erhöhen Stabilität und Diagnosierbarkeit, aber auch Speicherverbrauch, Lebenszyklus- und IPC-Komplexität.
+- **ACP-Abhängigkeit:** Spezifikationsänderungen, Implementierungslücken oder unterschiedliche Agentenqualität können die Architektur stärker an externe Entwicklungen koppeln als das bisherige Modell.
+
+## Abschlusskriterien für diese Vision
+
+Dieses Issue ist entscheidungsreif abgeschlossen, wenn:
+
+1. #581 behoben ist oder eine begründete Alternative zum aktuellen Devin-ACP-Nachweis existiert;
+2. das separat anzulegende Erprobungs-Issue die reale ACP-Orchestrierung mit vorher festgelegten Erfolgs-, Abbruch- und Messkriterien ausgewertet hat — oder ausdrücklich dokumentiert ist, warum auf diese Erprobung verzichtet wird;
+3. ein Konzept unter `docs/projects/` die hier genannten **[offen]**-Punkte entweder beantwortet oder als bewusst spätere Entscheidung mit Owner und Zeitpunkt markiert;
+4. das Konzept ein plan-review durchlaufen hat und kritische Befunde aufgelöst oder begründet zurückgewiesen wurden;
+5. Migration, Datenverlustschutz, deterministische Gates, Event-Sicherheit, Prozess-Recovery und erste vertikale Meilensteine mit prüfbaren Akzeptanzkriterien beschrieben sind;
+6. eine explizite Go-/No-Go-Entscheidung für die Umsetzung des Neubeginns dokumentiert ist.
+
+
+<!-- softwareschmiede:action:8b2ff5e8-0a70-4b3c-a1df-fb5b47c7eb71 -->
+

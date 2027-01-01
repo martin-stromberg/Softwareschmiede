@@ -108,7 +108,7 @@ public sealed class TerminalSessionService : ITerminalSessionFactory
     /// Die Fehlerfälle (Executable nicht auflösbar, RequiresPty ohne PTY) wurden zuvor bereits abgefangen.</summary>
     private IPseudoConsoleProcessLauncher SelectBackend(TerminalSessionStartSpec spec, TerminalPreflightResult preflight, ITerminalOutputSink? outputSink)
     {
-        if (!string.IsNullOrEmpty(Environment.GetEnvironmentVariable(TestDatabasePathVariable)))
+        if (Testing.TestModeDetector.IsTestMode())
         {
             WriteDiagnosis(outputSink, "Pipe-Backend gewählt (E2E-Testmodus)", preflight);
             return _pipeLauncher;

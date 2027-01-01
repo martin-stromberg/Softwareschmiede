@@ -69,7 +69,15 @@ public sealed class ActiveWorkItemPanelItem : ViewModelBase
     /// ein nicht gesetzter Rang sortiert nie vor laufenden oder klärungsbedürftigen Aufgaben).</summary>
     public ActiveWorkItemPriority Priority { get; init; } = ActiveWorkItemPriority.Other;
 
-    /// <summary>Sortierzeitpunkt der Liste (letzte Ausführung bzw. Erstellung).</summary>
+    /// <summary>Sortierzeitpunkt der Liste: die <b>letzte fachliche Chat-Aktivität</b> der Aufgabe
+    /// (<c>WorkItem.LastActivityUtc</c> — Zeitpunkt der letzten bestätigten, anwendungsvermittelten
+    /// Prompt-Übergabe an die Agentensitzung), mit Fallback auf den Erstellungszeitpunkt
+    /// (<c>CreatedAt</c>) für Aufgaben ohne jede bisherige Aktivität. Als Aktivität zählen
+    /// ausschließlich anwendungsvermittelte Prompt-Übergaben; <b>direkte Tastatur-/Paste-Eingaben
+    /// im Konsolen-Terminal zählen nicht</b> als Aktivität, ebenso wenig Antwortausgaben,
+    /// Heartbeats, Statuswechsel (läuft/wartet) oder das Ende eines CLI-Prozesses — der Wert
+    /// bleibt daher über das Prozessende hinweg stabil. <c>LastCliStartUtc</c> ist keine
+    /// Sortierquelle mehr, sondern nur noch technischer Diagnosewert.</summary>
     public DateTimeOffset SortTimestamp { get; init; }
 
     /// <summary>Optionaler Laufzeit-Substatus der aktiven CLI-Ausführung.</summary>

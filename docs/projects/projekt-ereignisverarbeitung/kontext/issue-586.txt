@@ -1,0 +1,65 @@
+=== #586 [OPEN] Smarte Orchestrierung: Arbeitsauftrag-Pull permanent abgelehnt — Relay-Token als Classic registriert, Aktivierung prüft Consumer-Art nicht ===
+## Symptom
+
+Nach erfolgreicher Aktivierung der smarten Orchestrierung (devin-acp) wird **kein einziges Ereignis verarbeitet**. Der `ScmSmartWorkOrderPullService` wird seit Aktivierung **jede Minute** vom Status-Server abgelehnt:
+
+```
+[WRN] Die offenen smarten SCM-Arbeitsaufträge konnten nicht vom Status-Server abgerufen werden.
+ScmWorkOrderPullApiException: Der Status-Server hat die SCM-Arbeitsauftrags-Anfrage als ungültig abgelehnt.
+consumerKind passt nicht zur serverseitig registrierten Consumer-Art des Tokens.
+```
+
+**Nachweis der Funktionslosigkeit** (Produktivdatenbank, Backup-Analyse): `ProjectOrchestrationEvents` = 0 Zeilen, `OrchestrationMcpTokens` = 0 Zeilen — trotz aktiviertem Modus (`scm.processing.mode = 1`, `scm.processing.orchestration.plugin = devin-acp`) und obwohl zugewiesene Issues auf Verarbeitung warteten. Die Ereignisse stauen sich serverseitig, ohne dass ein Hinweis auf die eigentliche Ursache sichtbar wird.
+
+## Ursache (verifiziert)
+
+Der Relay-Token der Instanz wurde auf dem Status-Server mit der Default-Consumer-Art **`Classic`** erstellt (`RelayTokenService.CreateAsync` ohne explizite Art — der Parameter `consumerKind` ist optional und defaultet auf `Classic`; auch die Admin-Oberfläche `AdminEndpoints` fällt bei fehlendem/ungültigem `consumerKind`-Formularwert stillschweigend auf `Classic` zurück). Der smarte Pull-Dienst deklariert bei jedem Aufruf `ScmWorkOrderConsumerKind.SmartOrchestration` (`ScmSmartWorkOrderPullService.cs`, GetPending/Claim/Release/Completion). Der Server wertet fail-closed aus (`ScmWorkOrderEndpoints.TryValidateConsumerDeclaration`): Deklaration ≠ registrierte Token-Art → dauerhafte Ablehnung jeder Abholung.
+
+Die genannten Codepfade und das Fail-closed-Verhalten wurden bei der Aufbereitung dieses Issues gegen den aktuellen Stand des Repositories verifiziert.
+
+## Mängel
+
+1. **Aktivierungs-/Zertifizierungslücke (Hauptmangel):** Die Aktivierung der smarten Orchestrierung meldet Erfolg, obwohl der Pull-Kanal strukturell nicht funktionieren kann. Die Zertifizierung (`DevinOrchestrationCertifier`) prüft nachweislich Prozessmodell, MCP-Vertrag, Vertragswerkzeuge, native Executable und Credential-Quelle — aber **nicht**, ob der Relay-Token serverseitig für die Consumer-Art `SmartOrchestration` registriert ist bzw. ob ein Probe-Abruf der Pending-Schnittstelle gelingt. Ergebnis: „erfolgreich aktiviert" und funktional tot zugleich.
+
+2. **Irreführende Fehlermeldung und fehlende Handlungsanleitung:** Der Laufzeitstatus meldet nur „Der Status-Server für die smarte Orchestrierung ist derzeit nicht erreichbar oder lehnt die Anfrage ab." Der Server ist aber erreichbar — der Token ist falsch registriert. Weder die Meldung noch irgendeine Stelle der Anwendung sagt dem Anwender, was zu tun ist (Token mit Consumer-Art „Smarte Orchestrierung" in der Status-Server-Administration erstellen und in der Instanz hinterlegen).
+
+3. **Kein Migrationspfad für Bestandsinstallationen:** Installationen mit bestehendem Classic-Token (jede bisherige Remote-Status-Nutzung) haben keinen geführten Übergang.
+
+4. **Halbfertige Integration dokumentiert, aber nicht abgesichert:** Der XML-Kommentar von `ScmSmartWorkOrderPullService` sagt selbst: „ausschließlich bei gesetzter interner Aktivierung der smarten Orchestrierung (Schritt 6, noch nicht UI-exponiert)". Der interne Aktivierungspfad ist damit ein unabgesicherter Nebenpfad ohne geführte Token-Einrichtung.
+
+## Offene Punkte / zu klärende Fragen
+
+Die folgenden Punkte sind im Issue noch ungeklärt und müssen vor oder während der Umsetzung entschieden werden:
+
+- **[offen] Token-Doppelnutzung:** Dasselbe Token wird auch für den Remote-Status-Snapshot-Push genutzt — ist ein Umhängen auf ein Smart-Token für diese Funktionen nebenwirkungsfrei? (Die Server-Endpunkte für Snapshot-Push vs. Arbeitsauftrags-Pull sind bezüglich der akzeptierten Consumer-Art zu prüfen.)
+- **[offen] Koexistenz:** Können klassische Überwachung und smarte Orchestrierung für eine Instanz übergangsweise koexistieren (zwei Tokens), oder ist der Wechsel hart? Aktuell hinterlegt die Instanz offenbar nur einen Relay-Token — ob die Konfiguration zwei Tokens (Status-Push-Token + Orchestrierungs-Pull-Token) zulässt, ist nicht dokumentiert.
+- **[offen] Provisionierung:** Soll die Anwendung das Smart-Token bei Aktivierung selbst per Admin-API provisionieren statt manuelle Server-Administration zu verlangen? Falls ja: Die Admin-API ist dafür ggf. um einen entsprechenden Endpunkt zu erweitern (aktuell ist die Token-Erstellung formularbasiert in `AdminEndpoints`).
+- **[offen] Umfang des Fixes:** Gehört die serverseitige Offenlegung der Token-Art (Abfrage-API) zum Fix-Umfang, oder genügt der clientseitige Probe-Abruf mit Fehlerauswertung? Letzterer wäre ohne Serveränderung möglich, da der Server den Consumer-Art-Konflikt bereits mit spezifischem Fehlertext ablehnt.
+- **[offen] Bestandsinstallationen:** Soll beim Update einmalig eine Diagnose/Heilungsanleitung für bereits aktivierte, aber funktionslose Installationen angeboten werden, oder genügt die Korrektur des Aktivierungspfads für zukünftige Aktivierungen?
+
+## Beobachteter Kontext (Testinstanz, 2026-12-20)
+
+- Instanz `502836aec4d245b1bedd6913ab818556`, Relay `https://mstromberg.ddns.net/softwareschmiede`, Aktivierung am selben Morgen nach dem #581-Fix erstmals erfolgreich.
+- Pull-Ablehnung seit 10:06 im Minutentakt durchgehend reproduzierbar.
+
+**Begleitbefund — nicht Teil dieses Issues:** sehr hohes Logaufkommen (ca. 100 MB pro Logdatei in wenigen Stunden, davon erhebliche Anteile `PostMergeUncertain`-Warnungen im Sekundentakt und wiederkehrende Remote-Übersicht-Reconnect-/Snapshot-Push-Fehler). Ggf. als eigenes Issue zu erfassen.
+
+## Workaround (unverifiziert)
+
+In der Status-Server-Administration einen neuen Relay-Token mit Consumer-Art „Smarte Orchestrierung" erstellen und ihn in der Instanz als Remote-Status-Relay-Token hinterlegen; anschließend prüfen, ob der Remote-Status-Push mit dem neuen Token weiterhin funktioniert. Der Workaround bestätigt zugleich die Ursachenhypothese — er sollte vor Umsetzungsbeginn einmal verifiziert werden.
+
+## Erfolgskriterium
+
+Nach der Aktivierung ist garantiert **entweder** die Orchestrierung funktionsfähig **oder** der Anwender erhält einen konkreten, behebbaren Befund — nie beides zugleich wie hier. Konkret bedeutet das mindestens:
+
+1. Die Zertifizierung/Aktivierung schlägt fehl oder warnt explizit, wenn ein Probe-Abruf der Pending-Schnittstelle mit Consumer-Art-Konflikt abgelehnt wird.
+2. Die Fehlermeldung im Laufzeitstatus unterscheidet „Server nicht erreichbar" von „Token falsch registriert" und enthält eine konkrete Handlungsanleitung.
+3. Für die gewählte Lösung ist der Umgang mit dem Remote-Status-Push-Token entschieden und dokumentiert (siehe offene Punkte).
+
+## Einordnung
+
+Dieser Befund gehört zur Erprobung #584: Er zeigt, dass die Aktivierung ohne End-to-End-Nachweis der Abholfähigkeit kein ausreichendes Go-Signal ist.
+
+
+<!-- softwareschmiede:action:3c7d26e0-29bc-48ff-8531-e2b749077edb -->
+

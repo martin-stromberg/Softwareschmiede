@@ -51,7 +51,7 @@ public sealed class ScmIssuePreparationMonitoringService(
         // Beschreibungs-Reads für nicht freigeschaltete Repositories.
         var repositories = await db.GitRepositories.AsNoTracking()
             .Where(x => x.Active && x.IssuePreparationEnabled).ToListAsync(ct);
-        var plugins = scope.ServiceProvider.GetRequiredService<IPluginManager>().GetSourceCodeManagementPlugins();
+        var plugins = await scope.ServiceProvider.GetRequiredService<PluginActivationService>().GetEnabledSourceCodeManagementPluginsAsync(ct);
         foreach (var plugin in plugins)
         {
             if (plugin is not IScmEventSource source)
@@ -115,7 +115,7 @@ public sealed class ScmIssuePreparationMonitoringService(
                 var lokale = localRepositories.TryGetValue(repository, out var candidates) ? candidates : new List<GitRepository>();
                 await ScmCheckpointSupport.EnumerateRepositoryAsync(
                     scopes, _time, options.Value.PollInterval, source, repository,
-                    "issueaufbereitung-enumeration", enumerated,
+                    "issueaufbereitung-enumeration", enumerated, null,
                     async (discovered, token) =>
                     {
                         // Die Issue-Auswertung ist unabhängig vom Enumerations-Checkpoint: Ein Fehler

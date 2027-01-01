@@ -499,6 +499,28 @@ public sealed class WorkItemServiceTests : IDisposable
         result.Should().BeNull();
     }
 
+    /// <summary>Regression der manuellen Eingriffe im smarten Verarbeitungsmodus: Der globale
+    /// Moduswechsel verändert die bestehenden Aufgabenverwaltungsaktionen nicht — eine Aufgabe
+    /// bleibt manuell abschließbar und eine andere manuell löschbar.</summary>
+    [Fact]
+    public async Task ManualCompleteAndDelete_RemainAvailable_WhenSmartProcessingModeIsSelected()
+    {
+        var settings = new AppSettingService(_db, NullLogger<AppSettingService>.Instance);
+        await settings.SetScmProcessingModeAsync(ScmProcessingMode.SmartOrchestration, TestContext.Current.CancellationToken);
+        var toComplete = await _sut.CreateAsync(_projectId, "Manuell abzuschließen", null, ct: TestContext.Current.CancellationToken);
+        var toDelete = await _sut.CreateAsync(_projectId, "Manuell zu löschen", null, ct: TestContext.Current.CancellationToken);
+
+        await _sut.CompleteAsync(toComplete.Id, TestContext.Current.CancellationToken);
+        await _sut.DeleteAsync(toDelete.Id, TestContext.Current.CancellationToken);
+
+        var completed = await _sut.GetByIdAsync(toComplete.Id, TestContext.Current.CancellationToken);
+        completed.Should().NotBeNull();
+        completed!.Status.Should().Be(WorkItemStatus.Completed);
+        completed.ExecutionStatus.Should().Be(WorkItemExecutionStatus.Completed);
+        (await _sut.GetByIdAsync(toDelete.Id, TestContext.Current.CancellationToken)).Should().BeNull(
+            "die manuelle Löschung bleibt auch im smarten Verarbeitungsmodus unverändert wirksam");
+    }
+
     /// <summary>SavePromptVorschlagAsync speichert Prompt und Ausführungszeitpunkt.</summary>
     [Fact]
     public async Task SavePromptSuggestionAsync_ShouldPersistPromptAndSchedule_WhenValuesAreProvided()
@@ -721,44 +743,54 @@ public sealed class WorkItemServiceTests : IDisposable
         result.Should().OnlyContain(a => a.Status == WorkItemStatus.Started || a.Status == WorkItemStatus.Waiting);
     }
 
-    /// <summary>GetAktiveAufgabenAsync sortiert nach LastCliStartUtc absteigend, mit Fallback auf ErstellungsDatum.</summary>
+    /// <summary>GetAktiveAufgabenAsync sortiert nach letzter fachlicher Chat-Aktivität (LastActivityUtc) absteigend,
+    /// mit Fallback auf ErstellungsDatum. LastCliStartUtc ist dabei bewusst irrelevant — er bleibt technischer Diagnosewert.</summary>
     [Fact]
-    public async Task GetActiveWorkItemsAsync_ShouldSortByLastCliStartDescThenByCreationDate_WhenCalled()
+    public async Task GetActiveWorkItemsAsync_ShouldSortByLastActivityDescThenByCreationDate_WhenCalled()
     {
-        // Arrange
+        // Arrange — die CLI-Startzeitpunkte sind bewusst umgekehrt zur Aktivität gesetzt:
+        // die Sortierung darf sich nicht an ihnen orientieren.
         var now = DateTimeOffset.UtcNow;
-        var oldStart = CreateWorkItemDirect("Alter Start", WorkItemStatus.Started, creationDate: now.AddHours(-3), lastCliStartUtc: now.AddMinutes(-10));
-        var newStart = CreateWorkItemDirect("Neuer Start", WorkItemStatus.Waiting, creationDate: now.AddHours(-2), lastCliStartUtc: now.AddMinutes(-1));
-        var withoutStart = CreateWorkItemDirect("Ohne Start", WorkItemStatus.Started, creationDate: now.AddMinutes(-5), lastCliStartUtc: null);
+        var oldActivity = CreateWorkItemDirect("Ältere Aktivität", WorkItemStatus.Started, creationDate: now.AddHours(-3),
+            lastCliStartUtc: now.AddMinutes(-1), lastActivityUtc: now.AddMinutes(-10));
+        var newActivity = CreateWorkItemDirect("Neuere Aktivität", WorkItemStatus.Waiting, creationDate: now.AddHours(-2),
+            lastCliStartUtc: now.AddMinutes(-10), lastActivityUtc: now.AddMinutes(-1));
+        var withoutActivity = CreateWorkItemDirect("Ohne Aktivität", WorkItemStatus.Started, creationDate: now.AddMinutes(-5),
+            lastCliStartUtc: now, lastActivityUtc: null);
 
-        _db.WorkItems.AddRange(oldStart, newStart, withoutStart);
+        _db.WorkItems.AddRange(oldActivity, newActivity, withoutActivity);
         await _db.SaveChangesAsync(TestContext.Current.CancellationToken);
 
         // Act
         var result = await _sut.GetActiveWorkItemsAsync(TestContext.Current.CancellationToken);
 
-        // Assert
-        result.Select(a => a.Id).Should().ContainInOrder(newStart.Id, withoutStart.Id, oldStart.Id);
+        // Assert — Aktivitätsreihenfolge: Neuere Aktivität (vor 1 min) vor Ohne Aktivität (erstellt vor 5 min)
+        // vor Ältere Aktivität (vor 10 min) — obwohl der CLI-Start der Reihenfolge widerspricht.
+        result.Select(a => a.Id).Should().ContainInOrder(newActivity.Id, withoutActivity.Id, oldActivity.Id);
     }
 
-    /// <summary>GetAktiveAufgabenAsync bleibt stabil, wenn nur Heartbeats unterschiedlich sind.</summary>
+    /// <summary>GetAktiveAufgabenAsync bleibt stabil, wenn nur Heartbeats oder CLI-Startzeitpunkte
+    /// unterschiedlich sind — allein die fachliche Chat-Aktivität bestimmt die zeitliche Position.</summary>
     [Fact]
-    public async Task GetActiveWorkItemsAsync_ShouldIgnoreLastHeartbeatForSorting_WhenLastCliStartExists()
+    public async Task GetActiveWorkItemsAsync_ShouldIgnoreLastHeartbeatForSorting_WhenLastActivityExists()
     {
-        // Arrange
+        // Arrange — A hat den neueren Heartbeat und den neueren CLI-Start, aber die ältere Aktivität:
+        // keines der technischen Signale darf A nach vorne ziehen.
         var now = DateTimeOffset.UtcNow;
         var a = CreateWorkItemDirect(
-            "A alter Heartbeat",
+            "A alter Aktivität",
             WorkItemStatus.Started,
             creationDate: now.AddHours(-2),
             lastHeartbeatUtc: now,
-            lastCliStartUtc: now.AddMinutes(-20));
+            lastCliStartUtc: now.AddMinutes(-1),
+            lastActivityUtc: now.AddMinutes(-20));
         var b = CreateWorkItemDirect(
-            "B neuerer Start",
+            "B neuere Aktivität",
             WorkItemStatus.Started,
             creationDate: now.AddHours(-1),
             lastHeartbeatUtc: now.AddHours(-1),
-            lastCliStartUtc: now.AddMinutes(-5));
+            lastCliStartUtc: now.AddMinutes(-30),
+            lastActivityUtc: now.AddMinutes(-5));
 
         _db.WorkItems.AddRange(a, b);
         await _db.SaveChangesAsync(TestContext.Current.CancellationToken);
@@ -905,7 +937,8 @@ public sealed class WorkItemServiceTests : IDisposable
         DateTimeOffset? creationDate = null,
         DateTimeOffset? lastHeartbeatUtc = null,
         DateTimeOffset? lastCliStartUtc = null,
-        Guid? gitRepositoryId = null) => new()
+        Guid? gitRepositoryId = null,
+        DateTimeOffset? lastActivityUtc = null) => new()
         {
             Id = Guid.NewGuid(),
             ProjectId = _projectId,
@@ -914,7 +947,8 @@ public sealed class WorkItemServiceTests : IDisposable
             Status = status,
             CreatedAt = creationDate ?? DateTimeOffset.UtcNow,
             LastHeartbeatUtc = lastHeartbeatUtc,
-            LastCliStartUtc = lastCliStartUtc
+            LastCliStartUtc = lastCliStartUtc,
+            LastActivityUtc = lastActivityUtc
         };
 
     private static DiffResult CreateDiffResult(Guid workItemId, string filePath, DateTimeOffset generatedAt)

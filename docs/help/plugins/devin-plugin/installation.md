@@ -48,7 +48,7 @@ Oeffne in der Softwareschmiede **Einstellungen -> Plugins** und waehle **Devin C
 
 | Feld | Credential-Key | Beschreibung |
 |------|----------------|--------------|
-| Devin CLI Pfad | `Softwareschmiede.Devin.ExecutablePath` | Optionaler absoluter Pfad zur `devin`-Executable. Leer bedeutet: `devin` wird ueber `PATH` aufgeloest. |
+| Devin CLI Pfad | `Softwareschmiede.Devin.ExecutablePath` | Optionaler Startwert fuer die `devin`-Executable, ueblicherweise ein absoluter Pfad. Auch nur der Kommandoname ohne Verzeichnisangabe (`devin` oder `devin.exe`) ist zulaessig, wenn er ueber `PATH` auffindbar ist. Leer bedeutet: `devin` wird ueber `PATH` aufgeloest. |
 | Kommandozeilenparameter | `Softwareschmiede.Devin.CommandLineParameters` | Optionale Zusatzparameter fuer jeden Devin-Aufruf. |
 | Session-Modus | `Softwareschmiede.Devin.SessionMode` | Auswahl `Konsole` (Standard) oder `ACP`. ACP zeigt die Arbeit von Devin als strukturierten Chat mit Nachrichten, Werkzeugen und Rueckfragen statt als Terminal. Wirkt beim naechsten Start der KI; bei Startproblemen mit ACP jederzeit auf `Konsole` zurueckstellbar. |
 
@@ -57,11 +57,13 @@ Oeffne in der Softwareschmiede **Einstellungen -> Plugins** und waehle **Devin C
 Das Devin-Plugin kann die CLI auf zwei Arten hosten:
 
 - **Konsole** (Voreinstellung): Die bewaehrte Terminalansicht — Devin laeuft in der eingebetteten Konsole wie bisher.
-- **ACP**: Devin wird als Agent-Client-Protocol-Server (`devin acp`) gestartet; die Aufgabenansicht zeigt die Sitzung als strukturierten Verlauf mit Nachrichten, Denkspur, Werkzeugaufrufen mit Status, Plaenen und per Klick beantwortbaren Berechtigungsanfragen. Ein fluechtiger Mitschnitt des Sitzungsverlaufs laesst sich ueber die Schaltflaeche **ACP-Transkript** in der Aufgabenansicht als `.acptranscript`-Datei exportieren — er steht nur bis zum Ende der laufenden Anwendung zur Verfuegung.
+- **ACP**: Devin wird als Agent-Client-Protocol-Server (`devin acp`) gestartet; die Aufgabenansicht zeigt die Sitzung als strukturierten Verlauf mit Nachrichten, Denkspur, Werkzeugaufrufen mit Status, Plaenen und per Klick beantwortbaren Berechtigungsanfragen. Ausgabetexte sind markier- und kopierbar; eine animierte Anzeige oberhalb des Eingabefelds signalisiert laufende Verarbeitung, und eigene Nachrichten lassen sich per **Senden** oder **Strg+Enter** absenden. Ein fluechtiger Mitschnitt des Sitzungsverlaufs laesst sich ueber die Schaltflaeche **ACP-Transkript** in der Aufgabenansicht als `.acptranscript`-Datei exportieren — er steht nur bis zum Ende der laufenden Anwendung zur Verfuegung. Die Eintragsart-Symbole am linken Rand des Verlaufs (Nachricht, Denkspur, Werkzeug) sowie die Statussymbole der Werkzeugaufrufe (✓ Erfolg, ✗ Fehler, ⊘ abgebrochen, ⟳ laufend) folgen dem jeweils aktiven Design-Modus und bleiben im dunklen wie im hellen Theme lesbar.
 
 Voraussetzung fuer den ACP-Modus ist eine aktuelle Devin-Version, die das `acp`-Subkommando beherrscht. Schlaegt der Start fehl, erscheint eine verstaendliche Fehlermeldung mit dem Hinweis auf die Installation bzw. den Rueckfall auf `Konsole`; die Aufgabe wird nicht als laufend markiert. Details zur Bedienung der ACP-Ansicht stehen in der [Terminal-Integration](../../terminal/index.md).
 
 Der `ExecutablePath` ist nur noetig, wenn `devin` nicht ueber `PATH` gefunden wird oder bewusst eine bestimmte Installation verwendet werden soll.
+
+Fuer die smarte Orchestrierung gilt zusaetzlich: Ein dort verwendeter Kommandoname ohne Verzeichnisangabe wird ueber `PATH` aufgeloest und muss eine native, shim-freie und eindeutig bestimmbare `devin.exe` ergeben. Shims, nicht ausfuehrbare Dateien oder mehrere unterschiedliche native Treffer werden fuer die Orchestrierung nicht akzeptiert; die interaktive Nutzung bleibt davon unveraendert.
 
 ## CLI-Parameter
 
@@ -71,7 +73,7 @@ Das Plugin startet ohne Zusatzparameter eine interaktive Devin-Sitzung:
 devin
 ```
 
-Ein Prompt oder Devin-Optionen koennen ueber die Aufgaben-Ausfuehrung und ueber das Feld **Kommandozeilenparameter** an die CLI weitergegeben werden. Relevante Devin-Parameter sind unter anderem:
+Ein Prompt oder Devin-Optionen koennen ueber die Aufgaben-Ausfuehrung und ueber das Feld **Kommandozeilenparameter** an die CLI weitergegeben werden. Im ACP-Modus werden nur die Optionen als Startflags uebernommen, die `devin acp` selbst kennt (`--model`, `--agent-type`, `--refusal-fallback`, `--process-model`, `--cloud`). `--permission-mode` wird dort nicht als Startflag verwendet, sondern nach dem Verbindungsaufbau als ACP-Session-Modus aktiviert (z. B. `bypass`). Relevante Devin-Parameter sind unter anderem:
 
 | Parameter | Bedeutung |
 |-----------|-----------|

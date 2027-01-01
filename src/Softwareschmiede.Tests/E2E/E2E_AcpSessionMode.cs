@@ -76,8 +76,113 @@ public partial class End2EndTest
             promptInputBox.Text = string.Empty;
 
             taskDetail.AnswerAcpPermission("Einmal erlauben");
-            taskDetail.WaitForAcpEntryText($"ACP_TEST_DONE: {prompt}");
+            var firstDoneText = $"ACP_TEST_DONE: {prompt}";
+            taskDetail.WaitForAcpEntryText(firstDoneText);
             taskDetail.WaitForAcpEntryText("Status: abgeschlossen");
+            taskDetail.AssertAcpEntryTextSelectableAndCopyable(firstDoneText);
+
+            // Zeitmarken: Bereits der erste Verlauf beginnt mit einer eigenen dezenten Marke.
+            // Ihr Automation-Name ist barrierefrei und UI-automatisiert als "Ausgaben um HH:mm"
+            // erkennbar; die Uhrzeit selbst ist bewusst lauffähig und wird nicht hart codiert.
+            var firstTimeMarker = WaitForElement(mainWindow, cf => cf.ByAutomationId("AcpTimeMarker"), Medium);
+            firstTimeMarker.Name.Should().StartWith("Ausgaben um ",
+                "die Zeitmarke muss den verbindlichen barrierefreien Automation-Namen tragen");
+            CaptureEvidence(
+                WaitForElement(mainWindow, cf => cf.ByName("AcpEntriesViewport"), Medium),
+                "21-acp-zeitmarken-dark.png");
+
+            // Ein langer mehrzeiliger Prompt erscheint als lokales Echo im Verlauf und startet
+            // zugeklappt: erst die einzeilige Vorschau, nach dem Aufklappen der vollständige Text.
+            var longPrompt = string.Join(Environment.NewLine, Enumerable.Range(1, 4).Select(line => $"ACP_TEST_LONGPROMPT_ZEILE{line}"));
+            taskDetail.SendAcpPromptDirect(longPrompt);
+            taskDetail.WaitForAcpEntryText("ACP_TEST_LONGPROMPT_ZEILE1 \u2026");
+            mainWindow.FindFirstDescendant(cf => cf.ByName(longPrompt)).Should().BeNull(
+                "der vollständige lange Prompttext darf im zugeklappten Zustand nicht sichtbar sein");
+            WaitForElement(mainWindow, cf => cf.ByName("Prompt ein-/ausklappen"), Short).ClickInForeground();
+            taskDetail.WaitForAcpEntryText(longPrompt);
+            taskDetail.WaitForAcpPermissionCard();
+            taskDetail.AnswerAcpPermission("Einmal erlauben");
+            taskDetail.WaitForAcpEntryText($"ACP_TEST_DONE: {longPrompt}");
+
+            // Strg+Enter muss denselben Sendepfad auslösen wie der Button. Das kontrollierte
+            // BUSY-Präfix hält den Server-Turn kurz offen, damit die Arbeitsanzeige nicht nur
+            // implementiert, sondern im echten UI-Zustand sichtbar nachgewiesen wird.
+            const string ctrlEnterPrompt = "ACP_TEST_BUSY: StrgEnter";
+            taskDetail.SendAcpPromptWithCtrlEnter(ctrlEnterPrompt);
+            taskDetail.WaitForAcpWorkingIndicator();
+
+            // Sofortige Leerung bei bestätigter Übergabe: Das Eingabefeld muss bereits leer sein,
+            // während der Busy-Turn noch läuft (der Server hält ihn ~2,5s plus Permission offen) —
+            // nicht erst am Turn-Ende.
+            var promptInputDuringBusy = WaitForElement(mainWindow, cf => cf.ByName("AcpPromptInput"), Medium).AsTextBox();
+            var emptyDeadline = DateTime.UtcNow + Short;
+            while (promptInputDuringBusy.Text.Length != 0 && DateTime.UtcNow < emptyDeadline)
+                Thread.Sleep(30);
+            promptInputDuringBusy.Text.Should().BeEmpty(
+                "das Eingabefeld muss mit der bestätigten Übergabe geleert werden — während der Antwortschritt noch läuft, nicht erst an seinem Ende");
+            mainWindow.FindFirstDescendant(cf => cf.ByName($"ACP_TEST_DONE: {ctrlEnterPrompt}")).Should().BeNull(
+                "die Leerungsprüfung muss vor dem Turn-Ende stattfinden, sonst ist sie keine wirksame Prüfbedingung");
+            CaptureEvidence(
+                WaitForElement(mainWindow, cf => cf.ByName("AcpSessionPanel"), Medium),
+                "19-acp-prompt-leerung-sofort-leer.png");
+
+            // Sobald die Berechtigungskarte steht, ist der Turn garantiert noch in-flight (er endet
+            // erst nach der Beantwortung) — ohne Zeitdruck prüfbar: Ein Folgeprompt ist während des
+            // laufenden Turns formulierbar; ein Sendeversuch wird mit verständlicher Rückmeldung
+            // verhindert und der formulierte Text bleibt vollständig erhalten.
+            taskDetail.WaitForAcpPermissionCard();
+            const string followUpDraft = "Folgeprompt-Entwurf während Busy";
+            promptInputDuringBusy.Text = followUpDraft;
+            promptInputDuringBusy.Text.Should().Be(followUpDraft,
+                "das geleerte Feld muss während des laufenden Turns bereits wieder beschreibbar sein");
+            WaitForElement(mainWindow, cf => cf.ByName("AcpSendPromptButton"), Short).AsButton().ClickInForeground();
+            var busyFeedback = WaitForElement(mainWindow, cf => cf.ByName("AcpErrorMessage"), Medium).AsTextBox();
+            busyFeedback.Text.Should().Contain("verarbeitet noch den vorherigen Prompt",
+                "der Sendeversuch während des in-flight Turns muss eine frühe verständliche Rückmeldung zeigen");
+            promptInputDuringBusy.Text.Should().Be(followUpDraft,
+                "der formulierte Folgeprompt darf durch die Busy-Verhinderung nicht verloren gehen");
+            CaptureEvidence(
+                WaitForElement(mainWindow, cf => cf.ByName("AcpSessionPanel"), Medium),
+                "20-acp-prompt-leerung-waehrend-busy.png");
+            promptInputDuringBusy.Text = string.Empty;
+
+            taskDetail.AnswerAcpPermission("Einmal erlauben");
+            taskDetail.WaitForAcpEntryText($"ACP_TEST_DONE: {ctrlEnterPrompt}");
+
+            // Fehlgeschlagener Tool-Ausgang: Der Testserver schließt den Tool-Call bei
+            // ACP_TEST_FAILTOOL-Prompts mit Status "failed" ab. Zusammen mit den zuvor
+            // abgeschlossenen Tool-Aufrufen liegen damit beide semantischen Statusfarben
+            // (✓ SuccessBrush / ✗ ErrorBrush) als Verlaufszeilen im selben Verlauf vor.
+            const string failToolPrompt = "ACP_TEST_FAILTOOL: Nachweis";
+            taskDetail.SendAcpPrompt(failToolPrompt);
+            taskDetail.WaitForAcpPermissionCard();
+            taskDetail.AnswerAcpPermission("Einmal erlauben");
+            taskDetail.WaitForAcpEntryText($"ACP_TEST_DONE: {failToolPrompt}");
+            taskDetail.WaitForAcpEntryText("Status: fehlgeschlagen");
+            taskDetail.WaitForAcpEntryText("Status: abgeschlossen");
+
+            // Screenshot-Nachweise im dunklen Theme (Ausgangstheme der Test-App), getrennt für
+            // (a) die Eintragsart-Symbole der linken Symbolspalte und (b) die semantischen
+            // Tool-Statusfarben — die sichtbare Verlaufssicht enthält alle vier Eintragsarten
+            // sowie Verlaufszeilen mit erfolgreichem (✓) und fehlgeschlagenem (✗) Tool-Ausgang.
+            // (a) Eintragsart-Symbole: die Verlaufsliste selbst mit allen vier Eintragsarten.
+            // Das UIA-Rechteck der ItemsControl umfasst auch ausgeblendeten Scroll-Inhalt und
+            // wuerde fremde Fenster ins Bild holen — der ScrollViewer clippt auf den sichtbaren Ausschnitt.
+            var acpEntriesDark = WaitForElement(mainWindow, cf => cf.ByName("AcpEntriesViewport"), Medium);
+            CaptureEvidence(acpEntriesDark, "10-acp-eintragssymbole-dark.png");
+            // (b) Tool-Statusfarben: das Gesamtpanel mit den Verlaufszeilen erfolgreicher (✓)
+            // und fehlgeschlagener (✗) Tool-Ausgänge.
+            var acpPanelDark = WaitForElement(mainWindow, cf => cf.ByName("AcpSessionPanel"), Medium);
+            CaptureEvidence(acpPanelDark, "11-acp-toolstatusfarben-dark.png");
+
+            // Chronologieprobe für den Reattach-Nachweis: Die Folge enthält ausschließlich stabile
+            // Verlaufsausgaben und alle Zeitmarken in ihrer UIA-Reihenfolge. Sie vermeidet bewusst den
+            // zuvor manuell aufgeklappten Langprompt, dessen Aufklappzustand reine Ansichtssache und
+            // nach einer Neuanbindung erwartungsgemäß wieder eingeklappt ist.
+            var liveTimeMarkers = GetAcpTimeMarkerNames(mainWindow);
+            liveTimeMarkers.Should().NotBeEmpty("der Live-Verlauf muss sichtbare Zeitmarken enthalten");
+            liveTimeMarkers.Should().OnlyContain(name => name.StartsWith("Ausgaben um ", StringComparison.Ordinal));
+            var liveChronology = GetAcpHistoryChronologyProbe(mainWindow);
 
             // UI-Neuanbindung: Das neue AcpSessionViewModel muss den vollständigen Verlauf aus dem
             // geordneten Session-Eventlog hydratisieren, auch wenn die Live-Events längst gelaufen sind.
@@ -88,6 +193,11 @@ public partial class End2EndTest
             taskDetail.WaitForAcpSessionPanel();
             taskDetail.WaitForAcpEntryText("ACP_TEST_THOUGHT");
             taskDetail.WaitForAcpEntryText($"ACP_TEST_DONE: {prompt}");
+            taskDetail.WaitForAcpEntryText($"ACP_TEST_DONE: {failToolPrompt}");
+            GetAcpTimeMarkerNames(mainWindow).Should().Equal(liveTimeMarkers,
+                "die Reattach-Hydratisierung muss dieselben Zeitmarken erzeugen");
+            GetAcpHistoryChronologyProbe(mainWindow).Should().Equal(liveChronology,
+                "Zeitmarken, Ausgaben und verschobene Tool-Karten müssen nach Reattach positionsidentisch sein");
 
             taskDetail.ExportAcpTranscript(exportPath);
             var deadline = DateTime.UtcNow + Medium;
@@ -97,6 +207,40 @@ public partial class End2EndTest
             var jsonl = File.ReadAllText(exportPath);
             jsonl.Should().Contain("session/prompt");
             jsonl.Should().Contain("session/update");
+
+            // Screenshot-Nachweise im hellen Theme: Umschaltung über die echte Einstellungs-UI,
+            // erneutes Öffnen derselben Aufgabe (Verlauf wird aus dem Session-Eventlog
+            // hydratisiert) und CaptureEvidence desselben Verlaufs — wieder getrennt für
+            // (a) Eintragsart-Symbole und (b) Tool-Statusfarben (✓/✗ in hellen Farben).
+            var themeSettings = new SettingsView(mainWindow).ForceShow();
+            themeSettings.SetDesignMode("Light");
+            themeSettings.SaveSettings();
+            var projectListLight = themeSettings.Menu.NavigateToDashboard().Menu.NavigateToProjects();
+            taskDetail = projectListLight.OpenProject(projectName).OpenFirstTask();
+            taskDetail.SwitchPanel("CliViewButton");
+            taskDetail.WaitForAcpSessionPanel();
+            taskDetail.WaitForAcpEntryText("ACP_TEST_THOUGHT");
+            taskDetail.WaitForAcpEntryText("Status: fehlgeschlagen");
+            taskDetail.WaitForAcpEntryText("Status: abgeschlossen");
+            var acpEntriesLight = WaitForElement(mainWindow, cf => cf.ByName("AcpEntriesViewport"), Medium);
+            CaptureEvidence(acpEntriesLight, "12-acp-eintragssymbole-light.png");
+            var acpPanelLight = WaitForElement(mainWindow, cf => cf.ByName("AcpSessionPanel"), Medium);
+            CaptureEvidence(acpPanelLight, "13-acp-toolstatusfarben-light.png");
+
+            // Zeitmarken-Nachweis auch im hellen Theme: Für diesen zweiten, separaten Screenshot
+            // wird bewusst an den Verlaufsanfang gescrollt, damit die erste (datumsführende) Marke
+            // nachweisbar sichtbar ist und die Lesbarkeit der dezenten Trenner geprüft werden kann.
+            acpEntriesLight.Patterns.Scroll.Pattern.SetScrollPercent(FlaUI.Core.Patterns.ScrollPatternConstants.NoScroll, 0);
+            Thread.Sleep(300);
+            CaptureEvidence(acpEntriesLight, "22-acp-zeitmarken-light.png");
+
+            // Rückwechsel ins dunkle Theme, damit das zweite Szenario desselben App-Lifecycle
+            // unveränderte Ausgangsbedingungen vorfindet.
+            var themeSettingsBack = new SettingsView(mainWindow).ForceShow();
+            themeSettingsBack.SetDesignMode("Dark");
+            themeSettingsBack.SaveSettings();
+            themeSettingsBack.Menu.NavigateToDashboard();
+
             new ErrorView(mainWindow).IsVisible.Should().BeFalse();
         }
         finally
@@ -192,6 +336,34 @@ public partial class End2EndTest
             }
         }
     }
+
+    /// <summary>Liest alle Zeitmarken der ACP-Verlaufsliste in ihrer sichtbaren UIA-Reihenfolge.</summary>
+    private static string[] GetAcpTimeMarkerNames(Window mainWindow)
+    {
+        var entriesList = WaitForElement(mainWindow, cf => cf.ByName("AcpEntriesList"), Medium);
+        return entriesList.FindAllDescendants(cf => cf.ByAutomationId("AcpTimeMarker"))
+            .Select(element => element.Name)
+            .ToArray();
+    }
+
+    /// <summary>Erzeugt eine reduzierte, aber positionsgetreue Chronologie der stabilen Testserver-Ausgaben
+    /// und Zeitmarken. Der Filter lässt ein-/ausklappbare Promptdarstellungen bewusst außen vor, weil ihr
+    /// manuell veränderter Aufklappzustand keine Verlaufs-Chronologie ist.</summary>
+    private static string[] GetAcpHistoryChronologyProbe(Window mainWindow)
+    {
+        var entriesList = WaitForElement(mainWindow, cf => cf.ByName("AcpEntriesList"), Medium);
+        return entriesList.FindAllDescendants()
+            .Select(element => element.Name)
+            .Where(IsAcpChronologyProbeName)
+            .ToArray();
+    }
+
+    private static bool IsAcpChronologyProbeName(string? name)
+        => !string.IsNullOrEmpty(name)
+           && (name.StartsWith("Ausgaben um ", StringComparison.Ordinal)
+               || name.StartsWith("ACP_TEST_DONE:", StringComparison.Ordinal)
+               || name.StartsWith("Status: ", StringComparison.Ordinal)
+               || name is "ACP_TEST_THOUGHT" or "1. ACP_TEST_PLAN_STEP" or "ACP_TEST_TOOL");
 
     /// <summary>Registriert den kontrollierten ACP-Testserver als Devin-Executable und wählt den ACP-Modus.
     /// Muss vor dem App-Start geschehen, damit Plugin-Aktivierung und Healthcheck dieselbe Konfiguration sehen.</summary>

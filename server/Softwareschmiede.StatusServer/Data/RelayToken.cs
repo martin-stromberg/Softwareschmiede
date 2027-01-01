@@ -1,3 +1,5 @@
+using Softwareschmiede.StatusContracts;
+
 namespace Softwareschmiede.StatusServer.Data;
 
 /// <summary>Datensatz eines Relay-Zugangstokens. Der Klartext wird niemals gespeichert;
@@ -12,6 +14,9 @@ public sealed class RelayToken
 
     /// <summary>SHA-256-Hash des Token-Klartexts (Base64-kodiert, Unique-Index).</summary>
     public string TokenHash { get; set; } = string.Empty;
+
+    /// <summary>Die serverseitig zugeordnete Consumer-Art dieses Tokens.</summary>
+    public ScmWorkOrderConsumerKind ConsumerKind { get; set; } = ScmWorkOrderConsumerKind.Classic;
 
     /// <summary>Erstellungszeitpunkt (UTC).</summary>
     public DateTimeOffset CreatedUtc { get; set; }

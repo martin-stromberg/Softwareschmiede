@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -9,6 +10,7 @@ using Softwareschmiede.Domain.Interfaces;
 using Softwareschmiede.Domain.ValueObjects;
 using Softwareschmiede.Infrastructure;
 using Softwareschmiede.Infrastructure.Acp;
+using Softwareschmiede.Infrastructure.Data;
 using Softwareschmiede.Infrastructure.Terminal;
 
 namespace Softwareschmiede.Application.Services;
@@ -546,7 +548,15 @@ public sealed class AiExecutionService : IRunningAutomationStatusSource, ICliExe
         AcpSessionStartResult startResult;
         try
         {
-            _acpSessionIds.TryGetValue(workItemId, out var previousSessionId);
+            if (!_acpSessionIds.TryGetValue(workItemId, out var previousSessionId))
+            {
+                // Nach einem Neustart dieser Anwendung ist der In-Memory-Zwischenspeicher leer:
+                // Die zuletzt persistierte ACP-Session-ID der Aufgabe ermöglicht die Fortsetzung
+                // per session/load trotzdem — veraltete IDs fängt der Handshake-Fallback ab.
+                previousSessionId = await LoadPersistedAcpSessionIdAsync(workItemId, ct).ConfigureAwait(false);
+                if (!string.IsNullOrWhiteSpace(previousSessionId))
+                    _acpSessionIds[workItemId] = previousSessionId;
+            }
             startResult = await _acpSessionFactory.StartAsync(
                 workItemId,
                 acpSpec,
@@ -579,6 +589,7 @@ public sealed class AiExecutionService : IRunningAutomationStatusSource, ICliExe
         };
         RegisterAcpTranscript(workItemId, transcriptRecorder);
         _acpSessionIds[workItemId] = session.SessionId;
+        PersistAcpSessionIdAsync(workItemId, session.SessionId).SafeFireAndForget(_logger, "AiExecutionService.PersistAcpSessionIdAsync");
         _handles[workItemId] = handle;
 
         var promptAdapter = new ScmAcpPromptSessionAdapter(workItemId, handle.CliRunId, aiPlugin.PluginPrefix,
@@ -962,6 +973,54 @@ public sealed class AiExecutionService : IRunningAutomationStatusSource, ICliExe
 
         _handles.Clear();
         _startLock.Dispose();
+    }
+
+    /// <summary>Liest die zuletzt persistierte ACP-Session-ID einer Aufgabe. Lese- oder
+    /// Datenbankfehler dürfen einen CLI-Start niemals blockieren — im Fehlerfall wird ohne
+    /// Fortsetzungs-ID gestartet (frische session/new).</summary>
+    private async Task<string?> LoadPersistedAcpSessionIdAsync(Guid workItemId, CancellationToken ct)
+    {
+        try
+        {
+            await using var scope = _scopeFactory.CreateAsyncScope();
+            var db = scope.ServiceProvider.GetRequiredService<SoftwareschmiedeDbContext>();
+            return await db.WorkItems
+                .Where(x => x.Id == workItemId)
+                .Select(x => x.AcpSessionId)
+                .FirstOrDefaultAsync(ct)
+                .ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogWarning(ex, "Persistierte ACP-Session-ID für Aufgabe {AufgabeId} konnte nicht gelesen werden; die Sitzung wird ohne Fortsetzung gestartet.", workItemId);
+            return null;
+        }
+    }
+
+    /// <summary>Persistiert die aktuelle ACP-Session-ID einer Aufgabe für die Fortsetzung nach
+    /// einem Anwendungsneustart. Schreibfehler sind nicht kritisch: Der In-Memory-Eintrag bleibt
+    /// für die laufende Anwendung wirksam, lediglich der Restart-Fallback entfällt dann.</summary>
+    private async Task PersistAcpSessionIdAsync(Guid workItemId, string sessionId)
+    {
+        if (_isDisposed)
+            return;
+
+        try
+        {
+            await using var scope = _scopeFactory.CreateAsyncScope();
+            var db = scope.ServiceProvider.GetRequiredService<SoftwareschmiedeDbContext>();
+            await db.WorkItems
+                .Where(x => x.Id == workItemId && x.AcpSessionId != sessionId)
+                .ExecuteUpdateAsync(x => x.SetProperty(p => p.AcpSessionId, sessionId))
+                .ConfigureAwait(false);
+        }
+        catch (ObjectDisposedException)
+        {
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "ACP-Session-ID für Aufgabe {AufgabeId} konnte nicht persistiert werden.", workItemId);
+        }
     }
 
     private async Task PersistFailureAsync(Guid workItemId, int? exitCode, string? failureMessage = null)

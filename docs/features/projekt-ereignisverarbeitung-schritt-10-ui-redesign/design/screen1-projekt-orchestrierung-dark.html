@@ -1,0 +1,498 @@
+<!DOCTYPE html>
+
+<html class="dark" lang="de"><head>
+<meta charset="utf-8"/>
+<meta content="width=device-width, initial-scale=1.0" name="viewport"/>
+<title>Projekt-Orchestrierung</title>
+<link href="https://fonts.googleapis.com" rel="preconnect"/>
+<link crossorigin="" href="https://fonts.gstatic.com" rel="preconnect"/>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500&amp;display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/>
+<script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+<script id="tailwind-config">
+    tailwind.config = {
+      darkMode: "class",
+      theme: {
+        extend: {
+          "colors": {
+            "primary-container": "#8083ff",
+            "background": "#10131a",
+            "secondary-fixed-dim": "#ffb95f",
+            "surface": "#10131a",
+            "on-secondary-fixed": "#2a1700",
+            "error": "#ffb4ab",
+            "surface-container-lowest": "#0b0e15",
+            "on-primary": "#1000a9",
+            "on-tertiary-fixed": "#001f26",
+            "surface-container-highest": "#32353c",
+            "on-error": "#690005",
+            "surface-container-high": "#272a31",
+            "on-tertiary": "#003640",
+            "on-background": "#e0e2ec",
+            "tertiary-fixed-dim": "#4cd7f6",
+            "on-tertiary-container": "#002f38",
+            "on-surface": "#e0e2ec",
+            "secondary": "#ffb95f",
+            "on-surface-variant": "#c7c4d7",
+            "secondary-container": "#ee9800",
+            "surface-tint": "#c0c1ff",
+            "surface-container": "#1d2027",
+            "on-secondary-container": "#5b3800",
+            "on-primary-container": "#0d0096",
+            "outline-variant": "#464554",
+            "primary": "#c0c1ff",
+            "secondary-fixed": "#ffddb8",
+            "tertiary-container": "#009eb9",
+            "tertiary": "#4cd7f6",
+            "on-tertiary-fixed-variant": "#004e5c",
+            "on-primary-fixed-variant": "#2f2ebe",
+            "inverse-surface": "#e0e2ec",
+            "outline": "#908fa0",
+            "inverse-primary": "#494bd6",
+            "on-secondary": "#472a00",
+            "on-error-container": "#ffdad6",
+            "primary-fixed": "#e1e0ff",
+            "surface-container-low": "#191c23",
+            "surface-variant": "#32353c",
+            "error-container": "#93000a",
+            "on-secondary-fixed-variant": "#653e00",
+            "inverse-on-surface": "#2d3038",
+            "tertiary-fixed": "#acedff",
+            "surface-bright": "#363941",
+            "on-primary-fixed": "#07006c",
+            "surface-dim": "#10131a",
+            "primary-fixed-dim": "#c0c1ff"
+          },
+          "borderRadius": {
+            "DEFAULT": "0.125rem",
+            "lg": "0.25rem",
+            "xl": "0.5rem",
+            "full": "0.75rem"
+          },
+          "spacing": {
+            "space-xs": "0.25rem",
+            "space-xl": "2rem",
+            "margin": "1.5rem",
+            "space-lg": "1.5rem",
+            "gutter": "1rem",
+            "space-sm": "0.5rem",
+            "space-md": "1rem"
+          },
+          "fontFamily": {
+            "body-sm": ["Inter"],
+            "title-lg": ["Inter"],
+            "headline-md": ["Inter"],
+            "label-lg": ["Inter"],
+            "body-md": ["Inter"],
+            "label-md": ["Inter"],
+            "title-sm": ["Inter"],
+            "title-md": ["Inter"],
+            "headline-sm": ["Inter"],
+            "mono-md": ["JetBrains Mono"],
+            "headline-lg": ["Inter"],
+            "mono-sm": ["JetBrains Mono"],
+            "body-lg": ["Inter"]
+          },
+          "fontSize": {
+            "body-sm": ["13px", { "lineHeight": "18px", "fontWeight": "400" }],
+            "title-lg": ["16px", { "lineHeight": "22px", "fontWeight": "600" }],
+            "headline-md": ["22px", { "lineHeight": "28px", "letterSpacing": "-0.015em", "fontWeight": "600" }],
+            "label-lg": ["12px", { "lineHeight": "16px", "letterSpacing": "0.01em", "fontWeight": "500" }],
+            "body-md": ["14px", { "lineHeight": "20px", "fontWeight": "400" }],
+            "label-md": ["11px", { "lineHeight": "14px", "letterSpacing": "0.02em", "fontWeight": "500" }],
+            "title-sm": ["13px", { "lineHeight": "18px", "fontWeight": "600" }],
+            "title-md": ["14px", { "lineHeight": "20px", "fontWeight": "600" }],
+            "headline-sm": ["18px", { "lineHeight": "24px", "letterSpacing": "-0.01em", "fontWeight": "600" }],
+            "mono-md": ["13px", { "lineHeight": "20px", "fontWeight": "400" }],
+            "headline-lg": ["28px", { "lineHeight": "36px", "letterSpacing": "-0.02em", "fontWeight": "600" }],
+            "mono-sm": ["12px", { "lineHeight": "16px", "fontWeight": "400" }],
+            "body-lg": ["15px", { "lineHeight": "22px", "fontWeight": "400" }]
+          }
+        }
+      }
+    }
+  </script>
+<style>
+    .material-symbols-outlined {
+      font-variation-settings: 'FILL' 0, 'wght' 400, 'GRAD' 0, 'opsz' 20;
+    }
+    ::-webkit-scrollbar {
+      width: 6px;
+      height: 6px;
+    }
+    ::-webkit-scrollbar-track {
+      background: #10131a;
+    }
+    ::-webkit-scrollbar-thumb {
+      background: #32353c;
+      border-radius: 3px;
+    }
+    ::-webkit-scrollbar-thumb:hover {
+      background: #464554;
+    }
+  </style>
+</head>
+<body class="bg-surface text-on-surface font-body-md text-body-md antialiased min-h-screen flex flex-col overflow-x-hidden">
+<!-- TopNavBar -->
+<header class="bg-surface-container-low dark:bg-surface-container-low flex justify-between items-center w-full px-6 py-3 shrink-0 z-20">
+<div class="flex items-center gap-8">
+<span class="font-title-lg text-title-lg font-bold tracking-tight text-on-surface dark:text-on-surface">Projekt-Orchestrierung</span>
+<nav class="hidden md:flex items-center gap-6">
+<a class="font-label-lg text-label-lg text-primary dark:text-primary font-semibold border-b-2 border-primary dark:border-primary pb-1 transition-colors duration-150" href="#">Übersicht</a>
+<a class="font-label-lg text-label-lg text-on-surface-variant dark:text-on-surface-variant pb-1 hover:text-on-surface dark:hover:text-on-surface transition-colors duration-150" href="#">Sitzungen</a>
+<a class="font-label-lg text-label-lg text-on-surface-variant dark:text-on-surface-variant pb-1 hover:text-on-surface dark:hover:text-on-surface transition-colors duration-150" href="#">Audit-Log</a>
+</nav>
+</div>
+<div class="flex items-center gap-2">
+<button aria-label="Aktualisieren" class="p-2 rounded-xl text-on-surface-variant hover:bg-surface-container-high dark:hover:bg-surface-container-high hover:text-on-surface dark:hover:text-on-surface transition-colors duration-150" onclick="triggerRefresh()" type="button">
+<span class="material-symbols-outlined text-[20px]" data-icon="refresh">refresh</span>
+</button>
+<button aria-label="Einstellungen" class="p-2 rounded-xl text-on-surface-variant hover:bg-surface-container-high dark:hover:bg-surface-container-high hover:text-on-surface dark:hover:text-on-surface transition-colors duration-150" type="button">
+<span class="material-symbols-outlined text-[20px]" data-icon="settings">settings</span>
+</button>
+</div>
+</header>
+<div class="flex flex-1 min-h-0">
+<!-- SideNavBar -->
+<aside class="hidden lg:flex flex-col justify-between h-auto w-64 p-4 bg-surface-container-low dark:bg-surface-container-low border-r border-outline-variant dark:border-outline-variant shrink-0">
+<div class="flex flex-col gap-6">
+<div class="px-2 pt-1">
+<div class="font-title-md text-title-md text-on-surface dark:text-on-surface">Orchestrierung</div>
+<div class="font-body-sm text-body-sm text-on-surface-variant mt-0.5">Aktives Projekt</div>
+</div>
+<button class="w-full py-2 px-3 rounded-xl bg-primary-container text-on-primary-container font-title-sm text-title-sm flex items-center justify-center gap-2 hover:opacity-90 transition-opacity duration-150" type="button">
+<span class="material-symbols-outlined text-[18px]">add</span>
+<span>Neue Sitzung</span>
+</button>
+<nav class="flex flex-col gap-1">
+<a class="flex items-center gap-3 px-3 py-2 rounded-xl text-primary dark:text-primary font-semibold bg-surface-container hover:bg-surface-container-high dark:hover:bg-surface-container-high transition-colors duration-150" href="#">
+<span class="material-symbols-outlined text-[20px]" data-icon="dashboard">dashboard</span>
+<span class="font-label-lg text-label-lg">Übersicht</span>
+</a>
+<a class="flex items-center gap-3 px-3 py-2 rounded-xl text-on-surface-variant dark:text-on-surface-variant hover:bg-surface-container-high dark:hover:bg-surface-container-high hover:text-on-surface dark:hover:text-on-surface transition-colors duration-150" href="#">
+<span class="material-symbols-outlined text-[20px]" data-icon="terminal">terminal</span>
+<span class="font-label-lg text-label-lg">Sitzungen</span>
+</a>
+<a class="flex items-center gap-3 px-3 py-2 rounded-xl text-on-surface-variant dark:text-on-surface-variant hover:bg-surface-container-high dark:hover:bg-surface-container-high hover:text-on-surface dark:hover:text-on-surface transition-colors duration-150" href="#">
+<span class="material-symbols-outlined text-[20px]" data-icon="history">history</span>
+<span class="font-label-lg text-label-lg">Audit-Log</span>
+</a>
+<a class="flex items-center gap-3 px-3 py-2 rounded-xl text-on-surface-variant dark:text-on-surface-variant hover:bg-surface-container-high dark:hover:bg-surface-container-high hover:text-on-surface dark:hover:text-on-surface transition-colors duration-150" href="#">
+<span class="material-symbols-outlined text-[20px]" data-icon="settings">settings</span>
+<span class="font-label-lg text-label-lg">Einstellungen</span>
+</a>
+</nav>
+</div>
+<div class="pt-4 border-t border-outline-variant/50">
+<a class="flex items-center gap-3 px-3 py-2 rounded-xl text-on-surface-variant dark:text-on-surface-variant hover:bg-surface-container-high dark:hover:bg-surface-container-high hover:text-on-surface dark:hover:text-on-surface transition-colors duration-150" href="#">
+<span class="material-symbols-outlined text-[20px]" data-icon="help">help</span>
+<span class="font-label-lg text-label-lg">Hilfe</span>
+</a>
+</div>
+</aside>
+<!-- Main Workspace -->
+<main class="flex-1 p-6 overflow-y-auto">
+<div class="max-w-[1440px] mx-auto flex flex-col gap-6">
+<!-- 1. Kopfbereich -->
+<div class="flex flex-wrap items-center justify-between gap-4">
+<h1 class="font-headline-md text-headline-md text-on-surface">Orchestrierung</h1>
+<button class="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-surface-container-high border border-outline-variant text-on-surface font-title-sm text-title-sm hover:bg-surface-container-highest transition-colors duration-150" onclick="triggerRefresh()" type="button">
+<span class="material-symbols-outlined text-[18px]" id="refresh-icon">refresh</span>
+<span>Aktualisieren</span>
+</button>
+</div>
+<!-- 2. Karte „Smarte Orchestrierung für dieses Projekt“ -->
+<section class="bg-surface-container-low border border-outline-variant rounded-full p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+<div class="flex flex-col gap-1">
+<h2 class="font-title-md text-title-md text-on-surface">Smarte Orchestrierung für dieses Projekt</h2>
+<p class="font-body-sm text-body-sm text-on-surface-variant" id="orchestration-status-text">
+              Aktiviert – Überwacht eingehende Ereignisse und steuert aktive Sessions
+            </p>
+</div>
+<button aria-checked="true" class="relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent bg-primary-container transition-colors duration-200 ease-in-out focus:outline-none" id="orchestration-toggle" onclick="toggleOrchestration()" role="switch" type="button">
+<span class="pointer-events-none inline-block h-5 w-5 transform rounded-full bg-on-primary-container transition duration-200 ease-in-out translate-x-5" id="orchestration-toggle-knob"></span>
+</button>
+</section>
+<!-- 3. Statuszeile -->
+<section class="bg-surface-container border border-outline-variant rounded-xl px-4 py-2.5 flex flex-wrap items-center justify-between gap-4">
+<div class="flex flex-wrap items-center gap-6">
+<div class="flex items-center gap-2">
+<span class="relative flex h-2 w-2">
+<span class="animate-ping absolute inline-flex h-full w-full rounded-full bg-tertiary opacity-75"></span>
+<span class="relative inline-flex rounded-full h-2 w-2 bg-tertiary"></span>
+</span>
+<span class="font-label-lg text-label-lg text-on-surface">Status: Aktiv</span>
+</div>
+<div class="h-4 w-px bg-outline-variant hidden sm:block"></div>
+<div class="flex items-center gap-2">
+<span class="font-mono-sm text-mono-sm text-on-surface-variant">Session:</span>
+<span class="font-mono-sm text-mono-sm text-on-surface bg-surface-container-lowest px-2 py-0.5 rounded-lg border border-outline-variant">sess-9f4a-2b1c</span>
+</div>
+<div class="h-4 w-px bg-outline-variant hidden sm:block"></div>
+<div class="flex items-center gap-2">
+<span class="h-2 w-2 rounded-full bg-tertiary"></span>
+<span class="font-label-lg text-label-lg text-on-surface-variant">Plugin: Verbunden</span>
+</div>
+</div>
+<div class="flex items-center gap-2 text-on-surface-variant">
+<span class="material-symbols-outlined text-[16px] text-primary">sync</span>
+<span class="font-label-md text-label-md">Ereignisstream aktiv</span>
+</div>
+</section>
+<!-- 4. & 5. Hauptbereich (2-Spalten-Layout) -->
+<div class="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
+<!-- Linke Hauptspalte (8 Spalten): Session-Verlauf + Zwischenprompt -->
+<div class="xl:col-span-8 flex flex-col gap-6">
+<!-- Session-Verlauf -->
+<section class="bg-surface-container-low border border-outline-variant rounded-full p-6 flex flex-col gap-4">
+<div class="flex items-center justify-between">
+<h2 class="font-title-md text-title-md text-on-surface">Session-Verlauf</h2>
+<span class="font-mono-sm text-mono-sm text-on-surface-variant">Chronologisches Protokoll</span>
+</div>
+<!-- Feed -->
+<div class="flex flex-col gap-3">
+<!-- System -->
+<div class="bg-surface-container border border-outline-variant rounded-xl p-4 flex flex-col gap-2">
+<div class="flex items-center justify-between gap-2">
+<span class="inline-flex items-center px-2 py-0.5 rounded-lg bg-surface-container-high border border-outline-variant font-label-md text-label-md text-on-surface-variant">System</span>
+<span class="font-mono-sm text-mono-sm text-on-surface-variant">14:28</span>
+</div>
+<p class="font-body-md text-body-md text-on-surface whitespace-normal break-words">Session gestartet und Projektkontext geladen.</p>
+</div>
+<!-- Ereignisbatch -->
+<div class="bg-surface-container border border-tertiary/40 rounded-xl p-4 flex flex-col gap-2">
+<div class="flex items-center justify-between gap-2">
+<span class="inline-flex items-center px-2 py-0.5 rounded-lg bg-tertiary/15 border border-tertiary/40 font-label-md text-label-md text-tertiary">Ereignisbatch</span>
+<span class="font-mono-sm text-mono-sm text-on-surface-variant">14:29</span>
+</div>
+<p class="font-body-md text-body-md text-on-surface whitespace-normal break-words">2 neue Ereignisse eingegangen (Push auf main, Issue #3 aktualisiert).</p>
+</div>
+<!-- Überlegung -->
+<div class="bg-surface-container/60 border border-outline-variant/60 rounded-xl p-4 flex flex-col gap-2">
+<div class="flex items-center justify-between gap-2">
+<span class="inline-flex items-center px-2 py-0.5 rounded-lg bg-surface-container-high border border-outline-variant font-label-md text-label-md text-on-surface-variant">Überlegung</span>
+<span class="font-mono-sm text-mono-sm text-on-surface-variant">14:30</span>
+</div>
+<p class="font-body-md text-body-md text-on-surface-variant italic whitespace-normal break-words">Analysiere Abhängigkeiten zwischen Issue #1 und den neuen Commit-Änderungen…</p>
+</div>
+<!-- Plan -->
+<div class="bg-surface-container border border-primary/40 rounded-xl p-4 flex flex-col gap-2">
+<div class="flex items-center justify-between gap-2">
+<span class="inline-flex items-center px-2 py-0.5 rounded-lg bg-primary/15 border border-primary/40 font-label-md text-label-md text-primary">Plan</span>
+<span class="font-mono-sm text-mono-sm text-on-surface-variant">14:30</span>
+</div>
+<p class="font-body-md text-body-md text-on-surface whitespace-normal break-words">1. Issue #1 abschließen · 2. Issue #3 priorisieren · 3. Tests ausführen</p>
+</div>
+<!-- Werkzeug (kompakt) -->
+<div class="bg-surface-container-lowest border border-outline-variant rounded-xl px-4 py-3 flex items-start justify-between gap-4">
+<div class="flex items-start gap-2.5 min-w-0">
+<span class="material-symbols-outlined text-[18px] text-on-surface-variant mt-0.5 shrink-0">build</span>
+<div class="flex flex-wrap items-center gap-2 min-w-0">
+<span class="inline-flex items-center px-2 py-0.5 rounded-lg bg-surface-container-high border border-outline-variant font-label-md text-label-md text-on-surface-variant">Werkzeug</span>
+<span class="font-mono-sm text-mono-sm text-on-surface whitespace-normal break-words">git_status — 3 geänderte Dateien im Arbeitsverzeichnis</span>
+</div>
+</div>
+<span class="font-mono-sm text-mono-sm text-on-surface-variant shrink-0">14:31</span>
+</div>
+<!-- Agent -->
+<div class="bg-surface-container border border-primary-container/50 rounded-xl p-4 flex flex-col gap-2">
+<div class="flex items-center justify-between gap-2">
+<span class="inline-flex items-center px-2 py-0.5 rounded-lg bg-primary-container/20 border border-primary-container/50 font-label-md text-label-md text-primary">Agent</span>
+<span class="font-mono-sm text-mono-sm text-on-surface-variant">14:32</span>
+</div>
+<p class="font-body-md text-body-md text-on-surface whitespace-normal break-words">Die Bearbeitungssession zu Issue #1 ist aktiv. Die betroffenen Module wurden identifiziert.</p>
+</div>
+<!-- Anwender -->
+<div class="bg-secondary/10 border border-secondary/50 rounded-xl p-4 flex flex-col gap-2">
+<div class="flex items-center justify-between gap-2">
+<span class="inline-flex items-center px-2 py-0.5 rounded-lg bg-secondary/20 border border-secondary/50 font-label-md text-label-md text-secondary">Anwender</span>
+<span class="font-mono-sm text-mono-sm text-on-surface-variant">14:33</span>
+</div>
+<p class="font-body-md text-body-md text-on-surface font-medium whitespace-normal break-words">Bitte priorisiere Issue #3</p>
+</div>
+<!-- Fehler -->
+<div class="bg-error-container/25 border border-error/50 rounded-xl p-4 flex flex-col gap-2">
+<div class="flex items-center justify-between gap-2">
+<span class="inline-flex items-center px-2 py-0.5 rounded-lg bg-error-container/60 border border-error/50 font-label-md text-label-md text-error">Fehler</span>
+<span class="font-mono-sm text-mono-sm text-on-surface-variant">14:34</span>
+</div>
+<p class="font-body-md text-body-md text-error whitespace-normal break-words">Fehler beim Abrufen von Pull-Request #14: Zeitüberschreitung der Verbindung.</p>
+</div>
+</div>
+</section>
+<!-- Eingabebereich: Zwischenprompt an die laufende Session -->
+<section class="bg-surface-container-low border border-outline-variant rounded-full p-6 flex flex-col gap-4">
+<h2 class="font-title-md text-title-md text-on-surface">Zwischenprompt an die laufende Session</h2>
+<div class="flex flex-col gap-3">
+<textarea class="w-full rounded-xl bg-surface-container-lowest border border-outline-variant px-3.5 py-2.5 font-body-md text-body-md text-on-surface placeholder:text-outline focus:border-primary focus:outline-none focus:ring-0 resize-y" id="interject-input" placeholder="Anweisung oder Hinweis an die aktive Session eingeben…" rows="3"></textarea>
+<div class="flex justify-end">
+<button class="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-primary-container text-on-primary-container font-title-sm text-title-sm hover:opacity-90 transition-opacity duration-150" onclick="sendInterject()" type="button">
+<span class="material-symbols-outlined text-[18px]">send</span>
+<span>Senden</span>
+</button>
+</div>
+</div>
+<!-- Zwischenprompt-Verlauf (FIFO) -->
+<div class="pt-4 border-t border-outline-variant flex flex-col gap-3">
+<h3 class="font-title-sm text-title-sm text-on-surface-variant">Zwischenprompt-Verlauf</h3>
+<ul class="flex flex-col gap-2" id="interject-history">
+<li class="bg-surface-container border border-outline-variant rounded-xl px-4 py-2.5 flex items-center justify-between gap-4">
+<span class="font-body-sm text-body-sm text-on-surface whitespace-normal break-words">Bitte priorisiere Issue #3</span>
+<span class="inline-flex items-center px-2 py-0.5 rounded-lg bg-tertiary/15 border border-tertiary/40 font-label-md text-label-md text-tertiary shrink-0">zugestellt</span>
+</li>
+<li class="bg-surface-container border border-outline-variant rounded-xl px-4 py-2.5 flex items-center justify-between gap-4">
+<span class="font-body-sm text-body-sm text-on-surface whitespace-normal break-words">Führe nach dem Fix einen vollständigen Testlauf aus.</span>
+<span class="inline-flex items-center px-2 py-0.5 rounded-lg bg-primary/15 border border-primary/40 font-label-md text-label-md text-primary shrink-0">in Zustellung</span>
+</li>
+<li class="bg-surface-container border border-outline-variant rounded-xl px-4 py-2.5 flex items-center justify-between gap-4">
+<span class="font-body-sm text-body-sm text-on-surface whitespace-normal break-words">Dokumentiere die API-Änderung im Changelog.</span>
+<span class="inline-flex items-center px-2 py-0.5 rounded-lg bg-surface-container-high border border-outline-variant font-label-md text-label-md text-on-surface-variant shrink-0">vorgehalten</span>
+</li>
+</ul>
+</div>
+</section>
+</div>
+<!-- Rechte Steuerungsspalte (4 Spalten) -->
+<div class="xl:col-span-4 flex flex-col gap-6">
+<!-- Projektbezogener Orchestrierungs-Prompt -->
+<section class="bg-surface-container-low border border-outline-variant rounded-full p-6 flex flex-col gap-4">
+<h2 class="font-title-md text-title-md text-on-surface">Projektbezogener Orchestrierungs-Prompt</h2>
+<textarea class="w-full rounded-xl bg-surface-container-lowest border border-outline-variant px-3.5 py-2.5 font-body-sm text-body-sm text-on-surface focus:border-primary focus:outline-none focus:ring-0 resize-y" rows="5">Priorisiere sicherheitsrelevante Issues vor Feature-Requests. Führe nach jeder Moduländerung automatisierte Unit-Tests aus und dokumentiere Abweichungen im Session-Protokoll.</textarea>
+<div class="flex justify-end">
+<button class="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-surface-container-high border border-outline-variant text-on-surface font-title-sm text-title-sm hover:bg-surface-container-highest transition-colors duration-150" type="button">
+<span class="material-symbols-outlined text-[18px]">save</span>
+<span>Speichern</span>
+</button>
+</div>
+</section>
+<!-- Projektbezogene Pause -->
+<section class="bg-surface-container-low border border-outline-variant rounded-full p-6 flex flex-col gap-4">
+<h2 class="font-title-md text-title-md text-on-surface">Projektbezogene Pause</h2>
+<p class="font-body-sm text-body-sm text-on-surface-variant" id="pause-status-text">
+                Die Orchestrierung ist aktiv und verarbeitet eingehende Ereignisse.
+              </p>
+<div class="flex justify-end">
+<button class="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-surface-container-high border border-outline-variant text-on-surface font-title-sm text-title-sm hover:bg-surface-container-highest transition-colors duration-150" id="pause-btn" onclick="togglePause()" type="button">
+<span class="material-symbols-outlined text-[18px]" id="pause-icon">pause</span>
+<span id="pause-label">Pausieren</span>
+</button>
+</div>
+</section>
+<!-- Audit-Einsicht -->
+<section class="bg-surface-container-low border border-outline-variant rounded-full p-6 flex flex-col gap-4">
+<h2 class="font-title-md text-title-md text-on-surface">Audit-Einsicht</h2>
+<input class="w-full rounded-xl bg-surface-container-lowest border border-outline-variant px-3.5 py-2 font-body-sm text-body-sm text-on-surface placeholder:text-outline focus:border-primary focus:outline-none focus:ring-0" id="audit-filter" oninput="filterAudit()" placeholder="Werkzeuge filtern…" type="text"/>
+<ul class="flex flex-col divide-y divide-outline-variant" id="audit-list">
+<li class="audit-item py-2.5 flex items-center justify-between gap-2" data-tool="git_status">
+<div class="flex flex-col min-w-0">
+<span class="font-mono-sm text-mono-sm text-on-surface truncate">git_status</span>
+<span class="font-mono-sm text-mono-sm text-on-surface-variant">14:31</span>
+</div>
+<span class="inline-flex items-center px-2 py-0.5 rounded-lg bg-tertiary/15 border border-tertiary/40 font-label-md text-label-md text-tertiary shrink-0">Erfolg</span>
+</li>
+<li class="audit-item py-2.5 flex items-center justify-between gap-2" data-tool="fetch_pull_request">
+<div class="flex flex-col min-w-0">
+<span class="font-mono-sm text-mono-sm text-on-surface truncate">fetch_pull_request</span>
+<span class="font-mono-sm text-mono-sm text-on-surface-variant">14:34</span>
+</div>
+<span class="inline-flex items-center px-2 py-0.5 rounded-lg bg-error-container/60 border border-error/50 font-label-md text-label-md text-error shrink-0">Fehlgeschlagen</span>
+</li>
+<li class="audit-item py-2.5 flex items-center justify-between gap-2" data-tool="run_unit_tests">
+<div class="flex flex-col min-w-0">
+<span class="font-mono-sm text-mono-sm text-on-surface truncate">run_unit_tests</span>
+<span class="font-mono-sm text-mono-sm text-on-surface-variant">14:29</span>
+</div>
+<span class="inline-flex items-center px-2 py-0.5 rounded-lg bg-tertiary/15 border border-tertiary/40 font-label-md text-label-md text-tertiary shrink-0">Erfolg</span>
+</li>
+<li class="audit-item py-2.5 flex items-center justify-between gap-2" data-tool="read_issue_context">
+<div class="flex flex-col min-w-0">
+<span class="font-mono-sm text-mono-sm text-on-surface truncate">read_issue_context</span>
+<span class="font-mono-sm text-mono-sm text-on-surface-variant">14:28</span>
+</div>
+<span class="inline-flex items-center px-2 py-0.5 rounded-lg bg-tertiary/15 border border-tertiary/40 font-label-md text-label-md text-tertiary shrink-0">Erfolg</span>
+</li>
+</ul>
+</section>
+</div>
+</div>
+</div>
+</main>
+</div>
+<script>
+    let orchestrationActive = true;
+    function toggleOrchestration() {
+      orchestrationActive = !orchestrationActive;
+      const btn = document.getElementById('orchestration-toggle');
+      const knob = document.getElementById('orchestration-toggle-knob');
+      const text = document.getElementById('orchestration-status-text');
+      btn.setAttribute('aria-checked', String(orchestrationActive));
+      if (orchestrationActive) {
+        btn.classList.remove('bg-surface-container-highest');
+        btn.classList.add('bg-primary-container');
+        knob.classList.remove('translate-x-0');
+        knob.classList.add('translate-x-5');
+        text.textContent = 'Aktiviert – Überwacht eingehende Ereignisse und steuert aktive Sessions';
+      } else {
+        btn.classList.remove('bg-primary-container');
+        btn.classList.add('bg-surface-container-highest');
+        knob.classList.remove('translate-x-5');
+        knob.classList.add('translate-x-0');
+        text.textContent = 'Deaktiviert – Eingehende Ereignisse werden derzeit nicht automatisch orchestriert';
+      }
+    }
+
+    let isPaused = false;
+    function togglePause() {
+      isPaused = !isPaused;
+      const label = document.getElementById('pause-label');
+      const icon = document.getElementById('pause-icon');
+      const status = document.getElementById('pause-status-text');
+      if (isPaused) {
+        label.textContent = 'Fortsetzen';
+        icon.textContent = 'play_arrow';
+        status.textContent = 'Die Orchestrierung ist für dieses Projekt pausiert.';
+      } else {
+        label.textContent = 'Pausieren';
+        icon.textContent = 'pause';
+        status.textContent = 'Die Orchestrierung ist aktiv und verarbeitet eingehende Ereignisse.';
+      }
+    }
+
+    function sendInterject() {
+      const input = document.getElementById('interject-input');
+      const val = input.value.trim();
+      if (!val) return;
+      const list = document.getElementById('interject-history');
+      const li = document.createElement('li');
+      li.className = 'bg-surface-container border border-outline-variant rounded-xl px-4 py-2.5 flex items-center justify-between gap-4';
+      const spanText = document.createElement('span');
+      spanText.className = 'font-body-sm text-body-sm text-on-surface whitespace-normal break-words';
+      spanText.textContent = val;
+      const spanBadge = document.createElement('span');
+      spanBadge.className = 'inline-flex items-center px-2 py-0.5 rounded-lg bg-surface-container-high border border-outline-variant font-label-md text-label-md text-on-surface-variant shrink-0';
+      spanBadge.textContent = 'vorgehalten';
+      li.appendChild(spanText);
+      li.appendChild(spanBadge);
+      list.appendChild(li);
+      input.value = '';
+    }
+
+    function filterAudit() {
+      const query = document.getElementById('audit-filter').value.toLowerCase();
+      const items = document.querySelectorAll('.audit-item');
+      items.forEach(item => {
+        const tool = item.getAttribute('data-tool').toLowerCase();
+        item.style.display = tool.includes(query) ? 'flex' : 'none';
+      });
+    }
+
+    function triggerRefresh() {
+      const icon = document.getElementById('refresh-icon');
+      icon.classList.add('animate-spin');
+      setTimeout(() => {
+        icon.classList.remove('animate-spin');
+      }, 600);
+    }
+  </script>
+</body></html>

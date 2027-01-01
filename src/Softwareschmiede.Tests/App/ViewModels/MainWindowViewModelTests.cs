@@ -1021,7 +1021,9 @@ public sealed class MainWindowViewModelTests : IDisposable
         fallback.KindGroupKey.Should().Be("kind:Alert");
     }
 
-    /// <summary>RefreshActiveWorkItemsAsync mappt SortierZeitpunkt auf LastCliStartUtc ?? ErstellungsDatum.</summary>
+    /// <summary>RefreshActiveWorkItemsAsync mappt SortierZeitpunkt auf LastActivityUtc ?? ErstellungsDatum:
+    /// Ohne fachliche Chat-Aktivität gilt der Erstellungszeitpunkt — auch wenn ein CLI-Startzeitpunkt
+    /// existiert (LetzterCliStartUtc ist keine Sortierquelle mehr); gesetzte Aktivität führt.</summary>
     [Fact]
     public async Task RefreshActiveWorkItemsAsync_ShouldMapSortTimestamp()
     {
@@ -1033,17 +1035,33 @@ public sealed class MainWindowViewModelTests : IDisposable
         await _workItemService.SetActiveRunAsync(workItem.Id, Guid.NewGuid().ToString(), TestContext.Current.CancellationToken);
         var sut = CreateSut();
 
-        // Act
+        // Act — Zweig 1: keine fachliche Aktivität ⇒ Fallback auf ErstellungsDatum,
+        // obwohl ein CLI-Startzeitpunkt vorliegt.
         await sut.RefreshActiveWorkItemsAsync(TestContext.Current.CancellationToken);
 
-        // Assert
+        // Assert — Zweig 1
         var read = await _db.WorkItems.FindAsync(new object?[] { workItem.Id }, TestContext.Current.CancellationToken);
         var item = sut.ActiveWorkItemsList.Single(a => a.Id == workItem.Id);
         read!.LastCliStartUtc.Should().NotBeNull(
-            "die gestartete Aufgabe muss einen CLI-Startzeitpunkt haben, damit der Test den ??-Zweig belegt");
-        item.SortTimestamp.Should().BeCloseTo(read.LastCliStartUtc!.Value, TimeSpan.FromMilliseconds(50),
-            "SortierZeitpunkt muss auf LetzterCliStartUtc ?? ErstellungsDatum mappen");
-        item.SortTimestamp.Should().NotBe(read.CreatedAt);
+            "die gestartete Aufgabe muss einen CLI-Startzeitpunkt haben, damit der Test belegt, dass er nicht mehr Sortierquelle ist");
+        read.LastActivityUtc.Should().BeNull("vor der ersten Prompt-Übergabe liegt keine fachliche Aktivität vor");
+        item.SortTimestamp.Should().BeCloseTo(read.CreatedAt, TimeSpan.FromMilliseconds(50),
+            "ohne fachliche Aktivität fällt der SortierZeitpunkt auf das ErstellungsDatum zurück");
+        item.SortTimestamp.Should().NotBe(read.LastCliStartUtc!.Value,
+            "der CLI-Startzeitpunkt ist nur noch technischer Diagnosewert, keine Sortierquelle");
+
+        // Arrange — Zweig 2: bestätigte fachliche Prompt-Übergabe setzt LastActivityUtc.
+        var activity = DateTimeOffset.UtcNow.AddMinutes(-3);
+        read.LastActivityUtc = activity;
+        await _db.SaveChangesAsync(TestContext.Current.CancellationToken);
+
+        // Act — Zweig 2
+        await sut.RefreshActiveWorkItemsAsync(TestContext.Current.CancellationToken);
+
+        // Assert — Zweig 2
+        item = sut.ActiveWorkItemsList.Single(a => a.Id == workItem.Id);
+        item.SortTimestamp.Should().BeCloseTo(activity, TimeSpan.FromMilliseconds(50),
+            "mit gesetzter Aktivität muss der SortierZeitpunkt auf LastActivityUtc mappen");
     }
 
     /// <summary>AufgabenListenModus startet mit dem Default Datum.</summary>

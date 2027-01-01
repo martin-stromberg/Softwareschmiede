@@ -26,7 +26,7 @@ Einige Plugins erlauben zusätzliche Konfiguration:
 | Plugin | Einstellung | Schlüssel | Beschreibung |
 |--------|-------------|----------|--------------|
 | Codex CLI | Executable-Pfad | `Softwareschmiede.Codex.ExecutablePath` | Optionaler absoluter Pfad zur `codex`-Executable. Falls nicht gesetzt, wird `codex` über `PATH` gesucht. |
-| Devin CLI | Executable-Pfad | `Softwareschmiede.Devin.ExecutablePath` | Optionaler absoluter Pfad zur `devin`-Executable. Falls nicht gesetzt, wird `devin` über `PATH` gesucht. |
+| Devin CLI | Executable-Pfad | `Softwareschmiede.Devin.ExecutablePath` | Optionaler absoluter Pfad zur `devin`-Executable oder nur der Kommandoname ohne Verzeichnisangabe (`devin`/`devin.exe`), sofern über `PATH` auffindbar. Falls nicht gesetzt, wird `devin` über `PATH` gesucht. |
 | Claude CLI | API-Key | `Softwareschmiede.Claude.ApiKey` | Falls leer, wird `ANTHROPIC_API_KEY`-Umgebungsvariable genutzt. |
 
 Die Einstellungen werden auf der **Einstellungsseite** der Anwendung gesetzt.

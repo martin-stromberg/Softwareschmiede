@@ -286,6 +286,39 @@ public sealed class DevinPluginTests
         spec!.Arguments.Should().Be("acp");
     }
 
+    /// <summary>Der Konsolen-Permission-Mode wird im ACP-Pfad nicht als unbekanntes Startflag
+    /// durchgereicht, sondern als gewünschter ACP-Session-Modus in der Startspezifikation abgelegt.</summary>
+    [Theory]
+    [InlineData("--permission-mode bypass", "bypass")]
+    [InlineData("--permission-mode=dangerous", "bypass")]
+    [InlineData("--permission-mode yolo", "bypass")]
+    [InlineData("--permission-mode smart", "smart")]
+    public async Task GetAcpSessionSpecAsync_MapsPermissionModeToRequestedAcpSessionMode(string configuredParameters, string expectedMode)
+    {
+        _credentialStoreMock.Setup(store => store.GetCredential("Softwareschmiede.Devin.CommandLineParameters"))
+            .Returns(configuredParameters);
+
+        var spec = await _sut.GetAcpSessionSpecAsync("/repo", ct: TestContext.Current.CancellationToken);
+
+        spec!.Arguments.Should().Be("acp");
+        spec.RequestedSessionModeId.Should().Be(expectedMode);
+    }
+
+    /// <summary>Ohne explizit abbildbaren Permission-Mode bleibt das bisherige ACP-Startverhalten unverändert.</summary>
+    [Theory]
+    [InlineData(null)]
+    [InlineData("--model sonnet")]
+    [InlineData("--permission-mode normal")]
+    public async Task GetAcpSessionSpecAsync_DoesNotRequestAcpSessionModeWithoutExplicitMappablePermissionMode(string? configuredParameters)
+    {
+        _credentialStoreMock.Setup(store => store.GetCredential("Softwareschmiede.Devin.CommandLineParameters"))
+            .Returns(configuredParameters);
+
+        var spec = await _sut.GetAcpSessionSpecAsync("/repo", ct: TestContext.Current.CancellationToken);
+
+        spec!.RequestedSessionModeId.Should().BeNull();
+    }
+
     /// <summary>Acp-kompatible Optionen bleiben im gemischten Fall erhalten, inkompatible werden verworfen.</summary>
     [Fact]
     public async Task GetAcpSessionSpecAsync_KeepsAcpCompatibleOptionsAndDropsIncompatible()

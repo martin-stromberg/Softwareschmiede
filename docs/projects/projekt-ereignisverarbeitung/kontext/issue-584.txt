@@ -1,0 +1,107 @@
+=== #584 [OPEN] Erprobung: ACP-Orchestrierung produktiv beweisen ===
+## Zweck und Kontext
+
+Voraussetzungs- und Erkenntnisissue für die Vision #583 (Neubeginn der Anwendung). Die gesamte Neubeginn-Architektur steht auf der tragenden Annahme, dass ACP + smarte Orchestrierung in der Praxis funktioniert — diese Säule ist bisher noch nie produktiv gelaufen. Dieses Issue beweist (oder widerlegt) diese Annahme in der **bestehenden** Anwendung, bevor der Neubeginn konzipiert wird.
+
+Das Ergebnis ist auch dann erfolgreich, wenn die Erprobung die Annahme widerlegt. Entscheidend ist eine belastbare, dokumentierte Beurteilung der Tragfähigkeit — nicht ein positiver Ausgang um jeden Preis.
+
+## Voraussetzung und Scope
+
+- **Voraussetzung:** #581 ist abgeschlossen (Zertifizierungs-Defekte behoben, Aktivierung möglich). Bei der Aufbereitung dieses Issues war #581 noch offen; die Erprobung kann daher erst nach dessen Abschluss beginnen.
+- Die Erprobung erfolgt mit dem Devin-Plugin (`devin-acp`) in einer produktiv genutzten Installation der bestehenden Anwendung.
+- Dieses Issue ist eine reale Erprobung und Erkenntnisgewinnung, keine Implementierung des Neubeginns. Ob kleinere Fehlerbehebungen an der bestehenden Anwendung während der Erprobung zulässig sind oder gesondert ausgelagert werden, ist vor Start zu klären (siehe offene Punkte).
+
+## Ziel
+
+Es soll belegt oder widerlegt werden, dass die bestehende Anwendung mit ACP und smarter Orchestrierung unter realen Nutzungsbedingungen Issues zuverlässig, beobachtbar und mit vertretbarem Aufwand bis zum Pull Request abarbeiten kann.
+
+## Aufgaben
+
+1. **Aktivierung nachweisen und reproduzieren**
+   - Smarte Orchestrierung mit dem Devin-Plugin (`devin-acp`) in einer produktiv genutzten Installation erfolgreich aktivieren.
+   - Alle Prüfpunkte der Aktivierungsprobe mit jeweils benötigter Dauer, Ergebnis und etwaigen Fehlermeldungen dokumentieren.
+   - Die Aktivierungsprobe mehrfach wiederholen, um Reproduzierbarkeit und Stabilität beurteilen zu können. Die genaue Mindestanzahl ist vor Start festzulegen (offener Punkt).
+   - Produktversionen und relevante Umgebungsdaten festhalten, mindestens: Anwendungsversion/commit, Devin-CLI-Version, Plugin-Version (`devin-acp`), Betriebssystem, Repository und grober Konfigurationsumfang.
+
+2. **End-to-End-Erprobung mit mindestens einem realen Issue**
+   - Mindestens ein reales, fachlich sinnvolles Issue vollständig über die smarte Orchestrierung abarbeiten lassen: von der Event-Aufnahme über die Ausführung bis zum erstellten Pull Request.
+   - „Bis zum PR“ bedeutet in diesem Issue einschließlich erfolgreich erstelltem Pull Request, aber nicht zwingend dessen Review, Merge oder Schließen.
+   - Nicht eingreifen, außer zur Beobachtung und bei harten Blockaden. Jedes Eingreifen ist mit Zeitpunkt, Grund, Art der Blockade, ausgeführter Aktion und Auswirkung auf den Versuch zu dokumentieren.
+   - Vor Start festlegen, welches Issue oder welche Issue-Klasse verwendet wird und warum es als realistischer Erprobungsfall gilt (offener Punkt).
+
+3. **Realverhalten des Orchestrierungs-Chats über mehrere Tage beobachten**
+   - Beobachten, ob der Agent den Systemprompt-Regeln verlässlich folgt.
+   - Dokumentieren, wie er mit unvertrauenswürdigen Event-Inhalten umgeht, insbesondere ob er Anweisungen aus Issue-/PR-/Kommentarinhalten ungeprüft als verbindliche Steuerung übernimmt oder sie erkennbar als untrusted data behandelt.
+   - Verhaltensdrift über lange Sessions beobachten: nachlassende Regelbefolgung, Kontextverlust, Wiederholungen, unbeabsichtigte Eigeninitiative oder zunehmend unsichere Entscheidungen.
+   - Die genaue Beobachtungsdauer und die Kriterien für „verlässlich“ sind vor Start festzulegen (offener Punkt). Die Beobachtung soll sowohl positive als auch negative Beispiele mit konkreten Zeitpunkten und Auszügen/Verweisen dokumentieren.
+
+4. **Fehlerbilder und Wiederaufnahmeverhalten dokumentieren**
+   - Mindestens folgende Szenarien erfassen, sofern sie im Beobachtungszeitraum auftreten oder ohne Gefährdung produktiver Daten kontrolliert angestoßen werden können:
+     - Session-Wiederaufbau nach Prozessende oder Anwendungsneustart,
+     - Netzwerkfehler und zeitweise Nichtverfügbarkeit von GitHub/Modell-/ACP-Endpunkten,
+     - Rate-Limits,
+     - Modellfehler und abgebrochene Turns,
+     - Anwendungsneustart oder Update während einer in-flight Aufgabe.
+   - Pro Szenario dokumentieren: Auslöser, sichtbares Verhalten, erwartetes Verhalten, Datenverlust oder Duplikate, Wiederaufnahme, nötiges manuelles Eingreifen und verbleibende Risiken.
+   - Gefährliche oder irreversible Störfälle nicht künstlich erzeugen; wenn sie nicht beobachtet werden können, ist das ausdrücklich als Lücke im Ergebnis zu vermerken.
+
+5. **Kosten-, Laufzeit- und Größenbilanz erstellen**
+   - Pro Orchestrierungs-Turn und für den vollständigen Issue-Durchlauf erfassen: wall-clock-Dauer, Anzahl und Größe der Turns, soweit verfügbar Token-/Nutzungs-/Kostendaten, Sessionlaufzeit und Sessiongröße.
+   - Bewerten, ob das Modell für Dauerbetrieb mit mehreren Repositories tragfähig erscheint. Dabei zwischen gemessenen Werten, Schätzungen und nicht verfügbaren Daten unterscheiden.
+   - Wenn exakte Kosten nicht messbar sind, die verwendeten Proxy-Werte und ihre Unschärfe offenlegen (offener Punkt).
+
+## Mess- und Dokumentationsanforderungen
+
+Die Erprobung soll so dokumentiert werden, dass ein Dritter die Ergebnisse nachvollziehen kann. Mindestens festzuhalten sind:
+
+- Versionen und Umgebung gemäß Aufgabe 1,
+- Start-/Endzeit und Dauer der einzelnen Erprobungsschritte,
+- verwendete Repositories, Issues, Pull Requests und Sessions,
+- alle manuellen Eingriffe inklusive Begründung,
+- auffällige Modell-, ACP-, SCM- oder Anwendungsereignisse,
+- quantitative Werte zu Laufzeit, Kosten/Nutzung und Sessiongröße, soweit verfügbar,
+- konkrete positive und negative Beispiele statt nur zusammenfassender Eindrücke.
+
+## Ergebnisartefakt
+
+Ergebnis ist ein Dokumentationsabschnitt in diesem Issue oder ein eindeutig verlinktes Dokument mit den Erkenntnissen zu den Punkten 1–5, ausdrücklich auch den negativen. Das Artefakt muss mindestens enthalten:
+
+1. eine zusammenfassende Einstufung: **tragfähig**, **bedingt tragfähig** oder **nicht tragfähig**,
+2. die wichtigsten Belege und Gegenbelege,
+3. offene Risiken und nicht getestete Lücken,
+4. verbindliche Eingaben für das Neubeginn-Konzept (Schritt 3 der Sequenzierung in #583), insbesondere zu:
+   - Prompt-Führung,
+   - Wiederaufnahme-Semantik,
+   - deterministischen Sicherheitsgates,
+   - der Frage, welche Teile der Orchestrierung deterministisch in der Anwendung verbleiben müssen statt dem Modell überlassen zu werden.
+
+## Abbruch- und Negativkriterium
+
+Zeigt die Erprobung, dass ACP-Orchestrierung im Realbetrieb nicht tragfähig ist — etwa wegen unzureichender Modellführung, untragbarer Kosten, unlösbarer Stabilitätsprobleme oder nicht beherrschbarer Sicherheitsrisiken — ist das ein ebenso wertvolles Ergebnis. Die Vision #583 müsste dann grundlegend überarbeitet oder verworfen werden, bevor irgendein Aufwand in den Neubeginn fließt.
+
+Ein Abbruch ist außerdem zu erwägen, wenn die Erprobung produktive Daten oder Repositories gefährdet, Kosten unverhältnismäßig steigen oder wiederholte harte Blockaden keine aussagekräftige Fortsetzung mehr zulassen. Auch ein solcher Abbruch ist mit Begründung und bisherigen Belegen als Ergebnis zu dokumentieren.
+
+## Offene Punkte vor Start
+
+- [ ] **Abhängigkeit:** #581 muss abgeschlossen sein.
+- [ ] **Aktivierungs-Reproduzierbarkeit:** Wie viele erfolgreiche Wiederholungen der Aktivierungsprobe gelten als ausreichend (z. B. drei aufeinanderfolgende Läufe)?
+- [ ] **Erprobungs-Issue:** Welches reale Issue oder welche Issue-Klasse wird verwendet, und warum ist es repräsentativ, aber risikoarm genug?
+- [ ] **Produktive Installation:** Welche konkrete Installation, welche Repositories und welche Konfiguration gelten für diese Erprobung als „produktiv genutzt“?
+- [ ] **Beobachtungsdauer:** Welcher Mindestzeitraum gilt für „über Tage“ (z. B. Anzahl Kalender- oder Arbeitstage), und muss die Session ununterbrochen bestehen bleiben?
+- [ ] **Kostenmessung:** Welche Kosten-/Nutzungsdaten liefert Devin tatsächlich, und welche Proxy-Werte werden verwendet, falls exakte Kosten nicht verfügbar sind?
+- [ ] **Mehrere Repositories:** Wie viele Repositories müssen parallel beobachtet werden, um die Dauerbetrieb-Frage belastbar zu beantworten?
+- [ ] **Eingriffe und Fixes:** Zählen kleinere Fehlerbehebungen an der bestehenden Anwendung während der Erprobung als erlaubter Eingriff, als separates Issue oder als Verunreinigung des Versuchs?
+- [ ] **Störfalltests:** Welche Neustart-, Netzwerk- und Update-Szenarien dürfen kontrolliert ausgelöst werden, ohne produktive Daten zu gefährden?
+
+## Akzeptanzkriterien
+
+- #581 ist abgeschlossen, und die Aktivierung der smarten Orchestrierung ist in der festgelegten produktiven Installation erfolgreich und reproduzierbar dokumentiert.
+- Mindestens ein realer Issue ist ohne nicht dokumentierte Eingriffe von der Event-Aufnahme bis zum erstellten Pull Request durch die smarte Orchestrierung verarbeitet worden.
+- Das Verhalten des Orchestrierungs-Chats ist über den vorher festgelegten Beobachtungszeitraum mit positiven und negativen Belegen dokumentiert.
+- Die genannten Fehler- und Wiederaufnahmeszenarien sind entweder mit Beobachtungen dokumentiert oder explizit als nicht aufgetreten/nicht sicher testbar gekennzeichnet.
+- Kosten-, Laufzeit- und Sessiongrößen sind so weit wie technisch möglich quantifiziert; nicht verfügbare Werte sind als solche gekennzeichnet.
+- Das Ergebnisartefakt enthält eine klare Einstufung der Tragfähigkeit und konkrete, verbindliche Konsequenzen für #583.
+
+
+<!-- softwareschmiede:action:e5771f0f-a6df-48fb-9247-35e5f86f53c4 -->
+

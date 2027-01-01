@@ -101,6 +101,87 @@ public sealed class DatabasePathResolverTests
         result.Should().Be(Path.Combine(temp.Path, "softwareschmiede.db"));
     }
 
+    /// <summary>Der Test-Override schlägt auch einen konfigurierten Custom-Pfad (höchste Priorität).</summary>
+    [Fact]
+    public void ResolvePath_ShouldReturnOverride_WhenTestDbPathAndCustomConfigAreSet()
+    {
+        using var temp = new TempDirectory();
+        var overridePath = Path.Combine(temp.Path, "override.db");
+        var customPath = Path.Combine(temp.Path, "custom.db");
+        var configuration = new DatabasePathConfiguration
+        {
+            Mode = Softwareschmiede.Domain.Enums.DatabasePathMode.Custom,
+            CustomPath = customPath
+        };
+
+        var result = DatabasePathResolver.ResolvePath(temp.Path, overridePath, configuration);
+
+        result.Should().Be(overridePath);
+    }
+
+    /// <summary>Custom-Modus mit gesetztem Pfad liefert genau diesen Pfad (produktive version.json-Variante).</summary>
+    [Fact]
+    public void ResolvePath_ShouldUseCustomPath_WhenModeIsCustom()
+    {
+        using var temp = new TempDirectory();
+        WriteVersionJson(temp.Path, "v1.2.3");
+        var customPath = Path.Combine(temp.Path, "custom.db");
+        var configuration = new DatabasePathConfiguration
+        {
+            Mode = Softwareschmiede.Domain.Enums.DatabasePathMode.Custom,
+            CustomPath = customPath
+        };
+
+        var result = DatabasePathResolver.ResolvePath(temp.Path, testDbPathOverride: null, configuration);
+
+        result.Should().Be(customPath);
+    }
+
+    /// <summary>Custom-Modus mit gesetztem Pfad liefert genau diesen Pfad (versionslose/RC-Variante).</summary>
+    [Fact]
+    public void ResolvePath_ShouldUseCustomPath_WhenModeIsCustomAndVersionIsRc()
+    {
+        using var temp = new TempDirectory();
+        WriteVersionJson(temp.Path, "v1.2.3-rc.1");
+        var customPath = Path.Combine(temp.Path, "custom.db");
+        var configuration = new DatabasePathConfiguration
+        {
+            Mode = Softwareschmiede.Domain.Enums.DatabasePathMode.Custom,
+            CustomPath = customPath
+        };
+
+        var result = DatabasePathResolver.ResolvePath(temp.Path, testDbPathOverride: null, configuration);
+
+        result.Should().Be(customPath);
+    }
+
+    /// <summary>Leerer Custom-Pfad fällt auf die automatische Trennung zurück.</summary>
+    [Fact]
+    public void ResolvePath_ShouldFallBackToAutomatic_WhenModeIsCustomButPathEmpty()
+    {
+        using var temp = new TempDirectory();
+        var configuration = new DatabasePathConfiguration
+        {
+            Mode = Softwareschmiede.Domain.Enums.DatabasePathMode.Custom,
+            CustomPath = string.Empty
+        };
+
+        var result = DatabasePathResolver.ResolvePath(temp.Path, testDbPathOverride: null, configuration);
+
+        result.Should().Be(Path.Combine(temp.Path, "softwareschmiede.db"));
+    }
+
+    /// <summary>Fehlende Konfiguration (null) entspricht exakt dem bisherigen Verhalten.</summary>
+    [Fact]
+    public void ResolvePath_ShouldUseAutomatic_WhenConfigurationIsNull()
+    {
+        using var temp = new TempDirectory();
+
+        var result = DatabasePathResolver.ResolvePath(temp.Path, testDbPathOverride: null, configuration: null);
+
+        result.Should().Be(Path.Combine(temp.Path, "softwareschmiede.db"));
+    }
+
     private static void WriteVersionJson(string directory, string tagName)
     {
         File.WriteAllText(

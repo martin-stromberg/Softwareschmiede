@@ -22,6 +22,12 @@ public partial class End2EndTest
         var settings = new SettingsView(mainWindow).ForceShow();
         settings.SwitchTab("Allgemein");
 
+        // Die Gruppe „Datenbank“ ist im Tab „Allgemein“ vorhanden und zeigt im Override-Kontext
+        // dieses Bündels den Test-Override-Pfad als wirksamen Pfad an (höchste Priorität).
+        WaitForElement(mainWindow, cf => cf.ByName("DatabasePathMode"), Short);
+        WaitForElement(mainWindow, cf => cf.ByName("DatabaseEffectivePath"), Short);
+        Assert.Equal(TestDbPath, settings.GetEffectiveDatabasePath());
+
         // „Allgemein“ enthält keine SCM-Automatisierungssteuerung mehr.
         Assert.Null(mainWindow.FindFirstDescendant(cf => cf.ByName("IsScmMonitoringEnabled")));
         Assert.Null(mainWindow.FindFirstDescendant(cf => cf.ByName("IsScmTaskCompletionEnabled")));

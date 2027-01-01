@@ -21,7 +21,7 @@ public sealed class PseudoConsoleSessionTests_WritePromptAsync
         var inputStream = new MemoryStream();
         using var session = CreateSession(inputStream);
 
-        await session.WritePromptAsync("Mach weiter", CancellationToken.None);
+        await session.WritePromptAsync("Mach weiter", CancellationToken.None).TurnCompletion;
 
         var writtenBytes = inputStream.ToArray();
         var written = Encoding.UTF8.GetString(writtenBytes);
@@ -39,7 +39,7 @@ public sealed class PseudoConsoleSessionTests_WritePromptAsync
         var inputStream = new MemoryStream();
         using var session = CreateSession(inputStream);
 
-        await session.WritePromptAsync("Zeile1\r\nZeile2\nZeile3\rZeile4", CancellationToken.None);
+        await session.WritePromptAsync("Zeile1\r\nZeile2\nZeile3\rZeile4", CancellationToken.None).TurnCompletion;
 
         var written = Encoding.UTF8.GetString(inputStream.ToArray());
 
@@ -56,7 +56,7 @@ public sealed class PseudoConsoleSessionTests_WritePromptAsync
         using var session = TestPseudoConsoleSessionFactory.Create(
             inputStream, new MemoryStream(), promptSubmitDelay: TimeSpan.FromMilliseconds(50));
 
-        await session.WritePromptAsync("Mach weiter", CancellationToken.None);
+        await session.WritePromptAsync("Mach weiter", CancellationToken.None).TurnCompletion;
 
         inputStream.Batches.Should().HaveCount(2, "Text und Submit müssen als separate Eingabe-Batches gesendet werden");
         Encoding.UTF8.GetString(inputStream.Batches[0]).Should().Be("Mach weiter");
@@ -72,7 +72,7 @@ public sealed class PseudoConsoleSessionTests_WritePromptAsync
         using var session = TestPseudoConsoleSessionFactory.Create(
             inputStream, new MemoryStream(), promptSubmitDelay: TimeSpan.FromMilliseconds(50));
 
-        await session.WritePromptAsync("Zeile1\r\nZeile2\nZeile3", CancellationToken.None);
+        await session.WritePromptAsync("Zeile1\r\nZeile2\nZeile3", CancellationToken.None).TurnCompletion;
 
         inputStream.Batches.Should().HaveCount(2);
         Encoding.UTF8.GetString(inputStream.Batches[0]).Should().Be("Zeile1\rZeile2\rZeile3");
@@ -88,7 +88,7 @@ public sealed class PseudoConsoleSessionTests_WritePromptAsync
         using var session = TestPseudoConsoleSessionFactory.Create(
             inputStream, new MemoryStream(), promptSubmitDelay: TimeSpan.FromMilliseconds(150));
 
-        var promptTask = session.WritePromptAsync("Mach weiter", CancellationToken.None);
+        var promptTask = session.WritePromptAsync("Mach weiter", CancellationToken.None).TurnCompletion;
         var keyboardTask = Task.Run(async () =>
         {
             await Task.Delay(30);
@@ -116,7 +116,7 @@ public sealed class PseudoConsoleSessionTests_WritePromptAsync
             promptSubmitRepeatCount: 2,
             promptSubmitRepeatInterval: TimeSpan.FromMilliseconds(20));
 
-        await session.WritePromptAsync("Mach weiter", CancellationToken.None);
+        await session.WritePromptAsync("Mach weiter", CancellationToken.None).TurnCompletion;
 
         inputStream.Batches.Should().HaveCount(4, "Text plus erster Submit plus zwei Wiederholungen ergeben vier getrennte Batches");
         Encoding.UTF8.GetString(inputStream.Batches[0]).Should().Be("Mach weiter");
@@ -142,7 +142,7 @@ public sealed class PseudoConsoleSessionTests_WritePromptAsync
             promptSubmitRepeatCount: repeatCount,
             promptSubmitRepeatInterval: TimeSpan.FromMilliseconds(20));
 
-        await session.WritePromptAsync(prompt, CancellationToken.None);
+        await session.WritePromptAsync(prompt, CancellationToken.None).TurnCompletion;
 
         inputStream.Batches.Should().HaveCount(expectedTextChunks + 1 + repeatCount);
         string.Concat(inputStream.Batches.Take(expectedTextChunks).Select(Encoding.UTF8.GetString))
@@ -159,7 +159,7 @@ public sealed class PseudoConsoleSessionTests_WritePromptAsync
         using var session = TestPseudoConsoleSessionFactory.Create(
             inputStream, new MemoryStream(), promptSubmitDelay: TimeSpan.FromMilliseconds(40));
 
-        await session.WritePromptAsync("Mach weiter", CancellationToken.None);
+        await session.WritePromptAsync("Mach weiter", CancellationToken.None).TurnCompletion;
 
         inputStream.Batches.Should().HaveCount(2);
         inputStream.Batches[1].Should().Equal([(byte)'\r']);
@@ -177,7 +177,7 @@ public sealed class PseudoConsoleSessionTests_WritePromptAsync
             promptSubmitRepeatCount: 2,
             promptSubmitRepeatInterval: TimeSpan.FromMilliseconds(40));
 
-        var promptTask = session.WritePromptAsync("Mach weiter", CancellationToken.None);
+        var promptTask = session.WritePromptAsync("Mach weiter", CancellationToken.None).TurnCompletion;
         var keyboardTask = Task.Run(async () =>
         {
             await Task.Delay(70);

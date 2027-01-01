@@ -25,12 +25,18 @@ internal sealed class ScmCoordinatedTerminalSession(Guid taskId, ITerminalSessio
             await inner.WriteInputAsync(bytes, ct).ConfigureAwait(false);
         }, ct);
 
-    public Task WritePromptAsync(string prompt, CancellationToken ct)
-        => ScmTaskCoordinator.Shared.RunAsync(taskId, async () =>
+    public CliPromptSubmission WritePromptAsync(string prompt, CancellationToken ct)
+    {
+        // Die Koordinierung serialisiert die Übergabephase über den gemeinsamen Aufgabenkanal.
+        // Im Konsolen-Modus sind Übergabe- und Turn-Task identisch (kein protokollierbarer Turn-Zustand).
+        var write = ScmTaskCoordinator.Shared.RunAsync(taskId, async () =>
         {
             InputStarted?.Invoke();
-            await inner.WritePromptAsync(prompt, ct).ConfigureAwait(false);
+            var submission = inner.WritePromptAsync(prompt, ct);
+            await submission.TurnCompletion.ConfigureAwait(false);
         }, ct);
+        return new CliPromptSubmission(write, write);
+    }
 
     public bool Resize(int cols, int rows) => inner.Resize(cols, rows);
     public void MarkInputActivity() => inner.MarkInputActivity();

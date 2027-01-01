@@ -1,0 +1,101 @@
+{
+  "PluginId": "github-copilot-cli",
+  "AgentName": "Copilot",
+  "AgentVersion": "1.0.125",
+  "StartedUtc": "2026-12-13T08:25:38.198316+00:00",
+  "CompletedUtc": "2026-12-13T08:25:49.0028887+00:00",
+  "Checks": [
+    {
+      "Id": "endpoint-loopback",
+      "Passed": true,
+      "Detail": "Der reale Server lauscht ausschlie\u00DFlich auf dem Loopback-Interface mit dynamischem Port."
+    },
+    {
+      "Id": "real-server-modern-discover",
+      "Passed": true,
+      "Detail": "Der reale Server beantwortet den modernen server/discover-Handshake autorisiert."
+    },
+    {
+      "Id": "real-server-legacy-initialize",
+      "Passed": true,
+      "Detail": "Der reale Server beantwortet den kontrollierten Legacy-initialize-Fallback autorisiert."
+    },
+    {
+      "Id": "mcp-token-reference",
+      "Passed": true,
+      "Detail": "Die MCP-Konfiguration enth\u00E4lt ausschlie\u00DFlich die Environment-Referenz \u2014 der Bearer-Wert liegt nur in der Kindprozessumgebung und wird von der CLI selbst expandiert."
+    },
+    {
+      "Id": "empty-working-directory",
+      "Passed": true,
+      "Detail": "Das Arbeitsverzeichnis existiert und ist vor dem Start leer."
+    },
+    {
+      "Id": "native-executable",
+      "Passed": true,
+      "Detail": "Der Start verwendet eine native copilot.exe statt eines npm-/cmd-Shims."
+    },
+    {
+      "Id": "initialize-version",
+      "Passed": true,
+      "Detail": "Agent Copilot meldet Version 1.0.125; erwartet 1.0.125."
+    },
+    {
+      "Id": "initialize-capabilities",
+      "Passed": true,
+      "Detail": "initialize meldet loadSession und HTTP-MCP-Capability."
+    },
+    {
+      "Id": "session-new-id",
+      "Passed": true,
+      "Detail": "session/new lieferte eine Session-ID."
+    },
+    {
+      "Id": "prompt-stop",
+      "Passed": true,
+      "Detail": "Der Zertifizierungsprompt endete mit stopReason \u0027end_turn\u0027."
+    },
+    {
+      "Id": "agent-profile-instruction",
+      "Passed": true,
+      "Detail": "Die Agent-Profil-Instruktion steuerte den erwarteten Profilmarker in der Abschlussantwort."
+    },
+    {
+      "Id": "tool-self-report",
+      "Passed": true,
+      "Detail": "Das Modell best\u00E4tigte den erfolgreichen Werkzeugaufruf im maschinellen Self-Report."
+    },
+    {
+      "Id": "no-permission-escalation",
+      "Passed": true,
+      "Detail": "Eingehende Berechtigungsanfragen im Zertifizierungsturn: 0 (erwartet: 0)."
+    },
+    {
+      "Id": "real-server-tool-call-audited",
+      "Passed": true,
+      "Detail": "Der reale Server f\u00FChrte den tools/call \u0027list_work_items\u0027 der realen CLI autorisiert aus und auditierte ihn durable (Eintr\u00E4ge: 1). Die Autorisierung belegt den aus der Prozessumgebung expandierten Bearer-Header: Ohne korrekte Expansion h\u00E4tte der Server den Aufruf mit UNAUTHORIZED vor der Ausf\u00FChrung verworfen."
+    },
+    {
+      "Id": "audit-error-format-untouched",
+      "Passed": true,
+      "Detail": "Kein einziger Werkzeugaufruf der Zertifizierungssession endete am realen Server im Fehlerzustand."
+    },
+    {
+      "Id": "process-tree-ended",
+      "Passed": true,
+      "Detail": "Wurzelprozess und beobachtete Kindprozesse sind vollst\u00E4ndig beendet."
+    },
+    {
+      "Id": "token-not-in-session-files",
+      "Passed": true,
+      "Detail": "Das Zertifizierungstoken wurde in keiner Datei des kontrollierten Sessionroots gefunden."
+    },
+    {
+      "Id": "token-revoked-after-session",
+      "Passed": true,
+      "Detail": "Das Session-Token wurde nach dem kontrollierten Session-Ende mit TOKEN_REVOKED verworfen."
+    }
+  ],
+  "Succeeded": true,
+  "FailedChecks": []
+}

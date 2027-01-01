@@ -1,6 +1,7 @@
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Softwareschmiede.StatusContracts;
 using Softwareschmiede.StatusServer.Data;
 using Softwareschmiede.StatusServer.Security;
 using Softwareschmiede.StatusServer.Update;
@@ -80,7 +81,14 @@ public sealed class StatusServerDbSeeder
     /// <param name="label">Das Label.</param>
     /// <returns>Datensatz und Klartext.</returns>
     public Task<CreatedRelayToken> SeedRelayTokenAsync(string label)
-        => WithScopeAsync(sp => sp.GetRequiredService<RelayTokenService>().CreateAsync(label));
+        => SeedRelayTokenAsync(label, ScmWorkOrderConsumerKind.Classic);
+
+    /// <summary>Erzeugt ein Relay-Token einer bestimmten Consumer-Art.</summary>
+    /// <param name="label">Das Label.</param>
+    /// <param name="consumerKind">Die Consumer-Art.</param>
+    /// <returns>Datensatz und Klartext.</returns>
+    public Task<CreatedRelayToken> SeedRelayTokenAsync(string label, ScmWorkOrderConsumerKind consumerKind)
+        => WithScopeAsync(sp => sp.GetRequiredService<RelayTokenService>().CreateAsync(label, consumerKind));
 
     /// <summary>Setzt oder löst die Deaktivierung eines Benutzers.</summary>
     /// <param name="userName">Der Benutzername.</param>

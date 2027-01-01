@@ -62,6 +62,7 @@ public sealed class TaskDetailViewModel : ViewModelBase, IDisposable
     private readonly ICliReplayExportService _cliReplayExportService;
     private readonly ICliAcpTranscriptExportService _cliAcpTranscriptExportService;
     private readonly WorkItemRunDataChangedNotifier? _runDataChangedNotifier;
+    private readonly IWorkItemActivityRecorder? _activityRecorder;
     private readonly Action<Action> _dispatcherInvoke;
 
     private Guid _workItemId;
@@ -670,6 +671,11 @@ public sealed class TaskDetailViewModel : ViewModelBase, IDisposable
     /// <summary>Die aktuell aktive ACP-Session, falls vorhanden.</summary>
     public IAcpSession? CurrentAcpSession => GetAcpSession();
 
+    /// <summary>Zentraler Recorder fachlicher Prompt-Aktivität dieser Aufgabe, sofern in der
+    /// produktiven DI-Registrierung vorhanden. Wird der eingebetteten ACP-Ansicht für manuelle
+    /// Prompt-Übergaben weitergereicht.</summary>
+    public IWorkItemActivityRecorder? ActivityRecorder => _activityRecorder;
+
     /// <summary>Gibt an, ob die CLI-Ansicht die strukturierte ACP-Ansicht zeigen soll. Nach dem
     /// Session-Ende bleibt die Ansicht über den noch vorhandenen flüchtigen Mitschnitt angebunden:
     /// Der bereits empfangene Verlauf (inkl. End-/Fehlerhinweis) darf nicht durch die leere
@@ -702,7 +708,8 @@ public sealed class TaskDetailViewModel : ViewModelBase, IDisposable
         ICliRawExportService? cliRawExportService = null,
         ICliReplayExportService? cliReplayExportService = null,
         ICliAcpTranscriptExportService? cliAcpTranscriptExportService = null,
-        WorkItemRunDataChangedNotifier? runDataChangedNotifier = null)
+        WorkItemRunDataChangedNotifier? runDataChangedNotifier = null,
+        IWorkItemActivityRecorder? activityRecorder = null)
     {
         _workItemService = workItemService;
         _logService = logService;
@@ -724,6 +731,7 @@ public sealed class TaskDetailViewModel : ViewModelBase, IDisposable
         _cliReplayExportService = cliReplayExportService ?? new CliReplayExportService(aiService, new CliReplayRecordingStore(), NullLogger<CliReplayExportService>.Instance);
         _cliAcpTranscriptExportService = cliAcpTranscriptExportService ?? new CliAcpTranscriptExportService(aiService, NullLogger<CliAcpTranscriptExportService>.Instance);
         _runDataChangedNotifier = runDataChangedNotifier;
+        _activityRecorder = activityRecorder;
         _dispatcherInvoke = DispatcherInvokeFactory.Create(dispatcherInvoke);
 
         _aiService.CliProcessStatusChanged += OnCliProcessStatusChanged;
@@ -959,7 +967,14 @@ public sealed class TaskDetailViewModel : ViewModelBase, IDisposable
         if (string.IsNullOrWhiteSpace(prompt))
             return;
 
-        await session.WritePromptAsync(prompt, ct);
+        // Der Versand gilt mit der bestätigten Transportübergabe als abgeschickt — nicht erst mit
+        // dem Turn-Ende: Die Vorlage ist damit zugestellt, auch wenn der Agent anschließend noch
+        // lange arbeitet. Eine vertragsseitige Ablehnung (z. B. in-flight Turn im ACP-Modus) oder
+        // ein Schreibfehler propagiert als nicht bestätigte Übergabe zum aufrufenden Fehlerpfad.
+        var submission = session.WritePromptAsync(prompt, ct);
+        await submission.Handover.ConfigureAwait(false);
+        if (_activityRecorder is not null)
+            await _activityRecorder.RecordPromptHandoverAsync(_workItemId);
 
         SelectView(DetailView.Cli);
         SelectedPromptTemplate = null;

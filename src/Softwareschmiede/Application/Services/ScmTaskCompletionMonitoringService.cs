@@ -258,7 +258,7 @@ public sealed class ScmTaskCompletionMonitoringService(
     private async Task<string?> DetermineClosureAsync(
         IServiceProvider services, SoftwareschmiedeDbContext db, WorkItem task, CancellationToken ct)
     {
-        var plugins = services.GetRequiredService<IPluginManager>().GetSourceCodeManagementPlugins();
+        var plugins = await services.GetRequiredService<PluginActivationService>().GetEnabledSourceCodeManagementPluginsAsync(ct);
         if (task.PullRequests.Count > 0)
         {
             var changed = false;

@@ -51,7 +51,7 @@ Frühere Versionen hatten den Token zusätzlich im Klartext in der Datei `_netrc
 - Das GitHub-Plugin kann Pull-Request-Status und GitHub-Actions-/Workflow-Runs fuer gespeicherte Aufgaben-Pull-Requests abfragen. Optional kann es Pull Requests nach erfolgreichen Actions automatisch abschliessen.
 - Für KI-Läufe mit Claude wird `ClaudeCliPlugin` gewählt; der Anthropic API Key wird optional als `ANTHROPIC_API_KEY`-Umgebungsvariable übergeben.
 - Für KI-Läufe mit Codex wird `CodexPlugin` gewählt; optional kann ein absoluter Pfad zur `codex`-Executable unter `Softwareschmiede.Codex.ExecutablePath` gespeichert werden. Zusätzliche Codex-Argumente werden unter `Softwareschmiede.Codex.CommandLineParameters` gespeichert und nur verwendet, wenn sie vom Anwender gesetzt wurden. Automatische Defaults werden für diesen Wert nicht übernommen.
-- Für KI-Läufe mit Devin wird `DevinPlugin` gewählt; die Anmeldung erfolgt vorher in der Devin CLI mit `devin auth login`. Optional kann ein absoluter Pfad zur `devin`-Executable unter `Softwareschmiede.Devin.ExecutablePath` gespeichert werden. Das Plugin bietet keine Token- oder API-Key-Konfiguration an.
+- Für KI-Läufe mit Devin wird `DevinPlugin` gewählt; die Anmeldung erfolgt vorher in der Devin CLI mit `devin auth login`. Optional kann unter `Softwareschmiede.Devin.ExecutablePath` ein absoluter Pfad zur `devin`-Executable oder nur der über `PATH` auffindbare Kommandoname ohne Verzeichnisangabe (`devin`/`devin.exe`) gespeichert werden. Das Plugin bietet keine Token- oder API-Key-Konfiguration an.
 
 ### Aktivierung und Deaktivierung
 

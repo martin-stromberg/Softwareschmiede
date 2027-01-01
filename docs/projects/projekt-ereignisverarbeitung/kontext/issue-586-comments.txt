@@ -1,0 +1,55 @@
+--- softwarewerkstatt 2026-12-20T09:37:16Z ---
+## Aufbereitungs-Analyse zu diesem Issue
+
+Die Beschreibung wurde gegen den aktuellen Repository-Stand verifiziert und überarbeitet. Hier die dokumentierte Analyse.
+
+### Verifizierte technische Aussagen
+
+- `ScmSmartWorkOrderPullService` deklariert `ScmWorkOrderConsumerKind.SmartOrchestration` bei GetPending/Claim/Release/Completion — bestätigt.
+- `ScmWorkOrderEndpoints.TryValidateConsumerDeclaration` wertet fail-closed aus und erzeugt exakt die im Issue zitierte Fehlermeldung — bestätigt.
+- `RelayTokenService.CreateAsync(label)` defaultet auf `Classic` — bestätigt. Zusätzlich aufgefallen: Auch die Admin-Oberfläche (`AdminEndpoints`) fällt bei fehlendem oder ungültigem `consumerKind`-Formularwert **stillschweigend** auf `Classic` zurück — ein Fehlbedienungsrisiko genau in dem Workflow, der als Workaround empfohlen wird.
+- `DevinOrchestrationCertifier` prüft native Executable, Credential-Quelle, MCP-Vertrag, Vertragswerkzeuge und Prozessmodell, aber nicht die Abholfähigkeit gegen die Pending-Schnittstelle — bestätigt, die Zertifizierungslücke existiert.
+
+### Gefundene Schwächen des ursprünglichen Issue-Textes (behoben)
+
+1. **Tippfehler/Form:** „Ireführende" → „Irreführende"; uneinheitliche Kennzeichnung offener Fragen.
+2. **Offene Designfragen waren im Fließtext versteckt** (unter Mangel 3) statt klar als offene Punkte markiert — jetzt als eigenständiger Abschnitt mit `[offen]`-Markierung, damit sie vor Umsetzungsbeginn adressiert werden können.
+3. **Erfolgskriterium war implizit** (nur im Abschnitt „Einordnung") — jetzt als konkrete, prüfbare Akzeptanzkriterien ausformuliert.
+4. **Begleitbefund (Logaufkommen) vermischte den Scope** — jetzt explizit als nicht Teil dieses Issues abgegrenzt.
+5. **Ursachenbehauptung war unverifiziert formuliert** — jetzt gegen den Code verifiziert und als solche gekennzeichnet.
+
+### Offene Fragen (im Issue als `[offen]` markiert)
+
+Die kritischste offene Frage ist die **Token-Doppelnutzung**: Ob derselbe Relay-Token sowohl den Remote-Status-Snapshot-Push als auch den smarten Arbeitsauftrags-Pull bedienen kann bzw. darf, entscheidet über die gesamte Lösungsarchitektur. Serverseitig ist zu prüfen, ob die Snapshot-Push-Endpunkte die Consumer-Art des Tokens ebenfalls validieren oder art-agnostisch sind. Diese Frage sollte **vor** der Implementierungsplanung beantwortet werden — sie ist mit vertretbarem Aufwand direkt am Server-Code klärbar.
+
+### Alternative Lösungsansätze
+
+| Ansatz | Vorteil | Nachteil/Risiko |
+|---|---|---|
+| **A. Clientseitiger Probe-Abruf in der Zertifizierung** (Pending-Abruf, Auswertung des Consumer-Art-Fehlers) | Keine Serveränderung nötig; End-to-End-Nachweis; Server lehnt bereits mit spezifischem Fehlertext ab | Fehlerauswertung per Textvergleich ist brüchig; Probe benötigt Netzwerk + gültigen Token zum Zertifizierungszeitpunkt |
+| **B. Serverseitige Token-Art-Abfrage-API** | Sauberes, versionierbares Ergebnis statt Textparsing | Serveränderung + API-Vertrag nötig; prüft Registrierung, aber nicht die tatsächliche End-to-End-Abholfähigkeit |
+| **C. Selbstprovisionierung per Admin-API bei Aktivierung** | Kein manueller Schritt; Migrationspfad für Bestandsinstallationen gleich mitgelöst | Größter Umfang: Admin-API-Erweiterung, Credential-Handling für Admin-Zugang in der Instanz, Sicherheitsfragen |
+| **D. Kombination aus A + geführter Reparaturanleitung** | Pragmatisch: Lücke geschlossen ohne Serveränderung, Anwender kann selbst heilen | Manuelle Server-Administration bleibt nötig |
+
+Empfehlung: **A als Mindestumfang** (schließt den Hauptmangel ohne Serveränderung), optional später C als Komfortausbau. Ansatz B allein wäre schwächer als A, weil er nur die Registrierung, nicht die Abholfähigkeit nachweist.
+
+### Risiken
+
+- **Fail-closed-Symmetrie:** Nach dem Umhängen auf ein Smart-Token könnte umgekehrt der klassische Pfad (`ScmWorkOrderPullService` mit `Classic`-Deklaration oder implizitem Classic-Default bei fehlender Deklaration — siehe `effectiveDeclaration = declaredConsumerKind ?? Classic` in `TryValidateConsumerDeclaration`) abgelehnt werden. Bei Migrationen ist darauf zu achten, dass nicht beide Pull-Dienste mit demselben Token parallel laufen.
+- **Bestandsinstallationen:** Ohne Migrationspfad bleiben alle bisherigen Remote-Status-Nutzer bei Aktivierung im funktionslosen Zustand hängen — genau der hier beschriebene Fehler wiederholt sich flächendeckend.
+- **Silent Default in der Admin-UI:** Der Formular-Fallback auf `Classic` bei ungültigem `consumerKind` (statt Validierungsfehler) kann erneut falsch registrierte Tokens erzeugen — kleiner, aber lohnender Zusatzfix.
+
+### Zielkonflikte
+
+- **Fail-closed vs. Diagnosefreundlichkeit:** Die serverseitige fail-closed-Auswertung ist sicherheitsseitig richtig, erschwert aber die Ursachenfindung — der Client muss den spezifischen Ablehnungsgrund auswerten können, ohne den Server zu lockern.
+- **Ein Token vs. zwei Tokens:** Ein einzelnes Token ist für den Anwender einfacher, vermischt aber die Vertrauensgrenzen der beiden Consumer-Arten; zwei Tokens sind sauberer, erhöhen aber Einrichtungs- und Migrationsaufwand.
+- **Schnelle Absicherung des internen Pfads vs. vollständige UI-Exposition (Schritt 6):** Der Aktivierungspfad ist intern und noch nicht UI-exponiert — jeder Fix muss entscheiden, ob er den Nebenpfad nur absichert oder gleich den vollständigen geführten Pfad baut (Scope-Risiko).
+
+### Mögliche Fehlinterpretationen (abgefedert)
+
+- Das Symptom („Status-Server nicht erreichbar oder lehnt ab") kann fälschlich als Netzwerk-/Verfügbarkeitsproblem gelesen werden — tatsächlich ist der Server erreichbar und antwortet fachlich korrekt.
+- „Aktivierung erfolgreich" bedeutet aktuell nur „Zertifizierungsprobe bestanden", nicht „Orchestrierung funktionsfähig" — diese semantische Lücke ist der Kern des Hauptmangels.
+
+
+<!-- softwareschmiede:action:e69bff68-4cdc-4aef-96d4-274aceac4504 -->
+

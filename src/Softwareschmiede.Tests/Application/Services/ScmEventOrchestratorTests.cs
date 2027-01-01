@@ -9,6 +9,7 @@ using Softwareschmiede.Domain.Interfaces;
 using Softwareschmiede.Domain.ValueObjects;
 using Softwareschmiede.Infrastructure.Data;
 using Softwareschmiede.TestSupport;
+using Softwareschmiede.Tests.Helpers;
 
 namespace Softwareschmiede.Tests.Application.Services;
 
@@ -106,9 +107,39 @@ public sealed class ScmEventOrchestratorTests
         Assert.NotNull(item.DeliveryAttemptId);
         Assert.Single(fixture.Sessions);
         Assert.Single(fixture.Prompts);
+        var lastActivity = await fixture.WaitForLastActivityAsync(taskId);
+        Assert.True((DateTimeOffset.UtcNow - lastActivity).Duration() < TimeSpan.FromMinutes(1),
+            "die bestätigte SCM-Zustellung muss die Aktivität zeitnah auf den Übergabezeitpunkt setzen");
         using var verification = fixture.Services.CreateScope();
         var task = await verification.ServiceProvider.GetRequiredService<SoftwareschmiedeDbContext>().WorkItems.FindAsync(new object?[] { taskId }, TestContext.Current.CancellationToken);
         Assert.Equal(ScmDispatchFixture.AiPrefix, task!.AiPluginPrefix);
+        Assert.Equal(lastActivity, task.LastActivityUtc);
+    }
+
+
+    /// <summary>Eine fehlgeschlagene/unbestätigte Transportübergabe wird ehrlich als
+    /// ZustellungUngewiss ausgewiesen und erzeugt keine fachliche Aktivität.</summary>
+    [Fact]
+    public async Task Dispatch_FailedHandover_MarksDeliveryUncertainWithoutActivity()
+    {
+        var activityRecorder = new FakeWorkItemActivityRecorder();
+        await using var fixture = new ScmDispatchFixture(
+            ai: ScmAiProfile.Simulator with
+            {
+                OnWritePrompt = prompt => prompt.Contains("challengePath", StringComparison.Ordinal)
+                    ? ScmDispatchFixture.CompleteProbeAsync(prompt)
+                    : Task.FromException(new InvalidOperationException("Transportkanal gebrochen")),
+            },
+            activityRecorder: activityRecorder);
+        await fixture.InitializeAsync();
+        var (_, eventId) = await fixture.AddAsync(configured: true);
+
+        await fixture.DispatchAsync(eventId);
+
+        var item = await fixture.EventAsync(eventId);
+        Assert.Equal("ZustellungUngewiss", item.Status);
+        Assert.Contains("nicht sicher bestätigt", item.Reason);
+        Assert.Equal(0, activityRecorder.Count);
     }
 
     /// <summary>Ein Einstellungs-Standard, der kein installiertes Plugin nennt, wird nicht umrissen: das Ereignis behält einen umsetzbaren Wartezustand, der die ignorierte Zuordnung nennt.</summary>

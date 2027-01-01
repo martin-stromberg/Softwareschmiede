@@ -15,6 +15,17 @@
 
 > **Hinweis:** Durch den fehlgeschlagenen Start geht nichts verloren — die Aufgabe wurde nicht als laufend markiert und kann jederzeit neu gestartet werden.
 
+## Der ACP-Start dauert bei der Anmeldung mehrere Minuten
+
+**Symptom:** Nach dem Start einer Aufgabe erscheint zunächst keine fertige Sitzung; gleichzeitig öffnet sich ein Browser-Anmeldefenster oder Devin verlangt einen per E-Mail zugesendeten Code.
+
+**Ursache:** Devin hat die Sitzung mit `auth_required` abgelehnt und eine interaktive Anmeldung gestartet. Die Softwareschmiede wartet in diesem Fall bis zu fünf Minuten auf den Abschluss der Anmeldung; der normale 15-Sekunden-Protokolltimeout gilt bewusst nicht für diesen Benutzerschritt.
+
+**Lösung:**
+1. Schließen Sie die Anmeldung im Browser vollständig ab und geben Sie den E-Mail-Code rechtzeitig ein.
+2. Warten Sie anschließend kurz, bis die Aufgabe gestartet wird — die Softwareschmiede wiederholt die Session-Erzeugung automatisch.
+3. Wenn die Anmeldung nicht rechtzeitig abgeschlossen wurde, starten Sie die Aufgabe erneut. Bereits gültige Devin-Anmeldedaten lösen diesen Schritt nicht erneut aus.
+
 ## Die Berechtigungsanfrage verschwindet nicht / die KI wartet
 
 **Symptom:** Die Karte „Berechtigungsanfrage" bleibt sichtbar, und die KI arbeitet nicht weiter.

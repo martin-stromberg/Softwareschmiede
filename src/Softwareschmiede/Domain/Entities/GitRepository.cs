@@ -21,6 +21,18 @@ public sealed class GitRepository
     /// <summary>Gibt an, ob das Repository aktiv ist.</summary>
     public bool Active { get; set; } = true;
 
+    /// <summary>Kanonischer Eindeutigkeitsschlüssel der Repository-Adresse
+    /// (<c>{pluginFamilie}|{kanonischer-alias}</c>, kleingeschrieben). Grundlage der
+    /// datenbankseitigen Eindeutigkeit; <see langword="null"/> nur bei noch nicht
+    /// backgefüllten Altbeständen während des Upgrade-Übergangs.</summary>
+    public string? CanonicalAddress { get; set; }
+
+    /// <summary>Kennzeichnet eine historische Mehrfachzuordnung desselben kanonischen
+    /// Repository-Schlüssels in Altbeständen. Konfliktmarkierte Repositories gelten als nicht
+    /// eindeutig zugeordnet, sind in der Oberfläche sichtbar und bleiben auflösbar; sie sind
+    /// vom gefilterten Eindeutigkeitsindex ausgenommen.</summary>
+    public bool UniquenessConflict { get; set; }
+
     /// <summary>Gibt an, ob neu angelegte Issues dieses Repositorys für die Issue-Aufbereitung
     /// überwacht werden (wirkt nur gemeinsam mit dem globalen Funktionsschalter
     /// <c>scm.issueaufbereitung.enabled</c>).</summary>

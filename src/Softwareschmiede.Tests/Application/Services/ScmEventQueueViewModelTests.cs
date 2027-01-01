@@ -423,6 +423,44 @@ public sealed class ScmEventQueueViewModelTests
         Assert.Contains("deaktiviert", view.Message);
     }
 
+    /// <summary>„Quellen erneut prüfen" löst echte Warte- und Fehlersperren, aber keine terminalen
+    /// Backmerge-Bewertungen: Bereits entschiedene oder gemergte Pull Requests dürfen nicht wieder
+    /// in die Remote-Bewertung zurückfallen.</summary>
+    [Fact]
+    public async Task RetrySourcesCommand_TerminalBackmergeDecisions_AreNotReopened()
+    {
+        await using var fixture = new ScmDispatchFixture();
+        await fixture.InitializeAsync();
+        const string decidedKey = "backmerge/softwareschmiede.github/github.com/owner%2Frepo/1";
+        const string mergedKey = "backmerge/softwareschmiede.github/github.com/owner%2Frepo/2";
+        const string waitingKey = "backmerge/softwareschmiede.github/github.com/owner%2Frepo/3";
+        const string sourceKey = "repository/softwareschmiede.github/github.com%2Fowner%2Frepo";
+        using (var scope = fixture.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<SoftwareschmiedeDbContext>();
+            db.ScmObservationCheckpoints.AddRange(
+                new ScmObservationCheckpoint { SourceKey = decidedKey, ErrorCode = "Decided", NextAttemptUtc = long.MaxValue },
+                new ScmObservationCheckpoint { SourceKey = mergedKey, ErrorCode = "Merged", NextAttemptUtc = long.MaxValue },
+                new ScmObservationCheckpoint { SourceKey = waitingKey, ErrorCode = "WaitingForMergeable", NextAttemptUtc = long.MaxValue },
+                new ScmObservationCheckpoint { SourceKey = sourceKey, ErrorCode = "Authentication", NextAttemptUtc = long.MaxValue });
+            await db.SaveChangesAsync(TestContext.Current.CancellationToken);
+        }
+        using var view = View(fixture.Services.GetRequiredService<IServiceScopeFactory>(), fixture);
+
+        await view.RetrySourcesCommand.ExecuteAsync();
+
+        using (var scope = fixture.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<SoftwareschmiedeDbContext>();
+            var checkpoints = await db.ScmObservationCheckpoints.ToDictionaryAsync(x => x.SourceKey,
+                TestContext.Current.CancellationToken);
+            Assert.Equal(long.MaxValue, checkpoints[decidedKey].NextAttemptUtc);
+            Assert.Equal(long.MaxValue, checkpoints[mergedKey].NextAttemptUtc);
+            Assert.Null(checkpoints[waitingKey].NextAttemptUtc);
+            Assert.Null(checkpoints[sourceKey].NextAttemptUtc);
+        }
+    }
+
     /// <summary>„Quellen erneut prüfen" stößt auch den Aufbereitungs-Entdeckungszyklus an —
     /// unabhängig vom Ereignisüberwachungs-Schalter; der Dienst prüft seinen eigenen Schalter.</summary>
     [Fact]

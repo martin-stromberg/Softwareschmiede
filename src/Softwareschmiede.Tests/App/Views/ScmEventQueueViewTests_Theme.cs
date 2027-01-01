@@ -23,6 +23,9 @@ public sealed class ScmEventQueueViewTests_Theme
             var markup = document.Descendants().Single(x => x.Name.LocalName == "DataGrid");
             markup.Attribute("MouseDoubleClick")!.Remove();
             markup.SetAttributeValue(XNamespace.Xmlns + "x", "http://schemas.microsoft.com/winfx/2006/xaml");
+            // Das eigenständig geparste Fragment benötigt die Namespace-Deklaration der
+            // Lokalisierungserweiterung, die in der echten View am Wurzelelement hängt.
+            markup.SetAttributeValue(XNamespace.Xmlns + "loc", "clr-namespace:Softwareschmiede.App.Localization;assembly=Softwareschmiede.App");
             var grid = (DataGrid)XamlReader.Parse(markup.ToString());
             grid.ItemsSource = new[] { new { TaskTitle = "SCM Aufgabe", Repository = "owner/repo", Reference = "Issue #7",
                 Kind = "Kommentar", Received = "14.10.2026", StatusText = "Wartend" } };

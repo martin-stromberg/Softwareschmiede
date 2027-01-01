@@ -368,6 +368,7 @@ FodyWeavers.xsd
 *.db
 *.db-shm
 *.db-wal
+**/master.key
 
 
 /src/Softwareschmiede/agent-packages/*
@@ -385,3 +386,5 @@ issue.md
 /test-results/
 docs/token-usage-log.csv
 /.devin/skills/*
+publish-statusserver/
+statusserver-linux-x64.zip

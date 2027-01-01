@@ -84,13 +84,19 @@ public sealed class PluginSelectionService
         return resolved;
     }
 
-    /// <summary>Löst ausschließlich ein explizites, weiterhin aktiviertes KI-Plugin auf.</summary>
+    /// <summary>Löst ausschließlich ein explizites, weiterhin aktiviertes KI-Plugin auf.
+    /// Ein Versagen ist typisiert als <see cref="PluginConfigurationException"/> (eine
+    /// <see cref="InvalidOperationException"/>-Spezialisierung), damit die MCP-Fehlerklassifikation
+    /// es niemals mit einem bereits laufenden Zustand verwechseln kann.</summary>
     public async Task<IAiPlugin> ResolveDevelopmentAutomationPluginStrictAsync(string pluginPrefix, CancellationToken ct = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(pluginPrefix);
         var plugins = await _pluginActivationService.GetEnabledDevelopmentAutomationPluginsAsync(ct);
         return plugins.FirstOrDefault(x => string.Equals(x.PluginPrefix, pluginPrefix, StringComparison.OrdinalIgnoreCase))
-            ?? throw new InvalidOperationException("Die ausgewählte CLI ist nicht mehr installiert oder aktiviert.");
+            ?? throw new PluginConfigurationException(
+                $"Die ausgewählte CLI '{pluginPrefix.Trim()}' ist nicht mehr installiert oder aktiviert. " +
+                "Weisen Sie den Anwender darauf hin, in den Einstellungen der Softwareschmiede-App das Plugin zu aktivieren oder die Plugin-Zuordnung zu korrigieren.",
+                [pluginPrefix.Trim()]);
     }
 
     /// <summary>

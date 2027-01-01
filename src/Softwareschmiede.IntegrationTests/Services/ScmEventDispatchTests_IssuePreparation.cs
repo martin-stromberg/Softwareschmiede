@@ -8,6 +8,7 @@ using Softwareschmiede.Domain.Interfaces;
 using Softwareschmiede.Domain.ValueObjects;
 using Softwareschmiede.Infrastructure.Data;
 using Softwareschmiede.TestSupport;
+using Softwareschmiede.Tests.Helpers;
 
 namespace Softwareschmiede.IntegrationTests.Services;
 
@@ -29,7 +30,7 @@ public sealed class ScmEventDispatchTests_IssuePreparation
         await fixture.InitializeAsync();
         await EnableAsync(fixture);
         fixture.ConfigureIssue();
-        var (_, eventId) = await fixture.AddPreparationAsync(ScmDispatchFixture.AiPrefix);
+        var (taskId, eventId) = await fixture.AddPreparationAsync(ScmDispatchFixture.AiPrefix);
 
         await fixture.DispatchAsync(eventId);
 
@@ -45,6 +46,9 @@ public sealed class ScmEventDispatchTests_IssuePreparation
             Assert.Equal(WorkItemKind.Instruction, task.Kind);
             Assert.Equal(ScmIssuePreparationService.Purpose, task.Purpose);
         }
+        var lastActivity = await fixture.WaitForLastActivityAsync(taskId);
+        Assert.True((DateTimeOffset.UtcNow - lastActivity).Duration() < TimeSpan.FromMinutes(1),
+            "auch der initiale Issue-Aufbereitungs-Prompt ist eine bestätigte fachliche Übergabe");
         Assert.Single(fixture.Sessions);
         var prompt = Assert.Single(fixture.Prompts);
         // Analyse-Prompt: Titel, Beschreibung und die Qualitätskriterien — nicht der rohe Body.
@@ -85,6 +89,34 @@ public sealed class ScmEventDispatchTests_IssuePreparation
         Assert.Equal("Optimierte Anforderungsbeschreibung.", update.Body);
         var comment = Assert.Single(fixture.Responses, x => x.Kind == ScmResponseKind.Comment);
         Assert.Contains("Analyse", comment.Body);
+    }
+
+
+    /// <summary>Negativpfad der Aufbereitung: Eine nicht bestätigte Transportübergabe des
+    /// Analyse-Prompts wird als ZustellungUngewiss ausgewiesen und erzeugt keine Aktivität.</summary>
+    [Fact]
+    public async Task Dispatch_Preparation_FailedHandover_MarksDeliveryUncertainWithoutActivity()
+    {
+        var activityRecorder = new FakeWorkItemActivityRecorder();
+        await using var fixture = new ScmDispatchFixture(
+            ai: ScmAiProfile.Simulator with
+            {
+                OnWritePrompt = prompt => prompt.Contains("challengePath", StringComparison.Ordinal)
+                    ? ScmDispatchFixture.CompleteProbeAsync(prompt)
+                    : Task.FromException(new InvalidOperationException("Transportkanal gebrochen")),
+            },
+            activityRecorder: activityRecorder);
+        await fixture.InitializeAsync();
+        await EnableAsync(fixture);
+        fixture.ConfigureIssue();
+        var (_, eventId) = await fixture.AddPreparationAsync(ScmDispatchFixture.AiPrefix);
+
+        await fixture.DispatchAsync(eventId);
+
+        var item = await fixture.EventAsync(eventId);
+        Assert.Equal("ZustellungUngewiss", item.Status);
+        Assert.Contains("nicht sicher bestätigt", item.Reason);
+        Assert.Equal(0, activityRecorder.Count);
     }
 
     /// <summary>Kommentar-Schalter aus: Der gelieferte Dokumentations-Kommentar wird hostseitig

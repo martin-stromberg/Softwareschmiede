@@ -20,7 +20,11 @@ public sealed class ProjectListViewModel : ViewModelBase, IDisposable
     private readonly SemaphoreSlim _loadSemaphore = new(1, 1);
 
     private Project? _selectedProject;
-    private bool _isLoading;
+    // Initial true: Die Liste gilt erst als geladen, wenn der erste Ladedurchlauf abgeschlossen
+    // ist (IsLoading wird erst im finally von LoadAsync wieder false). So ist der Ladeindikator
+    // vom ersten Rendern an wahrheitsgemäß sichtbar und ein Beobachter (auch ein UI-Automatisierungs-
+    // test) kann eine leere Liste niemals mit einer noch nicht geladenen verwechseln.
+    private bool _isLoading = true;
     private bool _isLoadingRepositories;
     private string? _errorMessage;
     private ViewModelBase? _detailViewModel;

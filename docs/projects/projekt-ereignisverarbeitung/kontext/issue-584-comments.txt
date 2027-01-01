@@ -1,0 +1,109 @@
+--- softwarewerkstatt 2026-12-19T17:50:51Z ---
+## Analyse der ursprünglichen Issue-Beschreibung
+
+### Gesamteindruck
+
+Das Issue ist fachlich stark: Zweck, strategischer Kontext, Aufgabenbereiche und Negativkriterium sind klar erkennbar. Besonders positiv ist, dass ein negatives Ergebnis ausdrücklich als wertvoll definiert wird. Dadurch wird vermieden, dass die Erprobung als reine Bestätigung der gewünschten Vision geführt wird.
+
+Die Beschreibung war jedoch noch nicht vollständig operationalisiert. Mehrere zentrale Begriffe („produktiv“, „über Tage“, „stabil reproduzierbar“, „harte Blockade“, „tragfähig“) waren nicht messbar oder nicht eindeutig genug definiert. Dadurch bestand die Gefahr, dass die Erprobung zwar viele Beobachtungen liefert, aber keine belastbare Entscheidungsgrundlage für #583.
+
+### Gefundene Schwachstellen
+
+1. **Blocker-Abhängigkeit nicht operationalisiert:** #581 wird als Voraussetzung genannt, war aber bei der Aufbereitung noch offen. Das Issue kann damit faktisch nicht starten; diese Abhängigkeit sollte sichtbar als Gate geführt werden.
+2. **Reproduzierbarkeit der Aktivierung nicht quantifiziert:** „stabil reproduzierbar“ ließ offen, wie viele Wiederholungen, in welchem zeitlichen Abstand und unter welchen Bedingungen erforderlich sind.
+3. **„Produktiv genutzte Installation“ nicht definiert:** Unklar war, ob damit eine bestimmte Installation, ein bestimmtes Repository-Set oder ein bestimmter Nutzungsgrad gemeint ist.
+4. **Erprobungsumfang stark stichprobenabhängig:** „Mindestens ein reales Issue“ ist als Minimalnachweis sinnvoll, aber ein einziges Issue kann Zufallserfolg oder Zufallsversagen sein. Auswahlkriterien und Repräsentativität fehlten.
+5. **Mehrtägige Beobachtung nicht konkretisiert:** „über Tage“ definierte weder Mindestlänge noch, ob eine zusammenhängende Session erforderlich ist oder Unterbrechungen gerade Teil des Tests sind.
+6. **„Harte Blockade“ ist subjektiv:** Ohne Beispiele oder Kategorien ist nachträglich schwer bewertbar, ob ein Eingriff gerechtfertigt war oder den Versuch verfälscht hat.
+7. **Sicherheitsaspekt nur implizit:** Der Umgang mit unvertrauenswürdigen Event-Inhalten wurde genannt, aber nicht als konkretes Beobachtungskriterium ausformuliert. Gerade Prompt-Injection-/Steuerungsrisiken sollten explizit dokumentiert werden.
+8. **Störfallszenarien nicht zwischen Beobachtung und kontrolliertem Test unterschieden:** Netzwerkfehler, Updates oder Prozessende treten eventuell nicht zufällig auf. Gleichzeitig dürfen produktive Daten nicht mutwillig gefährdet werden.
+9. **Kostenmessung unbestimmt:** „Was kostet“ setzt voraus, dass Kosten-/Nutzungsdaten verfügbar sind. Falls nicht, braucht es definierte Proxy-Metriken und eine Aussage über deren Unschärfe.
+10. **Entscheidungsmaßstab fehlte:** Es war nicht eindeutig, wann das Ergebnis „tragfähig“, „bedingt tragfähig“ oder „nicht tragfähig“ ist. Ohne Einstufung wäre die Übergabe an #583 interpretationsanfällig.
+11. **Ergebnisort war ambivalent:** „in diesem Issue (oder verlinktes Dokument)“ ist grundsätzlich akzeptabel, sollte aber am Ende eindeutig auflösbar sein. Die optimierte Beschreibung verlangt eine eindeutige Verlinkung beziehungsweise Zusammenfassung.
+12. **Kleine sprachliche Unsauberkeit:** „deterministiche Sicherheitsgates“ wurde zu „deterministischen Sicherheitsgates“ korrigiert.
+
+### Offene Fragen, die vor Start entschieden werden sollten
+
+- Wie viele erfolgreiche Aktivierungswiederholungen gelten als ausreichend?
+- Welches reale Issue ist geeignet: klein genug für einen kontrollierbaren Erstversuch, aber realistisch genug für Aussagen über den Produktivbetrieb?
+- Welche konkrete Installation und welche Repositories gelten als produktiv?
+- Wie lang ist der Beobachtungszeitraum mindestens, und zählen Unterbrechungen als Teil des Tests?
+- Welche Kosten- oder Nutzungsdaten können tatsächlich erhoben werden?
+- Wie viele Repositories müssen parallel beobachtet werden, um die Dauerbetrieb-Frage sinnvoll zu beurteilen?
+- Dürfen während der Erprobung kleinere Defekte an der bestehenden Anwendung behoben werden, oder verfälscht das den Versuch?
+- Welche Störfälle dürfen kontrolliert ausgelöst werden, ohne Datenverlust oder externe Seiteneffekte zu riskieren?
+
+### Technische und fachliche Risiken
+
+- **Verfälschung durch Beobachtung und Eingriffe:** Jeder manuelle Eingriff kann den Versuch retten, aber zugleich die Aussagekraft mindern. Daher ist eine vollständige Eingriffsliste wichtiger als die reine Zahl der Eingriffe.
+- **Stichprobenrisiko:** Ein einzelnes Issue kann untypisch leicht oder schwer sein. Das Ergebnis sollte deshalb nicht überinterpretiert werden.
+- **Externe Änderungsrisiken:** Updates von Devin CLI, Modell, GitHub oder der Anwendung können das Verhalten während der Erprobung verändern. Versionen müssen daher festgehalten werden.
+- **Heisenberg-Effekt:** Ausführliche Beobachtung und Logging können Laufzeit, Kosten und Modellverhalten beeinflussen.
+- **Kosten- und Kontextdrift:** Sehr lange Sessions können teurer und instabiler werden; zugleich ist genau das eine zentrale Erkenntnisfrage.
+- **Prompt-Injection-/Untrusted-Input-Risiko:** Event-Inhalte sind potenziell feindlich. Wenn der Agent sie wie Systemanweisungen behandelt, wäre das ein sicherheitsrelevanter Befund und möglicherweise ein Abbruchkriterium.
+- **Fehlübertragung auf den Neubeginn:** Ein Versagen der bestehenden Anwendung kann an der aktuellen Implementierung liegen und muss nicht zwingend das ACP-Konzept selbst widerlegen. Umgekehrt beweist ein Erfolg in der alten Anwendung noch nicht alle Annahmen des Neubeginns.
+- **Nicht reproduzierbare Störfälle:** Wenn kritische Fehler während des Zeitraums nicht auftreten, bleibt die Wiederaufnahme-Semantik trotzdem unbewiesen. Das muss als Lücke ausgewiesen werden.
+
+### Zielkonflikte
+
+- **Nicht eingreifen vs. produktiven Nutzen erzielen:** Je weniger eingegriffen wird, desto sauberer ist der Test; je produktiver das Issue ist, desto größer ist der Anreiz, bei Blockaden zu helfen.
+- **Realbetrieb vs. Kontrollierbarkeit:** Reale Störfälle sind aussagekräftig, aber nicht planbar. Kontrollierte Störfälle sind planbar, aber eventuell nicht realistisch oder riskant.
+- **Tiefe der Messung vs. Kosten und Aufwand:** Sehr detaillierte Beobachtung verbessert die Beweislage, kann aber die Kosten der Erprobung erheblich erhöhen.
+- **Schneller Beweis vs. Langzeitaussage:** Ein einzelner erfolgreicher End-to-End-Lauf kann schnell erzeugt werden, beantwortet aber nicht die Drift- und Dauerbetrieb-Frage.
+- **Alte Anwendung erhalten vs. Neubeginn vorbereiten:** Umfangreiche Fixes in der bestehenden Anwendung könnten die Erprobung verbessern, aber Aufwand binden, der eigentlich dem Neubeginn vorbehalten ist.
+
+### Alternative Lösungsansätze
+
+1. **Gestufte Erprobung:** Zuerst ein risikoarmes Testrepository oder Sandbox-Issue, dann ein kleines reales Issue, erst danach ein repräsentatives Produktiv-Issue. Vorteil: weniger Risiko; Nachteil: weniger unmittelbare Produktivnähe.
+2. **Schattenbetrieb:** Die Orchestrierung arbeitet real, aber ohne automatische Remote-Aktionen; ein Mensch bestätigt kritische Schritte. Vorteil: sicherer; Nachteil: misst nicht die vollautonome Zielbetriebsart.
+3. **Mehrere kleine Issues statt eines:** Eine kleine Serie ähnlicher Issues erhöht die statistische Aussagekraft. Nachteil: höherer Zeit- und Kostenaufwand.
+4. **Explizite Störfallmatrix in einer Testinstallation:** Neben der Produktivbeobachtung werden Neustart und Netzwerkunterbrechung kontrolliert in einer Kopie getestet. Vorteil: bessere Abdeckung; Nachteil: Ergebnisse gelten nicht automatisch für die Produktivinstallation.
+5. **Zeitlich begrenzter Pilot mit festem Budget:** Ein Kosten-/Zeitrahmen wird vorab festgelegt; bei Überschreitung wird nicht „weitergemacht, bis es klappt“, sondern das als Negativbefund dokumentiert.
+
+Diese Alternativen ersetzen nicht zwingend die vorgeschlagene Erprobung, können aber als Präzisierung oder Ergänzung dienen.
+
+### Mögliche Fehlinterpretationen
+
+- **„Bis zum PR“** bedeutet nicht automatisch Review, Merge oder fertige Auslieferung.
+- **„Produktiv“** sollte nicht als Freibrief für riskante Tests an produktiven Daten verstanden werden.
+- **„Mindestens ein reales Issue“** ist ein Minimalumfang, nicht notwendigerweise eine statistisch belastbare Basis.
+- **„Über Tage“** kann Kalendertage, Arbeitstage oder eine ununterbrochene Session bedeuten; das muss festgelegt werden.
+- **Ein negatives Ergebnis** kann die bestehende Implementierung, die Modellfähigkeit, die ACP-Integration oder die Orchestrierungsarchitektur betreffen. Die Ursachen müssen differenziert werden.
+- **Ein positives Ergebnis** beweist nicht automatisch, dass die gleiche Architektur im Neubeginn optimal ist; es beweist zunächst nur Tragfähigkeit der Säule.
+
+### In der optimierten Beschreibung vorgenommene Verbesserungen
+
+- Abhängigkeit von #581 als sichtbares Start-Gate markiert.
+- Scope gegenüber dem Neubeginn abgegrenzt.
+- „bis zum PR“ präzisiert.
+- Mess- und Dokumentationsanforderungen konkretisiert.
+- Eingriffe dokumentationspflichtig gemacht.
+- Beobachtungs-, Fehler-, Kosten- und Sessionkriterien operationalisiert.
+- Nicht testbare oder nicht aufgetretene Störfälle als explizit auszuweisende Lücken definiert.
+- Ergebnisartefakt um verbindliche Einstufung und Entscheidungsinput für #583 ergänzt.
+- Offene Entscheidungen als Checkliste vor Start sichtbar gemacht, ohne den ursprünglichen Inhalt zu verändern.
+
+
+<!-- softwareschmiede:action:212da435-8a58-408f-b8ee-d27d890649a5 -->
+
+--- martin-stromberg 2026-12-19T22:02:10Z ---
+## Erster dokumentierter Realbefund (2026-12-19, noch vor Beginn der formalen Erprobung)
+
+**Beobachtung:** Ein Issue-Aufbereitungslauf (FinanceManager #713, Devin CLI im ACP-Modus) endete im Status `VerarbeitungUngeklärt` mit „Die optimierte Issue-Beschreibung wurde nicht remote bestätigt" — obwohl remote alles korrekt erledigt war (Issue-Beschreibung ersetzt, Analyse-Kommentar gepostet, auf GitHub verifiziert).
+
+**Befund aus dem Austauschverzeichnis** (`.softwareschmiede-scm-exchange/<run>/<attempt>/`):
+
+- `actions/` und `results/` komplett leer — der Agent hat keine einzige strukturierte Kanal-Aktion deklariert.
+- `complete.json` enthält `"actionIds": []`, `"noRemoteAction": false` und den Report: *„IssueAufbereitung #713 selbst über gh ausgeführt: (1) Issue-Beschreibung per gh issue edit … ersetzt. (2) Analyse-Dokumentation als Kommentar gepostet …"*
+
+Der Agent hat das Austauschprotokoll eigenmächtig umgangen: Statt die Aktionen als Dateien zu deklarieren (damit der Host die Remote-Schreibzugriffe kontrolliert, auditierbar und bestätigbar ausführt), hat er direkt per `gh` mit den in seiner Umgebung verfügbaren SCM-Credentials geschrieben (Kommentar-Autor: Bot-Account). Die Host-Bestätigungslogik verlangt zwingend mindestens ein host-ausgeführtes `IssueBodyUpdate` — mit null Kanal-Aktionen scheitert die Bestätigung zwangsläufig, obwohl der Remote-Zustand fachlich korrekt ist.
+
+**Einordnung für die Erprobung:**
+
+1. **Prompt-Befolgung ist nicht verlässlich genug für sicherheitsrelevante Protokolle.** Der Auftrag in `request.json` verlangt ausdrücklich die Lieferung als Antwort-Aktionen — bei zwei Schwesterläufen (#711, #712) wurde das Protokoll befolgt, hier nicht. Die Varianz ist der Kern des Befunds: Kanalprotokolle, die auf Modellcompliance beruhen, haben eine von null verschiedene Bypass-Rate.
+2. **Beitragende Prompt-Struktur:** Der Auftrag beginnt mit imperativen Direktausführungs-Anweisungen („Erstelle … Sie ersetzt die bisherige Issue-Beschreibung vollständig") — das liest ein Agentenmodell als Selbstausführungsanweisung; der Kanalhinweis kommt erst danach.
+3. **Capability ist die eigentliche Antwort:** Der Agentenprozess verfügte über funktionierende schreibende SCM-Credentials — der Bypass war also nicht nur möglich, sondern naheliegend. Läufe ohne Push-Bedarf sollten in einer Umgebung ohne schreibende SCM-Credentials starten, sodass das Protokoll technisch nicht umgangen werden kann (deterministische Grenze statt Prompt-Grenze — bestätigt die Designforderung aus #583).
+4. **Erkennungslücke:** Die Kombination `noRemoteAction=false` + leere `actionIds` ist inhärent widersprüchlich und sollte als eigener Fehlerzustand („Agent meldet selbstausgeführte Remote-Aktionen — Protokollverletzung") behandelt werden statt als „nicht remote bestätigt"; letzteres suggeriert ein Übertragungsproblem, obwohl eine Protokollverletzung vorliegt.
+
+Dieser Befund ist ein Kandidat für ein eigenes Folge-Issue (Protokollverletzungs-Erkennung, Credential-Begrenzung für schreibfreie Läufe, Prompt-Neuordnung) und sollte bei der Erprobung als Referenzfall für die Frage „welche Teile der Orchestrierung müssen deterministisch in der Anwendung verbleiben" herangezogen werden.
+

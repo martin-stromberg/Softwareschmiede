@@ -15,6 +15,9 @@ public sealed class AlertReference
     /// <summary>Repository-Identifier oder Repository-URL.</summary>
     public string RepositoryId { get; set; } = string.Empty;
 
+    /// <summary>Nummer des Alerts im Provider, soweit bekannt.</summary>
+    public int? AlertNumber { get; set; }
+
     /// <summary>Alert-Typ.</summary>
     public string AlertType { get; set; } = string.Empty;
 

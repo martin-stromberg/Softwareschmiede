@@ -364,10 +364,44 @@ public sealed class PullRequestMonitoringServiceTests
             It.IsAny<CancellationToken>()), Times.Never);
     }
 
+    /// <summary>Startup-Gate-Regression: Vor der Datenbankmigration (geschlossenes Gate) darf der
+    /// Dienst nicht pollen — auf einer frischen oder noch nicht migrierten Datenbank endete das in
+    /// wiederholten „no such table"-Fehlern. Erst nach dem Oeffnen des Gates werden faellige Pull
+    /// Requests beim Provider abgefragt.</summary>
+    [Fact]
+    public async Task RunOnceAsync_ShouldNotPoll_BeforeStartupGateIsReady()
+    {
+        using var db = TestDbContextFactory.Create();
+        var (_, workItem) = AddWorkItem(db);
+        AddPullRequest(db, workItem.Id, PullRequestMonitoringPhase.PreMergeRunning, _timeProvider.GetUtcNow());
+        var plugin = CreatePluginMock();
+        plugin.Setup(p => p.GetPullRequestStatusAsync("owner/repo", 42, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(Status(PullRequestStatus.Open, PullRequestMergeStatus.Mergeable));
+        plugin.Setup(p => p.GetPullRequestWorkflowRunsAsync("owner/repo", 42, "head", null, It.IsAny<CancellationToken>()))
+            .ReturnsAsync([]);
+        using var provider = BuildProvider(db, plugin.Object, leaveStartupGateClosed: true);
+        var sut = provider.GetRequiredService<PullRequestMonitoringService>();
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+
+        var run = sut.RunOnceAsync(cts.Token);
+        await Task.Delay(TimeSpan.FromMilliseconds(400), TestContext.Current.CancellationToken);
+
+        Assert.False(run.IsCompleted, "der Durchlauf wartet auf das Startup-Gate statt gegen die unmigrierte Datenbank zu pollen");
+        plugin.Verify(p => p.GetPullRequestStatusAsync(It.IsAny<string>(), It.IsAny<int>(), It.IsAny<CancellationToken>()), Times.Never,
+            "vor der Migration darf kein Provider-Aufruf erfolgen");
+
+        provider.GetRequiredService<ScmEventStartupGate>().Ready();
+        await run;
+
+        plugin.Verify(p => p.GetPullRequestStatusAsync("owner/repo", 42, It.IsAny<CancellationToken>()), Times.Once,
+            "nach der geoeffneten Migration pollt der Dienst regulär");
+    }
+
     private ServiceProvider BuildProvider(
         SoftwareschmiedeDbContext db,
         IGitPlugin gitPlugin,
-        IReadOnlyDictionary<string, string>? settings = null)
+        IReadOnlyDictionary<string, string>? settings = null,
+        bool leaveStartupGateClosed = false)
     {
         var credentials = new Mock<ICredentialStore>();
         credentials.Setup(c => c.GetCredential(It.IsAny<string>()))
@@ -383,12 +417,24 @@ public sealed class PullRequestMonitoringServiceTests
         services.AddSingleton(pluginManager.Object);
         services.AddSingleton(credentials.Object);
         services.AddSingleton(new PluginSettingsService(credentials.Object, NullLogger<PluginSettingsService>.Instance));
+        services.AddSingleton<Microsoft.Extensions.Logging.ILogger<AppSettingService>>(NullLogger<AppSettingService>.Instance);
+        services.AddSingleton<Microsoft.Extensions.Logging.ILogger<PluginActivationService>>(NullLogger<PluginActivationService>.Instance);
+        services.AddScoped<AppSettingService>();
+        services.AddScoped<PluginActivationService>();
         services.AddSingleton<Microsoft.Extensions.Logging.ILogger<PullRequestReferenceService>>(NullLogger<PullRequestReferenceService>.Instance);
         services.AddScoped<PullRequestReferenceService>();
         services.AddScoped<LogService>(_ => new LogService(db, NullLogger<LogService>.Instance));
         services.AddSingleton<Microsoft.Extensions.Logging.ILogger<PullRequestMonitoringService>>(NullLogger<PullRequestMonitoringService>.Instance);
+        // Produktionsgleiche Verdrahtung: Das Startup-Gate ist registriert und wird erst nach der
+        // (hier simulierten) Datenbankmigration geoeffnet — standardmaessig sofort, damit die
+        // fachlichen Tests unveraendert laufen; der Gate-Regressionstest laesst es bewusst geschlossen.
+        var startupGate = new ScmEventStartupGate();
+        services.AddSingleton(startupGate);
         services.AddSingleton<PullRequestMonitoringService>();
-        return services.BuildServiceProvider();
+        var provider = services.BuildServiceProvider();
+        if (!leaveStartupGateClosed)
+            startupGate.Ready();
+        return provider;
     }
 
     private static Mock<IGitPlugin> CreatePluginMock()

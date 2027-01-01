@@ -560,4 +560,178 @@ public sealed class StatusPageComposerTests
         html.Should().Contain("server-gerendert");
         html.Should().Contain("class=\"reload\" href=\"\"");
     }
+
+    /// <summary>Discovery-Fehler erscheinen als repository-übergreifende Fehlerkarte
+    /// mit Zeitpunkt und Reload-Link.</summary>
+    [Fact]
+    public void Render_GitHubDiscoveryError_ShowsGlobalErrorCard()
+    {
+        var time = new TestTimeProvider();
+        var discovery = new GitHubRepositoryDiscoveryStatus(
+            "user-token", 0, false, null, false, null,
+            "HTTP 403 – Zugriff verweigert.", new DateTimeOffset(2026, 1, 1, 11, 59, 0, TimeSpan.Zero));
+        var html = CreateSut(time).Render([OnlineInstance()], GitHubRepos(), 15, UserContext(), discovery);
+
+        html.Should().Contain("GitHub Repository-Erkennung");
+        html.Should().Contain("class=\"err-card\"");
+        html.Should().Contain("Die automatische Repository-Erkennung ist fehlgeschlagen");
+        html.Should().Contain("HTTP 403");
+        html.Should().Contain("11:59:00");
+        html.Should().Contain("Erneut prüfen");
+    }
+
+    /// <summary>Kappung wird verständlich als Hinweis gerendert.</summary>
+    [Fact]
+    public void Render_GitHubDiscoveryTruncated_ShowsWarning()
+    {
+        var time = new TestTimeProvider();
+        var discovery = new GitHubRepositoryDiscoveryStatus(
+            "user-token", 1, true, 1, false, new DateTimeOffset(2026, 1, 1, 11, 59, 0, TimeSpan.Zero), null, null);
+        var html = CreateSut(time).Render([OnlineInstance()], GitHubRepos(), 15, UserContext(), discovery);
+
+        html.Should().Contain("GitHub Repository-Erkennung");
+        html.Should().Contain("class=\"card-warn\"");
+        html.Should().Contain("AutoDiscoverMaxRepositories");
+        html.Should().Contain("weitere erkannte Repositories werden nicht angezeigt");
+    }
+
+    /// <summary>Ein erfolgreiches, aber leeres Discovery-Ergebnis erzeugt einen
+    /// erklärenden statt still leeren Zustand.</summary>
+    [Fact]
+    public void Render_GitHubDiscoveryEmpty_ShowsExplanation()
+    {
+        var time = new TestTimeProvider();
+        var discovery = new GitHubRepositoryDiscoveryStatus(
+            "public-owner", 0, false, null, false, new DateTimeOffset(2026, 1, 1, 11, 59, 0, TimeSpan.Zero), null, null);
+        var html = CreateSut(time).Render([OnlineInstance()], GitHubRepos(), 15, UserContext(), discovery);
+
+        html.Should().Contain("GitHub Repository-Erkennung");
+        html.Should().Contain("keine zusätzlichen Repositories gefunden");
+    }
+
+    /// <summary>Ohne Discovery-Objekt bleibt das bisherige HTML ohne Discovery-Abschnitt.</summary>
+    [Fact]
+    public void Render_NoDiscovery_DoesNotRenderDiscoverySection()
+    {
+        var time = new TestTimeProvider();
+        var html = CreateSut(time).Render([OnlineInstance()], GitHubRepos(), 15, UserContext());
+
+        html.Should().NotContain("GitHub Repository-Erkennung");
+    }
+
+    /// <summary>Bei Stale-Nutzung wird der veraltete Datenstand mit Zeitpunkt erkennbar.</summary>
+    [Fact]
+    public void Render_GitHubDiscoveryStale_ShowsStaleHint()
+    {
+        var time = new TestTimeProvider();
+        var discovery = new GitHubRepositoryDiscoveryStatus(
+            "user-token", 2, false, null, true, new DateTimeOffset(2026, 1, 1, 11, 30, 0, TimeSpan.Zero),
+            "HTTP 500 – GitHub-Abruf fehlgeschlagen.", new DateTimeOffset(2026, 1, 1, 11, 59, 0, TimeSpan.Zero));
+        var html = CreateSut(time).Render([OnlineInstance()], GitHubRepos(), 15, UserContext(), discovery);
+
+        html.Should().Contain("GitHub Repository-Erkennung");
+        html.Should().Contain("Erkennungsdaten sind veraltet");
+        html.Should().Contain("Datenstand");
+    }
+    /// <summary>Kontextuelle Statistik-Links erscheinen in Aufgabenzeilen (per exaktem
+    /// Vollnamen) und im SCM-Feed (per URL-Präfix), sobald das Repository im Katalog bekannt ist.</summary>
+    [Fact]
+    public void Render_KontextLinksInAufgabenUndScmFeedBeiBekanntemRepository()
+    {
+        var time = new TestTimeProvider();
+        var instance = OnlineInstance() with
+        {
+            Snapshot = new StatusSnapshot
+            {
+                InstanceId = "inst-1234567890",
+                InstanceName = "Martin-PC",
+                CreatedUtc = new DateTimeOffset(2026, 1, 1, 11, 59, 0, TimeSpan.Zero),
+                ProtocolVersion = RelayProtocolVersion.Current,
+                WorkItems =
+                [
+                    new StatusSnapshotWorkItem
+                    {
+                        Title = "Aufgabe",
+                        Status = "Started",
+                        RunStatus = "Running",
+                        RepositoryName = "o/r",
+                        HasActiveRun = true,
+                    },
+                ],
+                ScmEvents =
+                [
+                    new StatusSnapshotScmEvent
+                    {
+                        Status = "Verarbeitet",
+                        Reason = "Run gestartet",
+                        ReceivedUtc = new DateTimeOffset(2026, 1, 1, 11, 58, 0, TimeSpan.Zero),
+                        ReferenceDisplay = "IssueComment #478",
+                        Url = "https://github.com/o/r/issues/478",
+                    },
+                ],
+            },
+        };
+        var catalog = new[]
+        {
+            new GitHubRepositoryCatalogEntry
+            {
+                RepositoryId = 777,
+                Owner = "o",
+                Name = "r",
+                FullName = "o/r",
+                FullNameNormalized = "o/r",
+                HtmlUrl = "https://github.com/o/r",
+                Sources = (int)RepositoryDiscoverySource.Configured,
+                FirstSeenUtc = time.GetUtcNow(),
+                LastSeenUtc = time.GetUtcNow(),
+                UpdatedUtc = time.GetUtcNow(),
+            },
+        };
+
+        var html = CreateSut(time).Render([instance], [], 60, UserContext(), catalogEntries: catalog);
+
+        var occurrences = System.Text.RegularExpressions.Regex.Matches(html, "/repositories/777/statistics").Count;
+        occurrences.Should().BeGreaterThanOrEqualTo(3,
+            "Katalogabschnitt, Aufgabenzeile und SCM-Feed verlinken jeweils auf dieselbe Statistikseite");
+    }
+
+    /// <summary>Unbekannte Repositories erzeugen keine geratenen Statistik-Links.</summary>
+    [Fact]
+    public void Render_UnbekanntesRepositoryErzeugtKeinenKontextLink()
+    {
+        var time = new TestTimeProvider();
+        var instance = OnlineInstance();
+        var html = CreateSut(time).Render([instance], GitHubRepos(), 60, UserContext(), catalogEntries: []);
+        html.Should().NotContain("/statistics");
+        html.Should().Contain("numerische Repository-ID wird noch aufgelöst",
+            "der Grund eines fehlenden Statistik-Links ist sichtbar und nicht nur im Tooltip versteckt");
+    }
+
+    /// <summary>U5: Die Statistik-Einstiege der Statusübersicht sind über das eingebettete
+    /// CSS mit Padding und einer komfortablen Mindesthöhe als Touch-Ziele ausgelegt.</summary>
+    [Fact]
+    public void Render_StatistikLinksHabenTouchGeeignetesPadding()
+    {
+        var time = new TestTimeProvider();
+        var html = CreateSut(time).Render([OnlineInstance()], GitHubRepos(), 15, UserContext());
+
+        html.Should().Contain(".stat-link { display: inline-block; padding:",
+            "die Statistik-Einstiege erhalten Touch-geeignetes Padding");
+        html.Should().Contain("min-height: 24px",
+            "die Statistik-Einstiege erreichen die komfortable Mindesthöhe");
+    }
+
+    /// <summary>U8: Die Statistik-Links der Statusübersicht tragen eine dauerhafte
+    /// Unterstreichung, damit sie unabhängig von der Farbe (insbesondere im Dark Theme
+    /// mit nur ca. 1,8:1 Link-/Textkontrast) als interaktiv erkennbar sind.</summary>
+    [Fact]
+    public void Render_StatistikLinksSindFarbunabhaengigUnterstrichen()
+    {
+        var time = new TestTimeProvider();
+        var html = CreateSut(time).Render([OnlineInstance()], GitHubRepos(), 15, UserContext());
+
+        html.Should().Contain(".stat-link { display: inline-block; padding: 6px 7px; margin: -6px -4px; min-height: 24px; text-decoration: underline",
+            "die Statistik-Einstiege erhalten eine dauerhafte nichtfarbliche Interaktionsmarkierung");
+    }
+
 }

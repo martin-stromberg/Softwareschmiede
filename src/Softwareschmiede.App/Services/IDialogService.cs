@@ -1,5 +1,6 @@
 using Softwareschmiede.App.ViewModels;
 using Softwareschmiede.Domain.Entities;
+using Softwareschmiede.Domain.Enums;
 using Softwareschmiede.Domain.ValueObjects;
 
 namespace Softwareschmiede.App.Services;
@@ -9,6 +10,10 @@ public interface IDialogService
 {
     /// <summary>Zeigt eine Bestätigungsabfrage an und gibt zurück, ob der Benutzer bestätigt hat.</summary>
     bool ConfirmDialog(string message, string title);
+
+    /// <summary>Zeigt die Drei-Wege-Abfrage zur Datenbankübernahme beim Pfadwechsel
+    /// (Übernehmen / Frisch starten / Abbrechen). Fenster-Schließen entspricht Abbrechen.</summary>
+    DatabaseCopyDecision ShowDatabaseCopyDecisionDialog(string message, string title);
 
     /// <summary>Öffnet den Repository-Zuweisungs-Dialog und gibt zurück, ob der Benutzer bestätigt hat.</summary>
     bool RepositoryAssignDialog(RepositoryAssignViewModel viewModel);
@@ -66,5 +71,13 @@ public interface IDialogService
     /// (kehrt nach dem Anzeigen zurück — das Fenster bleibt parallel zur Anwendung nutzbar).</summary>
     Task ShowConsoleTestDialogAsync(
         ConsoleTestViewModel viewModel,
+        CancellationToken ct = default);
+
+    /// <summary>Zeigt den geführten Wizard zur GitHub-App-Einrichtung modal an.</summary>
+    /// <param name="viewModel">Das Wizard-ViewModel.</param>
+    /// <param name="ct">Abbruchtoken.</param>
+    /// <returns><see langword="true"/>, wenn die Anbindung erfolgreich übermittelt wurde; sonst <see langword="false"/>.</returns>
+    Task<bool> ShowGitHubAppSetupWizardAsync(
+        GitHubAppSetupWizardViewModel viewModel,
         CancellationToken ct = default);
 }

@@ -216,6 +216,26 @@ Die Zeitangaben werden relativ zur aktuellen Zeit angezeigt:
 
 Die Liste ist absteigend nach Änderungsdatum sortiert, sodass die aktivsten Repositories oben angezeigt werden.
 
+## Smarte Orchestrierung für ein Projekt aktivieren oder deaktivieren
+
+### Voraussetzungen
+- Der globale Verarbeitungsmodus **Smarte Orchestrierung** ist aktiv.
+- Sie haben ein Projekt geöffnet; die Orchestrierungs-Kachel ist sichtbar.
+
+### Schritte
+
+1. Suchen Sie in der Orchestrierungs-Kachel den obersten Block **„Smarte Orchestrierung für dieses Projekt"**.
+2. Prüfen Sie den Statustext:
+   - **„Deaktiviert — die automatische Verarbeitung ist für dieses Projekt ausgeschaltet: Neu eingehende Ereignisse werden nicht verarbeitet, sondern endgültig abgelehnt und auch nach einer erneuten Aktivierung nicht nachgeholt (im Audit nachvollziehbar). Bereits vorgehaltene Ereignisse bleiben dagegen erhalten und werden bei erneuter Aktivierung automatisch fortgesetzt — ein Neustart ist nicht erforderlich."**
+   - **„Aktiviert — Ereignisse dieses Projekts werden orchestriert. Hinweis: Bei Deaktivierung werden neu eingehende Ereignisse endgültig abgelehnt und nicht nachgeholt; vorgehaltene Arbeit bleibt erhalten. Zum bloßen Vorhalten ohne Verluste steht die projektbezogene Pause bereit."**
+3. Wählen Sie **„Aktivieren"**, wenn Ereignisse dieses Projekts verarbeitet werden sollen, oder **„Deaktivieren"**, wenn die automatische Verarbeitung dieses Projekts ausgeschaltet werden soll.
+
+### Ergebnis
+
+Eine verständliche Erfolgsmeldung bestätigt die Umstellung. Der Schalter gilt sofort und erfordert keinen Neustart der Anwendung. Bei deaktiviertem Projekt ist die automatische Verarbeitung ausgeschaltet: Neue Ereignisse werden nicht orchestriert und keine Aufgaben daraus gestartet — sie werden endgültig abgelehnt, nicht nachgeholt und in der Audit-Einsicht als abgelehnt ausgewiesen —, und bereits vorgehaltene Ereignisse werden weder gebündelt noch zugestellt. Sie werden dabei nicht verworfen: Bei einer erneuten Aktivierung werden sie ohne Neustart sequenziert fortgesetzt. Eine bereits laufende Verarbeitung wird nicht hart abgebrochen.
+
+> **Hinweis:** Bestehende und neu angelegte Projekte starten aus Sicherheitsgründen immer deaktiviert. Die Aktivierung ist daher je Projekt eine bewusste Entscheidung.
+
 ## Navigation
 
 ### Zurück zur Projektübersicht

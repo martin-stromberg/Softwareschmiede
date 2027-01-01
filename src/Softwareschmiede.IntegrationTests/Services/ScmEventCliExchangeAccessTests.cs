@@ -283,7 +283,13 @@ public sealed partial class ScmEventCliExchangeAccessTests : IDisposable
         // Dieser Test prüft die Konfigurations-Invalidierung; der separate Restricted-Child-Test beweist
         // die echte Sicherheitsgrenze. Hier führt ein deterministisches reguläres Tool dieselbe Probe aus.
         session.Setup(value => value.WritePromptAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
-            .Returns((string text, CancellationToken token) => ScmDispatchFixture.CompleteProbeAsync(text, token));
+            .Returns((string text, CancellationToken token) =>
+            {
+                // Im Konsolen-Modus fallen Übergabe und Turn zusammen: Die Probe-Ausführung
+                // des simulierten Datei-Tools ist zugleich beide Phasen des Versandergebnisses.
+                var probe = ScmDispatchFixture.CompleteProbeAsync(text, token);
+                return new Softwareschmiede.Infrastructure.CliPromptSubmission(probe, probe);
+            });
         using var adapter = new ScmPromptSessionAdapter(Guid.NewGuid(), run, prefix, spec, session.Object, [new(path, content)], () => current);
         var channel = Path.Combine(_root, ScmEventExchangeProtocol.DirectoryName);
         (await adapter.CheckExchangeAccessAsync(channel, TestContext.Current.CancellationToken)).Status.Should().Be(ScmExchangeAccessStatus.Unknown);
@@ -322,7 +328,10 @@ public sealed partial class ScmEventCliExchangeAccessTests : IDisposable
         var session = new Mock<ITerminalSession>();
         session.SetupGet(value => value.Buffer).Returns(buffer);
         session.SetupGet(value => value.Process).Returns(Process.GetCurrentProcess());
-        session.Setup(value => value.WritePromptAsync(It.IsAny<string>(), It.IsAny<CancellationToken>())).Returns(Task.CompletedTask);
+        // Die simulierte Sitzung hat keinen echten Transport: Die Probe gilt wie bisher mit dem
+        // Schreibvorgang selbst als übernommen (Konsolen-Modus: Übergabe und Turn enden gemeinsam).
+        session.Setup(value => value.WritePromptAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .Returns(Softwareschmiede.Infrastructure.CliPromptSubmission.CreateCompleted());
         return session;
     }
 
