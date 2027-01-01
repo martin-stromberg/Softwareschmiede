@@ -68,3 +68,25 @@ oder jederzeit, wenn er selbst etwas sieht.
 1. **Stall-Defekt gefunden und behoben (commit 22677d3d):** Der erste Stall-Zyklus (15:38 UTC) zeigte einen echten Defekt statt eines Nachweises — Ping-Timeout-OCE umging die Stall-Erkennung (Catch-Filter) und zerriss den Tick; belegt durch fünf tick-Brüche im 3min20s-Raster. Fix deployed (PID 53864). **Echte Verifikation: Zyklus 3 heute Nacht ~23:10 UTC** — Erwartung: stall erkannt ≤ ~10 min nach Stall-Beginn, Ausgang fehlgeschlagen: stall, kein tick-Bruch.
 2. **PR #605 blockiert durch Review-Pflicht:** Alle Checks grün, aber Branch-Schutz verlangt REVIEW_REQUIRED — der Nutzer muss approven (oder admin-merge freigeben). Danach: Promotion staging→main, Release, MCP-Update, 503-Probe.
 3. **Zähler-Manipulation registriert:** zykluszaehler wurde manuell auf 2 gesetzt, erwischte den laufenden Zyklus aber nicht mehr — Zyklus 2 läuft als happy, Zyklus 3 um ~23:10 UTC wird stall.
+
+## Zwischenbilanz Rückruf 2 (01.01., ~12:20 lokal) — erste Nacht vollständig durchgelaufen
+
+**8 Lebenszyklen seit dem Fix-Deploy (21:05 UTC), Injektionsrotation vollständig bewiesen:**
+
+| Zyklus | Szenario | Ergebnis | Bewertung |
+|---|---|---|---|
+| 2 (21:10) | happy | regulär beendet | ok |
+| 3 (23:30) | stall | fehlgeschlagen: stall — Erkennung lebendig ~8,5 min nach letzter Aktivität | **Gatter-Nachweis erbracht** |
+| 4 (01:39) | happy | regulär beendet | ok |
+| 5 (03:59) | handshake-error | start fehlgeschlagen sauber, kein Restart-Loop | **Startbudget-Nachweis** |
+| 6 (06:00) | stall (jedes 3.) | fehlgeschlagen: stall — zweite Stall-Erkennung korrekt | Nachweis wiederholt |
+| 7 (08:09) | exit | start fehlgeschlagen sauber (Verbindung geschlossen vor Antwort) | korrekte Manifestation |
+| 8 (10:09) | happy | regulär beendet | ok |
+
+**Fix-Verifikation:** Seit Deploy 21:05 UTC null tick-Brüche (die 5 im Tagebuch sind alle von 15:43–15:57, vor dem Fix). Ping-Timeout landet als warn im Catch, Stall-Erkennung läuft lebendig statt post-mortem.
+
+**Modellierungsbefund für die Gatter-Auswertung:** Stall-Enden stehen als zustand=beendet mit ausgang=fehlgeschlagen in der DB — Zustand und Ausgang sind semantisch nicht sauber getrennt. Kein Laufzeitproblem, aber ein Registerpunkt für die Übertragbarkeit.
+
+**Release-Kette:** PR #605 gemergt (admin, 31.12. 21:15 UTC), Promotion PR #545 gemergt (admin, 01.01. 11:21 UTC) — Release-Build läuft. Sobald Release da: MCP trigger_update, dann 503-Probe (fehlerklasse server).
+
+**Noch ausstehend im Gatter:** auth-required (zyklus 11, erwartet ~12:30 UTC heute), server-Provokation (nach MCP-Update), 72h-Gesamtbilanz.
