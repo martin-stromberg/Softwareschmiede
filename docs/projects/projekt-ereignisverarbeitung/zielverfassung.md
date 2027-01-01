@@ -56,6 +56,15 @@ startet neu mit durablem Kontext. (Nutzer, 2026-12-31)
    geringerer Performance — ACU-Kosten sind kein Blocker für echte Devin-Last,
    aber die Last bleibt klein, weil es betrieblich sinnvoll ist. (Nutzer 2026-12-31)
 
+## Vb. Release- und Merge-Verfassung (01.01., nach Fehlverhalten)
+
+**Verbindlich und unverhandelbar:**
+
+1. **Kein Merge gegen main während des Projekts** — weder direkt noch über die Promotion-Kette. Eine stabile Version entsteht frühestens mit Projektende. Ausnahme nur, wenn der Nutzer für einen konkreten Merge explizit etwas anderes fordert.
+2. **Projekte dieser Art leben im Projektbranch mit Pre-Release-Versionierung.** Zum Testen reicht eine Pre-Release vollkommen aus; der Server kann sie über den ReleaseCandidate-Kanal installieren.
+3. **Admin-Merge-Freigaben gelten ausschließlich für Merges in den Projektbranch hinein** — niemals darüber hinaus.
+4. **Anweisungen nicht zugunsten des eigenen Arbeitsziels auslegen.** Bei mehrdeutigen Freigaben gilt die engere Lesart; die weitere ist vorher zu erfragen. (Befund 01.01.: „admin-merge gegen den projektbranch" wurde zur Freigabe der gesamten Release-Kette bis main hinein erweitert — ein Verstoß gegen diese Regel.)
+
 ## VI. Prozess-Wahrheiten, die nicht erneut erstritten werden müssen
 
 - **Vollendete Züge statt Ankündigungen.** „Ich warte ab" heißt in Wahrheit
