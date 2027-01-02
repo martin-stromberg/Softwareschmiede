@@ -122,3 +122,17 @@ Der Re-Run des rc.3-Release wurde nicht vom Nutzer abgebrochen, sondern vom Job-
 ## Flake-Muster bestätigt (01.01., Abend)
 
 Der zweite Re-Run scheiterte nach 15 min an einem ANDEREN Test derselben Familie: `ProjectOrchestrationSessionHostTests.Session_ShouldCollectEventsArrivingDuringWindow_IntoSingleBatchPrompt`. Zwei Läufe, zwei verschiedene timing-sensitive Orchestrierungs-Tests — das ist ein Muster: Die ProjectOrchestration-Testsuite der Hauptschmiede ist auf CI-Runnern instabil. Erhebliche Projektrelevanz in zwei Richtungen: (1) Sie blockiert jeden Release-Versuch stochastisch; (2) sie betrifft ausgerechnet die bereits vorhandenen Orchestrierungs-Konzepte der Hauptschmiede — also genau den Codebestand, den dieses Projekt härtbar machen soll. Gehört als Eigenbefund in die Übertragungsbetrachtung von Schicht (i).
+
+
+## OPERATIVER FORTSETZUNGSSTAND (01.01., ~23:20 UTC) — für Übernahme durch neue Session
+
+**Kette und exakte Position:**
+
+1. [x] PR #610 (Timeout-Fix 45→90 min) nach staging gemergt (admin, 22:44 UTC)
+2. [ ] Promotion-PR **#607** (automatisch) — Run **53211298009** wurde nach Flake neu gestartet (23:04 UTC) und läuft. Kommando zum Prüfen: `gh pr checks 607` — alle grün? Dann weiter bei 3. Falls fail: Flake-Familie prüfen (`gh run view 53211298009 --log-failed | grep FAIL`) und `gh run rerun 53211298009 --failed`
+3. [ ] Der `prerelease`-Job des Promotion-Runs baut die Pre-Release. **Pflichtprüfung: Version muss ≥ 1.86.0-rc.4 sein** (v1.86.0-rc.3 ist in staging erreichbar, rc.2 bleibt Projektbranch-eigen — niemals eine 1.85er akzeptieren, die kann der Server nicht sehen). `gh release list --limit 2`
+4. [ ] MCP-Update: `trigger_update` mit `install=true, confirmDowntime=true` gegen https://mstromberg.ddns.net/softwareschmiede/mcp — Token in `%LOCALAPPDATA%\Softwareschmiede.Orchestrator\secrets\statusserver-admin-maschinentoken.txt`. Danach Server-Neustart abwarten. **Verifikation des Updates: GET /api/admin/fault-injection/scm-503 mit Bearer-Token muss JSON liefern statt 404** (der Endpunkt existiert erst ab der neuen Version)
+5. [ ] 503-Probe: `orchestrator/gate-probes/activate-scm-503.ps1` (15-min-Fenster) → im Tagebuch (`%LOCALAPPDATA%\Softwareschmiede.Orchestrator\diary\diary-<datum>.jsonl`) Fehlerklasse `server` mit Backoff beobachten (wie bei authentifizierung-Probe: Meldungen der Pull-Komponente) → `heal-scm-503.ps1` → Rückkehr der Orders belegen. Erwartete Gesamtdauer ~20 min
+6. [ ] Zeittafel- und Gatter-Dokumentation: server-Klasse bewiesen → ALLE Fehlerklassen der Auflage produktiv provoziert. Nachtbilanz der Lebenszyklen (Zählerstand service_state abfragen)
+
+**Kontext für die Version-Logik:** Server installiert = 1.86.0-rc.2, Kanal Pre-Release. Update-Verweigerung bei niedrigerer Version. Trigger-Skripte und Probe-Skripte sind committed. Flake-Lotterie ist bekannt: bei fail immer erst prüfen, ob Orchestrierungs-Testfamilie, dann rerun.
