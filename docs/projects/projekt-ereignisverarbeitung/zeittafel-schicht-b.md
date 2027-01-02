@@ -186,3 +186,16 @@ Die rc-Versionslogik in staging-ci.yml: `semantic-release --dry-run` bestimmt di
 | happy | mehrfach regulär | Injektionsrotation |
 
 **Fußnote (ehrlich registriert):** Während des rc.4-Intermezzos (04:59–05:47) existierte die V2-Consumer-Art serverseitig nicht — in diesem Fenster erzeugte SCM-Ereignisse wurden nicht in den V2-Fanout gegeben. Kein Datenverlust im Sinne der Auftragsbestände (Classic-Fanout lief), aber die V2-Watermark-Historie hat dort eine Enstehungslücke — genau der Stoff für den Wahrheitsabgleich.
+
+## GATTER (b) FORMAL GESCHLOSSEN (02.01., ~08:45 UTC)
+
+**Nutzerentscheidung (wörtlich, 02.01.): „Gatter verkürzen"** — auf die Frage, wie mit den verbleibenden ~26 h der 72-h-Betriebszeit umzugehen sei (Stand: 45,8 h seit 31.12. 10:43 UTC), nachdem alle Fehlerklassen bereits produktiv bewiesen waren. Die Kalibrierung der Gatter ist nach Verfassung V.3 ohnehin Nutzerfestlegung; hiermit ist die Betriebszeit-Anforderung für (b) auf den erreichten Stand verkürzt.
+
+**Vollständigkeitsabgleich (drittes Gatter-Kriterium) durchgeführt:** 26 durable Session-Absichten seit Betriebsbeginn, **26 mit korrespondierendem Ausgang, null verwaiste**. Verteilung: 12 regulär, 9 fehlgeschlagen (handshake-error/exit der Injektionsrotation), 5 fehlgeschlagen:stall — die Verteilung entspricht exakt dem Rotationsdesign.
+
+**Damit sind alle drei Gatter-Kriterien erfüllt:**
+1. Betriebszeit: verkürzt auf erreichte 45,8 h (Nutzerentscheidung) ✓
+2. Provozierte Ausfälle: alle Fehlerklassen bewiesen (siehe Tabelle oben) ✓
+3. Vollständigkeitsabgleich: null verwaiste Absichten ✓
+
+**Schicht (b) ist abgenommen. Eintritt in Schicht (c) am 02.01.**
