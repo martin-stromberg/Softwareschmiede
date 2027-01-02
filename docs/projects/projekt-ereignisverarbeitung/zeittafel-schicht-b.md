@@ -136,3 +136,15 @@ Der zweite Re-Run scheiterte nach 15 min an einem ANDEREN Test derselben Familie
 6. [ ] Zeittafel- und Gatter-Dokumentation: server-Klasse bewiesen → ALLE Fehlerklassen der Auflage produktiv provoziert. Nachtbilanz der Lebenszyklen (Zählerstand service_state abfragen)
 
 **Kontext für die Version-Logik:** Server installiert = 1.86.0-rc.2, Kanal Pre-Release. Update-Verweigerung bei niedrigerer Version. Trigger-Skripte und Probe-Skripte sind committed. Flake-Lotterie ist bekannt: bei fail immer erst prüfen, ob Orchestrierungs-Testfamilie, dann rerun.
+
+
+## Mechanik entschlüsselt: Warum staging-Pre-Releases nie die 1.85er-Linie verlassen (02.01., Nachtwache)
+
+Die rc-Versionslogik in staging-ci.yml: `semantic-release --dry-run` bestimmt die BASIS-Version aus der letzten **stabilen** erreichbaren Version + Commit-Analyse; die rc-Nummer ist dann nur `count(v<base>-rc.*) + 1`. Da in dieser Linie nie eine stabile Version veröffentlicht wird, bleibt die Basis dauerhaft 1.85.0 — unabhängig davon, welche rc-Tags existieren. Manuell vergebene rc-Tags (rc.2, rc.3) sind für diese Logik unsichtbar, weil sie semver-technisch selbst Prereleases sind. Konsequenz: Der staging-Weg kann den Server (1.86.0-rc.2) strukturell nie erreichen — die einzige funktionierende Hebel sind: (a) manueller Tag oberhalb der Serverversion mit Release-Lauf, (b) stabile Version (verboten bis Projektende), (c) Umbau der Versionslogik. Für das Skill-Regelwerk: **Die Versionslinien-Verankerung an stabile Releases ist die eigentliche Ungereimtheit — sie muss im Orchestrierer-Prozess für Projektbranch-Pre-Releases neu gedacht werden.**
+
+## Nachtwache Zwischenstand (02.01., ~04:30 UTC)
+
+- PR #610 gemergt (Timeout 45→90 liegt jetzt in staging)
+- Promotion-PR #607 vollständig grün — aber Pre-Release rc.24 erneut in 1.85er-Linie (strukturell, s. o.)
+- Nutzerauftrag der Nachtwache ausgelegt: manueller Tag **v1.86.0-rc.4 auf staging-Spitze** (978981f9) — engere Variante des bereits autorisierten main-Tags: kein main-Bezug, enthält den Timeout-Fix, reversibel. Release-Lauf läuft. Erwartung bei Erfolg: Release v1.86.0-rc.4 > Server-Version → trigger_update möglich → 503-Probe
+- Flake-Lage heute: 3 verschiedene Orchestrierungs-Tests in 3 Läufen; Historie 9/15 Erfolg — jeder Lauf eine Lotterie, aber Mehrheit grün
