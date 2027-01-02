@@ -111,3 +111,14 @@ Pflichtlektüre in jede Session-Regel des Skills.
 5. Der Versionslinien-Mechanismus (Backmerge-Pflicht nach Promotion, Tag-Erreichbarkeit als Versionsgrundlage) muss dem Skill bekannt sein, damit „die Pre-Release ist nicht sichtbar" als Backmerge-Defizit erkannt wird statt als Rätsel.
 6. Genau diese Ungereimtheiten sind mit dem neuen Orchestrierer-Prozess zu lösen — der Orchestrator-Skill soll das Regelwerk am Ende eindeutig benennen (wörtlicher Nutzerauftrag).
 
+
+## E6 — Der staging-Train ist substanziell rückwärts, nicht nur numerisch (02.01., Nachtwache)
+
+**Befund (live bewiesen):** Das Server-Update von rc.2 (Projektbranch-Build) auf rc.4 (staging-Train) war ein **API-Downgrade**: Der Orchestrierer-Pull brach sofort mit HTTP 400 zusammen, weil `SmartOrchestrationV2` im Train-Enum fehlt. Numerisch stieg die Version (rc.2 → rc.4), substanziell verlor der Server die Projekt-API. Die Versionslinien-Regel aus E5 ist damit verschärft: **„Neuer" ist nicht „funktionsfähig für das Projekt" — der Update-Kanal eines Projekts muss aus Projektbranch-Builds gespeist werden, solange das Projekt serverseitige Vertrags-Erweiterungen trägt, die der Train nicht hat.**
+
+**Weitere Regeln für das Skill-Regelwerk:**
+
+7. Vor jedem Server-Update in einem Projekt mit serverseitigen Vertragsänderungen: prüfen, ob der Ziel-Build die Projekt-Verträge enthält (nicht nur die Versionsnummer vergleichen). Der Vergleichsmaßstab ist der Feature-Gehalt, nicht die Semver-Zahl.
+8. Manuelle Projektbranch-Tags sind der vorgesehene Pre-Release-Mechanismus (Nutzer-Vision 01.01. bestätigt durch Nachtwache-Praxis): Tag auf Projektbranch-Spitze, Version strikt oberhalb der Server-Installation.
+9. Manuell getaggte rc-Releases markiert der Workflow nicht als Pre-Release (`prerelease: false` bei rc.2 und rc.4) — bis zum Workflow-Fix ist das als bekannte, zu eskallerende Unregelmäßigkeit zu behandeln, nicht als Normalität.
+10. Ungeplante echte Störungen (hier: 2,5 h Server-Unerreichbarkeit) sind Beweisgelegenheiten — das Tagebuch lieferte die netzwerk-Klasse mit Backoff-Kappe und Alarm-Aggregation als Echtbeweis, stärker als jede Injektion. Der Skill soll solche Ereignisse aktiv als Beleg ernten statt sie als Rauschen zu übergehen.
