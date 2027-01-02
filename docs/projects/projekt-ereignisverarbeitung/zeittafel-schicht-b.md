@@ -148,3 +148,17 @@ Die rc-Versionslogik in staging-ci.yml: `semantic-release --dry-run` bestimmt di
 - Promotion-PR #607 vollständig grün — aber Pre-Release rc.24 erneut in 1.85er-Linie (strukturell, s. o.)
 - Nutzerauftrag der Nachtwache ausgelegt: manueller Tag **v1.86.0-rc.4 auf staging-Spitze** (978981f9) — engere Variante des bereits autorisierten main-Tags: kein main-Bezug, enthält den Timeout-Fix, reversibel. Release-Lauf läuft. Erwartung bei Erfolg: Release v1.86.0-rc.4 > Server-Version → trigger_update möglich → 503-Probe
 - Flake-Lage heute: 3 verschiedene Orchestrierungs-Tests in 3 Läufen; Historie 9/15 Erfolg — jeder Lauf eine Lotterie, aber Mehrheit grün
+
+## Nachtwache: rc.4 gebaut, Update gelaufen — und der fundamentale Architekturbefund (02.01., 04:56–05:20 UTC)
+
+**Release rc.4:** Build erfolgreich (41 min, Timeout-Fix griff). Release existiert mit allen Assets, zeigt korrekt auf 978981f9. Erneut die bekannte Unregelmäßigkeit: `prerelease: false` — manuell getaggte rc-Releases werden als stabil markiert (registriert, Workflow-Fix gehört in die Hauptschmiede).
+
+**Server-Update:** `trigger_update install=true confirmDowntime=true` erfolgreich; nach Neustart antwortet der Injektions-Endpunkt mit JSON `{"aktiv":false,"bisUtc":null}` — die neue Version lebt.
+
+**ARCHITEKTURBEFUND — der staging-Train ist ein API-Downgrade für dieses Projekt:** Unmittelbar nach dem Update bricht der Orchestrierer-Pull mit HTTP 400 (`fachlich`) zusammen. Ursache bewiesen: Der Orchestrator sendet `consumerKind=SmartOrchestrationV2`; dieser Enum-Wert existiert nur im Projektbranch, NICHT in staging (dort nur `Classic, SmartOrchestration`). Das Enum-Binding der Minimal-API schlägt fehl → automatisches 400 → Endlosschleife ohne Erfolgsaussicht. **rc.2 war ein Projektbranch-Build und trug die V2-API; rc.4 ist Train-Code und verwirft sie.** Konsequenz für den Rest des Projekts: Der Server-Update-Kanal muss bis Projektende aus Projektbranch-Builds gespeist werden, niemals aus dem staging-Train — die Versionslinien-Mechanik ist damit nicht nur numerisch, sondern substanziell entscheidend. Gehört zentral in das Skill-Regelwerk (E5).
+
+**Ungeplanter Echtbeweis der Fehlerklasse netzwerk:** 02:08–04:39 UTC war der Server nicht erreichbar (Verbindung verweigert — Ursache serverseitig, unabhängig vom Projekt). Das Tagebuch zeigt über 2,5 h exakt das Soll-Verhalten: `klasse=netzwerk`, Backoff exponentiell bis zur 300s-Kappe gehalten, Alarm-Aggregation aktiv (`unterdrueckteWiederholungen` 2/16/11), keine Restart-Schleifen, saubere Wiederaufnahme um 04:39 mit sofortiger Order-Annahme (Sequenzen 213–218). Die Klasse `netzwerk` ist damit nicht provoziert, sondern **real eingetreten und korrekt behandelt** worden — ein stärkerer Beweis als jede Injektion.
+
+**Korrektur in Arbeit:** Timeout-Fix als effektive Diff auf den Projektbranch übertragen (72c434d0 — kein Merge des Trains), Projektbranch gepusht, Tag **v1.86.0-rc.5** auf Projektbranch-Spitze gesetzt. Der Projektbranch trägt beides: V2-Consumer-Art und 503-Injektion (63e98f35). Erwartung: Release rc.5 → Update → Pull läuft wieder → dann erst die kontrollierte 503-Probe.
+
+**Kollateralschaden benannt:** Seit dem rc.4-Update ist der V2-Pull down (fachlich-Schleife). Schadensbegrenzung: Orders stauen sich serverseitig, nichts geht verloren; die Gatter-Rotation (lokal) läuft unbeeinträchtigt weiter. Zustand wird mit rc.5 geheilt.
