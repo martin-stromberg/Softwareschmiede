@@ -162,3 +162,27 @@ Die rc-Versionslogik in staging-ci.yml: `semantic-release --dry-run` bestimmt di
 **Korrektur in Arbeit:** Timeout-Fix als effektive Diff auf den Projektbranch übertragen (72c434d0 — kein Merge des Trains), Projektbranch gepusht, Tag **v1.86.0-rc.5** auf Projektbranch-Spitze gesetzt. Der Projektbranch trägt beides: V2-Consumer-Art und 503-Injektion (63e98f35). Erwartung: Release rc.5 → Update → Pull läuft wieder → dann erst die kontrollierte 503-Probe.
 
 **Kollateralschaden benannt:** Seit dem rc.4-Update ist der V2-Pull down (fachlich-Schleife). Schadensbegrenzung: Orders stauen sich serverseitig, nichts geht verloren; die Gatter-Rotation (lokal) läuft unbeeinträchtigt weiter. Zustand wird mit rc.5 geheilt.
+
+## GATTER-VOLLENDUNG: Fehlerklasse server produktiv bewiesen (02.01., 05:47–06:01 UTC)
+
+**Ablauf der kontrollierten Probe (nach rc.5-Update):**
+
+1. rc.5-Release aus dem Projektbranch gebaut (44 min, erfolgreich), `trigger_update install=true` — Server-Neustart
+2. **Heilungsbeweis des API-Downgrades zuerst:** Direkter Vertragsaufruf `pending?consumerKind=SmartOrchestrationV2` liefert wieder HTTP 200 mit Protokoll-JSON (unter rc.4: HTTP 400) — der Server trägt die Projekt-API wieder
+3. Injektion aktiviert 05:47:34 UTC (15-min-Fenster, Selbstbegrenzung zusätzlich)
+4. **Tagebuch-Beweis:** `05:49:16 abruf-fehler klasse=server backoff=300` und `05:54:16 klasse=server backoff=300` — echte 503 auf dem echten Pull-Pfad, exakt als `server` klassifiziert (nicht netzwerk, nicht fachlich). Backoff auf Kappe — die Progression 5→300 selbst war bereits durch den netzwerk-Echtbeweis der Nacht belegt
+5. Heilung 05:56 UTC (DELETE, `warAktiv: true`), serverseitig verifiziert `aktiv:false`
+6. **Rückkehr bewiesen:** kein einziger neuer abruf-fehler nach der Heilung (Pull-Versuch ~05:59 schlug nicht fehl), direkter Vertragsaufruf HTTP 200, alle Orchestrierer-Komponenten healthy
+
+**Damit sind ALLE Fehlerklassen der Schicht-(b)-Auflage produktiv provoziert bzw. real behandelt:**
+
+| Klasse | Beweis | Art |
+|---|---|---|
+| netzwerk | 02:08–04:39 UTC reale Unerreichbarkeit, Backoff-Kappe, Alarm-Aggregation, saubere Wiederaufnahme | **Echtbeweis** (ungeplant, stärker als Injektion) |
+| server | 05:49/05:54 UTC klasse=server unter echter 503-Injektion, Rückkehr nach Heilung | kontrollierte Provokation |
+| stall | Zyklen 3/6/9/12/15 — Erkennung lebendig ~8,5 min, kontrolliertes Ende | Injektionsrotation |
+| handshake-error / exit | Zyklen 5/7/10/14 — Startbudget-Disziplin, keine Restart-Schleifen | Injektionsrotation |
+| auth-required | Zyklus 11 — authenticate vor session/new | Injektionsrotation |
+| happy | mehrfach regulär | Injektionsrotation |
+
+**Fußnote (ehrlich registriert):** Während des rc.4-Intermezzos (04:59–05:47) existierte die V2-Consumer-Art serverseitig nicht — in diesem Fenster erzeugte SCM-Ereignisse wurden nicht in den V2-Fanout gegeben. Kein Datenverlust im Sinne der Auftragsbestände (Classic-Fanout lief), aber die V2-Watermark-Historie hat dort eine Enstehungslücke — genau der Stoff für den Wahrheitsabgleich.
